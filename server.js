@@ -119,7 +119,7 @@ app.get('/api/jobs/:id/history', requireAuth, (req, res) => res.json(stmts.getJo
 
 // ── INBOX: Email Webhook (from Mailgun) ──
 const multer = require('multer');
-const upload = multer();
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
 
 // Mailgun sends multipart/form-data POST
 app.post('/api/inbox/webhook', upload.any(), async (req, res) => {
@@ -132,7 +132,24 @@ app.post('/api/inbox/webhook', upload.any(), async (req, res) => {
   try {
     const sender = req.body.sender || req.body.from || '';
     const subject = req.body.subject || '(No subject)';
-    const bodyText = req.body['body-plain'] || req.body['stripped-text'] || req.body.text || '';
+    let bodyText = req.body['body-plain'] || req.body['stripped-text'] || req.body.text || '';
+
+    // Extract text from PDF attachments
+    if (req.files && req.files.length > 0) {
+      const pdfParse = require('pdf-parse');
+      for (const file of req.files) {
+        if (file.mimetype === 'application/pdf' || (file.originalname && file.originalname.toLowerCase().endsWith('.pdf'))) {
+          try {
+            const pdfData = await pdfParse(file.buffer);
+            if (pdfData.text) {
+              bodyText += '\n\n--- ATTACHMENT: ' + (file.originalname || 'document.pdf') + ' ---\n' + pdfData.text;
+            }
+          } catch (pdfErr) {
+            console.error('PDF parse error for', file.originalname, pdfErr.message);
+          }
+        }
+      }
+    }
 
     const result = stmts.createInboxEmail.run({
       sender, subject, body_text: bodyText, raw_from: req.body.from || sender, status: 'received'
