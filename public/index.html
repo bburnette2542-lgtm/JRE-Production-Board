@@ -24,7 +24,8 @@ const{useState,useEffect,useMemo,useCallback,createContext,useContext}=React;
 
 const API='';
 const DIVISIONS={"Unit Masonry":{color:"#b91c1c",bg:"#fef2f2"},"EIFS/Stucco":{color:"#2563eb",bg:"#eff6ff"},"Siding & Trim":{color:"#ca8a04",bg:"#fefce8"},"Joint Sealants":{color:"#0d9488",bg:"#f0fdfa"},"Stone":{color:"#78716c",bg:"#f5f5f4"},"Comm/Res Repairs":{color:"#c026d3",bg:"#fdf4ff"},"Package Project":{color:"#ea580c",bg:"#fff7ed"}};
-const STATUS_CFG={delayed:{label:"Delayed",color:"#dc2626",bg:"#fef2f2",border:"#fecaca",icon:"⚠",order:0},active:{label:"Active",color:"#16a34a",bg:"#f0fdf4",border:"#bbf7d0",icon:"●",order:1},completing:{label:"Completing",color:"#2563eb",bg:"#eff6ff",border:"#bfdbfe",icon:"◉",order:2},pending:{label:"Pending Mob",color:"#d97706",bg:"#fffbeb",border:"#fde68a",icon:"◌",order:3}};
+const STATUS_CFG={active:{label:"Active",color:"#16a34a",bg:"#f0fdf4",border:"#bbf7d0",icon:"●",order:0},pending:{label:"Pending Mob",color:"#d97706",bg:"#fffbeb",border:"#fde68a",icon:"◌",order:1},demobilizing:{label:"Demobilizing",color:"#2563eb",bg:"#eff6ff",border:"#bfdbfe",icon:"◉",order:2},delayed:{label:"Delayed",color:"#dc2626",bg:"#fef2f2",border:"#fecaca",icon:"⚠",order:3},done:{label:"Done",color:"#6b7280",bg:"#f9fafb",border:"#e5e7eb",icon:"✓",order:4}};
+const BOARD_COLUMNS=[["active"],["pending"],["demobilizing"],["delayed","done"]];
 const JRE_MASONRY=["K. Harper","M. Hennig","D. Johnson","J. Thomas"];
 
 // ── Auth ──
@@ -69,11 +70,11 @@ function LoginPage(){
 // ── CrewTag ──
 function CrewTag({crew,laborType,compact}){
   if(!crew)return<span style={{color:"#d97706",fontWeight:600}}>TBD</span>;
-  const isSub=!JRE_MASONRY.includes(crew),isT=crew==="J. Thomas";
+  const isSub=!JRE_MASONRY.includes(crew);
   return(<span style={{display:"inline-flex",alignItems:"center",gap:4,flexWrap:"wrap"}}>
     <strong style={{fontSize:compact?12:undefined}}>{crew}</strong>
-    {isT&&laborType&&<span style={{fontSize:8,fontWeight:700,padding:"1px 5px",borderRadius:3,backgroundColor:laborType==="JRE"?"#dcfce7":"#fce7f3",color:laborType==="JRE"?"#15803d":"#be185d"}}>{laborType==="JRE"?"IN-HOUSE":"MMA SUB"}</span>}
-    {isSub&&!isT&&<span style={{fontSize:8,fontWeight:700,padding:"1px 4px",borderRadius:3,backgroundColor:"#fef3c7",color:"#92400e"}}>SUB</span>}
+    {laborType&&<span style={{fontSize:8,fontWeight:700,padding:"1px 5px",borderRadius:3,backgroundColor:laborType==="JRE"?"#dcfce7":"#fce7f3",color:laborType==="JRE"?"#15803d":"#be185d"}}>{laborType==="JRE"?"IN-HOUSE":"MMA SUB"}</span>}
+    {isSub&&!laborType&&<span style={{fontSize:8,fontWeight:700,padding:"1px 4px",borderRadius:3,backgroundColor:"#fef3c7",color:"#92400e"}}>SUB</span>}
   </span>);
 }
 
@@ -81,9 +82,9 @@ function CrewTag({crew,laborType,compact}){
 function EditModal({job,refData,onSave,onDelete,onClose,isAdmin}){
   const[form,setForm]=useState({name:job.name,location:job.location||'',division:job.division,crew:job.crew||'',labor_type:job.labor_type||'',pm:job.pm,site_super:job.site_super||'',status:job.status,start_date:job.start_date,end_date:job.end_date,progress:job.progress,notes:job.notes||'',next_milestone:job.next_milestone||''});
   const[saving,setSaving]=useState(false);const[confirmDel,setConfirmDel]=useState(false);const[deleting,setDeleting]=useState(false);
-  const crews=refData?.divisions?.[form.division]||[];const showLT=form.crew==="J. Thomas";
+  const crews=refData?.divisions?.[form.division]||[];const showLT=form.division==="Unit Masonry"&&form.crew;
   const S={inp:{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12},lbl:{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:2}};
-  async function handleSave(){setSaving(true);try{await onSave({...form,crew:form.crew||null,labor_type:form.crew==="J. Thomas"?(form.labor_type||"JRE"):null,site_super:form.site_super||null,progress:parseInt(form.progress)||0});onClose()}catch(e){alert(e.message)}setSaving(false)}
+  async function handleSave(){setSaving(true);try{await onSave({...form,crew:form.crew||null,labor_type:(form.division==="Unit Masonry"&&form.crew)?(form.labor_type||"JRE"):null,site_super:form.site_super||null,progress:parseInt(form.progress)||0});onClose()}catch(e){alert(e.message)}setSaving(false)}
   return(<div style={{position:"fixed",inset:0,zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center"}} onClick={onClose}>
     <div style={{position:"fixed",inset:0,backgroundColor:"rgba(0,0,0,0.5)"}}/>
     <div onClick={e=>e.stopPropagation()} style={{position:"relative",backgroundColor:"white",borderRadius:12,padding:24,width:520,maxHeight:"90vh",overflowY:"auto",boxShadow:"0 20px 60px rgba(0,0,0,0.3)"}}>
@@ -94,7 +95,7 @@ function EditModal({job,refData,onSave,onDelete,onClose,isAdmin}){
         <div><div style={S.lbl}>Job Type</div><select value={form.division} onChange={e=>setForm({...form,division:e.target.value,crew:"",labor_type:""})} style={S.inp}>{Object.keys(DIVISIONS).map(d=><option key={d}>{d}</option>)}</select></div>
         <div><div style={S.lbl}>PM</div><select value={form.pm} onChange={e=>setForm({...form,pm:e.target.value})} style={S.inp}>{(refData?.pms||[]).map(p=><option key={p}>{p}</option>)}</select></div>
         <div><div style={S.lbl}>Site Super</div><input value={form.site_super} onChange={e=>setForm({...form,site_super:e.target.value})} style={S.inp} placeholder="e.g. R. Dawson"/></div>
-        <div><div style={S.lbl}>Crew</div><select value={form.crew} onChange={e=>setForm({...form,crew:e.target.value,labor_type:e.target.value==="J. Thomas"?"JRE":""})} style={S.inp}><option value="">Unassigned</option>{crews.map(c=><option key={c}>{c}</option>)}</select></div>
+        <div><div style={S.lbl}>Crew</div><select value={form.crew} onChange={e=>setForm({...form,crew:e.target.value,labor_type:(form.division==="Unit Masonry"&&e.target.value)?"JRE":""})} style={S.inp}><option value="">Unassigned</option>{crews.map(c=><option key={c}>{c}</option>)}</select></div>
         {showLT&&<div><div style={S.lbl}>Labor Type</div><select value={form.labor_type} onChange={e=>setForm({...form,labor_type:e.target.value})} style={S.inp}><option value="JRE">JRE (In-House)</option><option value="MMA">MMA (Sub)</option></select></div>}
         <div><div style={S.lbl}>Status</div><select value={form.status} onChange={e=>setForm({...form,status:e.target.value})} style={S.inp}>{Object.entries(STATUS_CFG).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></div>
         <div><div style={S.lbl}>Start Date</div><input type="date" value={form.start_date} onChange={e=>setForm({...form,start_date:e.target.value})} style={S.inp}/></div>
@@ -221,7 +222,7 @@ function AddScopeModal({parentJob,refData,onSave,onClose}){
   const[saving,setSaving]=useState(false);
   const crews=refData?.divisions?.[form.division]||[];
   const S={inp:{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12},lbl:{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}};
-  async function go(){if(!form.start_date||!form.end_date)return;setSaving(true);try{await onSave({name:`${parentJob.name} — ${form.division}`,location:parentJob.location,division:form.division,crew:form.crew||null,labor_type:form.crew==="J. Thomas"?(form.labor_type||"JRE"):null,pm:form.pm,site_super:form.site_super||null,status:form.status,start_date:form.start_date,end_date:form.end_date,progress:0,notes:form.notes||null,next_milestone:form.next_milestone||null,parent_id:parentJob.id});onClose()}catch(e){alert(e.message)}setSaving(false)}
+  async function go(){if(!form.start_date||!form.end_date)return;setSaving(true);try{await onSave({name:`${parentJob.name} — ${form.division}`,location:parentJob.location,division:form.division,crew:form.crew||null,labor_type:(form.division==="Unit Masonry"&&form.crew)?(form.labor_type||"JRE"):null,pm:form.pm,site_super:form.site_super||null,status:form.status,start_date:form.start_date,end_date:form.end_date,progress:0,notes:form.notes||null,next_milestone:form.next_milestone||null,parent_id:parentJob.id});onClose()}catch(e){alert(e.message)}setSaving(false)}
   return(<div style={{position:"fixed",inset:0,zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center"}} onClick={onClose}>
     <div style={{position:"fixed",inset:0,backgroundColor:"rgba(0,0,0,0.5)"}}/>
     <div onClick={e=>e.stopPropagation()} style={{position:"relative",backgroundColor:"white",borderRadius:12,padding:24,width:480,maxHeight:"90vh",overflowY:"auto",boxShadow:"0 20px 60px rgba(0,0,0,0.3)"}}>
@@ -231,8 +232,8 @@ function AddScopeModal({parentJob,refData,onSave,onClose}){
         <div><div style={S.lbl}>Trade</div><select value={form.division} onChange={e=>setForm({...form,division:e.target.value,crew:""})} style={S.inp}>{scopeDivs.map(d=><option key={d}>{d}</option>)}</select></div>
         <div><div style={S.lbl}>PM</div><select value={form.pm} onChange={e=>setForm({...form,pm:e.target.value})} style={S.inp}>{(refData?.pms||[]).map(p=><option key={p}>{p}</option>)}</select></div>
         <div><div style={S.lbl}>Site Super</div><input value={form.site_super} onChange={e=>setForm({...form,site_super:e.target.value})} style={S.inp} placeholder="e.g. R. Dawson"/></div>
-        <div><div style={S.lbl}>Crew</div><select value={form.crew} onChange={e=>setForm({...form,crew:e.target.value,labor_type:e.target.value==="J. Thomas"?"JRE":""})} style={S.inp}><option value="">Unassigned</option>{crews.map(c=><option key={c}>{c}</option>)}</select></div>
-        {form.crew==="J. Thomas"&&<div><div style={S.lbl}>Labor Type</div><select value={form.labor_type} onChange={e=>setForm({...form,labor_type:e.target.value})} style={S.inp}><option value="JRE">JRE (In-House)</option><option value="MMA">MMA (Sub)</option></select></div>}
+        <div><div style={S.lbl}>Crew</div><select value={form.crew} onChange={e=>setForm({...form,crew:e.target.value,labor_type:(form.division==="Unit Masonry"&&e.target.value)?"JRE":""})} style={S.inp}><option value="">Unassigned</option>{crews.map(c=><option key={c}>{c}</option>)}</select></div>
+        {(form.division==="Unit Masonry"&&form.crew)&&<div><div style={S.lbl}>Labor Type</div><select value={form.labor_type} onChange={e=>setForm({...form,labor_type:e.target.value})} style={S.inp}><option value="JRE">JRE (In-House)</option><option value="MMA">MMA (Sub)</option></select></div>}
         <div><div style={S.lbl}>Status</div><select value={form.status} onChange={e=>setForm({...form,status:e.target.value})} style={S.inp}>{Object.entries(STATUS_CFG).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></div>
         <div><div style={S.lbl}>Start</div><input type="date" value={form.start_date} onChange={e=>setForm({...form,start_date:e.target.value})} style={S.inp}/></div>
         <div><div style={S.lbl}>End</div><input type="date" value={form.end_date} onChange={e=>setForm({...form,end_date:e.target.value})} style={S.inp}/></div>
@@ -374,6 +375,107 @@ function CalendarView({jobs,calMode,setCalMode}){
   </div>);
 }
 
+// ── Inbox View ──
+function InboxView({apiFetch,user,refreshJobs}){
+  const[suggestions,setSuggestions]=useState([]);const[emails,setEmails]=useState([]);
+  const[loading,setLoading]=useState(true);const[showManual,setShowManual]=useState(false);
+  const[manualText,setManualText]=useState('');const[manualSubject,setManualSubject]=useState('');
+  const[manualSender,setManualSender]=useState('');const[submitting,setSubmitting]=useState(false);
+  const[tab,setTab]=useState('pending');
+
+  async function load(){setLoading(true);try{const[s,e]=await Promise.all([apiFetch('/api/inbox/suggestions?status='+(tab==='pending'?'pending':'all')),apiFetch('/api/inbox')]);setSuggestions(s);setEmails(e)}catch(e){console.error(e)}setLoading(false)}
+  useEffect(()=>{load()},[tab]);
+
+  async function approve(id){try{await apiFetch(`/api/inbox/suggestions/${id}/approve`,{method:'POST'});load();refreshJobs()}catch(e){alert(e.message)}}
+  async function reject(id){try{await apiFetch(`/api/inbox/suggestions/${id}/reject`,{method:'POST'});load()}catch(e){alert(e.message)}}
+  async function submitManual(){if(!manualText.trim())return;setSubmitting(true);try{await apiFetch('/api/inbox/manual',{method:'POST',body:JSON.stringify({sender:manualSender||'Manual',subject:manualSubject||'Pasted update',body_text:manualText})});setManualText('');setManualSubject('');setManualSender('');setShowManual(false);load()}catch(e){alert(e.message)}setSubmitting(false)}
+
+  const pendingCount=suggestions.filter(s=>s.status==='pending').length;
+  const S={card:{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",overflow:"hidden",marginBottom:8}};
+
+  return(<div>
+    <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:16,flexWrap:"wrap"}}>
+      <h2 style={{fontSize:18,fontWeight:700}}>Inbox</h2>
+      {pendingCount>0&&<span style={{fontSize:12,fontWeight:700,padding:"2px 8px",borderRadius:10,backgroundColor:"#fef2f2",color:"#dc2626"}}>{pendingCount} pending</span>}
+      <div style={{display:"flex",gap:4}}>
+        <button onClick={()=>setTab('pending')} style={{padding:"4px 10px",borderRadius:5,border:tab==='pending'?"1px solid #2563eb":"1px solid #d1d5db",background:tab==='pending'?"#eff6ff":"white",color:tab==='pending'?"#2563eb":"#374151",fontSize:11,fontWeight:600,cursor:"pointer"}}>Pending</button>
+        <button onClick={()=>setTab('all')} style={{padding:"4px 10px",borderRadius:5,border:tab==='all'?"1px solid #2563eb":"1px solid #d1d5db",background:tab==='all'?"#eff6ff":"white",color:tab==='all'?"#2563eb":"#374151",fontSize:11,fontWeight:600,cursor:"pointer"}}>All</button>
+      </div>
+      <div style={{flex:1}}/>
+      <button onClick={()=>setShowManual(!showManual)} style={{padding:"6px 14px",borderRadius:6,border:"none",background:showManual?"#6b7280":"#2563eb",color:"white",fontSize:12,fontWeight:600,cursor:"pointer"}}>{showManual?"Cancel":"Paste Email"}</button>
+      <button onClick={load} style={{padding:"6px 12px",borderRadius:6,border:"1px solid #d1d5db",background:"white",fontSize:12,fontWeight:600,cursor:"pointer",color:"#374151"}}>↻</button>
+    </div>
+
+    {/* Manual paste form */}
+    {showManual&&<div style={{backgroundColor:"#f0f9ff",borderRadius:8,padding:16,marginBottom:16,border:"1px solid #bae6fd"}}>
+      <div style={{fontSize:13,fontWeight:700,marginBottom:8}}>Paste a GC email or meeting minutes</div>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:8}}>
+        <div><label style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase"}}>From (GC Name)</label><input value={manualSender} onChange={e=>setManualSender(e.target.value)} style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,marginTop:2}} placeholder="e.g. Henderson Inc"/></div>
+        <div><label style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase"}}>Subject</label><input value={manualSubject} onChange={e=>setManualSubject(e.target.value)} style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,marginTop:2}} placeholder="e.g. CBH Trade Meeting 2/17"/></div>
+      </div>
+      <textarea value={manualText} onChange={e=>setManualText(e.target.value)} rows={8} style={{width:"100%",padding:8,borderRadius:5,border:"1px solid #d1d5db",fontSize:12,resize:"vertical",marginBottom:8}} placeholder="Paste the full email text or meeting minutes here..."/>
+      <button onClick={submitManual} disabled={submitting} style={{padding:"8px 20px",borderRadius:6,border:"none",background:"#16a34a",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",opacity:submitting?.7:1}}>{submitting?"Parsing...":"Submit & Parse"}</button>
+    </div>}
+
+    {loading?<div style={{padding:40,textAlign:"center",color:"#9ca3af"}}>Loading...</div>:(
+      suggestions.length===0?<div style={{padding:40,textAlign:"center"}}>
+        <div style={{fontSize:14,color:"#9ca3af",marginBottom:8}}>{tab==='pending'?"No pending suggestions":"No suggestions yet"}</div>
+        <div style={{fontSize:12,color:"#d1d5db"}}>Forward GC emails to your inbound address, or use "Paste Email" above.</div>
+      </div>:(
+        <div>
+          {suggestions.map(s=>{
+            const isPending=s.status==='pending';
+            const bgColor=s.status==='approved'?"#f0fdf4":s.status==='rejected'?"#fef2f2":"white";
+            return(<div key={s.id} style={{...S.card,backgroundColor:bgColor}}>
+              <div style={{padding:"12px 16px"}}>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:6,flexWrap:"wrap",gap:6}}>
+                  <div>
+                    <div style={{fontSize:14,fontWeight:700,color:"#111827"}}>{s.job_name}</div>
+                    <div style={{fontSize:11,color:"#9ca3af"}}>From: {s.email_sender} · {s.email_subject}</div>
+                  </div>
+                  <div style={{display:"flex",alignItems:"center",gap:4}}>
+                    {!isPending&&<span style={{fontSize:10,fontWeight:600,padding:"2px 8px",borderRadius:4,backgroundColor:s.status==='approved'?"#dcfce7":"#fecaca",color:s.status==='approved'?"#15803d":"#dc2626",textTransform:"uppercase"}}>{s.status}</span>}
+                  </div>
+                </div>
+                <div style={{display:"flex",gap:16,fontSize:12,marginBottom:6,flexWrap:"wrap"}}>
+                  <div><span style={{color:"#9ca3af"}}>Field: </span><strong style={{textTransform:"capitalize"}}>{s.field_name.replace(/_/g,' ')}</strong></div>
+                  <div><span style={{color:"#9ca3af"}}>Current: </span><strong>{s.current_value||"—"}</strong></div>
+                  <div><span style={{color:"#16a34a"}}>→ </span><strong style={{color:"#16a34a"}}>{s.suggested_value}</strong></div>
+                </div>
+                {s.reason&&<div style={{fontSize:11,color:"#6b7280",fontStyle:"italic",marginBottom:8}}>{s.reason}</div>}
+                {isPending&&<div style={{display:"flex",gap:6}}>
+                  <button onClick={()=>approve(s.id)} style={{padding:"5px 14px",borderRadius:5,border:"none",background:"#16a34a",color:"white",fontSize:11,fontWeight:600,cursor:"pointer"}}>Approve</button>
+                  <button onClick={()=>reject(s.id)} style={{padding:"5px 14px",borderRadius:5,border:"1px solid #fecaca",background:"#fef2f2",color:"#dc2626",fontSize:11,fontWeight:600,cursor:"pointer"}}>Reject</button>
+                </div>}
+              </div>
+            </div>);
+          })}
+        </div>
+      )
+    )}
+
+    {/* Recent emails */}
+    {emails.length>0&&<div style={{marginTop:24}}>
+      <h3 style={{fontSize:14,fontWeight:700,color:"#6b7280",marginBottom:8}}>Recent Emails</h3>
+      {emails.slice(0,10).map(e=>(
+        <div key={e.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 12px",borderRadius:6,backgroundColor:"white",border:"1px solid #f3f4f6",marginBottom:4,fontSize:12}}>
+          <div>
+            <span style={{fontWeight:600}}>{e.subject}</span>
+            <span style={{color:"#9ca3af",marginLeft:8}}>from {e.sender}</span>
+          </div>
+          <div style={{display:"flex",alignItems:"center",gap:6}}>
+            <span style={{fontSize:10,padding:"2px 6px",borderRadius:3,
+              backgroundColor:e.status==='parsed'?"#dcfce7":e.status==='parse_error'?"#fecaca":e.status==='parsed_empty'?"#fef3c7":"#f3f4f6",
+              color:e.status==='parsed'?"#15803d":e.status==='parse_error'?"#dc2626":e.status==='parsed_empty'?"#92400e":"#6b7280",
+              fontWeight:600}}>{e.status}</span>
+            <span style={{fontSize:10,color:"#9ca3af"}}>{new Date(e.received_at).toLocaleDateString()}</span>
+          </div>
+        </div>
+      ))}
+    </div>}
+  </div>);
+}
+
 // ═══════════════════════════════════════════
 // MAIN DASHBOARD
 // ═══════════════════════════════════════════
@@ -408,14 +510,14 @@ function Dashboard(){
 
   async function handleAdd(){
     if(!nj.name||!nj.start_date||!nj.end_date)return;
-    try{await apiFetch('/api/jobs',{method:'POST',body:JSON.stringify({...nj,crew:nj.crew||null,labor_type:nj.crew==="J. Thomas"?(nj.labor_type||"JRE"):null,site_super:nj.site_super||null,progress:0})});setNj(emptyJob);setShowAdd(false);refreshJobs()}catch(e){alert(e.message)}
+    try{await apiFetch('/api/jobs',{method:'POST',body:JSON.stringify({...nj,crew:nj.crew||null,labor_type:(nj.division==="Unit Masonry"&&nj.crew)?(nj.labor_type||"JRE"):null,site_super:nj.site_super||null,progress:0})});setNj(emptyJob);setShowAdd(false);refreshJobs()}catch(e){alert(e.message)}
   }
   async function handleSaveEdit(data){await apiFetch(`/api/jobs/${editJob.id}`,{method:'PUT',body:JSON.stringify(data)});refreshJobs()}
   async function handleDeleteJob(id){await apiFetch(`/api/jobs/${id}`,{method:'DELETE'});refreshJobs()}
   async function handleAddScope(data){await apiFetch('/api/jobs',{method:'POST',body:JSON.stringify(data)});refreshJobs()}
 
   const addCrews=refData?.divisions?.[nj.division]||[];
-  const showLT=nj.crew==="J. Thomas";
+  const showLT=nj.division==="Unit Masonry"&&nj.crew;
   const S={inp:{padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,width:"100%",boxSizing:"border-box"},lbl:{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:2},fsel:{padding:"5px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,color:"#374151",cursor:"pointer"}};
 
   if(loading)return<div style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",fontSize:14,color:"#6b7280"}}>Loading...</div>;
@@ -440,7 +542,7 @@ function Dashboard(){
 
     {/* CONTROLS */}
     <div style={{padding:"10px 24px",display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",backgroundColor:"white",borderBottom:"1px solid #e5e7eb"}}>
-      {["board","crew","type","calendar","list"].map(v=><button key={v} onClick={()=>setView(v)} style={{padding:"5px 12px",borderRadius:6,border:view===v?"1px solid #2563eb":"1px solid #d1d5db",background:view===v?"#eff6ff":"white",color:view===v?"#2563eb":"#374151",fontSize:12,fontWeight:600,cursor:"pointer"}}>{({board:"Status Board",crew:"By Crew",type:"By Type",calendar:"Calendar",list:"List"})[v]}</button>)}
+      {["board","crew","type","calendar","list","inbox"].map(v=><button key={v} onClick={()=>setView(v)} style={{padding:"5px 12px",borderRadius:6,border:view===v?"1px solid #2563eb":"1px solid #d1d5db",background:view===v?"#eff6ff":"white",color:view===v?"#2563eb":"#374151",fontSize:12,fontWeight:600,cursor:"pointer"}}>{({board:"Status Board",crew:"By Crew",type:"By Type",calendar:"Calendar",list:"List",inbox:"Inbox"})[v]}</button>)}
       <div style={{width:1,height:24,backgroundColor:"#e5e7eb",margin:"0 4px"}}/>
       <select value={fDiv} onChange={e=>{setFDiv(e.target.value);setFCrew("All")}} style={S.fsel}><option value="All">All Types</option>{Object.keys(DIVISIONS).map(d=><option key={d}>{d}</option>)}</select>
       <select value={fPM} onChange={e=>setFPM(e.target.value)} style={S.fsel}><option value="All">All PMs</option>{(refData?.pms||[]).map(p=><option key={p}>{p}</option>)}</select>
@@ -459,7 +561,7 @@ function Dashboard(){
           <div><div style={S.lbl}>Job Type</div><select value={nj.division} onChange={e=>setNj({...nj,division:e.target.value,crew:"",labor_type:""})} style={S.inp}>{Object.keys(DIVISIONS).map(d=><option key={d}>{d}</option>)}</select></div>
           <div><div style={S.lbl}>PM</div><select value={nj.pm} onChange={e=>setNj({...nj,pm:e.target.value})} style={S.inp}>{(refData?.pms||[]).map(p=><option key={p}>{p}</option>)}</select></div>
           <div><div style={S.lbl}>Site Super</div><input value={nj.site_super} onChange={e=>setNj({...nj,site_super:e.target.value})} style={S.inp} placeholder="e.g. R. Dawson"/></div>
-          <div><div style={S.lbl}>Crew</div><select value={nj.crew} onChange={e=>setNj({...nj,crew:e.target.value,labor_type:e.target.value==="J. Thomas"?"JRE":""})} style={S.inp}><option value="">Unassigned</option>{addCrews.map(c=><option key={c}>{c}</option>)}</select></div>
+          <div><div style={S.lbl}>Crew</div><select value={nj.crew} onChange={e=>setNj({...nj,crew:e.target.value,labor_type:(nj.division==="Unit Masonry"&&e.target.value)?"JRE":""})} style={S.inp}><option value="">Unassigned</option>{addCrews.map(c=><option key={c}>{c}</option>)}</select></div>
           {showLT&&<div><div style={S.lbl}>Labor Type</div><select value={nj.labor_type} onChange={e=>setNj({...nj,labor_type:e.target.value})} style={S.inp}><option value="JRE">JRE (In-House)</option><option value="MMA">MMA (Sub)</option></select></div>}
           <div><div style={S.lbl}>Status</div><select value={nj.status} onChange={e=>setNj({...nj,status:e.target.value})} style={S.inp}>{Object.entries(STATUS_CFG).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></div>
           <div><div style={S.lbl}>Start</div><input type="date" value={nj.start_date} onChange={e=>setNj({...nj,start_date:e.target.value})} style={S.inp}/></div>
@@ -473,28 +575,33 @@ function Dashboard(){
     {/* ═══════ VIEWS ═══════ */}
     <div style={{padding:"16px 24px 32px"}}>
       {/* STATUS BOARD */}
-      {view==="board"&&<div style={{display:"grid",gridTemplateColumns:`repeat(${Object.keys(STATUS_CFG).length},1fr)`,gap:12,alignItems:"start"}}>
-        {Object.entries(STATUS_CFG).map(([sk,cfg])=><div key={sk}>
-          <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:10,padding:"8px 10px",backgroundColor:cfg.bg,borderRadius:8,border:`1px solid ${cfg.border}`}}>
-            <span style={{fontSize:14}}>{cfg.icon}</span><span style={{fontSize:12,fontWeight:700,color:cfg.color}}>{cfg.label}</span><span style={{marginLeft:"auto",fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:cfg.color}}>{byStatus[sk]?.length||0}</span>
-          </div>
-          <div style={{display:"flex",flexDirection:"column",gap:8}}>
-            {(byStatus[sk]||[]).map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData}/>)}
-            {!(byStatus[sk]?.length)&&<div style={{padding:20,textAlign:"center",fontSize:12,color:"#9ca3af",fontStyle:"italic"}}>No jobs</div>}
-          </div>
-        </div>)}
+      {view==="board"&&<div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:12,alignItems:"start"}}>
+        {BOARD_COLUMNS.map((statuses,ci)=>{
+          const primary=STATUS_CFG[statuses[0]];
+          const colJobs=statuses.flatMap(s=>byStatus[s]||[]);
+          const colLabel=statuses.length>1?statuses.map(s=>STATUS_CFG[s].label).join(" / "):primary.label;
+          return<div key={ci}>
+            <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:10,padding:"8px 10px",backgroundColor:primary.bg,borderRadius:8,border:`1px solid ${primary.border}`}}>
+              <span style={{fontSize:14}}>{primary.icon}</span><span style={{fontSize:12,fontWeight:700,color:primary.color}}>{colLabel}</span><span style={{marginLeft:"auto",fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:primary.color}}>{colJobs.length}</span>
+            </div>
+            <div style={{display:"flex",flexDirection:"column",gap:8}}>
+              {colJobs.map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData}/>)}
+              {!colJobs.length&&<div style={{padding:20,textAlign:"center",fontSize:12,color:"#9ca3af",fontStyle:"italic"}}>No jobs</div>}
+            </div>
+          </div>;
+        })}
       </div>}
 
       {/* BY CREW */}
       {view==="crew"&&<div style={{display:"flex",flexDirection:"column",gap:16}}>
         {Object.entries(byCrew).sort(([a],[b])=>a==="Unassigned"?1:b==="Unassigned"?-1:a.localeCompare(b)).map(([cn,cj])=>{
-          const isT=cn==="J. Thomas",jre=isT?cj.filter(j=>j.labor_type==="JRE").length:0,mma=isT?cj.filter(j=>j.labor_type==="MMA").length:0,act=cj.filter(j=>j.status==="active"||j.status==="delayed").length;
+          const isMasonry=JRE_MASONRY.includes(cn),jre=isMasonry?cj.filter(j=>j.labor_type==="JRE").length:0,mma=isMasonry?cj.filter(j=>j.labor_type==="MMA").length:0,act=cj.filter(j=>j.status==="active"||j.status==="delayed").length;
           return<div key={cn}>
             <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:8,padding:"8px 12px",backgroundColor:cn==="Unassigned"?"#fef3c7":"#f0fdf4",borderRadius:8,border:`1px solid ${cn==="Unassigned"?"#fde68a":"#bbf7d0"}`,flexWrap:"wrap"}}>
               <span style={{fontSize:13,fontWeight:700,color:cn==="Unassigned"?"#92400e":"#166534"}}>{cn}</span>
               <span style={{fontSize:11,color:"#6b7280"}}>{cj.length} job{cj.length!==1?"s":""}</span>
-              {isT&&<>{jre>0&&<span style={{fontSize:10,fontWeight:600,padding:"2px 6px",borderRadius:4,backgroundColor:"#dcfce7",color:"#15803d"}}>{jre} In-House</span>}{mma>0&&<span style={{fontSize:10,fontWeight:600,padding:"2px 6px",borderRadius:4,backgroundColor:"#fce7f3",color:"#be185d"}}>{mma} MMA</span>}</>}
-              {!isT&&cn!=="Unassigned"&&act>1&&<span style={{fontSize:10,fontWeight:600,padding:"2px 6px",borderRadius:4,backgroundColor:"#fef2f2",color:"#dc2626"}}>{act} active</span>}
+              {isMasonry&&<>{jre>0&&<span style={{fontSize:10,fontWeight:600,padding:"2px 6px",borderRadius:4,backgroundColor:"#dcfce7",color:"#15803d"}}>{jre} In-House</span>}{mma>0&&<span style={{fontSize:10,fontWeight:600,padding:"2px 6px",borderRadius:4,backgroundColor:"#fce7f3",color:"#be185d"}}>{mma} MMA</span>}</>}
+              {!isMasonry&&cn!=="Unassigned"&&act>1&&<span style={{fontSize:10,fontWeight:600,padding:"2px 6px",borderRadius:4,backgroundColor:"#fef2f2",color:"#dc2626"}}>{act} active</span>}
             </div>
             <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:8}}>
               {cj.map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData}/>)}
@@ -538,6 +645,9 @@ function Dashboard(){
           </div>;
         })}
       </div>}
+
+      {/* INBOX */}
+      {view==="inbox"&&<InboxView apiFetch={apiFetch} user={user} refreshJobs={refreshJobs}/>}
     </div>
 
     {/* LEGEND */}
