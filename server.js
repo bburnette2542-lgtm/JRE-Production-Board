@@ -111,7 +111,17 @@ app.put('/api/jobs/:id', requireAuth, (req, res) => {
 app.delete('/api/jobs/:id', requireAuth, requireAdmin, (req, res) => {
   const job = stmts.getJobById.get(req.params.id);
   if (!job) return res.status(404).json({ error: 'Job not found' });
-  stmts.deleteJob.run(req.params.id);
+  db.transaction(() => {
+    const children = db.prepare('SELECT id FROM jobs WHERE parent_id = ?').all(req.params.id);
+    for (const child of children) {
+      db.prepare('DELETE FROM job_history WHERE job_id = ?').run(child.id);
+      db.prepare('DELETE FROM inbox_suggestions WHERE job_id = ?').run(child.id);
+    }
+    db.prepare('DELETE FROM jobs WHERE parent_id = ?').run(req.params.id);
+    db.prepare('DELETE FROM job_history WHERE job_id = ?').run(req.params.id);
+    db.prepare('DELETE FROM inbox_suggestions WHERE job_id = ?').run(req.params.id);
+    stmts.deleteJob.run(req.params.id);
+  })();
   res.json({ success: true });
 });
 
