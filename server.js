@@ -122,7 +122,7 @@ const multer = require('multer');
 const upload = multer();
 
 // Mailgun sends multipart/form-data POST
-app.post('/api/inbox/webhook', upload.none(), async (req, res) => {
+app.post('/api/inbox/webhook', upload.any(), async (req, res) => {
   // Verify webhook secret (optional but recommended)
   const webhookSecret = process.env.INBOX_WEBHOOK_SECRET;
   if (webhookSecret && req.query.secret !== webhookSecret) {
