@@ -100,12 +100,12 @@ const stmts = {
   createInboxEmail: db.prepare('INSERT INTO inbox_emails (sender,subject,body_text,raw_from,status) VALUES (@sender,@subject,@body_text,@raw_from,@status)'),
   getInboxEmails: db.prepare('SELECT * FROM inbox_emails ORDER BY received_at DESC LIMIT 50'),
   getInboxEmailById: db.prepare('SELECT * FROM inbox_emails WHERE id = ?'),
-  updateInboxStatus: db.prepare('UPDATE inbox_emails SET status=?, parsed_at=datetime("now") WHERE id=?'),
+  updateInboxStatus: db.prepare(`UPDATE inbox_emails SET status=?, parsed_at=datetime('now') WHERE id=?`),
   createSuggestion: db.prepare('INSERT INTO inbox_suggestions (email_id,job_id,job_name,field_name,current_value,suggested_value,reason,status) VALUES (@email_id,@job_id,@job_name,@field_name,@current_value,@suggested_value,@reason,@status)'),
   getSuggestionsByEmail: db.prepare('SELECT * FROM inbox_suggestions WHERE email_id = ? ORDER BY id'),
   getPendingSuggestions: db.prepare('SELECT s.*, e.subject as email_subject, e.sender as email_sender, e.received_at as email_received FROM inbox_suggestions s JOIN inbox_emails e ON s.email_id=e.id WHERE s.status="pending" ORDER BY s.created_at DESC'),
   getAllSuggestions: db.prepare('SELECT s.*, e.subject as email_subject, e.sender as email_sender, e.received_at as email_received FROM inbox_suggestions s JOIN inbox_emails e ON s.email_id=e.id ORDER BY s.created_at DESC LIMIT 100'),
-  updateSuggestionStatus: db.prepare('UPDATE inbox_suggestions SET status=?, reviewed_by=?, reviewed_at=datetime("now") WHERE id=?'),
+  updateSuggestionStatus: db.prepare(`UPDATE inbox_suggestions SET status=?, reviewed_by=?, reviewed_at=datetime('now') WHERE id=?`),
   deleteInboxEmail: db.prepare('DELETE FROM inbox_emails WHERE id = ?'),
 };
 
