@@ -483,7 +483,7 @@ function Dashboard(){
   const{user,logout,apiFetch}=useAuth();
   const[jobs,setJobs]=useState([]);const[refData,setRefData]=useState(null);
   const[view,setView]=useState("board");const[calMode,setCalMode]=useState("month");
-  const[fDiv,setFDiv]=useState("All");const[fPM,setFPM]=useState("All");const[fCrew,setFCrew]=useState("All");
+  const[fDiv,setFDiv]=useState("All");const[fPM,setFPM]=useState("All");const[fCrew,setFCrew]=useState("All");const[search,setSearch]=useState("");
   const[expId,setExpId]=useState(null);const[editJob,setEditJob]=useState(null);
   const[scopeParent,setScopeParent]=useState(null);
   const[showAdd,setShowAdd]=useState(false);const[loading,setLoading]=useState(true);
@@ -496,11 +496,12 @@ function Dashboard(){
 
   const crewNames=useMemo(()=>[...new Set(jobs.filter(j=>j.crew).map(j=>j.crew))].sort(),[jobs]);
   const filtered=useMemo(()=>jobs.filter(j=>{
+    if(search&&!j.name.toLowerCase().includes(search.toLowerCase())&&!(j.location||'').toLowerCase().includes(search.toLowerCase()))return false;
     if(fDiv!=="All"&&j.division!==fDiv)return false;
     if(fPM!=="All"&&j.pm!==fPM)return false;
     if(fCrew!=="All"&&j.crew!==fCrew)return false;
     return true;
-  }),[jobs,fDiv,fPM,fCrew]);
+  }),[jobs,fDiv,fPM,fCrew,search]);
 
   const byStatus=useMemo(()=>{const g={};Object.keys(STATUS_CFG).forEach(s=>g[s]=[]);filtered.forEach(j=>g[j.status]?.push(j));return g},[filtered]);
   const byCrew=useMemo(()=>{const g={};filtered.forEach(j=>{const k=j.crew||"Unassigned";(g[k]=g[k]||[]).push(j)});return g},[filtered]);
@@ -544,6 +545,7 @@ function Dashboard(){
     <div style={{padding:"10px 24px",display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",backgroundColor:"white",borderBottom:"1px solid #e5e7eb"}}>
       {["board","crew","type","calendar","list","inbox"].map(v=><button key={v} onClick={()=>setView(v)} style={{padding:"5px 12px",borderRadius:6,border:view===v?"1px solid #2563eb":"1px solid #d1d5db",background:view===v?"#eff6ff":"white",color:view===v?"#2563eb":"#374151",fontSize:12,fontWeight:600,cursor:"pointer"}}>{({board:"Status Board",crew:"By Crew",type:"By Type",calendar:"Calendar",list:"List",inbox:"Inbox"})[v]}</button>)}
       <div style={{width:1,height:24,backgroundColor:"#e5e7eb",margin:"0 4px"}}/>
+      <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search jobs..." style={{padding:"5px 10px",borderRadius:6,border:"1px solid #d1d5db",fontSize:12,width:160}}/>
       <select value={fDiv} onChange={e=>{setFDiv(e.target.value);setFCrew("All")}} style={S.fsel}><option value="All">All Types</option>{Object.keys(DIVISIONS).map(d=><option key={d}>{d}</option>)}</select>
       <select value={fPM} onChange={e=>setFPM(e.target.value)} style={S.fsel}><option value="All">All PMs</option>{(refData?.pms||[]).map(p=><option key={p}>{p}</option>)}</select>
       <select value={fCrew} onChange={e=>setFCrew(e.target.value)} style={S.fsel}><option value="All">All Crews</option>{crewNames.map(c=><option key={c}>{c}</option>)}</select>
