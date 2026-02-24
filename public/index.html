@@ -23,10 +23,10 @@
 const{useState,useEffect,useMemo,useCallback,createContext,useContext}=React;
 
 const API='';
-const DIVISIONS={"Unit Masonry":{color:"#b91c1c",bg:"#fef2f2"},"EIFS/Stucco":{color:"#2563eb",bg:"#eff6ff"},"Siding & Trim":{color:"#ca8a04",bg:"#fefce8"},"Joint Sealants":{color:"#0d9488",bg:"#f0fdfa"},"Stone":{color:"#78716c",bg:"#f5f5f4"},"Comm/Res Repairs":{color:"#c026d3",bg:"#fdf4ff"},"Package Project":{color:"#ea580c",bg:"#fff7ed"}};
+const DIVISIONS={"Unit Masonry":{color:"#b91c1c",bg:"#fef2f2"},"EIFS/Stucco":{color:"#2563eb",bg:"#eff6ff"},"Siding & Trim":{color:"#ca8a04",bg:"#fefce8"},"Joint Sealants":{color:"#0d9488",bg:"#f0fdfa"},"Stone":{color:"#78716c",bg:"#f5f5f4"},"Comm/Res Repairs":{color:"#c026d3",bg:"#fdf4ff"},"Air & Water Barrier":{color:"#0369a1",bg:"#f0f9ff"},"Package Project":{color:"#ea580c",bg:"#fff7ed"}};
 const STATUS_CFG={active:{label:"Active",color:"#16a34a",bg:"#f0fdf4",border:"#bbf7d0",icon:"●",order:0},pending:{label:"Pending Mob",color:"#d97706",bg:"#fffbeb",border:"#fde68a",icon:"◌",order:1},demobilizing:{label:"Demobilizing",color:"#2563eb",bg:"#eff6ff",border:"#bfdbfe",icon:"◉",order:2},delayed:{label:"Delayed",color:"#dc2626",bg:"#fef2f2",border:"#fecaca",icon:"⚠",order:3},done:{label:"Done",color:"#6b7280",bg:"#f9fafb",border:"#e5e7eb",icon:"✓",order:4}};
 const BOARD_COLUMNS=[["active"],["pending"],["demobilizing"],["delayed","done"]];
-const JRE_MASONRY=["K. Harper","M. Hennig","D. Johnson","J. Thomas"];
+const JRE_MASONRY=["K. Harper","M. Hennig","D. Johnson","J. Thomas","B. Zhe"];
 
 // ── Auth ──
 const AuthCtx=createContext(null);
@@ -146,7 +146,7 @@ function ScopeCard({scope,onEdit,canEdit}){
 }
 
 // ── Job Card ──
-function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData}){
+function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user}){
   const d=DIVISIONS[job.division]||{color:"#6b7280",bg:"#f9fafb"};
   const now=today();
   const dl=job.status==="pending"?diffDays(now,parseDate(job.start_date)):diffDays(now,parseDate(job.end_date));
@@ -202,7 +202,7 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData}){
           {isPkg&&scopes.length>0&&(
             <div style={{marginBottom:8}}>
               <div style={{fontSize:11,fontWeight:700,color:"#6b7280",textTransform:"uppercase",marginBottom:6}}>Trade Scopes</div>
-              {scopes.map(s=><ScopeCard key={s.id} scope={s} onEdit={onEdit} canEdit={canEdit}/>)}
+              {scopes.map(s=><ScopeCard key={s.id} scope={s} onEdit={onEdit} canEdit={canEdit||(user&&(user.role==='admin'||s.pm===user.display_name))}/>)}
             </div>
           )}
           <div style={{display:"flex",gap:6}}>
@@ -589,7 +589,7 @@ function Dashboard(){
               <span style={{fontSize:14}}>{primary.icon}</span><span style={{fontSize:12,fontWeight:700,color:primary.color}}>{colLabel}</span><span style={{marginLeft:"auto",fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:primary.color}}>{colJobs.length}</span>
             </div>
             <div style={{display:"flex",flexDirection:"column",gap:8}}>
-              {colJobs.map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData}/>)}
+              {colJobs.map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user}/>)}
               {!colJobs.length&&<div style={{padding:20,textAlign:"center",fontSize:12,color:"#9ca3af",fontStyle:"italic"}}>No jobs</div>}
             </div>
           </div>;
@@ -608,7 +608,7 @@ function Dashboard(){
               {!isMasonry&&cn!=="Unassigned"&&act>1&&<span style={{fontSize:10,fontWeight:600,padding:"2px 6px",borderRadius:4,backgroundColor:"#fef2f2",color:"#dc2626"}}>{act} active</span>}
             </div>
             <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:8}}>
-              {cj.map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData}/>)}
+              {cj.map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user}/>)}
             </div>
           </div>;
         })}
@@ -622,7 +622,7 @@ function Dashboard(){
             <span style={{fontSize:11,color:"#6b7280"}}>{byDiv[dn].length} job{byDiv[dn].length!==1?"s":""}</span>
           </div>
           <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:8}}>
-            {byDiv[dn].map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData}/>)}
+            {byDiv[dn].map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user}/>)}
           </div>
         </div>)}
       </div>}
