@@ -7,6 +7,7 @@ const { hashPassword, verifyPassword, generateToken, requireAuth, requireAdmin }
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
 app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
@@ -46,7 +47,6 @@ app.post('/api/users', requireAuth, requireAdmin, (req, res) => {
 // ── JOBS ──
 app.get('/api/jobs', requireAuth, (req, res) => {
   const jobs = stmts.getAllJobs.all();
-  // Attach scopes to package projects
   const result = jobs.map(j => {
     if (j.division === 'Package Project') {
       const scopes = stmts.getJobScopes.all(j.id);
@@ -72,40 +72,76 @@ app.get('/api/jobs/:id', requireAuth, (req, res) => {
 });
 
 app.post('/api/jobs', requireAuth, (req, res) => {
-  const { name, location, division, crew, labor_type, pm, site_super, status, start_date, end_date, progress, notes, next_milestone, parent_id } = req.body;
+  const { name, location, division, crew, labor_type, pm, site_super, status, start_date, end_date, progress, notes, next_milestone, parent_id, job_number } = req.body;
   if (!name || !division || !pm || !start_date || !end_date) return res.status(400).json({ error: 'Name, division, PM, start and end date required' });
   try {
     const result = stmts.createJob.run({
-      name, location: location||null, division, crew: crew||null, labor_type: labor_type||null,
-      pm, site_super: site_super||null, status: status||'pending', start_date, end_date,
-      progress: progress||0, notes: notes||null, next_milestone: next_milestone||null,
-      parent_id: parent_id||null, created_by: req.user.id,
+      name,
+      location: location||null,
+      division,
+      crew: crew||null,
+      labor_type: labor_type||null,
+      pm,
+      site_super: site_super||null,
+      status: status||'pending',
+      start_date,
+      end_date,
+      progress: progress||0,
+      notes: notes||null,
+      next_milestone: next_milestone||null,
+      parent_id: parent_id||null,
+      created_by: req.user.id,
+      job_number: job_number||null,
     });
     const job = stmts.getJobById.get(result.lastInsertRowid);
     res.json(job);
-  } catch (err) { console.error(err); res.status(500).json({ error: 'Failed to create job' }); }
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to create job' });
+  }
 });
 
 app.put('/api/jobs/:id', requireAuth, (req, res) => {
   const existing = stmts.getJobById.get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Job not found' });
-  if (req.user.role !== 'admin' && existing.pm !== req.user.display_name) return res.status(403).json({ error: 'You can only edit jobs assigned to you' });
+  if (req.user.role !== 'admin' && existing.pm !== req.user.display_name)
+    return res.status(403).json({ error: 'You can only edit jobs assigned to you' });
 
-  const { name, location, division, crew, labor_type, pm, site_super, status, start_date, end_date, progress, notes, next_milestone } = req.body;
+  const { name, location, division, crew, labor_type, pm, site_super, status, start_date, end_date, progress, notes, next_milestone, job_number } = req.body;
 
-  const fields = { name, location, division, crew, labor_type, pm, site_super, status, start_date, end_date, progress: String(progress), notes, next_milestone };
-  const existingF = { name:existing.name, location:existing.location, division:existing.division, crew:existing.crew, labor_type:existing.labor_type, pm:existing.pm, site_super:existing.site_super, status:existing.status, start_date:existing.start_date, end_date:existing.end_date, progress:String(existing.progress), notes:existing.notes, next_milestone:existing.next_milestone };
+  const fields = { name, location, division, crew, labor_type, pm, site_super, status, start_date, end_date, progress: String(progress), notes, next_milestone, job_number };
+  const existingF = { name:existing.name, location:existing.location, division:existing.division, crew:existing.crew, labor_type:existing.labor_type, pm:existing.pm, site_super:existing.site_super, status:existing.status, start_date:existing.start_date, end_date:existing.end_date, progress:String(existing.progress), notes:existing.notes, next_milestone:existing.next_milestone, job_number:existing.job_number };
 
   db.transaction(() => {
     for (const [f, nv] of Object.entries(fields)) {
-      if (String(nv||'') !== String(existingF[f]||'')) stmts.logChange.run(existing.id, req.user.id, f, existingF[f]||null, nv||null);
+      if (String(nv||'') !== String(existingF[f]||''))
+        stmts.logChange.run(existing.id, req.user.id, f, existingF[f]||null, nv||null);
     }
   })();
 
   try {
-    stmts.updateJob.run({ id:parseInt(req.params.id), name, location:location||null, division, crew:crew||null, labor_type:labor_type||null, pm, site_super:site_super||null, status, start_date, end_date, progress:progress||0, notes:notes||null, next_milestone:next_milestone||null });
+    stmts.updateJob.run({
+      id: parseInt(req.params.id),
+      name,
+      location: location||null,
+      division,
+      crew: crew||null,
+      labor_type: labor_type||null,
+      pm,
+      site_super: site_super||null,
+      status,
+      start_date,
+      end_date,
+      progress: progress||0,
+      notes: notes||null,
+      next_milestone: next_milestone||null,
+      job_number: job_number||null,
+    });
     res.json(stmts.getJobById.get(req.params.id));
-  } catch (err) { console.error(err); res.status(500).json({ error: 'Failed to update job' }); }
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to update job' });
+  }
 });
 
 app.delete('/api/jobs/:id', requireAuth, requireAdmin, (req, res) => {
@@ -131,20 +167,16 @@ app.get('/api/jobs/:id/history', requireAuth, (req, res) => res.json(stmts.getJo
 const multer = require('multer');
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
 
-// Mailgun sends multipart/form-data POST
 app.post('/api/inbox/webhook', upload.any(), async (req, res) => {
-  // Verify webhook secret (optional but recommended)
   const webhookSecret = process.env.INBOX_WEBHOOK_SECRET;
   if (webhookSecret && req.query.secret !== webhookSecret) {
     return res.status(403).json({ error: 'Invalid webhook secret' });
   }
-
   try {
     const sender = req.body.sender || req.body.from || '';
     const subject = req.body.subject || '(No subject)';
     let bodyText = req.body['body-plain'] || req.body['stripped-text'] || req.body.text || '';
 
-    // Extract text from PDF attachments
     if (req.files && req.files.length > 0) {
       const pdfParse = require('pdf-parse');
       for (const file of req.files) {
@@ -162,10 +194,10 @@ app.post('/api/inbox/webhook', upload.any(), async (req, res) => {
     }
 
     const result = stmts.createInboxEmail.run({
-      sender, subject, body_text: bodyText, raw_from: req.body.from || sender, status: 'received'
+      sender, subject, body_text: bodyText,
+      raw_from: req.body.from || sender, status: 'received'
     });
 
-    // Auto-parse if Anthropic key is set
     if (process.env.ANTHROPIC_API_KEY) {
       parseEmailAsync(result.lastInsertRowid).catch(err => console.error('Parse error:', err));
     }
@@ -177,23 +209,20 @@ app.post('/api/inbox/webhook', upload.any(), async (req, res) => {
   }
 });
 
-// Manual email submission (paste text in app)
 app.post('/api/inbox/manual', requireAuth, async (req, res) => {
   const { sender, subject, body_text } = req.body;
   if (!body_text) return res.status(400).json({ error: 'Email text is required' });
-
   try {
     const result = stmts.createInboxEmail.run({
       sender: sender || req.user.display_name,
       subject: subject || 'Manual submission',
-      body_text, raw_from: sender || req.user.display_name,
+      body_text,
+      raw_from: sender || req.user.display_name,
       status: 'received'
     });
-
     if (process.env.ANTHROPIC_API_KEY) {
       await parseEmailAsync(result.lastInsertRowid);
     }
-
     const email = stmts.getInboxEmailById.get(result.lastInsertRowid);
     const suggestions = stmts.getSuggestionsByEmail.all(result.lastInsertRowid);
     res.json({ email, suggestions });
@@ -203,7 +232,6 @@ app.post('/api/inbox/manual', requireAuth, async (req, res) => {
   }
 });
 
-// Parse/re-parse an email
 app.post('/api/inbox/:id/parse', requireAuth, async (req, res) => {
   if (!process.env.ANTHROPIC_API_KEY) return res.status(400).json({ error: 'ANTHROPIC_API_KEY not configured' });
   try {
@@ -216,53 +244,41 @@ app.post('/api/inbox/:id/parse', requireAuth, async (req, res) => {
   }
 });
 
-// Get all inbox emails
 app.get('/api/inbox', requireAuth, (req, res) => res.json(stmts.getInboxEmails.all()));
 
-// Get suggestions
 app.get('/api/inbox/suggestions', requireAuth, (req, res) => {
   const pending = req.query.status === 'pending';
   res.json(pending ? stmts.getPendingSuggestions.all() : stmts.getAllSuggestions.all());
 });
 
-// Approve suggestion (applies update to job)
 app.post('/api/inbox/suggestions/:id/approve', requireAuth, (req, res) => {
   const suggestion = db.prepare('SELECT * FROM inbox_suggestions WHERE id = ?').get(req.params.id);
   if (!suggestion) return res.status(404).json({ error: 'Not found' });
-
   const job = stmts.getJobById.get(suggestion.job_id);
   if (!job) return res.status(404).json({ error: 'Job not found' });
 
-  // Check permissions
   if (req.user.role !== 'admin' && job.pm !== req.user.display_name) {
     return res.status(403).json({ error: 'Not authorized for this job' });
   }
 
   try {
-    // Build update from current job + the suggested field change
     const updateData = {
       id: job.id, name: job.name, location: job.location, division: job.division,
       crew: job.crew, labor_type: job.labor_type, pm: job.pm, site_super: job.site_super,
       status: job.status, start_date: job.start_date, end_date: job.end_date,
       progress: job.progress, notes: job.notes, next_milestone: job.next_milestone,
+      job_number: job.job_number,
     };
 
-    // Apply the suggested change
     if (suggestion.field_name === 'progress') {
       updateData.progress = parseInt(suggestion.suggested_value) || job.progress;
     } else if (suggestion.field_name in updateData) {
       updateData[suggestion.field_name] = suggestion.suggested_value;
     }
 
-    // Log change
     stmts.logChange.run(job.id, req.user.id, suggestion.field_name, suggestion.current_value, suggestion.suggested_value);
-
-    // Apply update
     stmts.updateJob.run(updateData);
-
-    // Mark suggestion approved
     stmts.updateSuggestionStatus.run('approved', req.user.id, suggestion.id);
-
     res.json({ success: true });
   } catch (err) {
     console.error('Approve error:', err);
@@ -270,13 +286,11 @@ app.post('/api/inbox/suggestions/:id/approve', requireAuth, (req, res) => {
   }
 });
 
-// Reject suggestion
 app.post('/api/inbox/suggestions/:id/reject', requireAuth, (req, res) => {
   stmts.updateSuggestionStatus.run('rejected', req.user.id, req.params.id);
   res.json({ success: true });
 });
 
-// Delete inbox email
 app.delete('/api/inbox/:id', requireAuth, requireAdmin, (req, res) => {
   stmts.deleteInboxEmail.run(req.params.id);
   res.json({ success: true });
@@ -288,7 +302,9 @@ async function parseEmailAsync(emailId) {
   if (!email) return;
 
   const allJobs = stmts.getAllJobsFlat.all();
-  const jobList = allJobs.map(j => `ID:${j.id} | "${j.name}" | ${j.division} | ${j.location} | PM:${j.pm} | Status:${j.status} | Start:${j.start_date} | End:${j.end_date} | Progress:${j.progress}% | Milestone:${j.next_milestone || 'none'}`).join('\n');
+  const jobList = allJobs.map(j =>
+    `ID:${j.id} | "${j.name}" | ${j.division} | ${j.location} | PM:${j.pm} | Status:${j.status} | Start:${j.start_date} | End:${j.end_date} | Progress:${j.progress}% | Milestone:${j.next_milestone || 'none'}${j.job_number ? ' | Job#:'+j.job_number : ''}`
+  ).join('\n');
 
   const Anthropic = require('@anthropic-ai/sdk');
   const client = new Anthropic();
@@ -296,7 +312,8 @@ async function parseEmailAsync(emailId) {
   const response = await client.messages.create({
     model: 'claude-sonnet-4-20250514',
     max_tokens: 2000,
-    system: `You are a construction project update parser for James River Exteriors (JRE). JRE is a subcontractor specializing in exterior building envelope work: masonry, EIFS/stucco, siding, joint sealants, stone, waterproofing, and repairs.
+    system: `You are a construction project update parser for James River Exteriors (JRE).
+JRE is a subcontractor specializing in exterior building envelope work: masonry, EIFS/stucco, siding, joint sealants, stone, waterproofing, and repairs.
 
 You receive GC meeting minutes or schedule updates. Your job is to identify updates relevant to JRE's active jobs and suggest specific field changes.
 
@@ -328,20 +345,16 @@ Rules:
   const text = response.content.map(b => b.text || '').join('');
 
   try {
-    // Extract JSON from response
     const jsonMatch = text.match(/\[[\s\S]*\]/);
     if (!jsonMatch) {
       stmts.updateInboxStatus.run('parsed_empty', emailId);
       return;
     }
-
     const suggestions = JSON.parse(jsonMatch[0]);
-
     if (!suggestions.length) {
       stmts.updateInboxStatus.run('parsed_empty', emailId);
       return;
     }
-
     db.transaction(() => {
       for (const s of suggestions) {
         const job = stmts.getJobById.get(s.job_id);
@@ -357,7 +370,6 @@ Rules:
         });
       }
     })();
-
     stmts.updateInboxStatus.run('parsed', emailId);
   } catch (parseErr) {
     console.error('JSON parse error:', parseErr, text);
@@ -387,4 +399,5 @@ app.get('/api/reference', requireAuth, (req, res) => {
 });
 
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+
 app.listen(PORT, () => console.log(`\n  JRE Production Board running at http://localhost:${PORT}\n`));
