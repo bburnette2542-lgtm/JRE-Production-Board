@@ -19,6 +19,7 @@ db.exec(`
     role TEXT NOT NULL DEFAULT 'pm',
     created_at TEXT DEFAULT (datetime('now'))
   );
+
   CREATE TABLE IF NOT EXISTS jobs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -39,6 +40,7 @@ db.exec(`
     updated_at TEXT DEFAULT (datetime('now')),
     created_at TEXT DEFAULT (datetime('now'))
   );
+
   CREATE TABLE IF NOT EXISTS job_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     job_id INTEGER REFERENCES jobs(id),
@@ -80,19 +82,30 @@ db.exec(`
 function addCol(t,c,ty){const cols=db.prepare(`PRAGMA table_info(${t})`).all();if(!cols.find(x=>x.name===c)){db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${ty}`);console.log(`  Migrated: ${t}.${c}`);}}
 addCol('jobs','site_super','TEXT');
 addCol('jobs','parent_id','INTEGER');
+addCol('jobs','job_number','TEXT');
 
 const stmts = {
   getUserByUsername: db.prepare('SELECT * FROM users WHERE username = ?'),
   getUserById: db.prepare('SELECT id, username, display_name, role FROM users WHERE id = ?'),
   createUser: db.prepare('INSERT INTO users (username, password_hash, display_name, role) VALUES (?, ?, ?, ?)'),
   getAllUsers: db.prepare('SELECT id, username, display_name, role FROM users'),
-  getAllJobs: db.prepare(`SELECT * FROM jobs WHERE parent_id IS NULL ORDER BY CASE status WHEN 'delayed' THEN 0 WHEN 'active' THEN 1 WHEN 'demobilizing' THEN 2 WHEN 'pending' THEN 3 WHEN 'done' THEN 4 END, name`),
-  getAllJobsFlat: db.prepare(`SELECT * FROM jobs ORDER BY CASE status WHEN 'delayed' THEN 0 WHEN 'active' THEN 1 WHEN 'demobilizing' THEN 2 WHEN 'pending' THEN 3 WHEN 'done' THEN 4 END, name`),
+
+  getAllJobs: db.prepare(`SELECT * FROM jobs WHERE parent_id IS NULL ORDER BY
+    CASE status WHEN 'delayed' THEN 0 WHEN 'active' THEN 1 WHEN 'demobilizing' THEN 2 WHEN 'pending' THEN 3 WHEN 'done' THEN 4 END, name`),
+
+  getAllJobsFlat: db.prepare(`SELECT * FROM jobs ORDER BY
+    CASE status WHEN 'delayed' THEN 0 WHEN 'active' THEN 1 WHEN 'demobilizing' THEN 2 WHEN 'pending' THEN 3 WHEN 'done' THEN 4 END, name`),
+
   getJobById: db.prepare('SELECT * FROM jobs WHERE id = ?'),
   getJobScopes: db.prepare(`SELECT * FROM jobs WHERE parent_id = ? ORDER BY division`),
-  createJob: db.prepare(`INSERT INTO jobs (name,location,division,crew,labor_type,pm,site_super,status,start_date,end_date,progress,notes,next_milestone,parent_id,created_by) VALUES (@name,@location,@division,@crew,@labor_type,@pm,@site_super,@status,@start_date,@end_date,@progress,@notes,@next_milestone,@parent_id,@created_by)`),
-  updateJob: db.prepare(`UPDATE jobs SET name=@name,location=@location,division=@division,crew=@crew,labor_type=@labor_type,pm=@pm,site_super=@site_super,status=@status,start_date=@start_date,end_date=@end_date,progress=@progress,notes=@notes,next_milestone=@next_milestone,updated_at=datetime('now') WHERE id=@id`),
+
+  createJob: db.prepare(`INSERT INTO jobs (name,location,division,crew,labor_type,pm,site_super,status,start_date,end_date,progress,notes,next_milestone,parent_id,created_by,job_number)
+    VALUES (@name,@location,@division,@crew,@labor_type,@pm,@site_super,@status,@start_date,@end_date,@progress,@notes,@next_milestone,@parent_id,@created_by,@job_number)`),
+
+  updateJob: db.prepare(`UPDATE jobs SET name=@name,location=@location,division=@division,crew=@crew,labor_type=@labor_type,pm=@pm,site_super=@site_super,status=@status,start_date=@start_date,end_date=@end_date,progress=@progress,notes=@notes,next_milestone=@next_milestone,job_number=@job_number,updated_at=datetime('now') WHERE id=@id`),
+
   deleteJob: db.prepare('DELETE FROM jobs WHERE id = ?'),
+
   logChange: db.prepare('INSERT INTO job_history (job_id,changed_by,field_name,old_value,new_value) VALUES (?,?,?,?,?)'),
   getJobHistory: db.prepare('SELECT jh.*,u.display_name as changed_by_name FROM job_history jh LEFT JOIN users u ON jh.changed_by=u.id WHERE jh.job_id=? ORDER BY jh.changed_at DESC LIMIT 50'),
 
@@ -103,7 +116,8 @@ const stmts = {
   updateInboxStatus: db.prepare(`UPDATE inbox_emails SET status=?, parsed_at=datetime('now') WHERE id=?`),
   createSuggestion: db.prepare('INSERT INTO inbox_suggestions (email_id,job_id,job_name,field_name,current_value,suggested_value,reason,status) VALUES (@email_id,@job_id,@job_name,@field_name,@current_value,@suggested_value,@reason,@status)'),
   getSuggestionsByEmail: db.prepare('SELECT * FROM inbox_suggestions WHERE email_id = ? ORDER BY id'),
-  getPendingSuggestions: db.prepare(`SELECT s.*, e.subject as email_subject, e.sender as email_sender, e.received_at as email_received FROM inbox_suggestions s JOIN inbox_emails e ON s.email_id=e.id WHERE s.status='pending' ORDER BY s.created_at DESC`),
+  getPendingSuggestions: db.prepare(`SELECT s.*, e.subject as email_subject, e.sender as email_sender, e.received_at as email_received
+    FROM inbox_suggestions s JOIN inbox_emails e ON s.email_id=e.id WHERE s.status='pending' ORDER BY s.created_at DESC`),
   getAllSuggestions: db.prepare('SELECT s.*, e.subject as email_subject, e.sender as email_sender, e.received_at as email_received FROM inbox_suggestions s JOIN inbox_emails e ON s.email_id=e.id ORDER BY s.created_at DESC LIMIT 100'),
   updateSuggestionStatus: db.prepare(`UPDATE inbox_suggestions SET status=?, reviewed_by=?, reviewed_at=datetime('now') WHERE id=?`),
   deleteInboxEmail: db.prepare('DELETE FROM inbox_emails WHERE id = ?'),
