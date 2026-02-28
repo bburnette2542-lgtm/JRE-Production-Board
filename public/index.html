@@ -146,6 +146,46 @@ function ScopeCard({scope,onEdit,canEdit}){
   </div>);
 }
 
+// ── Stone Lot Panel (auto-fetches unbilled lots from Plexxis) ──
+function StoneLotPanel({jobNumber}){
+  const{apiFetch}=useAuth();
+  const[lots,setLots]=useState(null);const[loading,setLoading]=useState(true);const[error,setError]=useState(null);
+  useEffect(()=>{
+    if(!jobNumber)return;
+    setLoading(true);setError(null);
+    apiFetch('/api/plexxis/stone-lots/'+encodeURIComponent(jobNumber))
+      .then(d=>{setLots(d.lots||[]);setLoading(false)})
+      .catch(e=>{setError(e.message);setLoading(false)});
+  },[jobNumber,apiFetch]);
+
+  if(loading)return<div style={{fontSize:11,color:"#9ca3af",padding:"8px 0"}}>Loading Plexxis lots...</div>;
+  if(error)return<div style={{fontSize:11,color:"#dc2626",padding:"8px 0"}}>Plexxis: {error}</div>;
+  if(!lots||!lots.length)return<div style={{fontSize:11,color:"#16a34a",padding:"8px 0"}}>✓ All lots billed</div>;
+
+  const totalOutstanding=lots.reduce((s,l)=>s+l.outstanding,0);
+  return(<div>
+    <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:6}}>
+      <span style={{fontSize:11,fontWeight:700,color:"#78716c",textTransform:"uppercase"}}>Unbilled Lots ({lots.length})</span>
+      <span style={{fontSize:11,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#78716c"}}>${totalOutstanding.toLocaleString()}</span>
+    </div>
+    {lots.map(lot=>{
+      const margin=lot.margin_pct;const marginColor=margin>=25?"#16a34a":margin>=15?"#d97706":"#dc2626";
+      return<div key={lot.ref} style={{padding:"6px 10px",borderRadius:6,border:"1px solid #e7e5e4",borderLeft:"3px solid #78716c",backgroundColor:"white",marginBottom:4}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:2}}>
+          <span style={{fontSize:11,fontWeight:700,color:"#44403c"}}>{lot.description}</span>
+          <span style={{fontSize:10,fontWeight:600,fontFamily:"'IBM Plex Mono',monospace",color:"#78716c"}}>{lot.ref}</span>
+        </div>
+        <div style={{display:"flex",gap:12,fontSize:10,color:"#6b7280",flexWrap:"wrap"}}>
+          <span>Value: <strong style={{color:"#374151"}}>${lot.approved.toLocaleString()}</strong></span>
+          <span>Outstanding: <strong style={{color:"#dc2626"}}>${lot.outstanding.toLocaleString()}</strong></span>
+          <span>Margin: <strong style={{color:marginColor}}>{margin}%</strong></span>
+          {lot.extras_count>0&&<span>Extras: <strong style={{color:"#d97706"}}>{lot.extras_count} (${lot.extras_value.toLocaleString()})</strong></span>}
+        </div>
+      </div>;
+    })}
+  </div>);
+}
+
 // ── Job Card ──
 function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user}){
   const d=DIVISIONS[job.division]||{color:"#6b7280",bg:"#f9fafb"};
@@ -153,6 +193,7 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user})
   const dl=job.status==="pending"?diffDays(now,parseDate(job.start_date)):diffDays(now,parseDate(job.end_date));
   const dur=diffDays(parseDate(job.start_date),parseDate(job.end_date));
   const isPkg=job.division==="Package Project";
+  const isStone=job.division==="Stone";
   const scopes=job.scopes||[];
 
   return(<div style={{backgroundColor:"white",borderRadius:10,overflow:"hidden",cursor:"pointer",transition:"all 0.2s",boxShadow:expanded?"0 4px 20px rgba(0,0,0,0.1)":"0 1px 3px rgba(0,0,0,0.06)",border:`1px solid ${expanded?d.color+"44":"#e5e7eb"}`}}>
@@ -205,6 +246,15 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user})
               <div style={{fontSize:11,fontWeight:700,color:"#6b7280",textTransform:"uppercase",marginBottom:6}}>Trade Scopes</div>
               {scopes.map(s=><ScopeCard key={s.id} scope={s} onEdit={onEdit} canEdit={canEdit||(user&&(user.role==='admin'||s.pm===user.display_name))}/>)}
             </div>
+          )}
+          {/* Stone: show unbilled lots from Plexxis */}
+          {isStone&&job.job_number&&(
+            <div style={{marginBottom:8}}>
+              <StoneLotPanel jobNumber={job.job_number}/>
+            </div>
+          )}
+          {isStone&&!job.job_number&&(
+            <div style={{fontSize:11,color:"#d97706",fontStyle:"italic",marginBottom:8}}>Add a Plexxis job number to see unbilled lots</div>
           )}
           <div style={{display:"flex",gap:6}}>
             {canEdit&&<button onClick={e=>{e.stopPropagation();onEdit(job)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #2563eb",background:"#eff6ff",color:"#2563eb",fontSize:11,fontWeight:600,cursor:"pointer"}}>Edit Job</button>}
