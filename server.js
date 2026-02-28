@@ -377,6 +377,50 @@ Rules:
   }
 }
 
+// ── PLEXXIS INTEGRATION (Stone Lot Data) ──
+let plexxis = null;
+try {
+  if (process.env.PLEXXIS_CLIENT_ID && process.env.PLEXXIS_CLIENT_SECRET) {
+    plexxis = require('./plexxis');
+    console.log('  Plexxis integration enabled');
+  } else {
+    console.log('  Plexxis integration disabled (no credentials)');
+  }
+} catch (e) {
+  console.error('  Plexxis module load error:', e.message);
+}
+
+// Get unbilled lots for a specific stone neighborhood
+app.get('/api/plexxis/stone-lots/:jobNumber', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+  try {
+    const lots = await plexxis.getUnbilledLots(req.params.jobNumber);
+    res.json({ job_number: req.params.jobNumber, lots });
+  } catch (err) {
+    console.error('Plexxis lots error:', err.message);
+    res.status(500).json({ error: 'Failed to fetch Plexxis data' });
+  }
+});
+
+// Get ALL residential neighborhoods with unbilled lots
+app.get('/api/plexxis/stone-summary', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+  try {
+    const summary = await plexxis.getStoneSummary();
+    res.json(summary);
+  } catch (err) {
+    console.error('Plexxis summary error:', err.message);
+    res.status(500).json({ error: 'Failed to fetch Plexxis data' });
+  }
+});
+
+// Force refresh Plexxis cache
+app.post('/api/plexxis/refresh', requireAuth, (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+  plexxis.clearCache();
+  res.json({ success: true, message: 'Plexxis cache cleared' });
+});
+
 // ── REFERENCE DATA ──
 app.get('/api/reference', requireAuth, (req, res) => {
   res.json({
