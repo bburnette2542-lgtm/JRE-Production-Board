@@ -410,8 +410,8 @@ app.get('/api/plexxis/financials/:jobNumber', requireAuth, async (req, res) => {
     if (!data) return res.status(404).json({ error: 'Job not found in Plexxis' });
     res.json(data);
   } catch (err) {
-    console.error('Plexxis financials error:', err.message);
-    res.status(500).json({ error: 'Failed to fetch Plexxis financials' });
+    console.error('Plexxis financials error for', req.params.jobNumber, ':', err.message);
+    res.status(500).json({ error: 'Failed to fetch Plexxis financials: ' + err.message });
   }
 });
 
