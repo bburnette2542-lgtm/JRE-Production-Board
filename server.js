@@ -433,11 +433,14 @@ app.get('/api/plexxis/job-financials/:jobNumber', requireAuth, async (req, res) 
   }
 });
 
-// Get financials for ALL active jobs (batch)
+// Get financials for ALL active jobs (batch — uses board job numbers)
 app.get('/api/plexxis/all-financials', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   try {
-    const data = await plexxis.getAllJobFinancials();
+    // Get all job numbers from the production board that have a Plexxis job_number
+    const boardJobs = stmts.getAllJobsFlat.all();
+    const jobNumbers = [...new Set(boardJobs.filter(j => j.job_number).map(j => j.job_number))];
+    const data = await plexxis.getBatchFinancials(jobNumbers);
     res.json(data);
   } catch (err) {
     console.error('Plexxis all-financials error:', err.message);
