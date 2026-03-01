@@ -287,4 +287,102 @@ function clearCache() {
   Object.keys(_cache).forEach(k => delete _cache[k]);
 }
 
-module.exports = { getUnbilledLots, getStoneSummary, getJobFinancials, getBatchFinancials, clearCache };
+// ── Generic POST call ──
+async function plexxisPost(endpoint, body) {
+  const token = await getToken();
+  const url = PLEXXIS_BASE + endpoint;
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Authorization': 'Bearer ' + token,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(body)
+  });
+  const text = await resp.text();
+  let data;
+  try { data = JSON.parse(text); } catch (e) { data = { raw: text }; }
+  if (!resp.ok) throw new Error('Plexxis POST error: ' + resp.status + ' on ' + endpoint + ' — ' + (data.error || data.raw || ''));
+  return data;
+}
+
+// ── Trade prefix mapping ──
+const TRADE_PREFIX_MAP = {
+  'Unit Masonry':        { prefix: '1', divisions: ['UNIT MASONRY'] },
+  'Joint Sealants':      { prefix: '2', divisions: ['JOINT SEALANTS'] },
+  'Air & Water Barrier': { prefix: '2', divisions: ['FLUID-APPLIED AB'] },
+  'Siding & Trim':       { prefix: '3', divisions: ['SIDING'] },
+  'EIFS':                { prefix: '4', divisions: ['EIFS'] },
+  'Stucco':              { prefix: '4', divisions: ['PORTLAND CEMENT S'] },
+  'Comm Repairs':        { prefix: '5', divisions: ['COMMERCIAL REPAIRS'] },
+  'Res Repairs':         { prefix: '5', divisions: ['RESIDENTIAL REPAIRS'] },
+  'Stone':               { prefix: '6', divisions: ['NATURAL STONE VENEER'] },
+  'Package Project':     { prefix: '7', divisions: [] },
+};
+
+// ── Get next available job number for a trade prefix ──
+async function getNextJobNumber(prefix) {
+  const year = String(new Date().getFullYear()).slice(-2); // "26"
+  const pattern = prefix + year; // e.g. "126"
+  
+  // Query Plexxis for all jobs matching this prefix+year
+  const jobs = await plexxisFetch('/jobs', {
+    job_number: { $like: pattern + '%' }
+  });
+  
+  // Find highest sequential number
+  let highest = 0;
+  for (const job of jobs) {
+    const parts = job.job_number.split('-');
+    if (parts.length === 2) {
+      const seq = parseInt(parts[1]);
+      if (!isNaN(seq) && seq > highest) highest = seq;
+    }
+  }
+  
+  const next = String(highest + 1).padStart(3, '0');
+  return prefix + year + '-' + next;
+}
+
+// ── PM name mapping (board display name → Plexxis full name) ──
+const PM_NAME_MAP = {
+  'Gladwell': 'Michael S. Gladwell',
+  'Weaver': 'Jesse A. Weaver',
+  'Butner': 'William C. Butner',
+  'Castellanos': 'Arnold M. Castellanos',
+  'Bankston': 'Christopher S. Bankston',
+  'Hunter': 'Edward H. Hunter',
+};
+
+// ── Create job in Plexxis ──
+async function createJobInPlexxis({ job_number, job_name, job_type, customer, division, project_manager, start_date, est_completion_date, city }) {
+  const body = {
+    job_number,
+    job_name,
+    job_type: job_type || 'Commercial',
+    branch: 'GENERAL',
+    customer: customer || '',
+  };
+  
+  // Map division code
+  if (division) body.division = division;
+  
+  // Map PM display name to Plexxis full name
+  if (project_manager && PM_NAME_MAP[project_manager]) {
+    body.project_manager = PM_NAME_MAP[project_manager];
+  } else if (project_manager) {
+    body.project_manager = project_manager;
+  }
+  
+  if (start_date) body.start_date = start_date;
+  if (est_completion_date) body.est_completion_date = est_completion_date;
+  if (city) body.city = city;
+  
+  // Province always VA for now
+  body.province = 'VA';
+  
+  const result = await plexxisPost('/jobs_upsert', body);
+  return result;
+}
+
+module.exports = { getUnbilledLots, getStoneSummary, getJobFinancials, getBatchFinancials, clearCache, getNextJobNumber, createJobInPlexxis, TRADE_PREFIX_MAP, PM_NAME_MAP };
