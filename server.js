@@ -468,6 +468,27 @@ app.get('/api/plexxis/trade-map', requireAuth, (req, res) => {
   res.json({ trades: plexxis.TRADE_PREFIX_MAP, pm_names: plexxis.PM_NAME_MAP });
 });
 
+// Get Plexxis customers list (for autocomplete)
+app.get('/api/plexxis/customers', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+  try {
+    const search = req.query.search || '';
+    const query = search ? { customer_name: { $like: '%' + search + '%' } } : {};
+    const customers = await plexxis.plexxisFetchPublic('/customers', query);
+    res.json(customers);
+  } catch (err) {
+    // If /customers endpoint doesn't exist, pull unique customers from jobs
+    try {
+      const jobs = await plexxis.plexxisFetchPublic('/jobs', {});
+      const names = [...new Set(jobs.map(j => j.customer_name).filter(Boolean))].sort();
+      res.json(names.map(n => ({ customer_name: n })));
+    } catch (err2) {
+      console.error('Customers error:', err2.message);
+      res.status(500).json({ error: 'Failed to fetch customers' });
+    }
+  }
+});
+
 // Create job in BOTH Plexxis and Production Board
 app.post('/api/plexxis/create-job', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
@@ -494,7 +515,7 @@ app.post('/api/plexxis/create-job', requireAuth, async (req, res) => {
     const job_number = await plexxis.getNextJobNumber(tradeInfo.prefix);
     console.log('Generated job number:', job_number, 'for trade:', tradeKey);
 
-    // 3. Create in Plexxis
+    // 3. Create in Plexxis FIRST
     const plexxisDivision = tradeInfo.divisions[0] || null;
     const plexxisResult = await plexxis.createJobInPlexxis({
       job_number,
@@ -509,7 +530,18 @@ app.post('/api/plexxis/create-job', requireAuth, async (req, res) => {
     });
     console.log('Plexxis create result:', JSON.stringify(plexxisResult));
 
-    // 4. Create on Production Board
+    // 4. CHECK for Plexxis errors — don't create on board if Plexxis failed
+    if (plexxisResult.success === 'false' || plexxisResult.success === false || plexxisResult.errors > 0) {
+      const errMsg = plexxisResult.error || 'Plexxis rejected the job creation';
+      console.error('Plexxis create failed:', errMsg);
+      return res.status(400).json({ 
+        error: 'Plexxis error: ' + errMsg,
+        job_number,
+        plexxis_response: plexxisResult 
+      });
+    }
+
+    // 5. Plexxis succeeded — now create on Production Board
     const boardResult = stmts.createJob.run({
       name,
       location: location || null,
