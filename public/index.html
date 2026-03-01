@@ -601,7 +601,7 @@ function Dashboard(){
   // Load financials separately (can be slower, doesn't block board render)
   useEffect(()=>{apiFetch('/api/plexxis/all-financials').then(d=>setAllFinancials(d?.jobs||{})).catch(e=>console.error('Financials load error:',e))},[apiFetch]);
   // Load customers when add form opens
-  useEffect(()=>{if(showAdd&&addMode==='plexxis'&&customers.length===0){apiFetch('/api/plexxis/customers').then(c=>{const names=(Array.isArray(c)?c:[]).map(x=>(typeof x==='string'?x:x?.customer_name)||'').filter(Boolean);setCustomers([...new Set(names)].sort())}).catch(e=>console.error('Customers load error:',e))}},[showAdd,addMode]);
+  useEffect(()=>{if(showAdd&&addMode==='plexxis'&&customers.length===0){apiFetch('/api/plexxis/customers').then(c=>{const names=(Array.isArray(c)?c:[]).map(x=>(typeof x==='string'?x:x?.name||x?.customer_name)||'').filter(Boolean);setCustomers([...new Set(names)].sort())}).catch(e=>console.error('Customers load error:',e))}},[showAdd,addMode]);
   const refreshJobs=useCallback(async()=>{setJobs(await apiFetch('/api/jobs'))},[apiFetch]);
 
   const crewNames=useMemo(()=>[...new Set(jobs.filter(j=>j.crew).map(j=>j.crew))].sort(),[jobs]);
