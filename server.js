@@ -448,6 +448,101 @@ app.get('/api/plexxis/all-financials', requireAuth, async (req, res) => {
   }
 });
 
+// ── PLEXXIS JOB CREATION ──
+
+// Get next available job number for a trade prefix
+app.get('/api/plexxis/next-job-number/:prefix', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+  try {
+    const nextNumber = await plexxis.getNextJobNumber(req.params.prefix);
+    res.json({ next_job_number: nextNumber, prefix: req.params.prefix });
+  } catch (err) {
+    console.error('Next job number error:', err.message);
+    res.status(500).json({ error: 'Failed to get next job number from Plexxis' });
+  }
+});
+
+// Get trade prefix mapping
+app.get('/api/plexxis/trade-map', requireAuth, (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+  res.json({ trades: plexxis.TRADE_PREFIX_MAP, pm_names: plexxis.PM_NAME_MAP });
+});
+
+// Create job in BOTH Plexxis and Production Board
+app.post('/api/plexxis/create-job', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+  
+  const { name, location, division, sub_trade, crew, labor_type, pm, site_super, status,
+          start_date, end_date, notes, next_milestone, customer, job_type } = req.body;
+  
+  if (!name || !division || !pm || !start_date || !end_date) {
+    return res.status(400).json({ error: 'Name, division, PM, start and end date required' });
+  }
+  if (!customer) {
+    return res.status(400).json({ error: 'Customer/GC name required for Plexxis' });
+  }
+
+  try {
+    // 1. Determine trade prefix from division + sub_trade
+    const tradeKey = sub_trade || division;
+    const tradeInfo = plexxis.TRADE_PREFIX_MAP[tradeKey];
+    if (!tradeInfo) {
+      return res.status(400).json({ error: 'Unknown trade: ' + tradeKey });
+    }
+
+    // 2. Get next job number from Plexxis
+    const job_number = await plexxis.getNextJobNumber(tradeInfo.prefix);
+    console.log('Generated job number:', job_number, 'for trade:', tradeKey);
+
+    // 3. Create in Plexxis
+    const plexxisDivision = tradeInfo.divisions[0] || null;
+    const plexxisResult = await plexxis.createJobInPlexxis({
+      job_number,
+      job_name: name,
+      job_type: job_type || 'Commercial',
+      customer,
+      division: plexxisDivision,
+      project_manager: pm,
+      start_date,
+      est_completion_date: end_date,
+      city: location || null,
+    });
+    console.log('Plexxis create result:', JSON.stringify(plexxisResult));
+
+    // 4. Create on Production Board
+    const boardResult = stmts.createJob.run({
+      name,
+      location: location || null,
+      division,
+      crew: crew || null,
+      labor_type: labor_type || null,
+      pm,
+      site_super: site_super || null,
+      status: status || 'pending',
+      start_date,
+      end_date,
+      progress: 0,
+      notes: notes || null,
+      next_milestone: next_milestone || null,
+      parent_id: null,
+      created_by: req.user.id,
+      job_number,
+    });
+    
+    const job = stmts.getJobById.get(boardResult.lastInsertRowid);
+    
+    res.json({
+      success: true,
+      job,
+      job_number,
+      plexxis_response: plexxisResult,
+    });
+  } catch (err) {
+    console.error('Create job error:', err.message);
+    res.status(500).json({ error: 'Failed to create job: ' + err.message });
+  }
+});
+
 // ── REFERENCE DATA ──
 app.get('/api/reference', requireAuth, (req, res) => {
   res.json({
