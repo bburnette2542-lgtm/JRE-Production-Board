@@ -187,7 +187,7 @@ function StoneLotPanel({jobNumber}){
 }
 
 // ── Job Card ──
-function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user}){
+function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user,financials,financialsLoaded}){
   const d=DIVISIONS[job.division]||{color:"#6b7280",bg:"#f9fafb"};
   const now=today();
   const dl=job.status==="pending"?diffDays(now,parseDate(job.start_date)):diffDays(now,parseDate(job.end_date));
@@ -240,6 +240,56 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user})
             </div>
           )}
           {job.notes&&<div style={{fontSize:12,color:"#6b7280",fontStyle:"italic",marginBottom:8}}>{job.notes}</div>}
+          {/* Financials from Plexxis — all job types */}
+          {job.job_number&&financials&&(
+            <div style={{marginBottom:8,padding:"10px 12px",borderRadius:8,backgroundColor:"#f8fafc",border:"1px solid #e2e8f0"}}>
+              <div style={{fontSize:11,fontWeight:700,color:"#334155",textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:8}}>Job Financials</div>
+              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8,marginBottom:8}}>
+                <div style={{padding:"8px 10px",borderRadius:6,backgroundColor:"white",border:"1px solid #e5e7eb"}}>
+                  <div style={{fontSize:9,fontWeight:600,color:"#9ca3af",textTransform:"uppercase",marginBottom:2}}>Contract Value</div>
+                  <div style={{fontSize:15,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#111827"}}>${financials.contract_value?.toLocaleString()}</div>
+                </div>
+                <div style={{padding:"8px 10px",borderRadius:6,backgroundColor:"white",border:"1px solid #e5e7eb"}}>
+                  <div style={{fontSize:9,fontWeight:600,color:"#9ca3af",textTransform:"uppercase",marginBottom:2}}>Budget Cost</div>
+                  <div style={{fontSize:15,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#374151"}}>${financials.budget_cost?.toLocaleString()}</div>
+                </div>
+                <div style={{padding:"8px 10px",borderRadius:6,backgroundColor:"white",border:`1px solid ${financials.margin_pct>=25?"#bbf7d0":financials.margin_pct>=15?"#fde68a":"#fecaca"}`}}>
+                  <div style={{fontSize:9,fontWeight:600,color:"#9ca3af",textTransform:"uppercase",marginBottom:2}}>Budget Margin</div>
+                  <div style={{fontSize:15,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:financials.margin_pct>=25?"#16a34a":financials.margin_pct>=15?"#d97706":"#dc2626"}}>{financials.margin_pct}%<span style={{fontSize:11,fontWeight:500,color:"#6b7280",marginLeft:4}}>${financials.budget_margin?.toLocaleString()}</span></div>
+                </div>
+              </div>
+              {/* Budget breakdown */}
+              <div style={{display:"flex",gap:10,fontSize:10,color:"#6b7280",marginBottom:8,flexWrap:"wrap"}}>
+                {financials.budget_lab>0&&<span>Labor: <strong style={{color:"#374151",fontFamily:"'IBM Plex Mono',monospace"}}>${financials.budget_lab?.toLocaleString()}</strong></span>}
+                {financials.budget_mat>0&&<span>Material: <strong style={{color:"#374151",fontFamily:"'IBM Plex Mono',monospace"}}>${financials.budget_mat?.toLocaleString()}</strong></span>}
+                {financials.budget_eqp>0&&<span>Equipment: <strong style={{color:"#374151",fontFamily:"'IBM Plex Mono',monospace"}}>${financials.budget_eqp?.toLocaleString()}</strong></span>}
+                {financials.budget_sub>0&&<span>Subcontractor: <strong style={{color:"#374151",fontFamily:"'IBM Plex Mono',monospace"}}>${financials.budget_sub?.toLocaleString()}</strong></span>}
+              </div>
+              {/* Billing & Collections */}
+              {(financials.total_billed>0||financials.extras_count>0)&&(
+                <div style={{paddingTop:8,borderTop:"1px solid #e2e8f0"}}>
+                  <div style={{display:"flex",gap:12,fontSize:10,color:"#6b7280",flexWrap:"wrap"}}>
+                    <span>Billed: <strong style={{color:"#2563eb",fontFamily:"'IBM Plex Mono',monospace"}}>${financials.total_billed?.toLocaleString()}</strong><span style={{color:"#9ca3af",marginLeft:2}}>({financials.billed_pct}%)</span></span>
+                    <span>Collected: <strong style={{color:"#16a34a",fontFamily:"'IBM Plex Mono',monospace"}}>${financials.total_paid?.toLocaleString()}</strong></span>
+                    {financials.total_outstanding>0&&<span>Outstanding: <strong style={{color:"#dc2626",fontFamily:"'IBM Plex Mono',monospace"}}>${financials.total_outstanding?.toLocaleString()}</strong></span>}
+                    {financials.holdback>0&&<span>Holdback: <strong style={{color:"#d97706",fontFamily:"'IBM Plex Mono',monospace"}}>${financials.holdback?.toLocaleString()}</strong></span>}
+                    {financials.extras_count>0&&<span>Extras: <strong style={{color:"#d97706"}}>{financials.extras_count} (${financials.extras_value?.toLocaleString()})</strong></span>}
+                  </div>
+                  {/* Billed progress bar */}
+                  {financials.billed_pct>0&&(
+                    <div style={{marginTop:6}}>
+                      <div style={{height:4,borderRadius:2,backgroundColor:"#e2e8f0",overflow:"hidden"}}>
+                        <div style={{height:"100%",borderRadius:2,width:`${Math.min(financials.billed_pct,100)}%`,backgroundColor:"#2563eb",transition:"width 0.4s"}}/>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+          {job.job_number&&!financials&&!financialsLoaded&&(
+            <div style={{fontSize:11,color:"#9ca3af",padding:"8px 0",marginBottom:8}}>Loading financials...</div>
+          )}
           {/* Package scopes */}
           {isPkg&&scopes.length>0&&(
             <div style={{marginBottom:8}}>
@@ -538,11 +588,14 @@ function Dashboard(){
   const[expId,setExpId]=useState(null);const[editJob,setEditJob]=useState(null);
   const[scopeParent,setScopeParent]=useState(null);
   const[showAdd,setShowAdd]=useState(false);const[loading,setLoading]=useState(true);
+  const[allFinancials,setAllFinancials]=useState(null);
 
   const emptyJob={name:"",location:"",division:"Unit Masonry",crew:"",labor_type:"",pm:user?.display_name||"Gladwell",site_super:"",status:"pending",start_date:"",end_date:"",notes:"",next_milestone:"",job_number:""};
   const[nj,setNj]=useState(emptyJob);
 
   useEffect(()=>{Promise.all([apiFetch('/api/jobs'),apiFetch('/api/reference')]).then(([j,r])=>{setJobs(j);setRefData(r);setLoading(false)}).catch(e=>{console.error(e);setLoading(false)})},[apiFetch]);
+  // Load financials separately (can be slower, doesn't block board render)
+  useEffect(()=>{apiFetch('/api/plexxis/all-financials').then(d=>setAllFinancials(d?.jobs||{})).catch(e=>console.error('Financials load error:',e))},[apiFetch]);
   const refreshJobs=useCallback(async()=>{setJobs(await apiFetch('/api/jobs'))},[apiFetch]);
 
   const crewNames=useMemo(()=>[...new Set(jobs.filter(j=>j.crew).map(j=>j.crew))].sort(),[jobs]);
@@ -641,7 +694,7 @@ function Dashboard(){
               <span style={{fontSize:14}}>{primary.icon}</span><span style={{fontSize:12,fontWeight:700,color:primary.color}}>{colLabel}</span><span style={{marginLeft:"auto",fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:primary.color}}>{colJobs.length}</span>
             </div>
             <div style={{display:"flex",flexDirection:"column",gap:8}}>
-              {colJobs.map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user}/>)}
+              {colJobs.map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user} financials={allFinancials?.[j.job_number]||null} financialsLoaded={!!allFinancials}/>)}
               {!colJobs.length&&<div style={{padding:20,textAlign:"center",fontSize:12,color:"#9ca3af",fontStyle:"italic"}}>No jobs</div>}
             </div>
           </div>;
@@ -660,7 +713,7 @@ function Dashboard(){
               {!isMasonry&&cn!=="Unassigned"&&act>1&&<span style={{fontSize:10,fontWeight:600,padding:"2px 6px",borderRadius:4,backgroundColor:"#fef2f2",color:"#dc2626"}}>{act} active</span>}
             </div>
             <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:8}}>
-              {cj.map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user}/>)}
+              {cj.map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user} financials={allFinancials?.[j.job_number]||null} financialsLoaded={!!allFinancials}/>)}
             </div>
           </div>;
         })}
@@ -674,7 +727,7 @@ function Dashboard(){
             <span style={{fontSize:11,color:"#6b7280"}}>{byDiv[dn].length} job{byDiv[dn].length!==1?"s":""}</span>
           </div>
           <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:8}}>
-            {byDiv[dn].map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user}/>)}
+            {byDiv[dn].map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user} financials={allFinancials?.[j.job_number]||null} financialsLoaded={!!allFinancials}/>)}
           </div>
         </div>)}
       </div>}
