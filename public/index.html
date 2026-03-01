@@ -601,7 +601,7 @@ function Dashboard(){
   // Load financials separately (can be slower, doesn't block board render)
   useEffect(()=>{apiFetch('/api/plexxis/all-financials').then(d=>setAllFinancials(d?.jobs||{})).catch(e=>console.error('Financials load error:',e))},[apiFetch]);
   // Load customers when add form opens
-  useEffect(()=>{if(showAdd&&addMode==='plexxis'&&customers.length===0){apiFetch('/api/plexxis/customers').then(c=>setCustomers(c.map(x=>x.customer_name||x).filter(Boolean))).catch(e=>console.error('Customers load error:',e))}},[showAdd,addMode]);
+  useEffect(()=>{if(showAdd&&addMode==='plexxis'&&customers.length===0){apiFetch('/api/plexxis/customers').then(c=>{const names=(Array.isArray(c)?c:[]).map(x=>(typeof x==='string'?x:x?.customer_name)||'').filter(Boolean);setCustomers([...new Set(names)].sort())}).catch(e=>console.error('Customers load error:',e))}},[showAdd,addMode]);
   const refreshJobs=useCallback(async()=>{setJobs(await apiFetch('/api/jobs'))},[apiFetch]);
 
   const crewNames=useMemo(()=>[...new Set(jobs.filter(j=>j.crew).map(j=>j.crew))].sort(),[jobs]);
@@ -722,9 +722,9 @@ function Dashboard(){
           {/* Row 1: Core info */}
           <div style={{gridColumn:"span 2"}}><div style={S.lbl}>Job Name *</div><input value={nj.name} onChange={e=>setNj({...nj,name:e.target.value})} style={S.inp} placeholder="e.g. Falling Creek Police Station"/></div>
           {addMode==='plexxis'&&<div style={{gridColumn:"span 2",position:"relative"}}><div style={S.lbl}>Customer / GC * <span style={{fontSize:9,color:"#9ca3af",fontWeight:400,textTransform:"none"}}>(must match Plexxis)</span></div><input value={nj.customer} onChange={e=>setNj({...nj,customer:e.target.value})} style={S.inp} placeholder="Start typing GC name..." autoComplete="off"/>
-            {nj.customer.length>=2&&customers.filter(c=>c.toLowerCase().includes(nj.customer.toLowerCase())).length>0&&<div style={{position:"absolute",top:"100%",left:0,right:0,zIndex:50,backgroundColor:"white",border:"1px solid #d1d5db",borderRadius:6,maxHeight:160,overflowY:"auto",boxShadow:"0 4px 12px rgba(0,0,0,0.15)",marginTop:2}}>
-              {customers.filter(c=>c.toLowerCase().includes(nj.customer.toLowerCase())).slice(0,10).map(c=><div key={c} onClick={()=>setNj({...nj,customer:c})} style={{padding:"6px 10px",fontSize:12,cursor:"pointer",borderBottom:"1px solid #f3f4f6"}} onMouseEnter={e=>e.currentTarget.style.backgroundColor="#eff6ff"} onMouseLeave={e=>e.currentTarget.style.backgroundColor="white"}>{c}</div>)}
-            </div>}
+            {nj.customer.length>=2&&(()=>{const matches=customers.filter(c=>typeof c==='string'&&c.toLowerCase().includes(nj.customer.toLowerCase()));return matches.length>0&&nj.customer!==matches[0]?<div style={{position:"absolute",top:"100%",left:0,right:0,zIndex:50,backgroundColor:"white",border:"1px solid #d1d5db",borderRadius:6,maxHeight:160,overflowY:"auto",boxShadow:"0 4px 12px rgba(0,0,0,0.15)",marginTop:2}}>
+              {matches.slice(0,10).map(c=><div key={c} onClick={()=>setNj({...nj,customer:c})} style={{padding:"6px 10px",fontSize:12,cursor:"pointer",borderBottom:"1px solid #f3f4f6"}} onMouseEnter={e=>e.currentTarget.style.backgroundColor="#eff6ff"} onMouseLeave={e=>e.currentTarget.style.backgroundColor="white"}>{c}</div>)}
+            </div>:null})()}
           </div>}
           <div><div style={S.lbl}>Location / City</div><input value={nj.location} onChange={e=>setNj({...nj,location:e.target.value})} style={S.inp} placeholder="Richmond"/></div>
           
