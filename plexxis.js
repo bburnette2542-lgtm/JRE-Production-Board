@@ -193,70 +193,196 @@ const getStoneSummary = cached('summary', async function () {
   };
 });
 
-// ── Get budget vs actual financials for a job ──
+// ── Get financials for a single job ──
 const getJobFinancials = cached('financials', async function (jobNumber) {
-  // Get job header
-  const jobs = await plexxisFetch('/jobs', { job_number: { $eq: jobNumber } });
-  const job = jobs[0];
-  if (!job) return null;
+  // Pull all contracts for this job (includes Contract, Extras, Change Orders)
+  const contracts = await plexxisFetch('/contracts', {
+    job_number: { $eq: jobNumber }
+  });
 
-  // Get contracts (approved values + budget costs)
-  const contracts = await plexxisFetch('/contracts', { job_number: { $eq: jobNumber } });
+  // Pull AR invoices for billing data
+  const invoices = await plexxisFetch('/ar_invoices', {
+    main_job_number: { $eq: jobNumber }
+  });
 
-  // Get AR invoices — filter by main_job_number (not job_number)
-  const invoices = await plexxisFetch('/ar_invoices', { main_job_number: { $eq: jobNumber } });
+  // Aggregate approved contracts (exclude Void)
+  const approved = contracts.filter(c => c.contract_status !== 'Void');
+  const totalApproved = approved.reduce((s, c) => s + (c.approved_amount || 0), 0);
+  const budgetLab = approved.reduce((s, c) => s + (c.budget_lab || 0), 0);
+  const budgetMat = approved.reduce((s, c) => s + (c.budget_mat || 0), 0);
+  const budgetEqp = approved.reduce((s, c) => s + (c.budget_eqp || 0), 0);
+  const budgetSub = approved.reduce((s, c) => s + (c.budget_sub || 0), 0);
+  const budgetMsc = approved.reduce((s, c) => s + (c.budget_msc || 0), 0);
+  const budgetCost = approved.reduce((s, c) => s + (c.budget_cost || 0), 0);
 
-  // Aggregate contract data
-  let totalApproved = 0;
-  let totalBudgetCost = 0;
-  let originalContract = 0;
-  let changeOrders = 0;
+  // Count extras
+  const extras = approved.filter(c => c.contract_type !== 'Contract');
+  const extrasValue = extras.reduce((s, c) => s + (c.approved_amount || 0), 0);
 
-  for (const c of contracts) {
-    totalApproved += (c.approved_amount || 0);
-    totalBudgetCost += (c.budget_cost || 0);
-    if (c.contract_type === 'Contract' || c.contract_type === 'Lot') {
-      originalContract += (c.approved_amount || 0);
-    } else {
-      changeOrders += (c.approved_amount || 0);
-    }
-  }
-
-  // Aggregate AR invoice data
-  let totalBilled = 0;
-  let totalPaid = 0;
-  let totalOutstanding = 0;
-
-  for (const inv of invoices) {
-    totalBilled += (inv.full_sales || 0);
-    totalPaid += (inv.paid_amount || 0);
-    totalOutstanding += (inv.outstanding_amount || 0);
-  }
-
-  const currentContract = totalApproved || (job.original_contract || 0);
+  // Aggregate invoices
+  const totalBilled = invoices.reduce((s, i) => s + (i.full_sales || 0), 0);
+  const totalPaid = invoices.reduce((s, i) => s + (i.paid_amount || 0), 0);
+  const totalOutstanding = invoices.reduce((s, i) => s + (i.outstanding_amount || 0), 0);
+  const holdback = invoices.reduce((s, i) => s + (i.holdback || 0), 0);
 
   return {
     job_number: jobNumber,
-    job_name: job.job_name,
-    status: job.job_status,
-    original_contract: originalContract || (job.original_contract || 0),
-    change_orders: changeOrders,
-    current_contract: currentContract,
-    budget_cost: totalBudgetCost,
-    billed_to_date: totalBilled,
-    paid_to_date: totalPaid,
-    outstanding: totalOutstanding,
-    margin_pct: currentContract > 0 ? Math.round((1 - totalBudgetCost / currentContract) * 100) : 0,
-    billed_pct: currentContract > 0 ? Math.round((totalBilled / currentContract) * 100) : 0,
-    collected_pct: totalBilled > 0 ? Math.round((totalPaid / totalBilled) * 100) : 0,
-    contract_count: contracts.length,
-    invoice_count: invoices.length,
+    contract_value: totalApproved,
+    budget_cost: budgetCost,
+    budget_margin: totalApproved - budgetCost,
+    margin_pct: totalApproved > 0 ? Math.round((1 - budgetCost / totalApproved) * 100) : 0,
+    budget_lab: budgetLab,
+    budget_mat: budgetMat,
+    budget_eqp: budgetEqp,
+    budget_sub: budgetSub,
+    budget_msc: budgetMsc,
+    extras_count: extras.length,
+    extras_value: extrasValue,
+    total_billed: totalBilled,
+    total_paid: totalPaid,
+    total_outstanding: totalOutstanding,
+    holdback: holdback,
+    billed_pct: totalApproved > 0 ? Math.round(totalBilled / totalApproved * 100) : 0,
+    collected_pct: totalBilled > 0 ? Math.round(totalPaid / totalBilled * 100) : 0,
   };
 });
+
+// ── Get financials for a batch of job numbers ──
+async function getBatchFinancials(jobNumbers) {
+  if (!jobNumbers || !jobNumbers.length) return { job_count: 0, jobs: {} };
+
+  // Fetch per-job in parallel batches of 10, reusing the cached getJobFinancials
+  const results = {};
+  const batchSize = 10;
+  
+  for (let i = 0; i < jobNumbers.length; i += batchSize) {
+    const batch = jobNumbers.slice(i, i + batchSize);
+    const promises = batch.map(async (jn) => {
+      try {
+        const fin = await getJobFinancials(jn);
+        // Skip jobs with no contract data
+        if (fin.contract_value === 0 && fin.budget_cost === 0 && fin.total_billed === 0) return null;
+        return fin;
+      } catch (e) {
+        console.error('Financials error for', jn, e.message);
+        return null;
+      }
+    });
+    const batchResults = await Promise.all(promises);
+    batchResults.forEach(r => { if (r) results[r.job_number] = r; });
+  }
+
+  return {
+    job_count: Object.keys(results).length,
+    total_contract_value: Object.values(results).reduce((s, r) => s + r.contract_value, 0),
+    total_budget_cost: Object.values(results).reduce((s, r) => s + r.budget_cost, 0),
+    total_billed: Object.values(results).reduce((s, r) => s + r.total_billed, 0),
+    total_outstanding: Object.values(results).reduce((s, r) => s + r.total_outstanding, 0),
+    jobs: results,
+  };
+}
 
 // ── Clear cache (for manual refresh) ──
 function clearCache() {
   Object.keys(_cache).forEach(k => delete _cache[k]);
 }
 
-module.exports = { getUnbilledLots, getStoneSummary, getJobFinancials, clearCache, getToken };
+// ── Generic POST call ──
+async function plexxisPost(endpoint, body) {
+  const token = await getToken();
+  const url = PLEXXIS_BASE + endpoint;
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Authorization': 'Bearer ' + token,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(body)
+  });
+  const text = await resp.text();
+  let data;
+  try { data = JSON.parse(text); } catch (e) { data = { raw: text }; }
+  if (!resp.ok) throw new Error('Plexxis POST error: ' + resp.status + ' on ' + endpoint + ' — ' + (data.error || data.raw || ''));
+  return data;
+}
+
+// ── Trade prefix mapping ──
+const TRADE_PREFIX_MAP = {
+  'Unit Masonry':        { prefix: '1', divisions: ['UNIT MASONRY'] },
+  'Joint Sealants':      { prefix: '2', divisions: ['JOINT SEALANTS'] },
+  'Air & Water Barrier': { prefix: '2', divisions: ['FLUID-APPLIED AB'] },
+  'Siding & Trim':       { prefix: '3', divisions: ['SIDING'] },
+  'EIFS':                { prefix: '4', divisions: ['EIFS'] },
+  'Stucco':              { prefix: '4', divisions: ['PORTLAND CEMENT S'] },
+  'Comm Repairs':        { prefix: '5', divisions: ['COMMERCIAL REPAIRS'] },
+  'Res Repairs':         { prefix: '5', divisions: ['RESIDENTIAL REPAIRS'] },
+  'Stone':               { prefix: '6', divisions: ['NATURAL STONE VENEER'] },
+  'Package Project':     { prefix: '7', divisions: [] },
+};
+
+// ── Get next available job number for a trade prefix ──
+async function getNextJobNumber(prefix) {
+  const year = String(new Date().getFullYear()).slice(-2); // "26"
+  const pattern = prefix + year; // e.g. "126"
+  
+  // Query Plexxis for all jobs matching this prefix+year
+  const jobs = await plexxisFetch('/jobs', {
+    job_number: { $like: pattern + '%' }
+  });
+  
+  // Find highest sequential number
+  let highest = 0;
+  for (const job of jobs) {
+    const parts = job.job_number.split('-');
+    if (parts.length === 2) {
+      const seq = parseInt(parts[1]);
+      if (!isNaN(seq) && seq > highest) highest = seq;
+    }
+  }
+  
+  const next = String(highest + 1).padStart(3, '0');
+  return prefix + year + '-' + next;
+}
+
+// ── PM name mapping (board display name → Plexxis full name) ──
+const PM_NAME_MAP = {
+  'Gladwell': 'Michael S. Gladwell',
+  'Weaver': 'Jesse A. Weaver',
+  'Butner': 'William C. Butner',
+  'Castellanos': 'Arnold M. Castellanos',
+  'Bankston': 'Christopher S. Bankston',
+  'Hunter': 'Edward H. Hunter',
+};
+
+// ── Create job in Plexxis ──
+async function createJobInPlexxis({ job_number, job_name, job_type, customer, division, project_manager, start_date, est_completion_date, city }) {
+  const body = {
+    job_number,
+    job_name,
+    job_type: job_type || 'Commercial',
+    branch: 'GENERAL',
+    customer: customer || '',
+  };
+  
+  // Map division code
+  if (division) body.division = division;
+  
+  // Map PM display name to Plexxis full name
+  if (project_manager && PM_NAME_MAP[project_manager]) {
+    body.project_manager = PM_NAME_MAP[project_manager];
+  } else if (project_manager) {
+    body.project_manager = project_manager;
+  }
+  
+  if (start_date) body.start_date = start_date;
+  if (est_completion_date) body.est_completion_date = est_completion_date;
+  if (city) body.city = city;
+  
+  // Province always VA for now
+  body.province = 'VA';
+  
+  const result = await plexxisPost('/jobs_upsert', body);
+  return result;
+}
+
+module.exports = { getUnbilledLots, getStoneSummary, getJobFinancials, getBatchFinancials, clearCache, getNextJobNumber, createJobInPlexxis, TRADE_PREFIX_MAP, PM_NAME_MAP, plexxisFetchPublic: plexxisFetch };
