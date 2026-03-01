@@ -247,20 +247,16 @@ const getJobFinancials = cached('financials', async function (jobNumber) {
   };
 });
 
-// ── Get financials for ALL active jobs (batch, cached) ──
-const getAllJobFinancials = cached('all-financials', async function () {
-  // 1. Get all active, non-closed jobs from Plexxis
-  const activeJobs = await plexxisFetch('/jobs', { active_flag: { $eq: 'Y' } });
-  const excluded = ['Bonus PIF/NA/Closed'];
-  const relevantJobs = activeJobs.filter(j => !excluded.includes(j.job_status));
+// ── Get financials for a batch of job numbers ──
+const getBatchFinancials = cached('batch-financials', async function (jobNumbers) {
+  if (!jobNumbers || !jobNumbers.length) return { job_count: 0, jobs: {} };
 
-  // 2. Get ALL contracts (paginated) — one bulk pull
+  // Pull ALL contracts and invoices in bulk, then filter client-side
+  // This is 2 paginated API calls total, regardless of how many jobs
   const allContracts = await plexxisFetch('/contracts', {});
-
-  // 3. Get ALL AR invoices (paginated)
   const allInvoices = await plexxisFetch('/ar_invoices', {});
 
-  // 4. Index contracts by job_number
+  // Index contracts by job_number (exclude Void)
   const contractsByJob = {};
   allContracts.forEach(c => {
     if (c.contract_status === 'Void') return;
@@ -268,17 +264,16 @@ const getAllJobFinancials = cached('all-financials', async function () {
     contractsByJob[c.job_number].push(c);
   });
 
-  // 5. Index invoices by main_job_number
+  // Index invoices by main_job_number
   const invoicesByJob = {};
   allInvoices.forEach(i => {
     if (!invoicesByJob[i.main_job_number]) invoicesByJob[i.main_job_number] = [];
     invoicesByJob[i.main_job_number].push(i);
   });
 
-  // 6. Build financials per relevant job
+  // Build financials for each requested job number
   const results = {};
-  for (const job of relevantJobs) {
-    const jn = job.job_number;
+  for (const jn of jobNumbers) {
     const contracts = contractsByJob[jn] || [];
     const invoices = invoicesByJob[jn] || [];
 
@@ -297,15 +292,11 @@ const getAllJobFinancials = cached('all-financials', async function () {
     const totalOutstanding = invoices.reduce((s, i) => s + (i.outstanding_amount || 0), 0);
     const holdback = invoices.reduce((s, i) => s + (i.holdback || 0), 0);
 
-    // Skip jobs with no contract data at all
+    // Skip jobs with no data at all
     if (totalApproved === 0 && budgetCost === 0 && totalBilled === 0) continue;
 
     results[jn] = {
       job_number: jn,
-      job_name: job.job_name,
-      job_status: job.job_status,
-      job_type: job.job_type,
-      pm: job.project_manager,
       contract_value: totalApproved,
       budget_cost: budgetCost,
       budget_margin: totalApproved - budgetCost,
@@ -340,4 +331,4 @@ function clearCache() {
   Object.keys(_cache).forEach(k => delete _cache[k]);
 }
 
-module.exports = { getUnbilledLots, getStoneSummary, getJobFinancials, getAllJobFinancials, clearCache };
+module.exports = { getUnbilledLots, getStoneSummary, getJobFinancials, getBatchFinancials, clearCache };
