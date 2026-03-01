@@ -590,8 +590,11 @@ function Dashboard(){
   const[showAdd,setShowAdd]=useState(false);const[loading,setLoading]=useState(true);
   const[allFinancials,setAllFinancials]=useState(null);
 
-  const emptyJob={name:"",location:"",division:"Unit Masonry",crew:"",labor_type:"",pm:user?.display_name||"Gladwell",site_super:"",status:"pending",start_date:"",end_date:"",notes:"",next_milestone:"",job_number:""};
+  const emptyJob={name:"",location:"",division:"Unit Masonry",sub_trade:"",crew:"",labor_type:"",pm:user?.display_name||"Gladwell",site_super:"",status:"pending",start_date:"",end_date:"",notes:"",next_milestone:"",job_number:"",customer:"",job_type:"Commercial"};
   const[nj,setNj]=useState(emptyJob);
+  const[addMode,setAddMode]=useState('plexxis'); // 'plexxis' or 'board-only'
+  const[generating,setGenerating]=useState(false);
+  const[addError,setAddError]=useState('');
 
   useEffect(()=>{Promise.all([apiFetch('/api/jobs'),apiFetch('/api/reference')]).then(([j,r])=>{setJobs(j);setRefData(r);setLoading(false)}).catch(e=>{console.error(e);setLoading(false)})},[apiFetch]);
   // Load financials separately (can be slower, doesn't block board render)
@@ -614,9 +617,50 @@ function Dashboard(){
 
   function canEditJob(j){return user?.role==='admin'||j.pm===user?.display_name}
 
+  // Sub-trade options for divisions that need them
+  const SUB_TRADE_OPTIONS={
+    'EIFS/Stucco':['EIFS','Stucco'],
+    'Joint Sealants':['Joint Sealants','Air & Water Barrier'],
+    'Comm/Res Repairs':['Comm Repairs','Res Repairs'],
+  };
+  const needsSubTrade=SUB_TRADE_OPTIONS[nj.division];
+  // Resolve the trade key: if sub-trade needed and selected, use it; otherwise map division directly
+  const DIVISION_TO_TRADE={'Unit Masonry':'Unit Masonry','Siding & Trim':'Siding & Trim','Stone':'Stone','Package Project':'Package Project','Air & Water Barrier':'Air & Water Barrier'};
+  const resolvedTrade=needsSubTrade?(nj.sub_trade||needsSubTrade[0]):(DIVISION_TO_TRADE[nj.division]||nj.division);
+
   async function handleAdd(){
-    if(!nj.name||!nj.start_date||!nj.end_date)return;
-    try{await apiFetch('/api/jobs',{method:'POST',body:JSON.stringify({...nj,crew:nj.crew||null,labor_type:(nj.division==="Unit Masonry"&&nj.crew)?(nj.labor_type||"JRE"):null,site_super:nj.site_super||null,progress:0,job_number:nj.job_number||null})});setNj(emptyJob);setShowAdd(false);refreshJobs()}catch(e){alert(e.message)}
+    setAddError('');
+    if(!nj.name||!nj.start_date||!nj.end_date){setAddError('Name, start, and end date required');return}
+    
+    if(addMode==='plexxis'){
+      // Create in both Plexxis and Board
+      if(!nj.customer){setAddError('Customer/GC name required for Plexxis');return}
+      setGenerating(true);
+      try{
+        const result=await apiFetch('/api/plexxis/create-job',{method:'POST',body:JSON.stringify({
+          name:nj.name,
+          location:nj.location||null,
+          division:nj.division,
+          sub_trade:resolvedTrade,
+          crew:nj.crew||null,
+          labor_type:(nj.division==="Unit Masonry"&&nj.crew)?(nj.labor_type||"JRE"):null,
+          pm:nj.pm,
+          site_super:nj.site_super||null,
+          status:nj.status||'pending',
+          start_date:nj.start_date,
+          end_date:nj.end_date,
+          notes:nj.notes||null,
+          next_milestone:nj.next_milestone||null,
+          customer:nj.customer,
+          job_type:nj.job_type||'Commercial',
+        })});
+        setNj(emptyJob);setShowAdd(false);refreshJobs();
+      }catch(e){setAddError(e.message)}
+      setGenerating(false);
+    } else {
+      // Board-only (no Plexxis)
+      try{await apiFetch('/api/jobs',{method:'POST',body:JSON.stringify({...nj,crew:nj.crew||null,labor_type:(nj.division==="Unit Masonry"&&nj.crew)?(nj.labor_type||"JRE"):null,site_super:nj.site_super||null,progress:0,job_number:nj.job_number||null})});setNj(emptyJob);setShowAdd(false);refreshJobs()}catch(e){setAddError(e.message)}
+    }
   }
   async function handleSaveEdit(data){await apiFetch(`/api/jobs/${editJob.id}`,{method:'PUT',body:JSON.stringify(data)});refreshJobs()}
   async function handleDeleteJob(id){await apiFetch(`/api/jobs/${id}`,{method:'DELETE'});refreshJobs()}
@@ -663,21 +707,43 @@ function Dashboard(){
     {/* ADD FORM */}
     {showAdd&&(
       <div style={{padding:"14px 24px",backgroundColor:"#f0f9ff",borderBottom:"1px solid #bae6fd"}}>
-        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(140px,1fr))",gap:8,alignItems:"end"}}>
-          <div><div style={S.lbl}>Job Name</div><input value={nj.name} onChange={e=>setNj({...nj,name:e.target.value})} style={S.inp} placeholder="Job name"/></div>
-          <div><div style={S.lbl}>Location</div><input value={nj.location} onChange={e=>setNj({...nj,location:e.target.value})} style={S.inp} placeholder="City"/></div>
-          <div><div style={S.lbl}>Job #</div><input value={nj.job_number} onChange={e=>setNj({...nj,job_number:e.target.value})} style={{...S.inp,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}} placeholder="e.g. 126-001"/></div>
-          <div><div style={S.lbl}>Job Type</div><select value={nj.division} onChange={e=>setNj({...nj,division:e.target.value,crew:"",labor_type:""})} style={S.inp}>{Object.keys(DIVISIONS).map(d=><option key={d}>{d}</option>)}</select></div>
+        {/* Mode toggle */}
+        <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:10}}>
+          <span style={{fontSize:12,fontWeight:700,color:"#1e40af"}}>New Job</span>
+          <button onClick={()=>setAddMode('plexxis')} style={{padding:"3px 10px",borderRadius:4,border:addMode==='plexxis'?"1px solid #2563eb":"1px solid #d1d5db",background:addMode==='plexxis'?"#2563eb":"white",color:addMode==='plexxis'?"white":"#6b7280",fontSize:11,fontWeight:600,cursor:"pointer"}}>Create in Plexxis + Board</button>
+          <button onClick={()=>setAddMode('board-only')} style={{padding:"3px 10px",borderRadius:4,border:addMode==='board-only'?"1px solid #6b7280":"1px solid #d1d5db",background:addMode==='board-only'?"#6b7280":"white",color:addMode==='board-only'?"white":"#6b7280",fontSize:11,fontWeight:600,cursor:"pointer"}}>Board Only</button>
+          {addMode==='plexxis'&&<span style={{fontSize:10,color:"#16a34a",fontWeight:600}}>✓ Job number auto-generated · Creates in Plexxis automatically</span>}
+          {addMode==='board-only'&&<span style={{fontSize:10,color:"#9ca3af"}}>Manual job number · No Plexxis sync</span>}
+        </div>
+        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(150px,1fr))",gap:8,alignItems:"end"}}>
+          {/* Row 1: Core info */}
+          <div style={{gridColumn:"span 2"}}><div style={S.lbl}>Job Name *</div><input value={nj.name} onChange={e=>setNj({...nj,name:e.target.value})} style={S.inp} placeholder="e.g. Falling Creek Police Station"/></div>
+          {addMode==='plexxis'&&<div style={{gridColumn:"span 2"}}><div style={S.lbl}>Customer / GC *</div><input value={nj.customer} onChange={e=>setNj({...nj,customer:e.target.value})} style={S.inp} placeholder="e.g. Hourigan Construction"/></div>}
+          <div><div style={S.lbl}>Location / City</div><input value={nj.location} onChange={e=>setNj({...nj,location:e.target.value})} style={S.inp} placeholder="Richmond"/></div>
+          
+          {/* Trade selection */}
+          <div><div style={S.lbl}>Trade</div><select value={nj.division} onChange={e=>{const d=e.target.value;const st=SUB_TRADE_OPTIONS[d];setNj({...nj,division:d,sub_trade:st?st[0]:'',crew:'',labor_type:''})}} style={S.inp}>{Object.keys(DIVISIONS).map(d=><option key={d}>{d}</option>)}</select></div>
+          {needsSubTrade&&<div><div style={S.lbl}>Sub-Trade *</div><select value={nj.sub_trade||needsSubTrade[0]} onChange={e=>setNj({...nj,sub_trade:e.target.value})} style={{...S.inp,borderColor:"#f59e0b",backgroundColor:"#fffbeb"}}>{needsSubTrade.map(st=><option key={st}>{st}</option>)}</select></div>}
+          
+          {addMode==='plexxis'&&<div><div style={S.lbl}>Job Type</div><select value={nj.job_type} onChange={e=>setNj({...nj,job_type:e.target.value})} style={S.inp}><option>Commercial</option><option>Residential</option><option>Time & Material</option></select></div>}
+          {addMode==='board-only'&&<div><div style={S.lbl}>Job #</div><input value={nj.job_number} onChange={e=>setNj({...nj,job_number:e.target.value})} style={{...S.inp,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}} placeholder="e.g. 126-001"/></div>}
+          
+          {/* Assignment */}
           <div><div style={S.lbl}>PM</div><select value={nj.pm} onChange={e=>setNj({...nj,pm:e.target.value})} style={S.inp}>{(refData?.pms||[]).map(p=><option key={p}>{p}</option>)}</select></div>
           <div><div style={S.lbl}>Site Super</div><input value={nj.site_super} onChange={e=>setNj({...nj,site_super:e.target.value})} style={S.inp} placeholder="e.g. R. Dawson"/></div>
           <div><div style={S.lbl}>Crew</div><select value={nj.crew} onChange={e=>setNj({...nj,crew:e.target.value,labor_type:(nj.division==="Unit Masonry"&&e.target.value)?"JRE":""})} style={S.inp}><option value="">Unassigned</option>{addCrews.map(c=><option key={c}>{c}</option>)}</select></div>
           {showLT&&<div><div style={S.lbl}>Labor Type</div><select value={nj.labor_type} onChange={e=>setNj({...nj,labor_type:e.target.value})} style={S.inp}><option value="JRE">JRE (In-House)</option><option value="MMA">MMA (Sub)</option></select></div>}
+          
+          {/* Schedule */}
           <div><div style={S.lbl}>Status</div><select value={nj.status} onChange={e=>setNj({...nj,status:e.target.value})} style={S.inp}>{Object.entries(STATUS_CFG).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></div>
-          <div><div style={S.lbl}>Start</div><input type="date" value={nj.start_date} onChange={e=>setNj({...nj,start_date:e.target.value})} style={S.inp}/></div>
-          <div><div style={S.lbl}>End</div><input type="date" value={nj.end_date} onChange={e=>setNj({...nj,end_date:e.target.value})} style={S.inp}/></div>
+          <div><div style={S.lbl}>Start *</div><input type="date" value={nj.start_date} onChange={e=>setNj({...nj,start_date:e.target.value})} style={S.inp}/></div>
+          <div><div style={S.lbl}>End *</div><input type="date" value={nj.end_date} onChange={e=>setNj({...nj,end_date:e.target.value})} style={S.inp}/></div>
           <div><div style={S.lbl}>Milestone</div><input value={nj.next_milestone} onChange={e=>setNj({...nj,next_milestone:e.target.value})} style={S.inp} placeholder="e.g. Scaffold 3/1"/></div>
-          <div style={{display:"flex",alignItems:"end"}}><button onClick={handleAdd} style={{padding:"7px 20px",borderRadius:6,border:"none",background:"#16a34a",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",width:"100%"}}>Add</button></div>
+          
+          {/* Submit */}
+          <div style={{display:"flex",alignItems:"end"}}><button onClick={handleAdd} disabled={generating} style={{padding:"7px 20px",borderRadius:6,border:"none",background:addMode==='plexxis'?"#16a34a":"#6b7280",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",width:"100%",opacity:generating?.6:1}}>{generating?"Creating...":(addMode==='plexxis'?"Create Job":"Add to Board")}</button></div>
         </div>
+        {addError&&<div style={{marginTop:8,fontSize:12,color:"#dc2626",fontWeight:600}}>⚠ {addError}</div>}
       </div>
     )}
 
