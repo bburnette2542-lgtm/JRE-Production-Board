@@ -434,6 +434,38 @@ app.post('/api/plexxis/refresh', requireAuth, (req, res) => {
   res.json({ success: true, message: 'Plexxis cache cleared' });
 });
 
+// Diagnostic: explore Plexxis API endpoints and field names
+app.get('/api/plexxis/explore/:endpoint', requireAuth, requireAdmin, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+  try {
+    const endpoint = '/' + req.params.endpoint;
+    const q = req.query.q ? JSON.parse(req.query.q) : {};
+    const limit = parseInt(req.query.limit) || 3;
+    
+    // Direct fetch with small limit for exploration
+    const token = await plexxis.getToken();
+    const qStr = Object.keys(q).length ? '&q=' + encodeURIComponent(JSON.stringify(q)) : '';
+    const url = 'https://jre.plexxis.software/ords/db1/dataverse' + endpoint + '?limit=' + limit + qStr;
+    const resp = await fetch(url, { headers: { 'Authorization': 'Bearer ' + token } });
+    if (!resp.ok) return res.status(resp.status).json({ error: 'Plexxis returned ' + resp.status, url });
+    const data = await resp.json();
+    
+    const items = data.items || [];
+    const fields = items.length > 0 ? Object.keys(items[0]) : [];
+    
+    res.json({
+      endpoint,
+      query: q,
+      total_returned: items.length,
+      hasMore: data.hasMore || false,
+      fields,
+      sample: items
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // ── REFERENCE DATA ──
 app.get('/api/reference', requireAuth, (req, res) => {
   res.json({
