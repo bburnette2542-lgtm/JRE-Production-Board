@@ -61,7 +61,7 @@ function LoginPage(){
         <div><label style={{fontSize:11,fontWeight:600,color:"#6b7280",textTransform:"uppercase"}}>Username</label><input value={u} onChange={e=>setU(e.target.value)} onKeyDown={e=>e.key==='Enter'&&go()} style={{width:"100%",padding:"10px 12px",borderRadius:6,border:"1px solid #d1d5db",fontSize:14,marginTop:4}} autoFocus/></div>
         <div><label style={{fontSize:11,fontWeight:600,color:"#6b7280",textTransform:"uppercase"}}>Password</label><input type="password" value={p} onChange={e=>setP(e.target.value)} onKeyDown={e=>e.key==='Enter'&&go()} style={{width:"100%",padding:"10px 12px",borderRadius:6,border:"1px solid #d1d5db",fontSize:14,marginTop:4}}/></div>
         {err&&<div style={{fontSize:12,color:"#dc2626",textAlign:"center"}}>{err}</div>}
-        <button onClick={go} disabled={ld} style={{padding:10,borderRadius:6,border:"none",background:"#2563eb",color:"white",fontSize:14,fontWeight:600,cursor:"pointer",marginTop:4,opacity:ld ? .7 : 1}}>{ld?"Signing in...":"Sign In"}</button>
+        <button onClick={go} disabled={ld} style={{padding:10,borderRadius:6,border:"none",background:"#2563eb",color:"white",fontSize:14,fontWeight:600,cursor:"pointer",marginTop:4,opacity:ld ? 0.7 : 1}}>{ld?"Signing in...":"Sign In"}</button>
       </div>
     </div>
   </div>);
@@ -110,13 +110,13 @@ function EditModal({job,refData,onSave,onDelete,onClose,isAdmin}){
           {isAdmin&&!confirmDel&&<button onClick={()=>setConfirmDel(true)} style={{padding:"8px 14px",borderRadius:6,border:"1px solid #fecaca",background:"#fef2f2",color:"#dc2626",fontSize:12,fontWeight:600,cursor:"pointer"}}>Delete Job</button>}
           {isAdmin&&confirmDel&&<div style={{display:"flex",alignItems:"center",gap:6}}>
             <span style={{fontSize:12,color:"#dc2626",fontWeight:600}}>Are you sure?</span>
-            <button onClick={async()=>{setDeleting(true);try{await onDelete(job.id);onClose()}catch(e){alert(e.message)}setDeleting(false)}} disabled={deleting} style={{padding:"6px 12px",borderRadius:5,border:"none",background:"#dc2626",color:"white",fontSize:11,fontWeight:600,cursor:"pointer",opacity:deleting ? .7 : 1}}>{deleting?"Deleting...":"Yes, Delete"}</button>
+            <button onClick={async()=>{setDeleting(true);try{await onDelete(job.id);onClose()}catch(e){alert(e.message)}setDeleting(false)}} disabled={deleting} style={{padding:"6px 12px",borderRadius:5,border:"none",background:"#dc2626",color:"white",fontSize:11,fontWeight:600,cursor:"pointer",opacity:deleting ? 0.7 : 1}}>{deleting?"Deleting...":"Yes, Delete"}</button>
             <button onClick={()=>setConfirmDel(false)} style={{padding:"6px 12px",borderRadius:5,border:"1px solid #d1d5db",background:"white",fontSize:11,fontWeight:600,cursor:"pointer"}}>No</button>
           </div>}
         </div>
         <div style={{display:"flex",gap:8}}>
           <button onClick={onClose} style={{padding:"8px 16px",borderRadius:6,border:"1px solid #d1d5db",background:"white",fontSize:12,fontWeight:600,cursor:"pointer"}}>Cancel</button>
-          <button onClick={handleSave} disabled={saving} style={{padding:"8px 20px",borderRadius:6,border:"none",background:"#2563eb",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",opacity:saving ? .7 : 1}}>{saving?"Saving...":"Save Changes"}</button>
+          <button onClick={handleSave} disabled={saving} style={{padding:"8px 20px",borderRadius:6,border:"none",background:"#2563eb",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",opacity:saving ? 0.7 : 1}}>{saving?"Saving...":"Save Changes"}</button>
         </div>
       </div>
     </div>
@@ -342,7 +342,7 @@ function AddScopeModal({parentJob,refData,onSave,onClose}){
       </div>
       <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:16}}>
         <button onClick={onClose} style={{padding:"8px 16px",borderRadius:6,border:"1px solid #d1d5db",background:"white",fontSize:12,fontWeight:600,cursor:"pointer"}}>Cancel</button>
-        <button onClick={go} disabled={saving} style={{padding:"8px 20px",borderRadius:6,border:"none",background:"#ea580c",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",opacity:saving ? .7 : 1}}>{saving?"Adding...":"Add Scope"}</button>
+        <button onClick={go} disabled={saving} style={{padding:"8px 20px",borderRadius:6,border:"none",background:"#ea580c",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",opacity:saving ? 0.7 : 1}}>{saving?"Adding...":"Add Scope"}</button>
       </div>
     </div>
   </div>);
@@ -515,7 +515,7 @@ function InboxView({apiFetch,user,refreshJobs}){
         <div><label style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase"}}>Subject</label><input value={manualSubject} onChange={e=>setManualSubject(e.target.value)} style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,marginTop:2}} placeholder="e.g. CBH Trade Meeting 2/17"/></div>
       </div>
       <textarea value={manualText} onChange={e=>setManualText(e.target.value)} rows={8} style={{width:"100%",padding:8,borderRadius:5,border:"1px solid #d1d5db",fontSize:12,resize:"vertical",marginBottom:8}} placeholder="Paste the full email text or meeting minutes here..."/>
-      <button onClick={submitManual} disabled={submitting} style={{padding:"8px 20px",borderRadius:6,border:"none",background:"#16a34a",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",opacity:submitting?.7:1}}>{submitting?"Parsing...":"Submit & Parse"}</button>
+      <button onClick={submitManual} disabled={submitting} style={{padding:"8px 20px",borderRadius:6,border:"none",background:"#16a34a",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",opacity:submitting ? 0.7 : 1}}>{submitting?"Parsing...":"Submit & Parse"}</button>
     </div>}
 
     {loading?<div style={{padding:40,textAlign:"center",color:"#9ca3af"}}>Loading...</div>:(
@@ -751,7 +751,7 @@ function Dashboard(){
           <div><div style={S.lbl}>Milestone</div><input value={nj.next_milestone} onChange={e=>setNj({...nj,next_milestone:e.target.value})} style={S.inp} placeholder="e.g. Scaffold 3/1"/></div>
           
           {/* Submit */}
-          <div style={{display:"flex",alignItems:"end"}}><button onClick={handleAdd} disabled={generating} style={{padding:"7px 20px",borderRadius:6,border:"none",background:addMode==='plexxis'?"#16a34a":"#6b7280",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",width:"100%",opacity:generating?.6:1}}>{generating?"Creating...":(addMode==='plexxis'?"Create Job":"Add to Board")}</button></div>
+          <div style={{display:"flex",alignItems:"end"}}><button onClick={handleAdd} disabled={generating} style={{padding:"7px 20px",borderRadius:6,border:"none",background:addMode==='plexxis'?"#16a34a":"#6b7280",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",width:"100%",opacity:generating ? 0.6 : 1}}>{generating?"Creating...":(addMode==='plexxis'?"Create Job":"Add to Board")}</button></div>
         </div>
         {addError&&<div style={{marginTop:8,fontSize:12,color:"#dc2626",fontWeight:600}}>⚠ {addError}</div>}
       </div>
@@ -774,7 +774,15 @@ function Dashboard(){
           <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(300px,1fr))",gap:8}}>
             {stoneSummary.neighborhoods.map(n=>{
               const onBoard=boardNumbers.has(n.job_number);
-              return <div key={n.job_number} style={{padding:"10px 12px",borderRadius:8,backgroundColor:"white",border:`1px solid ${onBoard?"#e7e5e4":"#fecaca"}`,borderLeft:`3px solid ${onBoard?"#78716c":"#dc2626"}`}}>
+              const pmLast = n.pm ? n.pm.split(' ').pop() : 'Butner';
+              async function addToBoard(){
+                try{
+                  await apiFetch('/api/jobs',{method:'POST',body:JSON.stringify({name:n.job_name,location:n.city||'',division:'Stone',crew:null,labor_type:null,pm:pmLast,site_super:null,status:'active',start_date:dateStr(today()),end_date:dateStr(addDays(today(),365)),progress:0,notes:'Auto-added from Plexxis stone summary',next_milestone:null,job_number:n.job_number})});
+                  refreshJobs();
+                  setStoneSummary({...stoneSummary});
+                }catch(e){alert(e.message)}
+              }
+              return <div key={n.job_number} style={{padding:"10px 12px",borderRadius:8,backgroundColor:"white",border:"1px solid "+(onBoard?"#e7e5e4":"#fecaca"),borderLeft:"3px solid "+(onBoard?"#78716c":"#dc2626")}}>
                 <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:4}}>
                   <span style={{fontSize:13,fontWeight:700,color:"#44403c"}}>{n.job_name}</span>
                   <span style={{fontSize:10,fontWeight:600,fontFamily:"'IBM Plex Mono',monospace",color:"#78716c"}}>{n.job_number}</span>
@@ -785,7 +793,7 @@ function Dashboard(){
                   <span>PM: <strong>{n.pm}</strong></span>
                   <span>GC: <strong>{n.customer}</strong></span>
                 </div>
-                {!onBoard&&<button onClick={async()=>{try{await apiFetch('/api/jobs',{method:'POST',body:JSON.stringify({name:n.job_name,location:n.city||'',division:'Stone',crew:null,labor_type:null,pm:(n.pm ? n.pm.split(' ').pop() : 'Butner'),site_super:null,status:'active',start_date:dateStr(today()),end_date:dateStr(addDays(today(),365)),progress:0,notes:'Auto-added from Plexxis stone summary',next_milestone:null,job_number:n.job_number})});refreshJobs();setStoneSummary({...stoneSummary})}catch(e){alert(e.message)}} style={{padding:"4px 12px",borderRadius:5,border:"none",background:"#78716c",color:"white",fontSize:11,fontWeight:600,cursor:"pointer"}}>+ Add to Board</button>}
+                {!onBoard&&<button onClick={addToBoard} style={{padding:"4px 12px",borderRadius:5,border:"none",background:"#78716c",color:"white",fontSize:11,fontWeight:600,cursor:"pointer"}}>+ Add to Board</button>}
                 {onBoard&&<span style={{fontSize:10,fontWeight:600,color:"#16a34a"}}>✓ On board</span>}
               </div>;
             })}
