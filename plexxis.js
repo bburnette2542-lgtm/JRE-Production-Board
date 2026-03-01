@@ -203,47 +203,54 @@ const getJobFinancials = cached('financials', async function (jobNumber) {
   // Get contracts (approved values + budget costs)
   const contracts = await plexxisFetch('/contracts', { job_number: { $eq: jobNumber } });
 
-  // Get invoice details for this job (same endpoint that works in getUnbilledLots)
-  const invoiceDetails = await plexxisFetch('/ar_invoice_details', { job_number: { $eq: jobNumber } });
+  // Get AR invoices — filter by main_job_number (not job_number)
+  const invoices = await plexxisFetch('/ar_invoices', { main_job_number: { $eq: jobNumber } });
 
   // Aggregate contract data
   let totalApproved = 0;
   let totalBudgetCost = 0;
+  let originalContract = 0;
+  let changeOrders = 0;
 
   for (const c of contracts) {
     totalApproved += (c.approved_amount || 0);
     totalBudgetCost += (c.budget_cost || 0);
+    if (c.contract_type === 'Contract' || c.contract_type === 'Lot') {
+      originalContract += (c.approved_amount || 0);
+    } else {
+      changeOrders += (c.approved_amount || 0);
+    }
   }
 
-  // Aggregate invoice data
-  let totalInvoiced = 0;
-  for (const d of invoiceDetails) {
-    totalInvoiced += (d.line_amount || 0);
+  // Aggregate AR invoice data
+  let totalBilled = 0;
+  let totalPaid = 0;
+  let totalOutstanding = 0;
+
+  for (const inv of invoices) {
+    totalBilled += (inv.full_sales || 0);
+    totalPaid += (inv.paid_amount || 0);
+    totalOutstanding += (inv.outstanding_amount || 0);
   }
 
-  // Use job-level fields where available
-  const originalContract = job.original_contract || totalApproved;
-  const costToDate = job.cost_to_date || 0;
-  const billedToDate = job.billed_to_date || totalInvoiced;
-  const paidToDate = job.paid_to_date || 0;
-  const currentContract = totalApproved || originalContract;
+  const currentContract = totalApproved || (job.original_contract || 0);
 
   return {
     job_number: jobNumber,
     job_name: job.job_name,
     status: job.job_status,
-    original_contract: originalContract,
-    approved_changes: currentContract - originalContract,
+    original_contract: originalContract || (job.original_contract || 0),
+    change_orders: changeOrders,
     current_contract: currentContract,
     budget_cost: totalBudgetCost,
-    cost_to_date: costToDate,
-    billed_to_date: billedToDate,
-    paid_to_date: paidToDate,
-    outstanding: billedToDate - paidToDate,
+    billed_to_date: totalBilled,
+    paid_to_date: totalPaid,
+    outstanding: totalOutstanding,
     margin_pct: currentContract > 0 ? Math.round((1 - totalBudgetCost / currentContract) * 100) : 0,
-    cost_pct: totalBudgetCost > 0 ? Math.round((costToDate / totalBudgetCost) * 100) : 0,
-    billed_pct: currentContract > 0 ? Math.round((billedToDate / currentContract) * 100) : 0,
+    billed_pct: currentContract > 0 ? Math.round((totalBilled / currentContract) * 100) : 0,
+    collected_pct: totalBilled > 0 ? Math.round((totalPaid / totalBilled) * 100) : 0,
     contract_count: contracts.length,
+    invoice_count: invoices.length,
   };
 });
 
