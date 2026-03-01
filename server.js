@@ -421,73 +421,153 @@ app.post('/api/plexxis/refresh', requireAuth, (req, res) => {
   res.json({ success: true, message: 'Plexxis cache cleared' });
 });
 
-// Get financials (budget vs actual) for ALL active jobs — Phase 1A
+// Get financials for a single job
+app.get('/api/plexxis/job-financials/:jobNumber', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+  try {
+    const financials = await plexxis.getJobFinancials(req.params.jobNumber);
+    res.json(financials);
+  } catch (err) {
+    console.error('Plexxis financials error:', err.message);
+    res.status(500).json({ error: 'Failed to fetch Plexxis financials' });
+  }
+});
+
+// Get financials for ALL active jobs (batch — uses board job numbers)
 app.get('/api/plexxis/all-financials', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   try {
-    const jobs = await plexxis.getAllJobFinancials();
-    res.json({ jobs });
+    // Get all job numbers from the production board that have a Plexxis job_number
+    const boardJobs = stmts.getAllJobsFlat.all();
+    const jobNumbers = [...new Set(boardJobs.filter(j => j.job_number).map(j => j.job_number))];
+    const data = await plexxis.getBatchFinancials(jobNumbers);
+    res.json(data);
   } catch (err) {
     console.error('Plexxis all-financials error:', err.message);
     res.status(500).json({ error: 'Failed to fetch Plexxis financials' });
   }
 });
 
-// Get unique customer names from Plexxis for autocomplete
-app.get('/api/plexxis/customers', requireAuth, async (req, res) => {
+// ── PLEXXIS JOB CREATION ──
+
+// Get next available job number for a trade prefix
+app.get('/api/plexxis/next-job-number/:prefix', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   try {
-    const customers = await plexxis.getCustomers();
-    res.json(customers);
+    const nextNumber = await plexxis.getNextJobNumber(req.params.prefix);
+    res.json({ next_job_number: nextNumber, prefix: req.params.prefix });
   } catch (err) {
-    console.error('Plexxis customers error:', err.message);
-    res.status(500).json({ error: 'Failed to fetch Plexxis customers' });
+    console.error('Next job number error:', err.message);
+    res.status(500).json({ error: 'Failed to get next job number from Plexxis' });
   }
 });
 
-// Create a new job in Plexxis + add to production board — Phase 4A foundation
+// Get trade prefix mapping
+app.get('/api/plexxis/trade-map', requireAuth, (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+  res.json({ trades: plexxis.TRADE_PREFIX_MAP, pm_names: plexxis.PM_NAME_MAP });
+});
+
+// Get Plexxis customers list (for autocomplete)
+app.get('/api/plexxis/customers', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+  try {
+    const search = req.query.search || '';
+    const query = search ? { customer_name: { $like: '%' + search + '%' } } : {};
+    const customers = await plexxis.plexxisFetchPublic('/customers', query);
+    res.json(customers);
+  } catch (err) {
+    // If /customers endpoint doesn't exist, pull unique customers from jobs
+    try {
+      const jobs = await plexxis.plexxisFetchPublic('/jobs', {});
+      const names = [...new Set(jobs.map(j => j.customer_name).filter(Boolean))].sort();
+      res.json(names.map(n => ({ customer_name: n })));
+    } catch (err2) {
+      console.error('Customers error:', err2.message);
+      res.status(500).json({ error: 'Failed to fetch customers' });
+    }
+  }
+});
+
+// Create job in BOTH Plexxis and Production Board
 app.post('/api/plexxis/create-job', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
-  const { name, customer, job_type, division, sub_trade, crew, labor_type, pm, site_super, status, start_date, end_date, notes, next_milestone, location } = req.body;
-
-  if (!name || !customer) return res.status(400).json({ error: 'Job name and customer required' });
+  
+  const { name, location, division, sub_trade, crew, labor_type, pm, site_super, status,
+          start_date, end_date, notes, next_milestone, customer, job_type } = req.body;
+  
+  if (!name || !division || !pm || !start_date || !end_date) {
+    return res.status(400).json({ error: 'Name, division, PM, start and end date required' });
+  }
+  if (!customer) {
+    return res.status(400).json({ error: 'Customer/GC name required for Plexxis' });
+  }
 
   try {
-    // 1. Create in Plexxis (generates job number automatically)
-    const plexxisResult = await plexxis.createPlexxisJob({
-      name, customer, job_type, division, sub_trade, pm, start_date, end_date, location
-    });
+    // 1. Determine trade prefix from division + sub_trade
+    const tradeKey = sub_trade || division;
+    const tradeInfo = plexxis.TRADE_PREFIX_MAP[tradeKey];
+    if (!tradeInfo) {
+      return res.status(400).json({ error: 'Unknown trade: ' + tradeKey });
+    }
 
-    // 2. Add to production board with the generated job number
+    // 2. Get next job number from Plexxis
+    const job_number = await plexxis.getNextJobNumber(tradeInfo.prefix);
+    console.log('Generated job number:', job_number, 'for trade:', tradeKey);
+
+    // 3. Create in Plexxis FIRST
+    const plexxisDivision = tradeInfo.divisions[0] || null;
+    const plexxisResult = await plexxis.createJobInPlexxis({
+      job_number,
+      job_name: name,
+      job_type: job_type || 'Commercial',
+      customer,
+      division: plexxisDivision,
+      project_manager: pm,
+      start_date,
+      est_completion_date: end_date,
+      city: location || null,
+    });
+    console.log('Plexxis create result:', JSON.stringify(plexxisResult));
+
+    // 4. CHECK for Plexxis errors — don't create on board if Plexxis failed
+    if (plexxisResult.success === 'false' || plexxisResult.success === false || plexxisResult.errors > 0) {
+      const errMsg = plexxisResult.error || 'Plexxis rejected the job creation';
+      console.error('Plexxis create failed:', errMsg);
+      return res.status(400).json({ 
+        error: 'Plexxis error: ' + errMsg,
+        job_number,
+        plexxis_response: plexxisResult 
+      });
+    }
+
+    // 5. Plexxis succeeded — now create on Production Board
     const boardResult = stmts.createJob.run({
       name,
       location: location || null,
-      division: division || 'Unit Masonry',
+      division,
       crew: crew || null,
       labor_type: labor_type || null,
-      pm: pm || 'Gladwell',
+      pm,
       site_super: site_super || null,
       status: status || 'pending',
-      start_date: start_date || new Date().toISOString().split('T')[0],
-      end_date: end_date || new Date().toISOString().split('T')[0],
+      start_date,
+      end_date,
       progress: 0,
       notes: notes || null,
       next_milestone: next_milestone || null,
       parent_id: null,
       created_by: req.user.id,
-      job_number: plexxisResult.job_number,
+      job_number,
     });
-
+    
     const job = stmts.getJobById.get(boardResult.lastInsertRowid);
-
-    // Clear financials cache so the new job shows up
-    plexxis.clearCache();
-
+    
     res.json({
       success: true,
-      job_number: plexxisResult.job_number,
-      board_job: job,
-      plexxis_division: plexxisResult.division_name,
+      job,
+      job_number,
+      plexxis_response: plexxisResult,
     });
   } catch (err) {
     console.error('Create job error:', err.message);
