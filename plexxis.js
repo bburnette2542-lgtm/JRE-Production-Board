@@ -248,72 +248,28 @@ const getJobFinancials = cached('financials', async function (jobNumber) {
 });
 
 // ── Get financials for a batch of job numbers ──
-const getBatchFinancials = cached('batch-financials', async function (jobNumbers) {
+async function getBatchFinancials(jobNumbers) {
   if (!jobNumbers || !jobNumbers.length) return { job_count: 0, jobs: {} };
 
-  // Pull ALL contracts and invoices in bulk, then filter client-side
-  // This is 2 paginated API calls total, regardless of how many jobs
-  const allContracts = await plexxisFetch('/contracts', {});
-  const allInvoices = await plexxisFetch('/ar_invoices', {});
-
-  // Index contracts by job_number (exclude Void)
-  const contractsByJob = {};
-  allContracts.forEach(c => {
-    if (c.contract_status === 'Void') return;
-    if (!contractsByJob[c.job_number]) contractsByJob[c.job_number] = [];
-    contractsByJob[c.job_number].push(c);
-  });
-
-  // Index invoices by main_job_number
-  const invoicesByJob = {};
-  allInvoices.forEach(i => {
-    if (!invoicesByJob[i.main_job_number]) invoicesByJob[i.main_job_number] = [];
-    invoicesByJob[i.main_job_number].push(i);
-  });
-
-  // Build financials for each requested job number
+  // Fetch per-job in parallel batches of 10, reusing the cached getJobFinancials
   const results = {};
-  for (const jn of jobNumbers) {
-    const contracts = contractsByJob[jn] || [];
-    const invoices = invoicesByJob[jn] || [];
-
-    const totalApproved = contracts.reduce((s, c) => s + (c.approved_amount || 0), 0);
-    const budgetCost = contracts.reduce((s, c) => s + (c.budget_cost || 0), 0);
-    const budgetLab = contracts.reduce((s, c) => s + (c.budget_lab || 0), 0);
-    const budgetMat = contracts.reduce((s, c) => s + (c.budget_mat || 0), 0);
-    const budgetEqp = contracts.reduce((s, c) => s + (c.budget_eqp || 0), 0);
-    const budgetSub = contracts.reduce((s, c) => s + (c.budget_sub || 0), 0);
-
-    const extras = contracts.filter(c => c.contract_type !== 'Contract');
-    const extrasValue = extras.reduce((s, c) => s + (c.approved_amount || 0), 0);
-
-    const totalBilled = invoices.reduce((s, i) => s + (i.full_sales || 0), 0);
-    const totalPaid = invoices.reduce((s, i) => s + (i.paid_amount || 0), 0);
-    const totalOutstanding = invoices.reduce((s, i) => s + (i.outstanding_amount || 0), 0);
-    const holdback = invoices.reduce((s, i) => s + (i.holdback || 0), 0);
-
-    // Skip jobs with no data at all
-    if (totalApproved === 0 && budgetCost === 0 && totalBilled === 0) continue;
-
-    results[jn] = {
-      job_number: jn,
-      contract_value: totalApproved,
-      budget_cost: budgetCost,
-      budget_margin: totalApproved - budgetCost,
-      margin_pct: totalApproved > 0 ? Math.round((1 - budgetCost / totalApproved) * 100) : 0,
-      budget_lab: budgetLab,
-      budget_mat: budgetMat,
-      budget_eqp: budgetEqp,
-      budget_sub: budgetSub,
-      extras_count: extras.length,
-      extras_value: extrasValue,
-      total_billed: totalBilled,
-      total_paid: totalPaid,
-      total_outstanding: totalOutstanding,
-      holdback: holdback,
-      billed_pct: totalApproved > 0 ? Math.round(totalBilled / totalApproved * 100) : 0,
-      collected_pct: totalBilled > 0 ? Math.round(totalPaid / totalBilled * 100) : 0,
-    };
+  const batchSize = 10;
+  
+  for (let i = 0; i < jobNumbers.length; i += batchSize) {
+    const batch = jobNumbers.slice(i, i + batchSize);
+    const promises = batch.map(async (jn) => {
+      try {
+        const fin = await getJobFinancials(jn);
+        // Skip jobs with no contract data
+        if (fin.contract_value === 0 && fin.budget_cost === 0 && fin.total_billed === 0) return null;
+        return fin;
+      } catch (e) {
+        console.error('Financials error for', jn, e.message);
+        return null;
+      }
+    });
+    const batchResults = await Promise.all(promises);
+    batchResults.forEach(r => { if (r) results[r.job_number] = r; });
   }
 
   return {
@@ -324,7 +280,7 @@ const getBatchFinancials = cached('batch-financials', async function (jobNumbers
     total_outstanding: Object.values(results).reduce((s, r) => s + r.total_outstanding, 0),
     jobs: results,
   };
-});
+}
 
 // ── Clear cache (for manual refresh) ──
 function clearCache() {
