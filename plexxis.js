@@ -385,4 +385,4 @@ async function createJobInPlexxis({ job_number, job_name, job_type, customer, di
   return result;
 }
 
-module.exports = { getUnbilledLots, getStoneSummary, getJobFinancials, getBatchFinancials, clearCache, getNextJobNumber, createJobInPlexxis, TRADE_PREFIX_MAP, PM_NAME_MAP };
+module.exports = { getUnbilledLots, getStoneSummary, getJobFinancials, getBatchFinancials, clearCache, getNextJobNumber, createJobInPlexxis, TRADE_PREFIX_MAP, PM_NAME_MAP, plexxisFetchPublic: plexxisFetch };
