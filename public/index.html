@@ -590,6 +590,7 @@ function Dashboard(){
   const[showAdd,setShowAdd]=useState(false);const[loading,setLoading]=useState(true);
   const[allFinancials,setAllFinancials]=useState(null);
   const[customers,setCustomers]=useState([]);
+  const[stoneSummary,setStoneSummary]=useState(null);const[stoneOpen,setStoneOpen]=useState(false);
 
   const emptyJob={name:"",location:"",division:"Unit Masonry",sub_trade:"",crew:"",labor_type:"",pm:user?.display_name||"Gladwell",site_super:"",status:"pending",start_date:"",end_date:"",notes:"",next_milestone:"",job_number:"",customer:"",job_type:"Commercial"};
   const[nj,setNj]=useState(emptyJob);
@@ -600,6 +601,8 @@ function Dashboard(){
   useEffect(()=>{Promise.all([apiFetch('/api/jobs'),apiFetch('/api/reference')]).then(([j,r])=>{setJobs(j);setRefData(r);setLoading(false)}).catch(e=>{console.error(e);setLoading(false)})},[apiFetch]);
   // Load financials separately (can be slower, doesn't block board render)
   useEffect(()=>{apiFetch('/api/plexxis/all-financials').then(d=>setAllFinancials(d?.jobs||{})).catch(e=>console.error('Financials load error:',e))},[apiFetch]);
+  // Load stone summary
+  useEffect(()=>{apiFetch('/api/plexxis/stone-summary').then(d=>setStoneSummary(d)).catch(e=>console.error('Stone summary error:',e))},[apiFetch]);
   // Load customers when add form opens
   useEffect(()=>{if(showAdd&&addMode==='plexxis'&&customers.length===0){apiFetch('/api/plexxis/customers').then(c=>{const names=(Array.isArray(c)?c:[]).map(x=>(typeof x==='string'?x:x?.name||x?.customer_name)||'').filter(Boolean);setCustomers([...new Set(names)].sort())}).catch(e=>console.error('Customers load error:',e))}},[showAdd,addMode]);
   const refreshJobs=useCallback(async()=>{setJobs(await apiFetch('/api/jobs'))},[apiFetch]);
@@ -753,6 +756,43 @@ function Dashboard(){
         {addError&&<div style={{marginTop:8,fontSize:12,color:"#dc2626",fontWeight:600}}>⚠ {addError}</div>}
       </div>
     )}
+
+    {/* ═══════ STONE BILLING SUMMARY ═══════ */}
+    {stoneSummary&&stoneSummary.active_neighborhoods>0&&(()=>{
+      const boardNumbers=new Set(jobs.map(j=>j.job_number).filter(Boolean));
+      const missing=stoneSummary.neighborhoods.filter(n=>!boardNumbers.has(n.job_number));
+      const hasMissing=missing.length>0;
+      return <div style={{margin:"12px 24px 0",backgroundColor:hasMissing?"#fef2f2":"#f5f5f4",borderRadius:10,border:`1px solid ${hasMissing?"#fecaca":"#e7e5e4"}`,overflow:"hidden"}}>
+        <div onClick={()=>setStoneOpen(!stoneOpen)} style={{padding:"10px 14px",cursor:"pointer",display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}>
+          <span style={{fontSize:13,fontWeight:700,color:"#78716c"}}>Stone Billing Summary</span>
+          <span style={{fontSize:11,fontWeight:600,fontFamily:"'IBM Plex Mono',monospace",color:"#78716c"}}>{stoneSummary.total_unbilled_lots} unbilled lots</span>
+          <span style={{fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#dc2626"}}>${stoneSummary.total_outstanding.toLocaleString()}</span>
+          {hasMissing&&<span style={{fontSize:10,fontWeight:700,padding:"2px 8px",borderRadius:4,backgroundColor:"#dc2626",color:"white"}}>{missing.length} not on board</span>}
+          <span style={{marginLeft:"auto",fontSize:11,color:"#9ca3af"}}>{stoneOpen?"▲ collapse":"▼ expand"}</span>
+        </div>
+        {stoneOpen&&<div style={{padding:"0 14px 12px"}}>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(300px,1fr))",gap:8}}>
+            {stoneSummary.neighborhoods.map(n=>{
+              const onBoard=boardNumbers.has(n.job_number);
+              return <div key={n.job_number} style={{padding:"10px 12px",borderRadius:8,backgroundColor:"white",border:`1px solid ${onBoard?"#e7e5e4":"#fecaca"}`,borderLeft:`3px solid ${onBoard?"#78716c":"#dc2626"}`}}>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:4}}>
+                  <span style={{fontSize:13,fontWeight:700,color:"#44403c"}}>{n.job_name}</span>
+                  <span style={{fontSize:10,fontWeight:600,fontFamily:"'IBM Plex Mono',monospace",color:"#78716c"}}>{n.job_number}</span>
+                </div>
+                <div style={{display:"flex",gap:12,fontSize:11,color:"#6b7280",flexWrap:"wrap",marginBottom:4}}>
+                  <span>Unbilled: <strong style={{color:"#dc2626"}}>{n.total_unbilled_lots} lots</strong></span>
+                  <span>Outstanding: <strong style={{color:"#dc2626"}}>${n.total_outstanding.toLocaleString()}</strong></span>
+                  <span>PM: <strong>{n.pm}</strong></span>
+                  <span>GC: <strong>{n.customer}</strong></span>
+                </div>
+                {!onBoard&&<button onClick={async()=>{try{await apiFetch('/api/jobs',{method:'POST',body:JSON.stringify({name:n.job_name,location:n.city||'',division:'Stone',crew:null,labor_type:null,pm:n.pm?.split(' ').pop()||'Butner',site_super:null,status:'active',start_date:dateStr(today()),end_date:dateStr(addDays(today(),365)),progress:0,notes:'Auto-added from Plexxis stone summary',next_milestone:null,job_number:n.job_number})});refreshJobs();setStoneSummary({...stoneSummary})}catch(e){alert(e.message)}} style={{padding:"4px 12px",borderRadius:5,border:"none",background:"#78716c",color:"white",fontSize:11,fontWeight:600,cursor:"pointer"}}>+ Add to Board</button>}
+                {onBoard&&<span style={{fontSize:10,fontWeight:600,color:"#16a34a"}}>✓ On board</span>}
+              </div>;
+            })}
+          </div>
+        </div>}
+      </div>;
+    })()}
 
     {/* ═══════ VIEWS ═══════ */}
     <div style={{padding:"16px 24px 32px"}}>
