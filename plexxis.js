@@ -252,4 +252,4 @@ function clearCache() {
   Object.keys(_cache).forEach(k => delete _cache[k]);
 }
 
-module.exports = { getUnbilledLots, getStoneSummary, getJobFinancials, clearCache };
+module.exports = { getUnbilledLots, getStoneSummary, getJobFinancials, clearCache, getToken };
