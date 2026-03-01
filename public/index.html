@@ -785,7 +785,7 @@ function Dashboard(){
                   <span>PM: <strong>{n.pm}</strong></span>
                   <span>GC: <strong>{n.customer}</strong></span>
                 </div>
-                {!onBoard&&<button onClick={async()=>{try{await apiFetch('/api/jobs',{method:'POST',body:JSON.stringify({name:n.job_name,location:n.city||'',division:'Stone',crew:null,labor_type:null,pm:n.pm?.split(' ').pop()||'Butner',site_super:null,status:'active',start_date:dateStr(today()),end_date:dateStr(addDays(today(),365)),progress:0,notes:'Auto-added from Plexxis stone summary',next_milestone:null,job_number:n.job_number})});refreshJobs();setStoneSummary({...stoneSummary})}catch(e){alert(e.message)}} style={{padding:"4px 12px",borderRadius:5,border:"none",background:"#78716c",color:"white",fontSize:11,fontWeight:600,cursor:"pointer"}}>+ Add to Board</button>}
+                {!onBoard&&<button onClick={async()=>{try{await apiFetch('/api/jobs',{method:'POST',body:JSON.stringify({name:n.job_name,location:n.city||'',division:'Stone',crew:null,labor_type:null,pm:(n.pm?n.pm.split(' ').pop():'Butner'),site_super:null,status:'active',start_date:dateStr(today()),end_date:dateStr(addDays(today(),365)),progress:0,notes:'Auto-added from Plexxis stone summary',next_milestone:null,job_number:n.job_number})});refreshJobs();setStoneSummary({...stoneSummary})}catch(e){alert(e.message)}} style={{padding:"4px 12px",borderRadius:5,border:"none",background:"#78716c",color:"white",fontSize:11,fontWeight:600,cursor:"pointer"}}>+ Add to Board</button>}
                 {onBoard&&<span style={{fontSize:10,fontWeight:600,color:"#16a34a"}}>✓ On board</span>}
               </div>;
             })}
