@@ -421,6 +421,30 @@ app.post('/api/plexxis/refresh', requireAuth, (req, res) => {
   res.json({ success: true, message: 'Plexxis cache cleared' });
 });
 
+// Get financials for a single job
+app.get('/api/plexxis/job-financials/:jobNumber', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+  try {
+    const financials = await plexxis.getJobFinancials(req.params.jobNumber);
+    res.json(financials);
+  } catch (err) {
+    console.error('Plexxis financials error:', err.message);
+    res.status(500).json({ error: 'Failed to fetch Plexxis financials' });
+  }
+});
+
+// Get financials for ALL active jobs (batch)
+app.get('/api/plexxis/all-financials', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+  try {
+    const data = await plexxis.getAllJobFinancials();
+    res.json(data);
+  } catch (err) {
+    console.error('Plexxis all-financials error:', err.message);
+    res.status(500).json({ error: 'Failed to fetch Plexxis financials' });
+  }
+});
+
 // ── REFERENCE DATA ──
 app.get('/api/reference', requireAuth, (req, res) => {
   res.json({
