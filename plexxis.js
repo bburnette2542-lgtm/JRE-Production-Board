@@ -27,7 +27,7 @@ async function getToken() {
   if (!resp.ok) throw new Error('Plexxis auth failed: ' + resp.status);
   const data = await resp.json();
   _token = data.access_token;
-  _tokenExpiry = Date.now() + ((data.expires_in || 3600) - 60) * 1000;
+  _tokenExpiry = Date.now() + ((data.expires_in || 3600) - 60) * 1000; // refresh 60s early
   return _token;
 }
 
@@ -40,6 +40,7 @@ async function plexxisFetch(endpoint, query = {}) {
   if (!resp.ok) throw new Error('Plexxis API error: ' + resp.status + ' on ' + endpoint);
   const data = await resp.json();
 
+  // Handle pagination
   let items = data.items || [];
   let next = data.hasMore ? data.next : null;
   while (next) {
@@ -55,7 +56,7 @@ async function plexxisFetch(endpoint, query = {}) {
 
 // ── Simple cache ──
 const _cache = {};
-const CACHE_TTL = 5 * 60 * 1000;
+const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
 function cached(key, fn) {
   return async function (...args) {
@@ -70,27 +71,33 @@ function cached(key, fn) {
 
 // ── Get unbilled lots for a specific job ──
 const getUnbilledLots = cached('lots', async function (jobNumber) {
+  // Pull contracts (lots only)
   const contracts = await plexxisFetch('/contracts', {
     job_number: { $eq: jobNumber },
     contract_type: { $eq: 'Lot' }
   });
 
+  // Pull all invoice details for this job
   const invoiceDetails = await plexxisFetch('/ar_invoice_details', {
     job_number: { $eq: jobNumber }
   });
 
+  // Sum invoiced amounts by contract reference
   const invoiced = {};
   invoiceDetails.forEach(d => {
     invoiced[d.contract_ref] = (invoiced[d.contract_ref] || 0) + (d.line_amount || 0);
   });
 
+  // Pull extras too (change orders under lots)
   const extras = await plexxisFetch('/contracts', {
     job_number: { $eq: jobNumber },
     contract_type: { $like: '%Extra%' }
   });
 
+  // Map extras to their parent lots
   const extrasByLot = {};
   extras.forEach(e => {
+    // E-000024-01 → L-000024
     const parentRef = 'L-' + e.reference.split('-')[1];
     if (!extrasByLot[parentRef]) extrasByLot[parentRef] = [];
     const inv = invoiced[e.reference] || 0;
@@ -103,13 +110,14 @@ const getUnbilledLots = cached('lots', async function (jobNumber) {
     });
   });
 
+  // Build lot results — only unbilled
   const lots = [];
   for (const c of contracts) {
     const inv = invoiced[c.reference] || 0;
     const approved = c.approved_amount || 0;
     if (approved <= 0) continue;
     const pct = Math.round((inv / approved) * 100);
-    if (pct >= 100) continue;
+    if (pct >= 100) continue; // fully billed, skip
 
     const lotExtras = extrasByLot[c.reference] || [];
     const extrasTotal = lotExtras.reduce((s, e) => s + e.approved, 0);
@@ -119,7 +127,7 @@ const getUnbilledLots = cached('lots', async function (jobNumber) {
       ref: c.reference,
       contract_id: c.contract_id,
       description: c.description,
-      approved,
+      approved: approved,
       invoiced: inv,
       outstanding: approved - inv,
       invoiced_pct: pct,
@@ -138,6 +146,7 @@ const getUnbilledLots = cached('lots', async function (jobNumber) {
 
 // ── Get ALL residential neighborhoods with unbilled lots ──
 const getStoneSummary = cached('summary', async function () {
+  // Get all active residential jobs
   const statusValues = ['Work in Progress - Green', 'Work in Progress - Yellow', 'Work in Progress - Red'];
   let allJobs = [];
 
@@ -149,11 +158,13 @@ const getStoneSummary = cached('summary', async function () {
     allJobs = allJobs.concat(jobs);
   }
 
+  // For each job, get unbilled lot count
   const results = [];
   for (const job of allJobs) {
     try {
       const lots = await getUnbilledLots(job.job_number);
       const totalOutstanding = lots.reduce((s, l) => s + l.outstanding, 0);
+
       results.push({
         job_number: job.job_number,
         job_name: job.job_name,
@@ -162,13 +173,14 @@ const getStoneSummary = cached('summary', async function () {
         city: job.city,
         total_unbilled_lots: lots.length,
         total_outstanding: totalOutstanding,
-        lots,
+        lots: lots,
       });
     } catch (e) {
       console.error('Error fetching lots for', job.job_number, e.message);
     }
   }
 
+  // Only return neighborhoods that have unbilled lots
   const active = results.filter(r => r.total_unbilled_lots > 0);
   active.sort((a, b) => b.total_outstanding - a.total_outstanding);
 
@@ -181,299 +193,109 @@ const getStoneSummary = cached('summary', async function () {
   };
 });
 
-// ── Get financials for a single job (contract/billing view) ──
+// ── Get financial summary for ANY job (1A: Budget vs. Actual) ──
 const getJobFinancials = cached('financials', async function (jobNumber) {
+  // Pull ALL contracts for this job (lots, base, extras — everything)
   const contracts = await plexxisFetch('/contracts', {
     job_number: { $eq: jobNumber }
   });
 
-  const invoices = await plexxisFetch('/ar_invoices', {
-    main_job_number: { $eq: jobNumber }
-  });
-
-  const approved = contracts.filter(c => c.contract_status !== 'Void');
-  const totalApproved = approved.reduce((s, c) => s + (c.approved_amount || 0), 0);
-  const budgetLab = approved.reduce((s, c) => s + (c.budget_lab || 0), 0);
-  const budgetMat = approved.reduce((s, c) => s + (c.budget_mat || 0), 0);
-  const budgetEqp = approved.reduce((s, c) => s + (c.budget_eqp || 0), 0);
-  const budgetSub = approved.reduce((s, c) => s + (c.budget_sub || 0), 0);
-  const budgetMsc = approved.reduce((s, c) => s + (c.budget_msc || 0), 0);
-  const budgetCost = approved.reduce((s, c) => s + (c.budget_cost || 0), 0);
-
-  const extras = approved.filter(c => c.contract_type !== 'Contract');
-  const extrasValue = extras.reduce((s, c) => s + (c.approved_amount || 0), 0);
-
-  const totalBilled = invoices.reduce((s, i) => s + (i.full_sales || 0), 0);
-  const totalPaid = invoices.reduce((s, i) => s + (i.paid_amount || 0), 0);
-  const totalOutstanding = invoices.reduce((s, i) => s + (i.outstanding_amount || 0), 0);
-  const holdback = invoices.reduce((s, i) => s + (i.holdback || 0), 0);
-
-  return {
-    job_number: jobNumber,
-    contract_value: totalApproved,
-    budget_cost: budgetCost,
-    budget_margin: totalApproved - budgetCost,
-    margin_pct: totalApproved > 0 ? Math.round((1 - budgetCost / totalApproved) * 100) : 0,
-    budget_lab: budgetLab,
-    budget_mat: budgetMat,
-    budget_eqp: budgetEqp,
-    budget_sub: budgetSub,
-    budget_msc: budgetMsc,
-    extras_count: extras.length,
-    extras_value: extrasValue,
-    total_billed: totalBilled,
-    total_paid: totalPaid,
-    total_outstanding: totalOutstanding,
-    holdback,
-    billed_pct: totalApproved > 0 ? Math.round(totalBilled / totalApproved * 100) : 0,
-    collected_pct: totalBilled > 0 ? Math.round(totalPaid / totalBilled * 100) : 0,
-  };
-});
-
-// ── Get financials for a batch of job numbers ──
-async function getBatchFinancials(jobNumbers) {
-  if (!jobNumbers || !jobNumbers.length) return { job_count: 0, jobs: {} };
-
-  const results = {};
-  const batchSize = 10;
-  
-  for (let i = 0; i < jobNumbers.length; i += batchSize) {
-    const batch = jobNumbers.slice(i, i + batchSize);
-    const promises = batch.map(async (jn) => {
-      try {
-        const fin = await getJobFinancials(jn);
-        if (fin.contract_value === 0 && fin.budget_cost === 0 && fin.total_billed === 0) return null;
-        return fin;
-      } catch (e) {
-        console.error('Financials error for', jn, e.message);
-        return null;
-      }
-    });
-    const batchResults = await Promise.all(promises);
-    batchResults.forEach(r => { if (r) results[r.job_number] = r; });
-  }
-
-  return {
-    job_count: Object.keys(results).length,
-    total_contract_value: Object.values(results).reduce((s, r) => s + r.contract_value, 0),
-    total_budget_cost: Object.values(results).reduce((s, r) => s + r.budget_cost, 0),
-    total_billed: Object.values(results).reduce((s, r) => s + r.total_billed, 0),
-    total_outstanding: Object.values(results).reduce((s, r) => s + r.total_outstanding, 0),
-    jobs: results,
-  };
-}
-
-// ══════════════════════════════════════════════════════════════
-// BUDGET VS ACTUAL (actual cost tracking from Plexxis)
-// Uses /job_budget_vs_actual endpoint
-// ══════════════════════════════════════════════════════════════
-
-const getJobBudgetVsActual = cached('bva', async function (jobNumber) {
-  const rows = await plexxisFetch('/job_budget_vs_actual', {
+  // Pull all invoice details for this job
+  const invoiceDetails = await plexxisFetch('/ar_invoice_details', {
     job_number: { $eq: jobNumber }
   });
 
-  const byType = {};
-  let totalBudgetRevised = 0, totalActualPosted = 0, totalActualCommitted = 0;
-  let totalActualTotal = 0, totalBudgetOriginal = 0, totalBudgetExtras = 0;
+  // Aggregate totals
+  let contractValue = 0;
+  let budgetCost = 0;
+  let changeOrders = 0;
+  let originalContract = 0;
 
-  for (const r of rows) {
-    const type = r.expense_type || 'Other';
-    if (!byType[type]) {
-      byType[type] = {
-        expense_type: type,
-        budget_original: 0, budget_extras: 0, budget_revised: 0,
-        actual_committed: 0, actual_posted: 0, actual_total: 0,
-        hours_budget: 0, hours_actual: 0,
-      };
+  const costCodeBreakdown = {};
+
+  for (const c of contracts) {
+    const approved = c.approved_amount || 0;
+    const budget = c.budget_cost || 0;
+    contractValue += approved;
+    budgetCost += budget;
+
+    // Track original vs change orders
+    const ctype = (c.contract_type || '').toLowerCase();
+    if (ctype.includes('extra') || ctype.includes('change')) {
+      changeOrders += approved;
+    } else {
+      originalContract += approved;
     }
-    const t = byType[type];
-    t.budget_original += r.cost_budget_original || 0;
-    t.budget_extras += r.cost_budget_extras || 0;
-    t.budget_revised += r.cost_budget_revised || 0;
-    t.actual_committed += r.cost_actual_committed || 0;
-    t.actual_posted += r.cost_actual_posted || 0;
-    t.actual_total += r.cost_actual_total || 0;
-    t.hours_budget += r.hours_budget_revised || 0;
-    t.hours_actual += r.hours_actual_total || 0;
 
-    totalBudgetOriginal += r.cost_budget_original || 0;
-    totalBudgetExtras += r.cost_budget_extras || 0;
-    totalBudgetRevised += r.cost_budget_revised || 0;
-    totalActualPosted += r.cost_actual_posted || 0;
-    totalActualCommitted += r.cost_actual_committed || 0;
-    totalActualTotal += r.cost_actual_total || 0;
+    // Cost code breakdown if available
+    const cc = c.cost_code || 'Unassigned';
+    if (!costCodeBreakdown[cc]) costCodeBreakdown[cc] = { approved: 0, budget: 0, billed: 0 };
+    costCodeBreakdown[cc].approved += approved;
+    costCodeBreakdown[cc].budget += budget;
   }
 
-  const byDivision = {};
-  for (const r of rows) {
-    const div = r.division || 'Not Specified';
-    if (!byDivision[div]) {
-      byDivision[div] = { division: div, budget_revised: 0, actual_total: 0, actual_posted: 0, actual_committed: 0 };
+  // Sum billed amounts
+  let billedToDate = 0;
+  for (const d of invoiceDetails) {
+    billedToDate += d.line_amount || 0;
+    const cc = d.cost_code || 'Unassigned';
+    if (costCodeBreakdown[cc]) {
+      costCodeBreakdown[cc].billed += d.line_amount || 0;
     }
-    const d = byDivision[div];
-    d.budget_revised += r.cost_budget_revised || 0;
-    d.actual_total += r.cost_actual_total || 0;
-    d.actual_posted += r.cost_actual_posted || 0;
-    d.actual_committed += r.cost_actual_committed || 0;
   }
 
-  const variance = totalBudgetRevised - totalActualTotal;
-  const rnd = v => Math.round(v * 100) / 100;
+  const outstanding = contractValue - billedToDate;
+  const marginPct = contractValue > 0 ? Math.round((1 - budgetCost / contractValue) * 100) : 0;
+  const billedPct = contractValue > 0 ? Math.round((billedToDate / contractValue) * 100) : 0;
 
   return {
     job_number: jobNumber,
-    summary: {
-      budget_original: rnd(totalBudgetOriginal),
-      budget_extras: rnd(totalBudgetExtras),
-      budget_revised: rnd(totalBudgetRevised),
-      actual_posted: rnd(totalActualPosted),
-      actual_committed: rnd(totalActualCommitted),
-      actual_total: rnd(totalActualTotal),
-      variance: rnd(variance),
-      variance_pct: totalBudgetRevised > 0 ? Math.round((variance / totalBudgetRevised) * 100) : 0,
-    },
-    by_expense_type: Object.values(byType).map(t => ({
-      ...t,
-      budget_original: rnd(t.budget_original), budget_extras: rnd(t.budget_extras),
-      budget_revised: rnd(t.budget_revised), actual_committed: rnd(t.actual_committed),
-      actual_posted: rnd(t.actual_posted), actual_total: rnd(t.actual_total),
-      variance: rnd(t.budget_revised - t.actual_total),
-    })),
-    by_division: Object.values(byDivision)
-      .filter(d => d.budget_revised !== 0 || d.actual_total !== 0)
-      .map(d => ({
-        ...d,
-        budget_revised: rnd(d.budget_revised), actual_total: rnd(d.actual_total),
-        actual_posted: rnd(d.actual_posted), actual_committed: rnd(d.actual_committed),
-        variance: rnd(d.budget_revised - d.actual_total),
-      })),
-    raw_count: rows.length,
+    contract_value: contractValue,
+    original_contract: originalContract,
+    change_orders: changeOrders,
+    budget_cost: budgetCost,
+    billed_to_date: billedToDate,
+    outstanding: outstanding,
+    margin_pct: marginPct,
+    billed_pct: billedPct,
+    contract_count: contracts.length,
+    invoice_count: invoiceDetails.length,
   };
 });
 
-async function getBatchBudgetVsActual(jobNumbers) {
-  if (!jobNumbers || !jobNumbers.length) return { job_count: 0, jobs: {} };
+// ── Get ALL WIP jobs from Plexxis (1C: Reconciliation) ──
+const getWIPJobs = cached('wip', async function () {
+  const statusValues = [
+    'Work in Progress - Green',
+    'Work in Progress - Yellow',
+    'Work in Progress - Red',
+    'Monthly Billing'
+  ];
+  let allJobs = [];
 
-  const results = {};
-  const batchSize = 10;
-  
-  for (let i = 0; i < jobNumbers.length; i += batchSize) {
-    const batch = jobNumbers.slice(i, i + batchSize);
-    const promises = batch.map(async (jn) => {
-      try {
-        const bva = await getJobBudgetVsActual(jn);
-        if (bva.raw_count === 0) return null;
-        return bva;
-      } catch (e) {
-        console.error('BVA error for', jn, e.message);
-        return null;
-      }
+  for (const status of statusValues) {
+    const jobs = await plexxisFetch('/jobs', {
+      job_status: { $eq: status }
     });
-    const batchResults = await Promise.all(promises);
-    batchResults.forEach(r => { if (r) results[r.job_number] = r; });
+    allJobs = allJobs.concat(jobs);
   }
 
-  return { job_count: Object.keys(results).length, jobs: results };
-}
+  return allJobs.map(j => ({
+    job_number: j.job_number,
+    job_name: j.job_name,
+    job_status: j.job_status,
+    job_type: j.job_type,
+    customer: j.customer_name,
+    pm: j.project_manager,
+    city: j.city,
+    division: j.division,
+    original_contract: j.original_contract || 0,
+  }));
+});
 
 // ── Clear cache (for manual refresh) ──
 function clearCache() {
   Object.keys(_cache).forEach(k => delete _cache[k]);
 }
 
-// ── Generic POST call ──
-async function plexxisPost(endpoint, body) {
-  const token = await getToken();
-  const url = PLEXXIS_BASE + endpoint;
-  const resp = await fetch(url, {
-    method: 'POST',
-    headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
-  });
-  const text = await resp.text();
-  let data;
-  try { data = JSON.parse(text); } catch (e) { data = { raw: text }; }
-  if (!resp.ok) throw new Error('Plexxis POST error: ' + resp.status + ' on ' + endpoint + ' — ' + (data.error || data.raw || ''));
-  return data;
-}
-
-// ── Trade prefix mapping ──
-const TRADE_PREFIX_MAP = {
-  'Unit Masonry':        { prefix: '1', divisions: ['UNIT MASONRY'] },
-  'Joint Sealants':      { prefix: '2', divisions: ['JOINT SEALANTS'] },
-  'Air & Water Barrier': { prefix: '2', divisions: ['FLUID-APPLIED AB'] },
-  'Siding & Trim':       { prefix: '3', divisions: ['SIDING'] },
-  'EIFS':                { prefix: '4', divisions: ['EIFS'] },
-  'Stucco':              { prefix: '4', divisions: ['PORTLAND CEMENT S'] },
-  'Comm Repairs':        { prefix: '5', divisions: ['COMMERCIAL REPAIRS'] },
-  'Res Repairs':         { prefix: '5', divisions: ['RESIDENTIAL REPAIRS'] },
-  'Stone':               { prefix: '6', divisions: ['NATURAL STONE VENEER'] },
-  'Package Project':     { prefix: '7', divisions: [] },
-};
-
-// ── Get next available job number for a trade prefix ──
-async function getNextJobNumber(prefix) {
-  const year = String(new Date().getFullYear()).slice(-2);
-  const pattern = prefix + year;
-  
-  const jobs = await plexxisFetch('/jobs', {
-    job_number: { $like: pattern + '%' }
-  });
-  
-  let highest = 0;
-  for (const job of jobs) {
-    const parts = job.job_number.split('-');
-    if (parts.length === 2) {
-      const seq = parseInt(parts[1]);
-      if (!isNaN(seq) && seq > highest) highest = seq;
-    }
-  }
-  
-  const next = String(highest + 1).padStart(3, '0');
-  return prefix + year + '-' + next;
-}
-
-// ── PM name mapping (board display name → Plexxis full name) ──
-const PM_NAME_MAP = {
-  'Gladwell': 'Michael S. Gladwell',
-  'Weaver': 'Jesse A. Weaver',
-  'Butner': 'William C. Butner',
-  'Castellanos': 'Arnold M. Castellanos',
-  'Bankston': 'Christopher S. Bankston',
-  'Hunter': 'Edward H. Hunter',
-};
-
-// ── Create job in Plexxis ──
-async function createJobInPlexxis({ job_number, job_name, job_type, customer, division, project_manager, start_date, est_completion_date, city }) {
-  const body = {
-    job_number,
-    job_name,
-    job_type: job_type || 'Commercial',
-    branch: 'GENERAL',
-    customer: customer || '',
-  };
-  
-  if (division) body.division = division;
-  if (project_manager && PM_NAME_MAP[project_manager]) {
-    body.project_manager = PM_NAME_MAP[project_manager];
-  } else if (project_manager) {
-    body.project_manager = project_manager;
-  }
-  if (start_date) body.start_date = start_date;
-  if (est_completion_date) body.est_completion_date = est_completion_date;
-  if (city) body.city = city;
-  body.province = 'VA';
-  
-  const result = await plexxisPost('/jobs_upsert', body);
-  return result;
-}
-
-module.exports = {
-  getUnbilledLots, getStoneSummary,
-  getJobFinancials, getBatchFinancials,
-  getJobBudgetVsActual, getBatchBudgetVsActual,
-  clearCache, getNextJobNumber, createJobInPlexxis,
-  TRADE_PREFIX_MAP, PM_NAME_MAP,
-  plexxisFetchPublic: plexxisFetch,
-};
+module.exports = { getUnbilledLots, getStoneSummary, getJobFinancials, getWIPJobs, clearCache };
