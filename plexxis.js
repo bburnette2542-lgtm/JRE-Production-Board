@@ -54,6 +54,97 @@ async function plexxisFetch(endpoint, query = {}) {
   return items;
 }
 
+// ── Generic POST call ──
+async function plexxisPost(endpoint, body) {
+  const token = await getToken();
+  const url = PLEXXIS_BASE + endpoint;
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Authorization': 'Bearer ' + token,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(body)
+  });
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    throw new Error('Plexxis POST error: ' + resp.status + ' on ' + endpoint + ' — ' + errText);
+  }
+  return resp.json();
+}
+
+// ── Board division → trade prefix ──
+const TRADE_PREFIX = {
+  'Unit Masonry': '1',
+  'Joint Sealants': '2',
+  'Air & Water Barrier': '2',
+  'Siding & Trim': '3',
+  'EIFS/Stucco': '4',
+  'Comm/Res Repairs': '5',
+  'Stone': '6',
+  'Package Project': '7',
+};
+
+// ── Board division → Plexxis division name ──
+const PLEXXIS_DIVISION = {
+  'Unit Masonry': 'UNIT MASONRY',
+  'Joint Sealants': 'JOINT SEALANTS',
+  'Air & Water Barrier': 'FLUID-APPLIED AB',
+  'Siding & Trim': 'SIDING',
+  'EIFS/Stucco': 'EIFS',
+  'Comm/Res Repairs': 'COMMERCIAL REPAIRS',
+  'Stone': 'NATURAL STONE VENEER',
+  'Package Project': 'NA',
+};
+
+// ── Generate next job number for a trade ──
+async function getNextJobNumber(division) {
+  const prefix = TRADE_PREFIX[division];
+  if (!prefix) throw new Error('Unknown division for job numbering: ' + division);
+
+  const yy = String(new Date().getFullYear()).slice(-2);
+  const pattern = prefix + yy;
+
+  const existing = await plexxisFetch('/jobs', {
+    job_number: { $like: pattern + '%' }
+  });
+
+  let maxSeq = 0;
+  for (const j of existing) {
+    const parts = (j.job_number || '').split('-');
+    if (parts.length === 2) {
+      const seq = parseInt(parts[1]);
+      if (!isNaN(seq) && seq > maxSeq) maxSeq = seq;
+    }
+  }
+
+  return prefix + yy + '-' + String(maxSeq + 1).padStart(3, '0');
+}
+
+// ── Create job in Plexxis ──
+async function createJobInPlexxis({ jobName, jobType, customer, division, pm, startDate, endDate, location, originalContract }) {
+  const jobNumber = await getNextJobNumber(division);
+  const plexxisDivision = PLEXXIS_DIVISION[division] || 'NA';
+
+  const payload = {
+    job_number: jobNumber,
+    job_name: jobName,
+    job_type: jobType || 'Commercial',
+    branch: 'GENERAL',
+    customer: customer || '',
+    division: plexxisDivision,
+  };
+
+  if (pm) payload.project_manager = pm;
+  if (startDate) payload.start_date = startDate;
+  if (endDate) payload.est_completion_date = endDate;
+  if (location) payload.city = location;
+  if (originalContract) payload.original_contract = originalContract;
+
+  const result = await plexxisPost('/jobs_upsert', payload);
+  return { job_number: jobNumber, plexxis_response: result };
+}
+
 // ── Simple cache ──
 const _cache = {};
 const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
@@ -298,4 +389,4 @@ function clearCache() {
   Object.keys(_cache).forEach(k => delete _cache[k]);
 }
 
-module.exports = { getUnbilledLots, getStoneSummary, getJobFinancials, getWIPJobs, clearCache };
+module.exports = { getUnbilledLots, getStoneSummary, getJobFinancials, getWIPJobs, getNextJobNumber, createJobInPlexxis, clearCache };
