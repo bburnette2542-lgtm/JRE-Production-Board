@@ -57,7 +57,6 @@ app.get('/api/jobs', requireAuth, (req, res) => {
   res.json(result);
 });
 
-// Flat list (all jobs including scopes) for calendar
 app.get('/api/jobs/flat', requireAuth, (req, res) => {
   res.json(stmts.getAllJobsFlat.all());
 });
@@ -377,7 +376,7 @@ Rules:
   }
 }
 
-// ── PLEXXIS INTEGRATION (Stone Lot Data) ──
+// ── PLEXXIS INTEGRATION ──
 let plexxis = null;
 try {
   if (process.env.PLEXXIS_CLIENT_ID && process.env.PLEXXIS_CLIENT_SECRET) {
@@ -421,7 +420,7 @@ app.post('/api/plexxis/refresh', requireAuth, (req, res) => {
   res.json({ success: true, message: 'Plexxis cache cleared' });
 });
 
-// Get financials for a single job
+// Get financials for a single job (contract/billing view)
 app.get('/api/plexxis/job-financials/:jobNumber', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   try {
@@ -433,11 +432,10 @@ app.get('/api/plexxis/job-financials/:jobNumber', requireAuth, async (req, res) 
   }
 });
 
-// Get financials for ALL active jobs (batch — uses board job numbers)
+// Get financials for ALL active jobs (batch)
 app.get('/api/plexxis/all-financials', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   try {
-    // Get all job numbers from the production board that have a Plexxis job_number
     const boardJobs = stmts.getAllJobsFlat.all();
     const jobNumbers = [...new Set(boardJobs.filter(j => j.job_number).map(j => j.job_number))];
     const data = await plexxis.getBatchFinancials(jobNumbers);
@@ -448,9 +446,38 @@ app.get('/api/plexxis/all-financials', requireAuth, async (req, res) => {
   }
 });
 
+// ══════════════════════════════════════════════════════════════
+// BUDGET VS ACTUAL (actual cost tracking from Plexxis)
+// ══════════════════════════════════════════════════════════════
+
+// Get budget vs actual for a single job
+app.get('/api/plexxis/job-actuals/:jobNumber', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+  try {
+    const data = await plexxis.getJobBudgetVsActual(req.params.jobNumber);
+    res.json(data);
+  } catch (err) {
+    console.error('Plexxis actuals error:', err.message);
+    res.status(500).json({ error: 'Failed to fetch Plexxis actuals' });
+  }
+});
+
+// Get budget vs actual for ALL active jobs (batch)
+app.get('/api/plexxis/all-actuals', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+  try {
+    const boardJobs = stmts.getAllJobsFlat.all();
+    const jobNumbers = [...new Set(boardJobs.filter(j => j.job_number).map(j => j.job_number))];
+    const data = await plexxis.getBatchBudgetVsActual(jobNumbers);
+    res.json(data);
+  } catch (err) {
+    console.error('Plexxis all-actuals error:', err.message);
+    res.status(500).json({ error: 'Failed to fetch Plexxis actuals' });
+  }
+});
+
 // ── PLEXXIS JOB CREATION ──
 
-// Get next available job number for a trade prefix
 app.get('/api/plexxis/next-job-number/:prefix', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   try {
@@ -462,13 +489,11 @@ app.get('/api/plexxis/next-job-number/:prefix', requireAuth, async (req, res) =>
   }
 });
 
-// Get trade prefix mapping
 app.get('/api/plexxis/trade-map', requireAuth, (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   res.json({ trades: plexxis.TRADE_PREFIX_MAP, pm_names: plexxis.PM_NAME_MAP });
 });
 
-// Get Plexxis customers list (for autocomplete)
 app.get('/api/plexxis/customers', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   try {
@@ -477,7 +502,6 @@ app.get('/api/plexxis/customers', requireAuth, async (req, res) => {
     const customers = await plexxis.plexxisFetchPublic('/customers', query);
     res.json(customers);
   } catch (err) {
-    // If /customers endpoint doesn't exist, pull unique customers from jobs
     try {
       const jobs = await plexxis.plexxisFetchPublic('/jobs', {});
       const names = [...new Set(jobs.map(j => j.customer_name).filter(Boolean))].sort();
@@ -489,7 +513,6 @@ app.get('/api/plexxis/customers', requireAuth, async (req, res) => {
   }
 });
 
-// Create job in BOTH Plexxis and Production Board
 app.post('/api/plexxis/create-job', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   
@@ -504,18 +527,15 @@ app.post('/api/plexxis/create-job', requireAuth, async (req, res) => {
   }
 
   try {
-    // 1. Determine trade prefix from division + sub_trade
     const tradeKey = sub_trade || division;
     const tradeInfo = plexxis.TRADE_PREFIX_MAP[tradeKey];
     if (!tradeInfo) {
       return res.status(400).json({ error: 'Unknown trade: ' + tradeKey });
     }
 
-    // 2. Get next job number from Plexxis
     const job_number = await plexxis.getNextJobNumber(tradeInfo.prefix);
     console.log('Generated job number:', job_number, 'for trade:', tradeKey);
 
-    // 3. Create in Plexxis FIRST
     const plexxisDivision = tradeInfo.divisions[0] || null;
     const plexxisResult = await plexxis.createJobInPlexxis({
       job_number,
@@ -530,7 +550,6 @@ app.post('/api/plexxis/create-job', requireAuth, async (req, res) => {
     });
     console.log('Plexxis create result:', JSON.stringify(plexxisResult));
 
-    // 4. CHECK for Plexxis errors — don't create on board if Plexxis failed
     if (plexxisResult.success === 'false' || plexxisResult.success === false || plexxisResult.errors > 0) {
       const errMsg = plexxisResult.error || 'Plexxis rejected the job creation';
       console.error('Plexxis create failed:', errMsg);
@@ -541,7 +560,6 @@ app.post('/api/plexxis/create-job', requireAuth, async (req, res) => {
       });
     }
 
-    // 5. Plexxis succeeded — now create on Production Board
     const boardResult = stmts.createJob.run({
       name,
       location: location || null,
