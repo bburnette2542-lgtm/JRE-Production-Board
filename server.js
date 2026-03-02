@@ -433,6 +433,52 @@ app.get('/api/plexxis/job-financials/:jobNumber', requireAuth, async (req, res) 
   }
 });
 
+// Preview next available job number for a division
+app.get('/api/plexxis/next-job-number/:division', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+  try {
+    const jobNumber = await plexxis.getNextJobNumber(decodeURIComponent(req.params.division));
+    res.json({ division: req.params.division, next_job_number: jobNumber });
+  } catch (err) {
+    console.error('Next job number error:', err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Create job in Plexxis and update board job with the new number
+app.post('/api/plexxis/create-job', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+  const { board_job_id, job_name, job_type, customer, division, pm, start_date, end_date, location, original_contract } = req.body;
+  if (!job_name || !division) return res.status(400).json({ error: 'Job name and division required' });
+  try {
+    const result = await plexxis.createJobInPlexxis({
+      jobName: job_name, jobType: job_type, customer, division, pm,
+      startDate: start_date, endDate: end_date, location, originalContract: original_contract,
+    });
+
+    // If a board job ID was provided, update it with the new Plexxis job number
+    if (board_job_id) {
+      const boardJob = stmts.getJobById.get(board_job_id);
+      if (boardJob) {
+        stmts.updateJob.run({
+          id: boardJob.id, name: boardJob.name, location: boardJob.location, division: boardJob.division,
+          crew: boardJob.crew, labor_type: boardJob.labor_type, pm: boardJob.pm, site_super: boardJob.site_super,
+          status: boardJob.status, start_date: boardJob.start_date, end_date: boardJob.end_date,
+          progress: boardJob.progress, notes: boardJob.notes, next_milestone: boardJob.next_milestone,
+          job_number: result.job_number,
+        });
+        stmts.logChange.run(boardJob.id, req.user.id, 'job_number', boardJob.job_number || null, result.job_number);
+      }
+    }
+
+    plexxis.clearCache();
+    res.json({ success: true, job_number: result.job_number, board_job_id: board_job_id || null, plexxis_response: result.plexxis_response });
+  } catch (err) {
+    console.error('Create Plexxis job error:', err.message);
+    res.status(500).json({ error: 'Failed to create job in Plexxis: ' + err.message });
+  }
+});
+
 // 1C: Reconciliation — compare Plexxis WIP vs board jobs
 app.get('/api/plexxis/reconciliation', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
