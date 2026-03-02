@@ -76,6 +76,86 @@ db.exec(`
     reviewed_at TEXT,
     created_at TEXT DEFAULT (datetime('now'))
   );
+
+  -- ═══════════════════════════════════════════
+  -- PHASE 2A: FISHBOWL INVENTORY TABLES
+  -- ═══════════════════════════════════════════
+
+  -- Cached Fishbowl part catalog
+  CREATE TABLE IF NOT EXISTS fb_parts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fb_part_id INTEGER,
+    part_number TEXT UNIQUE NOT NULL,
+    description TEXT,
+    category TEXT,
+    uom TEXT,
+    active INTEGER DEFAULT 1,
+    avg_cost REAL DEFAULT 0,
+    std_cost REAL DEFAULT 0,
+    last_cost REAL DEFAULT 0,
+    vendor TEXT,
+    synced_at TEXT DEFAULT (datetime('now'))
+  );
+
+  -- Cached Fishbowl inventory levels
+  CREATE TABLE IF NOT EXISTS fb_inventory (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    part_number TEXT NOT NULL,
+    location_name TEXT,
+    qty_on_hand REAL DEFAULT 0,
+    qty_allocated REAL DEFAULT 0,
+    qty_available REAL DEFAULT 0,
+    qty_on_order REAL DEFAULT 0,
+    synced_at TEXT DEFAULT (datetime('now')),
+    UNIQUE(part_number, location_name)
+  );
+
+  -- Cycle count records (Sean's physical counts vs Fishbowl)
+  CREATE TABLE IF NOT EXISTS inventory_counts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    part_number TEXT NOT NULL,
+    part_description TEXT,
+    location_name TEXT,
+    system_qty REAL,
+    counted_qty REAL NOT NULL,
+    variance REAL,
+    variance_pct REAL,
+    counted_by INTEGER REFERENCES users(id),
+    counted_by_name TEXT,
+    notes TEXT,
+    status TEXT DEFAULT 'pending',
+    reviewed_by INTEGER REFERENCES users(id),
+    reviewed_at TEXT,
+    counted_at TEXT DEFAULT (datetime('now'))
+  );
+
+  -- Storage locations and capacity (Phase 2B foundation)
+  CREATE TABLE IF NOT EXISTS storage_locations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT UNIQUE NOT NULL,
+    description TEXT,
+    facility TEXT NOT NULL,
+    zone_type TEXT,
+    sq_feet REAL DEFAULT 0,
+    covered INTEGER DEFAULT 0,
+    conditioned INTEGER DEFAULT 0,
+    max_pallets INTEGER DEFAULT 0,
+    current_utilization REAL DEFAULT 0,
+    notes TEXT,
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+
+  -- Sync log — tracks when data was last pulled from Fishbowl
+  CREATE TABLE IF NOT EXISTS fb_sync_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sync_type TEXT NOT NULL,
+    status TEXT NOT NULL,
+    parts_synced INTEGER DEFAULT 0,
+    inventory_synced INTEGER DEFAULT 0,
+    errors TEXT,
+    started_at TEXT DEFAULT (datetime('now')),
+    completed_at TEXT
+  );
 `);
 
 // Migrations for existing DBs
@@ -121,6 +201,74 @@ const stmts = {
   getAllSuggestions: db.prepare('SELECT s.*, e.subject as email_subject, e.sender as email_sender, e.received_at as email_received FROM inbox_suggestions s JOIN inbox_emails e ON s.email_id=e.id ORDER BY s.created_at DESC LIMIT 100'),
   updateSuggestionStatus: db.prepare(`UPDATE inbox_suggestions SET status=?, reviewed_by=?, reviewed_at=datetime('now') WHERE id=?`),
   deleteInboxEmail: db.prepare('DELETE FROM inbox_emails WHERE id = ?'),
+
+  // ═══ INVENTORY ═══
+
+  // Parts
+  upsertPart: db.prepare(`INSERT INTO fb_parts (fb_part_id, part_number, description, category, uom, active, avg_cost, std_cost, last_cost, vendor, synced_at)
+    VALUES (@fb_part_id, @part_number, @description, @category, @uom, @active, @avg_cost, @std_cost, @last_cost, @vendor, datetime('now'))
+    ON CONFLICT(part_number) DO UPDATE SET
+      fb_part_id=@fb_part_id, description=@description, category=@category, uom=@uom, active=@active,
+      avg_cost=@avg_cost, std_cost=@std_cost, last_cost=@last_cost, vendor=@vendor, synced_at=datetime('now')`),
+  getAllParts: db.prepare(`SELECT p.*, COALESCE(i.total_on_hand, 0) as qty_on_hand, COALESCE(i.total_available, 0) as qty_available
+    FROM fb_parts p
+    LEFT JOIN (SELECT part_number, SUM(qty_on_hand) as total_on_hand, SUM(qty_available) as total_available FROM fb_inventory GROUP BY part_number) i
+    ON p.part_number = i.part_number
+    WHERE p.active = 1 ORDER BY p.part_number`),
+  getPartsByCategory: db.prepare(`SELECT p.*, COALESCE(i.total_on_hand, 0) as qty_on_hand, COALESCE(i.total_available, 0) as qty_available
+    FROM fb_parts p
+    LEFT JOIN (SELECT part_number, SUM(qty_on_hand) as total_on_hand, SUM(qty_available) as total_available FROM fb_inventory GROUP BY part_number) i
+    ON p.part_number = i.part_number
+    WHERE p.active = 1 AND p.category = ? ORDER BY p.part_number`),
+  searchParts: db.prepare(`SELECT p.*, COALESCE(i.total_on_hand, 0) as qty_on_hand, COALESCE(i.total_available, 0) as qty_available
+    FROM fb_parts p
+    LEFT JOIN (SELECT part_number, SUM(qty_on_hand) as total_on_hand, SUM(qty_available) as total_available FROM fb_inventory GROUP BY part_number) i
+    ON p.part_number = i.part_number
+    WHERE p.active = 1 AND (p.part_number LIKE ? OR p.description LIKE ?) ORDER BY p.part_number LIMIT 100`),
+  getPartByNumber: db.prepare('SELECT * FROM fb_parts WHERE part_number = ?'),
+  getPartsCount: db.prepare('SELECT COUNT(*) as count FROM fb_parts WHERE active = 1'),
+  getPartsWithStock: db.prepare('SELECT COUNT(DISTINCT p.part_number) as count FROM fb_parts p INNER JOIN fb_inventory i ON p.part_number = i.part_number WHERE p.active = 1 AND i.qty_on_hand > 0'),
+
+  // Inventory
+  upsertInventory: db.prepare(`INSERT INTO fb_inventory (part_number, location_name, qty_on_hand, qty_allocated, qty_available, qty_on_order, synced_at)
+    VALUES (@part_number, @location_name, @qty_on_hand, @qty_allocated, @qty_available, @qty_on_order, datetime('now'))
+    ON CONFLICT(part_number, location_name) DO UPDATE SET
+      qty_on_hand=@qty_on_hand, qty_allocated=@qty_allocated, qty_available=@qty_available, qty_on_order=@qty_on_order, synced_at=datetime('now')`),
+  getInventoryForPart: db.prepare('SELECT * FROM fb_inventory WHERE part_number = ? ORDER BY location_name'),
+  getInventorySummary: db.prepare(`SELECT category, COUNT(*) as part_count,
+    SUM(CASE WHEN i.total_on_hand > 0 THEN 1 ELSE 0 END) as with_stock,
+    SUM(COALESCE(i.total_on_hand, 0)) as total_qty,
+    SUM(COALESCE(i.total_on_hand, 0) * p.avg_cost) as total_value
+    FROM fb_parts p
+    LEFT JOIN (SELECT part_number, SUM(qty_on_hand) as total_on_hand FROM fb_inventory GROUP BY part_number) i ON p.part_number = i.part_number
+    WHERE p.active = 1 GROUP BY category ORDER BY total_value DESC`),
+  clearInventory: db.prepare('DELETE FROM fb_inventory'),
+
+  // Cycle Counts
+  createCount: db.prepare(`INSERT INTO inventory_counts (part_number, part_description, location_name, system_qty, counted_qty, variance, variance_pct, counted_by, counted_by_name, notes, status)
+    VALUES (@part_number, @part_description, @location_name, @system_qty, @counted_qty, @variance, @variance_pct, @counted_by, @counted_by_name, @notes, @status)`),
+  getCounts: db.prepare('SELECT * FROM inventory_counts ORDER BY counted_at DESC LIMIT 200'),
+  getPendingCounts: db.prepare("SELECT * FROM inventory_counts WHERE status = 'pending' ORDER BY counted_at DESC"),
+  getCountsByPart: db.prepare('SELECT * FROM inventory_counts WHERE part_number = ? ORDER BY counted_at DESC LIMIT 20'),
+  updateCountStatus: db.prepare(`UPDATE inventory_counts SET status=?, reviewed_by=?, reviewed_at=datetime('now') WHERE id=?`),
+
+  // Storage Locations
+  upsertStorageLocation: db.prepare(`INSERT INTO storage_locations (name, description, facility, zone_type, sq_feet, covered, conditioned, max_pallets, current_utilization, notes, updated_at)
+    VALUES (@name, @description, @facility, @zone_type, @sq_feet, @covered, @conditioned, @max_pallets, @current_utilization, @notes, datetime('now'))
+    ON CONFLICT(name) DO UPDATE SET
+      description=@description, facility=@facility, zone_type=@zone_type, sq_feet=@sq_feet, covered=@covered, conditioned=@conditioned,
+      max_pallets=@max_pallets, current_utilization=@current_utilization, notes=@notes, updated_at=datetime('now')`),
+  getStorageLocations: db.prepare('SELECT * FROM storage_locations ORDER BY facility, name'),
+  getStorageSummary: db.prepare(`SELECT facility, SUM(sq_feet) as total_sqft, SUM(max_pallets) as total_pallets,
+    SUM(CASE WHEN covered = 1 THEN sq_feet ELSE 0 END) as covered_sqft,
+    AVG(current_utilization) as avg_utilization
+    FROM storage_locations GROUP BY facility`),
+
+  // Sync Log
+  createSyncLog: db.prepare(`INSERT INTO fb_sync_log (sync_type, status) VALUES (?, ?)`),
+  updateSyncLog: db.prepare(`UPDATE fb_sync_log SET status=?, parts_synced=?, inventory_synced=?, errors=?, completed_at=datetime('now') WHERE id=?`),
+  getLastSync: db.prepare(`SELECT * FROM fb_sync_log WHERE status = 'completed' ORDER BY completed_at DESC LIMIT 1`),
+  getRecentSyncs: db.prepare('SELECT * FROM fb_sync_log ORDER BY started_at DESC LIMIT 20'),
 };
 
 module.exports = { db, stmts };
