@@ -57,6 +57,7 @@ app.get('/api/jobs', requireAuth, (req, res) => {
   res.json(result);
 });
 
+// Flat list (all jobs including scopes) for calendar
 app.get('/api/jobs/flat', requireAuth, (req, res) => {
   res.json(stmts.getAllJobsFlat.all());
 });
@@ -376,7 +377,7 @@ Rules:
   }
 }
 
-// ── PLEXXIS INTEGRATION ──
+// ── PLEXXIS INTEGRATION (Stone Lot Data) ──
 let plexxis = null;
 try {
   if (process.env.PLEXXIS_CLIENT_ID && process.env.PLEXXIS_CLIENT_SECRET) {
@@ -420,7 +421,7 @@ app.post('/api/plexxis/refresh', requireAuth, (req, res) => {
   res.json({ success: true, message: 'Plexxis cache cleared' });
 });
 
-// Get financials for a single job (contract/billing view)
+// 1A: Get financial summary for ANY job
 app.get('/api/plexxis/job-financials/:jobNumber', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   try {
@@ -428,168 +429,70 @@ app.get('/api/plexxis/job-financials/:jobNumber', requireAuth, async (req, res) 
     res.json(financials);
   } catch (err) {
     console.error('Plexxis financials error:', err.message);
-    res.status(500).json({ error: 'Failed to fetch Plexxis financials' });
+    res.status(500).json({ error: 'Failed to fetch Plexxis financial data' });
   }
 });
 
-// Get financials for ALL active jobs (batch)
-app.get('/api/plexxis/all-financials', requireAuth, async (req, res) => {
+// 1C: Reconciliation — compare Plexxis WIP vs board jobs
+app.get('/api/plexxis/reconciliation', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   try {
+    const wipJobs = await plexxis.getWIPJobs();
     const boardJobs = stmts.getAllJobsFlat.all();
-    const jobNumbers = [...new Set(boardJobs.filter(j => j.job_number).map(j => j.job_number))];
-    const data = await plexxis.getBatchFinancials(jobNumbers);
-    res.json(data);
-  } catch (err) {
-    console.error('Plexxis all-financials error:', err.message);
-    res.status(500).json({ error: 'Failed to fetch Plexxis financials' });
-  }
-});
 
-// ══════════════════════════════════════════════════════════════
-// BUDGET VS ACTUAL (actual cost tracking from Plexxis)
-// ══════════════════════════════════════════════════════════════
-
-// Get budget vs actual for a single job
-app.get('/api/plexxis/job-actuals/:jobNumber', requireAuth, async (req, res) => {
-  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
-  try {
-    const data = await plexxis.getJobBudgetVsActual(req.params.jobNumber);
-    res.json(data);
-  } catch (err) {
-    console.error('Plexxis actuals error:', err.message);
-    res.status(500).json({ error: 'Failed to fetch Plexxis actuals' });
-  }
-});
-
-// Get budget vs actual for ALL active jobs (batch)
-app.get('/api/plexxis/all-actuals', requireAuth, async (req, res) => {
-  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
-  try {
-    const boardJobs = stmts.getAllJobsFlat.all();
-    const jobNumbers = [...new Set(boardJobs.filter(j => j.job_number).map(j => j.job_number))];
-    const data = await plexxis.getBatchBudgetVsActual(jobNumbers);
-    res.json(data);
-  } catch (err) {
-    console.error('Plexxis all-actuals error:', err.message);
-    res.status(500).json({ error: 'Failed to fetch Plexxis actuals' });
-  }
-});
-
-// ── PLEXXIS JOB CREATION ──
-
-app.get('/api/plexxis/next-job-number/:prefix', requireAuth, async (req, res) => {
-  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
-  try {
-    const nextNumber = await plexxis.getNextJobNumber(req.params.prefix);
-    res.json({ next_job_number: nextNumber, prefix: req.params.prefix });
-  } catch (err) {
-    console.error('Next job number error:', err.message);
-    res.status(500).json({ error: 'Failed to get next job number from Plexxis' });
-  }
-});
-
-app.get('/api/plexxis/trade-map', requireAuth, (req, res) => {
-  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
-  res.json({ trades: plexxis.TRADE_PREFIX_MAP, pm_names: plexxis.PM_NAME_MAP });
-});
-
-app.get('/api/plexxis/customers', requireAuth, async (req, res) => {
-  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
-  try {
-    const search = req.query.search || '';
-    const query = search ? { customer_name: { $like: '%' + search + '%' } } : {};
-    const customers = await plexxis.plexxisFetchPublic('/customers', query);
-    res.json(customers);
-  } catch (err) {
-    try {
-      const jobs = await plexxis.plexxisFetchPublic('/jobs', {});
-      const names = [...new Set(jobs.map(j => j.customer_name).filter(Boolean))].sort();
-      res.json(names.map(n => ({ customer_name: n })));
-    } catch (err2) {
-      console.error('Customers error:', err2.message);
-      res.status(500).json({ error: 'Failed to fetch customers' });
-    }
-  }
-});
-
-app.post('/api/plexxis/create-job', requireAuth, async (req, res) => {
-  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
-  
-  const { name, location, division, sub_trade, crew, labor_type, pm, site_super, status,
-          start_date, end_date, notes, next_milestone, customer, job_type } = req.body;
-  
-  if (!name || !division || !pm || !start_date || !end_date) {
-    return res.status(400).json({ error: 'Name, division, PM, start and end date required' });
-  }
-  if (!customer) {
-    return res.status(400).json({ error: 'Customer/GC name required for Plexxis' });
-  }
-
-  try {
-    const tradeKey = sub_trade || division;
-    const tradeInfo = plexxis.TRADE_PREFIX_MAP[tradeKey];
-    if (!tradeInfo) {
-      return res.status(400).json({ error: 'Unknown trade: ' + tradeKey });
+    // Build lookup maps
+    const boardByNumber = {};
+    const boardWithoutNumber = [];
+    for (const bj of boardJobs) {
+      if (bj.job_number) {
+        boardByNumber[bj.job_number] = bj;
+      } else if (bj.status !== 'done') {
+        boardWithoutNumber.push(bj);
+      }
     }
 
-    const job_number = await plexxis.getNextJobNumber(tradeInfo.prefix);
-    console.log('Generated job number:', job_number, 'for trade:', tradeKey);
-
-    const plexxisDivision = tradeInfo.divisions[0] || null;
-    const plexxisResult = await plexxis.createJobInPlexxis({
-      job_number,
-      job_name: name,
-      job_type: job_type || 'Commercial',
-      customer,
-      division: plexxisDivision,
-      project_manager: pm,
-      start_date,
-      est_completion_date: end_date,
-      city: location || null,
-    });
-    console.log('Plexxis create result:', JSON.stringify(plexxisResult));
-
-    if (plexxisResult.success === 'false' || plexxisResult.success === false || plexxisResult.errors > 0) {
-      const errMsg = plexxisResult.error || 'Plexxis rejected the job creation';
-      console.error('Plexxis create failed:', errMsg);
-      return res.status(400).json({ 
-        error: 'Plexxis error: ' + errMsg,
-        job_number,
-        plexxis_response: plexxisResult 
-      });
+    const plexxisByNumber = {};
+    for (const pj of wipJobs) {
+      plexxisByNumber[pj.job_number] = pj;
     }
 
-    const boardResult = stmts.createJob.run({
-      name,
-      location: location || null,
-      division,
-      crew: crew || null,
-      labor_type: labor_type || null,
-      pm,
-      site_super: site_super || null,
-      status: status || 'pending',
-      start_date,
-      end_date,
-      progress: 0,
-      notes: notes || null,
-      next_milestone: next_milestone || null,
-      parent_id: null,
-      created_by: req.user.id,
-      job_number,
-    });
-    
-    const job = stmts.getJobById.get(boardResult.lastInsertRowid);
-    
+    // Find mismatches
+    const inPlexxisNotBoard = []; // WIP in Plexxis but not on board
+    const inBoardNotPlexxis = []; // On board with number but not WIP in Plexxis
+    const boardMissingNumber = boardWithoutNumber.filter(j => j.status !== 'done'); // Board jobs without Plexxis numbers
+
+    for (const pj of wipJobs) {
+      if (!boardByNumber[pj.job_number]) {
+        inPlexxisNotBoard.push(pj);
+      }
+    }
+
+    for (const bj of boardJobs) {
+      if (bj.job_number && !plexxisByNumber[bj.job_number] && bj.status !== 'done') {
+        inBoardNotPlexxis.push({
+          id: bj.id,
+          name: bj.name,
+          job_number: bj.job_number,
+          division: bj.division,
+          status: bj.status,
+          pm: bj.pm,
+        });
+      }
+    }
+
     res.json({
-      success: true,
-      job,
-      job_number,
-      plexxis_response: plexxisResult,
+      plexxis_wip_count: wipJobs.length,
+      board_active_count: boardJobs.filter(j => j.status !== 'done').length,
+      in_plexxis_not_board: inPlexxisNotBoard,
+      in_board_not_plexxis: inBoardNotPlexxis,
+      board_missing_number: boardMissingNumber.map(j => ({
+        id: j.id, name: j.name, division: j.division, status: j.status, pm: j.pm
+      })),
+      total_issues: inPlexxisNotBoard.length + inBoardNotPlexxis.length + boardMissingNumber.length,
     });
   } catch (err) {
-    console.error('Create job error:', err.message);
-    res.status(500).json({ error: 'Failed to create job: ' + err.message });
+    console.error('Reconciliation error:', err.message);
+    res.status(500).json({ error: 'Failed to run reconciliation' });
   }
 });
 
