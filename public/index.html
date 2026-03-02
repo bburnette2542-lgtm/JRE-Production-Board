@@ -49,6 +49,7 @@ function today(){return new Date()}
 function dateStr(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 function isJobActiveOnDate(job,date){const s=parseDate(job.start_date),e=parseDate(job.end_date);return date>=s&&date<=e}
 function addDays(d,n){const r=new Date(d);r.setDate(r.getDate()+n);return r}
+function fmtMoney(v){if(v==null)return"$0";var abs=Math.abs(v);if(abs>=1000000)return(v<0?"-":"")+"$"+(abs/1000000).toFixed(1)+"M";if(abs>=1000)return(v<0?"-":"")+"$"+Math.floor(abs).toLocaleString();return(v<0?"-":"")+"$"+abs.toFixed(0)}
 
 // ── Login ──
 function LoginPage(){
@@ -186,11 +187,29 @@ function StoneLotPanel({jobNumber}){
   </div>);
 }
 
-// ── Job Card ──
-function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user,financials,financialsLoaded}){
+// ── Actuals Panel (PATCH 5) ──
+function ActualsPanel({actuals}){
+  if(!actuals||!actuals.summary||actuals.summary.actual_total===0)return null;
+  const s=actuals.summary;
+  const expenseOrder=['Labor','Material','Equipment','Sub-Contract','Miscellaneous','Overhead'];
+  const activeTypes=(actuals.by_expense_type||[]).filter(function(t){return t.budget_revised>0||t.actual_total>0}).sort(function(a,b){var ai=expenseOrder.indexOf(a.expense_type);var bi=expenseOrder.indexOf(b.expense_type);if(ai===-1)ai=99;if(bi===-1)bi=99;return ai-bi});
+  return(<div style={{paddingTop:8,borderTop:"1px solid #e2e8f0"}}>
+    <div style={{fontSize:10,fontWeight:700,color:"#334155",textTransform:"uppercase",marginBottom:6}}>Actual Costs vs Budget</div>
+    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:6,marginBottom:6}}>
+      <div style={{textAlign:"center",padding:"6px 8px",borderRadius:6,backgroundColor:"white",border:"1px solid #e5e7eb"}}><div style={{fontSize:8,fontWeight:600,color:"#9ca3af",textTransform:"uppercase"}}>Budget</div><div style={{fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#374151"}}>{fmtMoney(s.budget_revised)}</div></div>
+      <div style={{textAlign:"center",padding:"6px 8px",borderRadius:6,backgroundColor:"white",border:"1px solid #e5e7eb"}}><div style={{fontSize:8,fontWeight:600,color:"#9ca3af",textTransform:"uppercase"}}>Actual Spent</div><div style={{fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:s.variance<0?"#dc2626":"#374151"}}>{fmtMoney(s.actual_total)}</div>{s.actual_committed>0&&<div style={{fontSize:8,color:"#d97706"}}>({fmtMoney(s.actual_committed)} committed)</div>}</div>
+      <div style={{textAlign:"center",padding:"6px 8px",borderRadius:6,backgroundColor:s.variance>=0?"#f0fdf4":"#fef2f2",border:"1px solid "+(s.variance>=0?"#bbf7d0":"#fecaca")}}><div style={{fontSize:8,fontWeight:600,color:"#9ca3af",textTransform:"uppercase"}}>Variance</div><div style={{fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:s.variance>=0?"#16a34a":"#dc2626"}}>{s.variance>=0?"+":""}{fmtMoney(s.variance)}</div><div style={{fontSize:8,color:s.variance>=0?"#16a34a":"#dc2626",fontWeight:600}}>{s.variance_pct}% {s.variance>=0?"under":"over"}</div></div>
+    </div>
+    {activeTypes.map(function(t){var overBudget=t.variance<0;var pct=t.budget_revised>0?Math.round((t.actual_total/t.budget_revised)*100):0;return <div key={t.expense_type} style={{display:"flex",alignItems:"center",gap:8,padding:"3px 0",borderTop:"1px solid #f3f4f6",fontSize:10}}><span style={{width:80,fontWeight:600,color:"#374151"}}>{t.expense_type}</span><span style={{width:70,fontFamily:"'IBM Plex Mono',monospace",color:"#6b7280",textAlign:"right",fontSize:9}}>{fmtMoney(t.budget_revised)}</span><div style={{flex:1,height:4,borderRadius:2,backgroundColor:"#e5e7eb",overflow:"hidden"}}><div style={{height:"100%",borderRadius:2,width:Math.min(pct,100)+"%",backgroundColor:overBudget?"#dc2626":pct>85?"#d97706":"#16a34a"}}/></div><span style={{width:70,fontFamily:"'IBM Plex Mono',monospace",color:overBudget?"#dc2626":"#374151",textAlign:"right",fontWeight:overBudget?700:400,fontSize:9}}>{fmtMoney(t.actual_total)}</span><span style={{width:55,fontFamily:"'IBM Plex Mono',monospace",color:t.variance>=0?"#16a34a":"#dc2626",textAlign:"right",fontWeight:600,fontSize:9}}>{t.variance>=0?"+":""}{fmtMoney(t.variance)}</span></div>})}
+    {s.budget_revised>0&&<div style={{marginTop:6}}><div style={{display:"flex",justifyContent:"space-between",marginBottom:2}}><span style={{fontSize:9,color:"#6b7280"}}>Budget Used</span><span style={{fontSize:10,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:s.variance<0?"#dc2626":s.variance_pct<10?"#d97706":"#16a34a"}}>{Math.round((s.actual_total/s.budget_revised)*100)}%</span></div><div style={{height:5,borderRadius:3,backgroundColor:"#e5e7eb",overflow:"hidden"}}><div style={{height:"100%",borderRadius:3,width:Math.min((s.actual_total/s.budget_revised)*100,100)+"%",backgroundColor:s.variance<0?"#dc2626":s.variance_pct<10?"#d97706":"#16a34a",transition:"width 0.4s"}}/></div></div>}
+  </div>);
+}
+
+// ── Job Card (PATCH 4: added actuals,actualsLoaded to signature) ──
+function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user,financials,financialsLoaded,actuals,actualsLoaded}){
   const d=DIVISIONS[job.division]||{color:"#6b7280",bg:"#f9fafb"};
   const now=today();
-  const dl=job.status==="pending"?diffDays(now,parseDate(job.start_date)):diffDays(now,parseDate(job.end_date));
+  const dl=job.status==="pending" ? diffDays(now,parseDate(job.start_date)) : diffDays(now,parseDate(job.end_date));
   const dur=diffDays(parseDate(job.start_date),parseDate(job.end_date));
   const isPkg=job.division==="Package Project";
   const isStone=job.division==="Stone";
@@ -201,7 +220,7 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user,f
     <div style={{padding:"12px 14px"}} onClick={onToggle}>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
         <span style={{fontSize:9,fontWeight:700,padding:"2px 7px",borderRadius:4,backgroundColor:d.bg,color:d.color,textTransform:"uppercase",letterSpacing:"0.06em"}}>{job.division}</span>
-        <span style={{fontSize:10,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:dl<14&&job.status!=="pending"?"#dc2626":"#6b7280"}}>{job.status==="pending"?`${dl}d to mob`:`${dl}d left`}</span>
+        <span style={{fontSize:10,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:dl<14&&job.status!=="pending"?"#dc2626":"#6b7280"}}>{job.status==="pending" ? `${dl}d to mob` : `${dl}d left`}</span>
       </div>
       <div style={{fontSize:14,fontWeight:700,color:"#111827",lineHeight:1.3,marginBottom:2}}>{job.name}</div>
       <div style={{fontSize:11,color:"#9ca3af",marginBottom:8}}>{job.job_number&&<span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#6b7280",marginRight:6}}>{job.job_number}</span>}{job.location}</div>
@@ -214,7 +233,6 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user,f
           <div style={{height:5,borderRadius:3,backgroundColor:"#f3f4f6",overflow:"hidden"}}><div style={{height:"100%",borderRadius:3,width:`${job.progress}%`,backgroundColor:d.color,transition:"width 0.4s"}}/></div>
         </div>
       )}
-      {/* Package: show scope count */}
       {isPkg&&scopes.length>0&&(
         <div style={{fontSize:11,color:"#ea580c",fontWeight:600,marginBottom:6}}>{scopes.length} trade scope{scopes.length!==1?"s":""}</div>
       )}
@@ -228,7 +246,6 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user,f
           <span style={{color:"#d97706",fontSize:12}}>→</span>{job.next_milestone}
         </div>
       )}
-      {/* Expanded */}
       {expanded&&(
         <div style={{marginTop:10,paddingTop:10,borderTop:"1px solid #f3f4f6"}}>
           {!isPkg&&(
@@ -240,7 +257,6 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user,f
             </div>
           )}
           {job.notes&&<div style={{fontSize:12,color:"#6b7280",fontStyle:"italic",marginBottom:8}}>{job.notes}</div>}
-          {/* Financials from Plexxis — all job types */}
           {job.job_number&&financials&&(
             <div style={{marginBottom:8,padding:"10px 12px",borderRadius:8,backgroundColor:"#f8fafc",border:"1px solid #e2e8f0"}}>
               <div style={{fontSize:11,fontWeight:700,color:"#334155",textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:8}}>Job Financials</div>
@@ -258,14 +274,12 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user,f
                   <div style={{fontSize:15,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:financials.margin_pct>=25?"#16a34a":financials.margin_pct>=15?"#d97706":"#dc2626"}}>{financials.margin_pct}%<span style={{fontSize:11,fontWeight:500,color:"#6b7280",marginLeft:4}}>${financials.budget_margin?.toLocaleString()}</span></div>
                 </div>
               </div>
-              {/* Budget breakdown */}
               <div style={{display:"flex",gap:10,fontSize:10,color:"#6b7280",marginBottom:8,flexWrap:"wrap"}}>
                 {financials.budget_lab>0&&<span>Labor: <strong style={{color:"#374151",fontFamily:"'IBM Plex Mono',monospace"}}>${financials.budget_lab?.toLocaleString()}</strong></span>}
                 {financials.budget_mat>0&&<span>Material: <strong style={{color:"#374151",fontFamily:"'IBM Plex Mono',monospace"}}>${financials.budget_mat?.toLocaleString()}</strong></span>}
                 {financials.budget_eqp>0&&<span>Equipment: <strong style={{color:"#374151",fontFamily:"'IBM Plex Mono',monospace"}}>${financials.budget_eqp?.toLocaleString()}</strong></span>}
                 {financials.budget_sub>0&&<span>Subcontractor: <strong style={{color:"#374151",fontFamily:"'IBM Plex Mono',monospace"}}>${financials.budget_sub?.toLocaleString()}</strong></span>}
               </div>
-              {/* Billing & Collections */}
               {(financials.total_billed>0||financials.extras_count>0)&&(
                 <div style={{paddingTop:8,borderTop:"1px solid #e2e8f0"}}>
                   <div style={{display:"flex",gap:12,fontSize:10,color:"#6b7280",flexWrap:"wrap"}}>
@@ -275,7 +289,6 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user,f
                     {financials.holdback>0&&<span>Holdback: <strong style={{color:"#d97706",fontFamily:"'IBM Plex Mono',monospace"}}>${financials.holdback?.toLocaleString()}</strong></span>}
                     {financials.extras_count>0&&<span>Extras: <strong style={{color:"#d97706"}}>{financials.extras_count} (${financials.extras_value?.toLocaleString()})</strong></span>}
                   </div>
-                  {/* Billed progress bar */}
                   {financials.billed_pct>0&&(
                     <div style={{marginTop:6}}>
                       <div style={{height:4,borderRadius:2,backgroundColor:"#e2e8f0",overflow:"hidden"}}>
@@ -285,19 +298,18 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user,f
                   )}
                 </div>
               )}
+              <ActualsPanel actuals={actuals}/>
             </div>
           )}
           {job.job_number&&!financials&&!financialsLoaded&&(
             <div style={{fontSize:11,color:"#9ca3af",padding:"8px 0",marginBottom:8}}>Loading financials...</div>
           )}
-          {/* Package scopes */}
           {isPkg&&scopes.length>0&&(
             <div style={{marginBottom:8}}>
               <div style={{fontSize:11,fontWeight:700,color:"#6b7280",textTransform:"uppercase",marginBottom:6}}>Trade Scopes</div>
               {scopes.map(s=><ScopeCard key={s.id} scope={s} onEdit={onEdit} canEdit={canEdit||(user&&(user.role==='admin'||s.pm===user.display_name))}/>)}
             </div>
           )}
-          {/* Stone: show unbilled lots from Plexxis */}
           {isStone&&job.job_number&&(
             <div style={{marginBottom:8}}>
               <StoneLotPanel jobNumber={job.job_number}/>
@@ -352,46 +364,15 @@ function AddScopeModal({parentJob,refData,onSave,onClose}){
 function CalendarView({jobs,calMode,setCalMode}){
   const[monthDate,setMonthDate]=useState(new Date(today().getFullYear(),today().getMonth(),1));
   const[weekStart,setWeekStart]=useState(()=>{const d=today();const day=d.getDay();return addDays(d,day===0?-6:1-day)});
-
-  // Flatten: include scopes from package projects
-  const allJobs=useMemo(()=>{
-    const flat=[];
-    jobs.forEach(j=>{
-      if(j.division==="Package Project"&&j.scopes?.length){
-        j.scopes.forEach(s=>flat.push(s));
-      } else if(j.division!=="Package Project"){
-        flat.push(j);
-      }
-    });
-    return flat;
-  },[jobs]);
-
-  const now=today();
-  const nowStr=dateStr(now);
-
-  // Month view
-  const monthDays=useMemo(()=>{
-    const y=monthDate.getFullYear(),m=monthDate.getMonth();
-    const first=new Date(y,m,1);const last=new Date(y,m+1,0);
-    const startDay=first.getDay()||7; // Mon=1
-    const days=[];
-    for(let i=1-startDay+1;i<=last.getDate()+(7-(last.getDay()||7));i++){
-      days.push(new Date(y,m,i));
-    }
-    return days;
-  },[monthDate]);
-
+  const allJobs=useMemo(()=>{const flat=[];jobs.forEach(j=>{if(j.division==="Package Project"&&j.scopes?.length){j.scopes.forEach(s=>flat.push(s))} else if(j.division!=="Package Project"){flat.push(j)}});return flat},[jobs]);
+  const now=today();const nowStr=dateStr(now);
+  const monthDays=useMemo(()=>{const y=monthDate.getFullYear(),m=monthDate.getMonth();const first=new Date(y,m,1);const last=new Date(y,m+1,0);const startDay=first.getDay()||7;const days=[];for(let i=1-startDay+1;i<=last.getDate()+(7-(last.getDay()||7));i++){days.push(new Date(y,m,i))}return days},[monthDate]);
   const monthLabel=monthDate.toLocaleDateString("en-US",{month:"long",year:"numeric"});
   const weekLabel=`${weekStart.toLocaleDateString("en-US",{month:"short",day:"numeric"})} – ${addDays(weekStart,6).toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"})}`;
-
   function jobsOnDate(date){return allJobs.filter(j=>isJobActiveOnDate(j,date))}
-
-  const weekDays=useMemo(()=>{
-    const d=[];for(let i=0;i<7;i++)d.push(addDays(weekStart,i));return d;
-  },[weekStart]);
+  const weekDays=useMemo(()=>{const d=[];for(let i=0;i<7;i++)d.push(addDays(weekStart,i));return d},[weekStart]);
 
   return(<div>
-    {/* Calendar controls */}
     <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:12}}>
       <button onClick={()=>setCalMode("month")} style={{padding:"4px 10px",borderRadius:5,border:calMode==="month"?"1px solid #2563eb":"1px solid #d1d5db",background:calMode==="month"?"#eff6ff":"white",color:calMode==="month"?"#2563eb":"#374151",fontSize:11,fontWeight:600,cursor:"pointer"}}>Month</button>
       <button onClick={()=>setCalMode("week")} style={{padding:"4px 10px",borderRadius:5,border:calMode==="week"?"1px solid #2563eb":"1px solid #d1d5db",background:calMode==="week"?"#eff6ff":"white",color:calMode==="week"?"#2563eb":"#374151",fontSize:11,fontWeight:600,cursor:"pointer"}}>Week</button>
@@ -408,71 +389,8 @@ function CalendarView({jobs,calMode,setCalMode}){
         <button onClick={()=>{const d=today();const day=d.getDay();setWeekStart(addDays(d,day===0?-6:1-day))}} style={{padding:"4px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",cursor:"pointer",fontSize:11,fontWeight:600,color:"#6b7280"}}>This Week</button>
       </>)}
     </div>
-
-    {/* MONTH VIEW */}
-    {calMode==="month"&&(
-      <div style={{backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb",overflow:"hidden"}}>
-        <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)"}}>
-          {["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(d=>(
-            <div key={d} style={{padding:"8px 4px",textAlign:"center",fontSize:10,fontWeight:700,color:"#6b7280",textTransform:"uppercase",borderBottom:"1px solid #e5e7eb",backgroundColor:"#f9fafb"}}>{d}</div>
-          ))}
-        </div>
-        <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)"}}>
-          {monthDays.map((date,i)=>{
-            const isCurrentMonth=date.getMonth()===monthDate.getMonth();
-            const isToday=dateStr(date)===nowStr;
-            const active=jobsOnDate(date);
-            return(<div key={i} style={{minHeight:80,padding:4,borderRight:i%7<6?"1px solid #f3f4f6":"none",borderBottom:"1px solid #f3f4f6",backgroundColor:isToday?"#eff6ff":isCurrentMonth?"white":"#fafbfc",opacity:isCurrentMonth?1:0.4}}>
-              <div style={{fontSize:11,fontWeight:isToday?700:500,color:isToday?"#2563eb":"#374151",marginBottom:3}}>{date.getDate()}</div>
-              <div style={{display:"flex",flexDirection:"column",gap:1}}>
-                {active.slice(0,4).map(j=>{
-                  const d=DIVISIONS[j.division]||{color:"#6b7280",bg:"#f9fafb"};
-                  return(<div key={j.id} style={{fontSize:8,padding:"1px 4px",borderRadius:2,backgroundColor:d.bg,color:d.color,fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={`${j.name} — ${j.crew||'TBD'}`}>
-                    {j.name.length>18?j.name.slice(0,16)+'…':j.name}
-                  </div>);
-                })}
-                {active.length>4&&<div style={{fontSize:8,color:"#9ca3af",fontWeight:600}}>+{active.length-4} more</div>}
-              </div>
-            </div>);
-          })}
-        </div>
-      </div>
-    )}
-
-    {/* WEEK VIEW */}
-    {calMode==="week"&&(
-      <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:8}}>
-        {weekDays.map((date,i)=>{
-          const isToday=dateStr(date)===nowStr;
-          const active=jobsOnDate(date);
-          const dayLabel=date.toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric"});
-          return(<div key={i} style={{backgroundColor:isToday?"#eff6ff":"white",borderRadius:8,border:`1px solid ${isToday?"#bfdbfe":"#e5e7eb"}`,overflow:"hidden"}}>
-            <div style={{padding:"8px 8px 6px",borderBottom:"1px solid #f3f4f6",backgroundColor:isToday?"#dbeafe":"#f9fafb"}}>
-              <div style={{fontSize:11,fontWeight:700,color:isToday?"#2563eb":"#374151"}}>{dayLabel}</div>
-              <div style={{fontSize:10,color:"#9ca3af"}}>{active.length} job{active.length!==1?"s":""}</div>
-            </div>
-            <div style={{padding:6,display:"flex",flexDirection:"column",gap:4,maxHeight:400,overflowY:"auto"}}>
-              {active.map(j=>{
-                const d=DIVISIONS[j.division]||{color:"#6b7280",bg:"#f9fafb"};
-                const sc=STATUS_CFG[j.status]||{color:"#6b7280"};
-                return(<div key={j.id} style={{padding:"6px 8px",borderRadius:5,borderLeft:`3px solid ${d.color}`,backgroundColor:d.bg,fontSize:10}}>
-                  <div style={{fontWeight:700,color:"#111827",marginBottom:2}}>{j.name}</div>
-                  <div style={{color:"#6b7280"}}>
-                    <span><CrewTag crew={j.crew} laborType={j.labor_type} compact/></span>
-                    {j.site_super&&<span style={{marginLeft:6}}>Super: {j.site_super}</span>}
-                  </div>
-                  <div style={{display:"flex",justifyContent:"space-between",marginTop:2}}>
-                    <span style={{color:sc.color,fontWeight:600}}>{STATUS_CFG[j.status]?.label}</span>
-                    {j.status!=="pending"&&<span style={{fontWeight:700,color:d.color}}>{j.progress}%</span>}
-                  </div>
-                </div>);
-              })}
-              {!active.length&&<div style={{padding:12,textAlign:"center",fontSize:11,color:"#d1d5db",fontStyle:"italic"}}>No jobs</div>}
-            </div>
-          </div>);
-        })}
-      </div>
-    )}
+    {calMode==="month"&&(<div style={{backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb",overflow:"hidden"}}><div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)"}}>{["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(d=>(<div key={d} style={{padding:"8px 4px",textAlign:"center",fontSize:10,fontWeight:700,color:"#6b7280",textTransform:"uppercase",borderBottom:"1px solid #e5e7eb",backgroundColor:"#f9fafb"}}>{d}</div>))}</div><div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)"}}>{monthDays.map((date,i)=>{const isCurrentMonth=date.getMonth()===monthDate.getMonth();const isToday=dateStr(date)===nowStr;const active=jobsOnDate(date);return(<div key={i} style={{minHeight:80,padding:4,borderRight:i%7<6?"1px solid #f3f4f6":"none",borderBottom:"1px solid #f3f4f6",backgroundColor:isToday?"#eff6ff":isCurrentMonth?"white":"#fafbfc",opacity:isCurrentMonth?1:0.4}}><div style={{fontSize:11,fontWeight:isToday?700:500,color:isToday?"#2563eb":"#374151",marginBottom:3}}>{date.getDate()}</div><div style={{display:"flex",flexDirection:"column",gap:1}}>{active.slice(0,4).map(j=>{const d=DIVISIONS[j.division]||{color:"#6b7280",bg:"#f9fafb"};return(<div key={j.id} style={{fontSize:8,padding:"1px 4px",borderRadius:2,backgroundColor:d.bg,color:d.color,fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={`${j.name} — ${j.crew||'TBD'}`}>{j.name.length>18?j.name.slice(0,16)+'…':j.name}</div>)})}{active.length>4&&<div style={{fontSize:8,color:"#9ca3af",fontWeight:600}}>+{active.length-4} more</div>}</div></div>)})}</div></div>)}
+    {calMode==="week"&&(<div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:8}}>{weekDays.map((date,i)=>{const isToday=dateStr(date)===nowStr;const active=jobsOnDate(date);const dayLabel=date.toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric"});return(<div key={i} style={{backgroundColor:isToday?"#eff6ff":"white",borderRadius:8,border:`1px solid ${isToday?"#bfdbfe":"#e5e7eb"}`,overflow:"hidden"}}><div style={{padding:"8px 8px 6px",borderBottom:"1px solid #f3f4f6",backgroundColor:isToday?"#dbeafe":"#f9fafb"}}><div style={{fontSize:11,fontWeight:700,color:isToday?"#2563eb":"#374151"}}>{dayLabel}</div><div style={{fontSize:10,color:"#9ca3af"}}>{active.length} job{active.length!==1?"s":""}</div></div><div style={{padding:6,display:"flex",flexDirection:"column",gap:4,maxHeight:400,overflowY:"auto"}}>{active.map(j=>{const d=DIVISIONS[j.division]||{color:"#6b7280",bg:"#f9fafb"};const sc=STATUS_CFG[j.status]||{color:"#6b7280"};return(<div key={j.id} style={{padding:"6px 8px",borderRadius:5,borderLeft:`3px solid ${d.color}`,backgroundColor:d.bg,fontSize:10}}><div style={{fontWeight:700,color:"#111827",marginBottom:2}}>{j.name}</div><div style={{color:"#6b7280"}}><span><CrewTag crew={j.crew} laborType={j.labor_type} compact/></span>{j.site_super&&<span style={{marginLeft:6}}>Super: {j.site_super}</span>}</div><div style={{display:"flex",justifyContent:"space-between",marginTop:2}}><span style={{color:sc.color,fontWeight:600}}>{STATUS_CFG[j.status]?.label}</span>{j.status!=="pending"&&<span style={{fontWeight:700,color:d.color}}>{j.progress}%</span>}</div></div>)})}{!active.length&&<div style={{padding:12,textAlign:"center",fontSize:11,color:"#d1d5db",fontStyle:"italic"}}>No jobs</div>}</div></div>)})}</div>)}
   </div>);
 }
 
@@ -506,8 +424,6 @@ function InboxView({apiFetch,user,refreshJobs}){
       <button onClick={()=>setShowManual(!showManual)} style={{padding:"6px 14px",borderRadius:6,border:"none",background:showManual?"#6b7280":"#2563eb",color:"white",fontSize:12,fontWeight:600,cursor:"pointer"}}>{showManual?"Cancel":"Paste Email"}</button>
       <button onClick={load} style={{padding:"6px 12px",borderRadius:6,border:"1px solid #d1d5db",background:"white",fontSize:12,fontWeight:600,cursor:"pointer",color:"#374151"}}>↻</button>
     </div>
-
-    {/* Manual paste form */}
     {showManual&&<div style={{backgroundColor:"#f0f9ff",borderRadius:8,padding:16,marginBottom:16,border:"1px solid #bae6fd"}}>
       <div style={{fontSize:13,fontWeight:700,marginBottom:8}}>Paste a GC email or meeting minutes</div>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:8}}>
@@ -517,63 +433,11 @@ function InboxView({apiFetch,user,refreshJobs}){
       <textarea value={manualText} onChange={e=>setManualText(e.target.value)} rows={8} style={{width:"100%",padding:8,borderRadius:5,border:"1px solid #d1d5db",fontSize:12,resize:"vertical",marginBottom:8}} placeholder="Paste the full email text or meeting minutes here..."/>
       <button onClick={submitManual} disabled={submitting} style={{padding:"8px 20px",borderRadius:6,border:"none",background:"#16a34a",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",opacity:submitting ? 0.7 : 1}}>{submitting?"Parsing...":"Submit & Parse"}</button>
     </div>}
-
     {loading?<div style={{padding:40,textAlign:"center",color:"#9ca3af"}}>Loading...</div>:(
-      suggestions.length===0?<div style={{padding:40,textAlign:"center"}}>
-        <div style={{fontSize:14,color:"#9ca3af",marginBottom:8}}>{tab==='pending'?"No pending suggestions":"No suggestions yet"}</div>
-        <div style={{fontSize:12,color:"#d1d5db"}}>Forward GC emails to your inbound address, or use "Paste Email" above.</div>
-      </div>:(
-        <div>
-          {suggestions.map(s=>{
-            const isPending=s.status==='pending';
-            const bgColor=s.status==='approved'?"#f0fdf4":s.status==='rejected'?"#fef2f2":"white";
-            return(<div key={s.id} style={{...S.card,backgroundColor:bgColor}}>
-              <div style={{padding:"12px 16px"}}>
-                <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:6,flexWrap:"wrap",gap:6}}>
-                  <div>
-                    <div style={{fontSize:14,fontWeight:700,color:"#111827"}}>{s.job_name}</div>
-                    <div style={{fontSize:11,color:"#9ca3af"}}>From: {s.email_sender} · {s.email_subject}</div>
-                  </div>
-                  <div style={{display:"flex",alignItems:"center",gap:4}}>
-                    {!isPending&&<span style={{fontSize:10,fontWeight:600,padding:"2px 8px",borderRadius:4,backgroundColor:s.status==='approved'?"#dcfce7":"#fecaca",color:s.status==='approved'?"#15803d":"#dc2626",textTransform:"uppercase"}}>{s.status}</span>}
-                  </div>
-                </div>
-                <div style={{display:"flex",gap:16,fontSize:12,marginBottom:6,flexWrap:"wrap"}}>
-                  <div><span style={{color:"#9ca3af"}}>Field: </span><strong style={{textTransform:"capitalize"}}>{s.field_name.replace(/_/g,' ')}</strong></div>
-                  <div><span style={{color:"#9ca3af"}}>Current: </span><strong>{s.current_value||"—"}</strong></div>
-                  <div><span style={{color:"#16a34a"}}>→ </span><strong style={{color:"#16a34a"}}>{s.suggested_value}</strong></div>
-                </div>
-                {s.reason&&<div style={{fontSize:11,color:"#6b7280",fontStyle:"italic",marginBottom:8}}>{s.reason}</div>}
-                {isPending&&<div style={{display:"flex",gap:6}}>
-                  <button onClick={()=>approve(s.id)} style={{padding:"5px 14px",borderRadius:5,border:"none",background:"#16a34a",color:"white",fontSize:11,fontWeight:600,cursor:"pointer"}}>Approve</button>
-                  <button onClick={()=>reject(s.id)} style={{padding:"5px 14px",borderRadius:5,border:"1px solid #fecaca",background:"#fef2f2",color:"#dc2626",fontSize:11,fontWeight:600,cursor:"pointer"}}>Reject</button>
-                </div>}
-              </div>
-            </div>);
-          })}
-        </div>
-      )
+      suggestions.length===0?<div style={{padding:40,textAlign:"center"}}><div style={{fontSize:14,color:"#9ca3af",marginBottom:8}}>{tab==='pending'?"No pending suggestions":"No suggestions yet"}</div><div style={{fontSize:12,color:"#d1d5db"}}>Forward GC emails to your inbound address, or use "Paste Email" above.</div></div>:(
+        <div>{suggestions.map(s=>{const isPending=s.status==='pending';const bgColor=s.status==='approved'?"#f0fdf4":s.status==='rejected'?"#fef2f2":"white";return(<div key={s.id} style={{...S.card,backgroundColor:bgColor}}><div style={{padding:"12px 16px"}}><div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:6,flexWrap:"wrap",gap:6}}><div><div style={{fontSize:14,fontWeight:700,color:"#111827"}}>{s.job_name}</div><div style={{fontSize:11,color:"#9ca3af"}}>From: {s.email_sender} · {s.email_subject}</div></div><div style={{display:"flex",alignItems:"center",gap:4}}>{!isPending&&<span style={{fontSize:10,fontWeight:600,padding:"2px 8px",borderRadius:4,backgroundColor:s.status==='approved'?"#dcfce7":"#fecaca",color:s.status==='approved'?"#15803d":"#dc2626",textTransform:"uppercase"}}>{s.status}</span>}</div></div><div style={{display:"flex",gap:16,fontSize:12,marginBottom:6,flexWrap:"wrap"}}><div><span style={{color:"#9ca3af"}}>Field: </span><strong style={{textTransform:"capitalize"}}>{s.field_name.replace(/_/g,' ')}</strong></div><div><span style={{color:"#9ca3af"}}>Current: </span><strong>{s.current_value||"—"}</strong></div><div><span style={{color:"#16a34a"}}>→ </span><strong style={{color:"#16a34a"}}>{s.suggested_value}</strong></div></div>{s.reason&&<div style={{fontSize:11,color:"#6b7280",fontStyle:"italic",marginBottom:8}}>{s.reason}</div>}{isPending&&<div style={{display:"flex",gap:6}}><button onClick={()=>approve(s.id)} style={{padding:"5px 14px",borderRadius:5,border:"none",background:"#16a34a",color:"white",fontSize:11,fontWeight:600,cursor:"pointer"}}>Approve</button><button onClick={()=>reject(s.id)} style={{padding:"5px 14px",borderRadius:5,border:"1px solid #fecaca",background:"#fef2f2",color:"#dc2626",fontSize:11,fontWeight:600,cursor:"pointer"}}>Reject</button></div>}</div></div>)})}</div>)
     )}
-
-    {/* Recent emails */}
-    {emails.length>0&&<div style={{marginTop:24}}>
-      <h3 style={{fontSize:14,fontWeight:700,color:"#6b7280",marginBottom:8}}>Recent Emails</h3>
-      {emails.slice(0,10).map(e=>(
-        <div key={e.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 12px",borderRadius:6,backgroundColor:"white",border:"1px solid #f3f4f6",marginBottom:4,fontSize:12}}>
-          <div>
-            <span style={{fontWeight:600}}>{e.subject}</span>
-            <span style={{color:"#9ca3af",marginLeft:8}}>from {e.sender}</span>
-          </div>
-          <div style={{display:"flex",alignItems:"center",gap:6}}>
-            <span style={{fontSize:10,padding:"2px 6px",borderRadius:3,
-              backgroundColor:e.status==='parsed'?"#dcfce7":e.status==='parse_error'?"#fecaca":e.status==='parsed_empty'?"#fef3c7":"#f3f4f6",
-              color:e.status==='parsed'?"#15803d":e.status==='parse_error'?"#dc2626":e.status==='parsed_empty'?"#92400e":"#6b7280",
-              fontWeight:600}}>{e.status}</span>
-            <span style={{fontSize:10,color:"#9ca3af"}}>{new Date(e.received_at).toLocaleDateString()}</span>
-          </div>
-        </div>
-      ))}
-    </div>}
+    {emails.length>0&&<div style={{marginTop:24}}><h3 style={{fontSize:14,fontWeight:700,color:"#6b7280",marginBottom:8}}>Recent Emails</h3>{emails.slice(0,10).map(e=>(<div key={e.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 12px",borderRadius:6,backgroundColor:"white",border:"1px solid #f3f4f6",marginBottom:4,fontSize:12}}><div><span style={{fontWeight:600}}>{e.subject}</span><span style={{color:"#9ca3af",marginLeft:8}}>from {e.sender}</span></div><div style={{display:"flex",alignItems:"center",gap:6}}><span style={{fontSize:10,padding:"2px 6px",borderRadius:3,backgroundColor:e.status==='parsed'?"#dcfce7":e.status==='parse_error'?"#fecaca":e.status==='parsed_empty'?"#fef3c7":"#f3f4f6",color:e.status==='parsed'?"#15803d":e.status==='parse_error'?"#dc2626":e.status==='parsed_empty'?"#92400e":"#6b7280",fontWeight:600}}>{e.status}</span><span style={{fontSize:10,color:"#9ca3af"}}>{new Date(e.received_at).toLocaleDateString()}</span></div></div>))}</div>}
   </div>);
 }
 
@@ -588,22 +452,21 @@ function Dashboard(){
   const[expId,setExpId]=useState(null);const[editJob,setEditJob]=useState(null);
   const[scopeParent,setScopeParent]=useState(null);
   const[showAdd,setShowAdd]=useState(false);const[loading,setLoading]=useState(true);
+  const[allActuals,setAllActuals]=useState(null);
   const[allFinancials,setAllFinancials]=useState(null);
   const[customers,setCustomers]=useState([]);
   const[stoneSummary,setStoneSummary]=useState(null);const[stoneOpen,setStoneOpen]=useState(false);
 
   const emptyJob={name:"",location:"",division:"Unit Masonry",sub_trade:"",crew:"",labor_type:"",pm:user?.display_name||"Gladwell",site_super:"",status:"pending",start_date:"",end_date:"",notes:"",next_milestone:"",job_number:"",customer:"",job_type:"Commercial"};
   const[nj,setNj]=useState(emptyJob);
-  const[addMode,setAddMode]=useState('plexxis'); // 'plexxis' or 'board-only'
+  const[addMode,setAddMode]=useState('plexxis');
   const[generating,setGenerating]=useState(false);
   const[addError,setAddError]=useState('');
 
   useEffect(()=>{Promise.all([apiFetch('/api/jobs'),apiFetch('/api/reference')]).then(([j,r])=>{setJobs(j);setRefData(r);setLoading(false)}).catch(e=>{console.error(e);setLoading(false)})},[apiFetch]);
-  // Load financials separately (can be slower, doesn't block board render)
   useEffect(()=>{apiFetch('/api/plexxis/all-financials').then(d=>setAllFinancials(d?.jobs||{})).catch(e=>console.error('Financials load error:',e))},[apiFetch]);
-  // Load stone summary
   useEffect(()=>{apiFetch('/api/plexxis/stone-summary').then(d=>setStoneSummary(d)).catch(e=>console.error('Stone summary error:',e))},[apiFetch]);
-  // Load customers when add form opens
+  useEffect(()=>{if(!loading)apiFetch('/api/plexxis/all-actuals').then(d=>{const m={};(d.jobs||[]).forEach(j=>m[j.job_number]=j);setAllActuals(m)}).catch(()=>{})},[loading,apiFetch]);
   useEffect(()=>{if(showAdd&&addMode==='plexxis'&&customers.length===0){apiFetch('/api/plexxis/customers').then(c=>{const names=(Array.isArray(c)?c:[]).map(x=>(typeof x==='string'?x:x?.name||x?.customer_name)||'').filter(Boolean);setCustomers([...new Set(names)].sort())}).catch(e=>console.error('Customers load error:',e))}},[showAdd,addMode]);
   const refreshJobs=useCallback(async()=>{setJobs(await apiFetch('/api/jobs'))},[apiFetch]);
 
@@ -623,48 +486,23 @@ function Dashboard(){
 
   function canEditJob(j){return user?.role==='admin'||j.pm===user?.display_name}
 
-  // Sub-trade options for divisions that need them
-  const SUB_TRADE_OPTIONS={
-    'EIFS/Stucco':['EIFS','Stucco'],
-    'Joint Sealants':['Joint Sealants','Air & Water Barrier'],
-    'Comm/Res Repairs':['Comm Repairs','Res Repairs'],
-  };
+  const SUB_TRADE_OPTIONS={'EIFS/Stucco':['EIFS','Stucco'],'Joint Sealants':['Joint Sealants','Air & Water Barrier'],'Comm/Res Repairs':['Comm Repairs','Res Repairs']};
   const needsSubTrade=SUB_TRADE_OPTIONS[nj.division];
-  // Resolve the trade key: if sub-trade needed and selected, use it; otherwise map division directly
   const DIVISION_TO_TRADE={'Unit Masonry':'Unit Masonry','Siding & Trim':'Siding & Trim','Stone':'Stone','Package Project':'Package Project','Air & Water Barrier':'Air & Water Barrier'};
   const resolvedTrade=needsSubTrade?(nj.sub_trade||needsSubTrade[0]):(DIVISION_TO_TRADE[nj.division]||nj.division);
 
   async function handleAdd(){
     setAddError('');
     if(!nj.name||!nj.start_date||!nj.end_date){setAddError('Name, start, and end date required');return}
-    
     if(addMode==='plexxis'){
-      // Create in both Plexxis and Board
       if(!nj.customer){setAddError('Customer/GC name required for Plexxis');return}
       setGenerating(true);
       try{
-        const result=await apiFetch('/api/plexxis/create-job',{method:'POST',body:JSON.stringify({
-          name:nj.name,
-          location:nj.location||null,
-          division:nj.division,
-          sub_trade:resolvedTrade,
-          crew:nj.crew||null,
-          labor_type:(nj.division==="Unit Masonry"&&nj.crew)?(nj.labor_type||"JRE"):null,
-          pm:nj.pm,
-          site_super:nj.site_super||null,
-          status:nj.status||'pending',
-          start_date:nj.start_date,
-          end_date:nj.end_date,
-          notes:nj.notes||null,
-          next_milestone:nj.next_milestone||null,
-          customer:nj.customer,
-          job_type:nj.job_type||'Commercial',
-        })});
+        const result=await apiFetch('/api/plexxis/create-job',{method:'POST',body:JSON.stringify({name:nj.name,location:nj.location||null,division:nj.division,sub_trade:resolvedTrade,crew:nj.crew||null,labor_type:(nj.division==="Unit Masonry"&&nj.crew)?(nj.labor_type||"JRE"):null,pm:nj.pm,site_super:nj.site_super||null,status:nj.status||'pending',start_date:nj.start_date,end_date:nj.end_date,notes:nj.notes||null,next_milestone:nj.next_milestone||null,customer:nj.customer,job_type:nj.job_type||'Commercial'})});
         setNj(emptyJob);setShowAdd(false);refreshJobs();
       }catch(e){setAddError(e.message)}
       setGenerating(false);
     } else {
-      // Board-only (no Plexxis)
       try{await apiFetch('/api/jobs',{method:'POST',body:JSON.stringify({...nj,crew:nj.crew||null,labor_type:(nj.division==="Unit Masonry"&&nj.crew)?(nj.labor_type||"JRE"):null,site_super:nj.site_super||null,progress:0,job_number:nj.job_number||null})});setNj(emptyJob);setShowAdd(false);refreshJobs()}catch(e){setAddError(e.message)}
     }
   }
@@ -682,7 +520,6 @@ function Dashboard(){
     {editJob&&<EditModal job={editJob} refData={refData} onSave={handleSaveEdit} onDelete={handleDeleteJob} onClose={()=>setEditJob(null)} isAdmin={user?.role==='admin'}/>}
     {scopeParent&&<AddScopeModal parentJob={scopeParent} refData={refData} onSave={handleAddScope} onClose={()=>setScopeParent(null)}/>}
 
-    {/* HEADER */}
     <div style={{background:"linear-gradient(135deg,#0f172a,#1e293b)",padding:"16px 24px 14px",color:"white"}}>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
         <div><div style={{fontSize:10,fontWeight:600,letterSpacing:"0.14em",color:"#64748b",textTransform:"uppercase",marginBottom:2}}>James River Exteriors</div><h1 style={{fontSize:22,fontWeight:700,letterSpacing:"-0.02em"}}>Production Board</h1></div>
@@ -696,7 +533,6 @@ function Dashboard(){
       </div>
     </div>
 
-    {/* CONTROLS */}
     <div style={{padding:"10px 24px",display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",backgroundColor:"white",borderBottom:"1px solid #e5e7eb"}}>
       {["board","crew","type","calendar","list","inbox"].map(v=><button key={v} onClick={()=>setView(v)} style={{padding:"5px 12px",borderRadius:6,border:view===v?"1px solid #2563eb":"1px solid #d1d5db",background:view===v?"#eff6ff":"white",color:view===v?"#2563eb":"#374151",fontSize:12,fontWeight:600,cursor:"pointer"}}>{({board:"Status Board",crew:"By Crew",type:"By Type",calendar:"Calendar",list:"List",inbox:"Inbox"})[v]}</button>)}
       <div style={{width:1,height:24,backgroundColor:"#e5e7eb",margin:"0 4px"}}/>
@@ -710,10 +546,8 @@ function Dashboard(){
       <button onClick={()=>setShowAdd(!showAdd)} style={{padding:"6px 14px",borderRadius:6,border:"none",background:showAdd?"#6b7280":"#2563eb",color:"white",fontSize:12,fontWeight:600,cursor:"pointer"}}>{showAdd?"Cancel":"+ Add Job"}</button>
     </div>
 
-    {/* ADD FORM */}
     {showAdd&&(
       <div style={{padding:"14px 24px",backgroundColor:"#f0f9ff",borderBottom:"1px solid #bae6fd"}}>
-        {/* Mode toggle */}
         <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:10}}>
           <span style={{fontSize:12,fontWeight:700,color:"#1e40af"}}>New Job</span>
           <button onClick={()=>setAddMode('plexxis')} style={{padding:"3px 10px",borderRadius:4,border:addMode==='plexxis'?"1px solid #2563eb":"1px solid #d1d5db",background:addMode==='plexxis'?"#2563eb":"white",color:addMode==='plexxis'?"white":"#6b7280",fontSize:11,fontWeight:600,cursor:"pointer"}}>Create in Plexxis + Board</button>
@@ -722,7 +556,6 @@ function Dashboard(){
           {addMode==='board-only'&&<span style={{fontSize:10,color:"#9ca3af"}}>Manual job number · No Plexxis sync</span>}
         </div>
         <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(150px,1fr))",gap:8,alignItems:"end"}}>
-          {/* Row 1: Core info */}
           <div style={{gridColumn:"span 2"}}><div style={S.lbl}>Job Name *</div><input value={nj.name} onChange={e=>setNj({...nj,name:e.target.value})} style={S.inp} placeholder="e.g. Falling Creek Police Station"/></div>
           {addMode==='plexxis'&&<div style={{gridColumn:"span 2",position:"relative"}}><div style={S.lbl}>Customer / GC * <span style={{fontSize:9,color:"#9ca3af",fontWeight:400,textTransform:"none"}}>(must match Plexxis)</span></div><input value={nj.customer} onChange={e=>setNj({...nj,customer:e.target.value})} style={S.inp} placeholder="Start typing GC name..." autoComplete="off"/>
             {nj.customer.length>=2&&(()=>{const matches=customers.filter(c=>typeof c==='string'&&c.toLowerCase().includes(nj.customer.toLowerCase()));return matches.length>0&&nj.customer!==matches[0]?<div style={{position:"absolute",top:"100%",left:0,right:0,zIndex:50,backgroundColor:"white",border:"1px solid #d1d5db",borderRadius:6,maxHeight:160,overflowY:"auto",boxShadow:"0 4px 12px rgba(0,0,0,0.15)",marginTop:2}}>
@@ -730,34 +563,24 @@ function Dashboard(){
             </div>:null})()}
           </div>}
           <div><div style={S.lbl}>Location / City</div><input value={nj.location} onChange={e=>setNj({...nj,location:e.target.value})} style={S.inp} placeholder="Richmond"/></div>
-          
-          {/* Trade selection */}
           <div><div style={S.lbl}>Trade</div><select value={nj.division} onChange={e=>{const d=e.target.value;const st=SUB_TRADE_OPTIONS[d];setNj({...nj,division:d,sub_trade:st?st[0]:'',crew:'',labor_type:''})}} style={S.inp}>{Object.keys(DIVISIONS).map(d=><option key={d}>{d}</option>)}</select></div>
           {needsSubTrade&&<div><div style={S.lbl}>Sub-Trade *</div><select value={nj.sub_trade||needsSubTrade[0]} onChange={e=>setNj({...nj,sub_trade:e.target.value})} style={{...S.inp,borderColor:"#f59e0b",backgroundColor:"#fffbeb"}}>{needsSubTrade.map(st=><option key={st}>{st}</option>)}</select></div>}
-          
           {addMode==='plexxis'&&<div><div style={S.lbl}>Job Type</div><select value={nj.job_type} onChange={e=>setNj({...nj,job_type:e.target.value})} style={S.inp}><option>Commercial</option><option>Residential</option><option>Time & Material</option></select></div>}
           {addMode==='board-only'&&<div><div style={S.lbl}>Job #</div><input value={nj.job_number} onChange={e=>setNj({...nj,job_number:e.target.value})} style={{...S.inp,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}} placeholder="e.g. 126-001"/></div>}
-          
-          {/* Assignment */}
           <div><div style={S.lbl}>PM</div><select value={nj.pm} onChange={e=>setNj({...nj,pm:e.target.value})} style={S.inp}>{(refData?.pms||[]).map(p=><option key={p}>{p}</option>)}</select></div>
           <div><div style={S.lbl}>Site Super</div><input value={nj.site_super} onChange={e=>setNj({...nj,site_super:e.target.value})} style={S.inp} placeholder="e.g. R. Dawson"/></div>
           <div><div style={S.lbl}>Crew</div><select value={nj.crew} onChange={e=>setNj({...nj,crew:e.target.value,labor_type:(nj.division==="Unit Masonry"&&e.target.value)?"JRE":""})} style={S.inp}><option value="">Unassigned</option>{addCrews.map(c=><option key={c}>{c}</option>)}</select></div>
           {showLT&&<div><div style={S.lbl}>Labor Type</div><select value={nj.labor_type} onChange={e=>setNj({...nj,labor_type:e.target.value})} style={S.inp}><option value="JRE">JRE (In-House)</option><option value="MMA">MMA (Sub)</option></select></div>}
-          
-          {/* Schedule */}
           <div><div style={S.lbl}>Status</div><select value={nj.status} onChange={e=>setNj({...nj,status:e.target.value})} style={S.inp}>{Object.entries(STATUS_CFG).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></div>
           <div><div style={S.lbl}>Start *</div><input type="date" value={nj.start_date} onChange={e=>setNj({...nj,start_date:e.target.value})} style={S.inp}/></div>
           <div><div style={S.lbl}>End *</div><input type="date" value={nj.end_date} onChange={e=>setNj({...nj,end_date:e.target.value})} style={S.inp}/></div>
           <div><div style={S.lbl}>Milestone</div><input value={nj.next_milestone} onChange={e=>setNj({...nj,next_milestone:e.target.value})} style={S.inp} placeholder="e.g. Scaffold 3/1"/></div>
-          
-          {/* Submit */}
           <div style={{display:"flex",alignItems:"end"}}><button onClick={handleAdd} disabled={generating} style={{padding:"7px 20px",borderRadius:6,border:"none",background:addMode==='plexxis'?"#16a34a":"#6b7280",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",width:"100%",opacity:generating ? 0.6 : 1}}>{generating?"Creating...":(addMode==='plexxis'?"Create Job":"Add to Board")}</button></div>
         </div>
         {addError&&<div style={{marginTop:8,fontSize:12,color:"#dc2626",fontWeight:600}}>⚠ {addError}</div>}
       </div>
     )}
 
-    {/* ═══════ STONE BILLING SUMMARY ═══════ */}
     {stoneSummary&&stoneSummary.active_neighborhoods>0&&(()=>{
       const boardNumbers=new Set(jobs.map(j=>j.job_number).filter(Boolean));
       const missing=stoneSummary.neighborhoods.filter(n=>!boardNumbers.has(n.job_number));
@@ -802,9 +625,7 @@ function Dashboard(){
       </div>;
     })()}
 
-    {/* ═══════ VIEWS ═══════ */}
     <div style={{padding:"16px 24px 32px"}}>
-      {/* STATUS BOARD */}
       {view==="board"&&<div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:12,alignItems:"start"}}>
         {BOARD_COLUMNS.map((statuses,ci)=>{
           const primary=STATUS_CFG[statuses[0]];
@@ -815,14 +636,13 @@ function Dashboard(){
               <span style={{fontSize:14}}>{primary.icon}</span><span style={{fontSize:12,fontWeight:700,color:primary.color}}>{colLabel}</span><span style={{marginLeft:"auto",fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:primary.color}}>{colJobs.length}</span>
             </div>
             <div style={{display:"flex",flexDirection:"column",gap:8}}>
-              {colJobs.map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user} financials={allFinancials?.[j.job_number]||null} financialsLoaded={!!allFinancials}/>)}
+              {colJobs.map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user} financials={allFinancials?.[j.job_number]||null} financialsLoaded={!!allFinancials} actuals={allActuals?.[j.job_number]||null} actualsLoaded={!!allActuals}/>)}
               {!colJobs.length&&<div style={{padding:20,textAlign:"center",fontSize:12,color:"#9ca3af",fontStyle:"italic"}}>No jobs</div>}
             </div>
           </div>;
         })}
       </div>}
 
-      {/* BY CREW */}
       {view==="crew"&&<div style={{display:"flex",flexDirection:"column",gap:16}}>
         {Object.entries(byCrew).sort(([a],[b])=>a==="Unassigned"?1:b==="Unassigned"?-1:a.localeCompare(b)).map(([cn,cj])=>{
           const isMasonry=JRE_MASONRY.includes(cn),jre=isMasonry?cj.filter(j=>j.labor_type==="JRE").length:0,mma=isMasonry?cj.filter(j=>j.labor_type==="MMA").length:0,act=cj.filter(j=>j.status==="active"||j.status==="delayed").length;
@@ -834,13 +654,12 @@ function Dashboard(){
               {!isMasonry&&cn!=="Unassigned"&&act>1&&<span style={{fontSize:10,fontWeight:600,padding:"2px 6px",borderRadius:4,backgroundColor:"#fef2f2",color:"#dc2626"}}>{act} active</span>}
             </div>
             <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:8}}>
-              {cj.map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user} financials={allFinancials?.[j.job_number]||null} financialsLoaded={!!allFinancials}/>)}
+              {cj.map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user} financials={allFinancials?.[j.job_number]||null} financialsLoaded={!!allFinancials} actuals={allActuals?.[j.job_number]||null} actualsLoaded={!!allActuals}/>)}
             </div>
           </div>;
         })}
       </div>}
 
-      {/* BY TYPE */}
       {view==="type"&&<div style={{display:"flex",flexDirection:"column",gap:16}}>
         {Object.entries(DIVISIONS).filter(([k])=>byDiv[k]?.length).map(([dn,dc])=><div key={dn}>
           <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:8,padding:"8px 12px",backgroundColor:dc.bg,borderRadius:8,borderLeft:`4px solid ${dc.color}`,border:`1px solid ${dc.color}22`,flexWrap:"wrap"}}>
@@ -848,15 +667,13 @@ function Dashboard(){
             <span style={{fontSize:11,color:"#6b7280"}}>{byDiv[dn].length} job{byDiv[dn].length!==1?"s":""}</span>
           </div>
           <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:8}}>
-            {byDiv[dn].map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user} financials={allFinancials?.[j.job_number]||null} financialsLoaded={!!allFinancials}/>)}
+            {byDiv[dn].map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user} financials={allFinancials?.[j.job_number]||null} financialsLoaded={!!allFinancials} actuals={allActuals?.[j.job_number]||null} actualsLoaded={!!allActuals}/>)}
           </div>
         </div>)}
       </div>}
 
-      {/* CALENDAR */}
       {view==="calendar"&&<CalendarView jobs={filtered} calMode={calMode} setCalMode={setCalMode}/>}
 
-      {/* LIST */}
       {view==="list"&&<div style={{backgroundColor:"white",borderRadius:10,overflow:"hidden",border:"1px solid #e5e7eb"}}>
         <div style={{display:"grid",gridTemplateColumns:"2fr 0.7fr 0.9fr 1fr 0.6fr 0.7fr 0.6fr 0.5fr 1.3fr",padding:"10px 14px",backgroundColor:"#f9fafb",borderBottom:"1px solid #e5e7eb",fontSize:10,fontWeight:700,color:"#6b7280",textTransform:"uppercase",letterSpacing:"0.06em"}}>
           <div>Job</div><div>Job #</div><div>Type</div><div>Crew</div><div>PM</div><div>Super</div><div>Status</div><div>%</div><div>Milestone</div>
@@ -877,11 +694,9 @@ function Dashboard(){
         })}
       </div>}
 
-      {/* INBOX */}
       {view==="inbox"&&<InboxView apiFetch={apiFetch} user={user} refreshJobs={refreshJobs}/>}
     </div>
 
-    {/* LEGEND */}
     <div style={{padding:"0 24px 24px",display:"flex",gap:10,flexWrap:"wrap"}}>
       {Object.entries(DIVISIONS).map(([k,d])=><div key={k} style={{display:"flex",alignItems:"center",gap:4}}><div style={{width:10,height:10,borderRadius:2,backgroundColor:d.bg,borderLeft:`3px solid ${d.color}`}}/><span style={{fontSize:10,color:"#6b7280"}}>{k}</span></div>)}
     </div>
