@@ -311,6 +311,109 @@ const getActiveJobs = cached('activeJobs', async function () {
 });
 
 
+// ══════════════════════════════════════════════════════════
+// Material SOV Breakdown — for Billing Engine
+// ══════════════════════════════════════════════════════════
+
+const getMaterialBreakdown = cached('matbreakdown', async function (jobNumber) {
+  // Step 1: Get the job's financials (contract value, total budget cost)
+  const financials = await getJobFinancials(jobNumber);
+  if (!financials || financials.contract_value === 0) {
+    return { has_sov: false, contract_value: 0, material_billable: 0, material_cost: 0, margin_amount: 0, margin_pct: 0 };
+  }
+
+  // Step 2: Pull budget(s) for this job
+  let budgets = [];
+  try {
+    budgets = await plexxisFetch('/budgets', { job_number: { $eq: jobNumber } });
+  } catch (e) {
+    // budgets endpoint might not exist or return empty — fall back
+  }
+
+  // Step 3: If we have budgets, pull budget details and filter for material lines
+  let materialBudgetCost = 0;
+  let totalBudgetCost = 0;
+  let hasBudgetDetails = false;
+
+  for (const budget of budgets) {
+    const budgetId = budget.budget_id || budget.id;
+    if (!budgetId) continue;
+
+    try {
+      const details = await plexxisFetch('/budget_details', { budget_id: { $eq: budgetId } });
+      if (details && details.length > 0) {
+        hasBudgetDetails = true;
+        for (const d of details) {
+          const cost = d.total_cost || (d.quantity || 0) * (d.unit_cost || 0);
+          totalBudgetCost += cost;
+
+          // Material lines: tab = "MAT" OR cost code ends in .02
+          const isMaterial = (d.tab && d.tab.toUpperCase() === 'MAT') ||
+            (d.expense_type && d.expense_type.toLowerCase() === 'material') ||
+            (d.cost_code && d.cost_code.match(/\.02$/));
+
+          if (isMaterial) {
+            materialBudgetCost += cost;
+          }
+        }
+      }
+    } catch (e) {
+      // budget_details query failed — continue
+    }
+  }
+
+  const contractValue = financials.contract_value;
+  const budgetCost = financials.budget_cost || totalBudgetCost;
+
+  // If we have budget details with material breakdown, calculate proportional billable
+  if (hasBudgetDetails && totalBudgetCost > 0 && materialBudgetCost > 0) {
+    // Material's share of the contract value = (material_cost / total_budget_cost) × contract_value
+    const materialBillable = Math.round((materialBudgetCost / totalBudgetCost) * contractValue);
+    const marginAmount = materialBillable - materialBudgetCost;
+    const marginPct = materialBillable > 0 ? Math.round((marginAmount / materialBillable) * 100) : 0;
+
+    return {
+      has_sov: true,
+      contract_value: contractValue,
+      budget_cost: budgetCost,
+      material_billable: materialBillable,
+      material_cost: materialBudgetCost,
+      material_pct_of_contract: Math.round((materialBillable / contractValue) * 100),
+      margin_amount: marginAmount,
+      margin_pct: marginPct,
+      total_budget_cost: totalBudgetCost,
+    };
+  }
+
+  // Fallback: we have contract data from Plexxis but no budget detail breakdown
+  // Use budget_cost from contracts as a proxy for total cost
+  // Material cost estimated from budget_cost × material ratio
+  if (budgetCost > 0) {
+    // We know the total budget but not the material split
+    // Return contract/budget data so the server can apply the 54% rule
+    return {
+      has_sov: false,
+      contract_value: contractValue,
+      budget_cost: budgetCost,
+      material_billable: 0,
+      material_cost: 0,
+      margin_amount: 0,
+      margin_pct: 0,
+    };
+  }
+
+  return {
+    has_sov: false,
+    contract_value: contractValue,
+    budget_cost: 0,
+    material_billable: 0,
+    material_cost: 0,
+    margin_amount: 0,
+    margin_pct: 0,
+  };
+});
+
+
 // ── Clear cache ──
 function clearCache() {
   Object.keys(_cache).forEach(k => delete _cache[k]);
@@ -320,6 +423,7 @@ module.exports = {
   getUnbilledLots,
   getStoneSummary,
   getJobFinancials,
+  getMaterialBreakdown,
   getActiveJobs,
   clearCache,
 };
