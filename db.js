@@ -145,6 +145,57 @@ db.exec(`
     updated_at TEXT DEFAULT (datetime('now'))
   );
 
+  -- ═══════════════════════════════════════════
+  -- PHASE 2E: STORED MATERIAL BILLING ENGINE
+  -- ═══════════════════════════════════════════
+
+  -- Monthly billing cycles
+  CREATE TABLE IF NOT EXISTS billing_cycles (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    cycle_month INTEGER NOT NULL,
+    cycle_year INTEGER NOT NULL,
+    target_date TEXT NOT NULL,
+    aggressiveness INTEGER DEFAULT 100,
+    status TEXT DEFAULT 'draft',
+    total_billable REAL DEFAULT 0,
+    total_cost REAL DEFAULT 0,
+    total_margin REAL DEFAULT 0,
+    items_count INTEGER DEFAULT 0,
+    notes TEXT,
+    generated_by INTEGER REFERENCES users(id),
+    generated_at TEXT,
+    submitted_by INTEGER REFERENCES users(id),
+    submitted_at TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now')),
+    UNIQUE(cycle_month, cycle_year)
+  );
+
+  -- Individual material billing line items within a cycle
+  CREATE TABLE IF NOT EXISTS billing_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    cycle_id INTEGER NOT NULL REFERENCES billing_cycles(id) ON DELETE CASCADE,
+    job_id INTEGER NOT NULL REFERENCES jobs(id),
+    job_name TEXT,
+    job_number TEXT,
+    division TEXT,
+    pm TEXT,
+    material_status TEXT,
+    contract_value REAL DEFAULT 0,
+    material_cost REAL DEFAULT 0,
+    billable_amount REAL DEFAULT 0,
+    margin_amount REAL DEFAULT 0,
+    margin_pct REAL DEFAULT 0,
+    has_photos INTEGER DEFAULT 0,
+    has_bill_of_sale INTEGER DEFAULT 0,
+    has_coi INTEGER DEFAULT 0,
+    doc_complete INTEGER DEFAULT 0,
+    item_status TEXT DEFAULT 'pending',
+    notes TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+
   -- Sync log — tracks when data was last pulled from Fishbowl
   CREATE TABLE IF NOT EXISTS fb_sync_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -282,6 +333,32 @@ const stmts = {
   updateSyncLog: db.prepare(`UPDATE fb_sync_log SET status=?, parts_synced=?, inventory_synced=?, errors=?, completed_at=datetime('now') WHERE id=?`),
   getLastSync: db.prepare(`SELECT * FROM fb_sync_log WHERE status = 'completed' ORDER BY completed_at DESC LIMIT 1`),
   getRecentSyncs: db.prepare('SELECT * FROM fb_sync_log ORDER BY started_at DESC LIMIT 20'),
+
+  // ═══ BILLING ENGINE ═══
+
+  // Billing Cycles
+  createBillingCycle: db.prepare(`INSERT INTO billing_cycles (cycle_month, cycle_year, target_date, aggressiveness, status, generated_by)
+    VALUES (@cycle_month, @cycle_year, @target_date, @aggressiveness, @status, @generated_by)`),
+  getBillingCycle: db.prepare('SELECT * FROM billing_cycles WHERE id = ?'),
+  getBillingCycleByMonth: db.prepare('SELECT * FROM billing_cycles WHERE cycle_month = ? AND cycle_year = ?'),
+  getAllBillingCycles: db.prepare('SELECT * FROM billing_cycles ORDER BY cycle_year DESC, cycle_month DESC'),
+  updateBillingCycle: db.prepare(`UPDATE billing_cycles SET status=@status, total_billable=@total_billable, total_cost=@total_cost, total_margin=@total_margin, items_count=@items_count, aggressiveness=@aggressiveness, notes=@notes, updated_at=datetime('now') WHERE id=@id`),
+  submitBillingCycle: db.prepare(`UPDATE billing_cycles SET status='submitted', submitted_by=?, submitted_at=datetime('now'), updated_at=datetime('now') WHERE id=?`),
+  markCycleGenerated: db.prepare(`UPDATE billing_cycles SET status='generated', generated_at=datetime('now'), updated_at=datetime('now') WHERE id=?`),
+  deleteBillingCycle: db.prepare('DELETE FROM billing_cycles WHERE id = ?'),
+
+  // Billing Items
+  createBillingItem: db.prepare(`INSERT INTO billing_items (cycle_id, job_id, job_name, job_number, division, pm, material_status, contract_value, material_cost, billable_amount, margin_amount, margin_pct, item_status, notes)
+    VALUES (@cycle_id, @job_id, @job_name, @job_number, @division, @pm, @material_status, @contract_value, @material_cost, @billable_amount, @margin_amount, @margin_pct, @item_status, @notes)`),
+  getBillingItemsByCycle: db.prepare('SELECT * FROM billing_items WHERE cycle_id = ? ORDER BY division, job_name'),
+  updateBillingItem: db.prepare(`UPDATE billing_items SET has_photos=@has_photos, has_bill_of_sale=@has_bill_of_sale, has_coi=@has_coi, doc_complete=@doc_complete, item_status=@item_status, notes=@notes, billable_amount=@billable_amount, updated_at=datetime('now') WHERE id=@id`),
+  getBillingItem: db.prepare('SELECT * FROM billing_items WHERE id = ?'),
+  deleteBillingItemsByCycle: db.prepare('DELETE FROM billing_items WHERE cycle_id = ?'),
+
+  // Get staged jobs for billing engine (material at staged or received, not already billed this cycle)
+  getStagedJobs: db.prepare(`SELECT * FROM jobs WHERE material_status IN ('staged','received','ordered') AND status IN ('active','pending','delayed','demobilizing') ORDER BY division, name`),
+  getBillableJobs: db.prepare(`SELECT * FROM jobs WHERE material_status IS NOT NULL AND material_status != 'not_started' AND material_status != 'billed' AND status IN ('active','pending','delayed','demobilizing') ORDER BY division, name`),
+
 };
 
 module.exports = { db, stmts };
