@@ -263,6 +263,8 @@ const stmts = {
     SUM(CASE WHEN covered = 1 THEN sq_feet ELSE 0 END) as covered_sqft,
     AVG(current_utilization) as avg_utilization
     FROM storage_locations GROUP BY facility`),
+  getStorageById: db.prepare('SELECT * FROM storage_locations WHERE id = ?'),
+  deleteStorageLocation: db.prepare('DELETE FROM storage_locations WHERE id = ?'),
 
   // Sync Log
   createSyncLog: db.prepare(`INSERT INTO fb_sync_log (sync_type, status) VALUES (?, ?)`),
