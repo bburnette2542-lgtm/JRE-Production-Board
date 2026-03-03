@@ -29,6 +29,25 @@ const BOARD_COLUMNS=[["active"],["pending"],["demobilizing"],["delayed","done"]]
 const JRE_MASONRY=["K. Harper","M. Hennig","D. Johnson","J. Thomas","B. Zhe"];
 const CAT_COLORS={Stone:{color:"#78716c",bg:"#f5f5f4"},"EIFS/Stucco":{color:"#2563eb",bg:"#eff6ff"},Coatings:{color:"#7c3aed",bg:"#f5f3ff"},"Beads/Accessories":{color:"#0891b2",bg:"#ecfeff"},"Siding/Misc":{color:"#ca8a04",bg:"#fefce8"},Fasteners:{color:"#dc2626",bg:"#fef2f2"},"JRE Items":{color:"#ea580c",bg:"#fff7ed"},Other:{color:"#6b7280",bg:"#f9fafb"}};
 
+const MAT_STAGES={
+  not_started:{label:"Not Started",color:"#9ca3af",bg:"#f9fafb",short:"—",order:0},
+  submittals_pending:{label:"Submittals Pending",color:"#d97706",bg:"#fffbeb",short:"Sub Pend",order:1},
+  submittals_sent:{label:"Submittals Sent",color:"#2563eb",bg:"#eff6ff",short:"Sub Sent",order:2},
+  approved:{label:"Approved",color:"#16a34a",bg:"#f0fdf4",short:"Approved",order:3},
+  queued:{label:"Queued at Sky",color:"#7c3aed",bg:"#f5f3ff",short:"Queued",order:4},
+  released:{label:"Released",color:"#0891b2",bg:"#ecfeff",short:"Released",order:5},
+  ordered:{label:"Ordered",color:"#ea580c",bg:"#fff7ed",short:"Ordered",order:6},
+  received:{label:"Received",color:"#15803d",bg:"#dcfce7",short:"Received",order:7},
+  staged:{label:"Staged",color:"#4338ca",bg:"#eef2ff",short:"Staged",order:8},
+  billed:{label:"Billed",color:"#6b7280",bg:"#f3f4f6",short:"Billed",order:9},
+};
+const MAT_PATHS={standard:{label:"Standard (Submittals)"},residential_stone:{label:"Residential Stone (PO)"},no_submittals:{label:"No Submittals Needed"}};
+const STANDARD_FLOW=["not_started","submittals_pending","submittals_sent","approved","queued","released","ordered","received","staged","billed"];
+const STONE_FLOW=["not_started","queued","released","ordered","received","staged","billed"];
+const NO_SUB_FLOW=["not_started","approved","queued","released","ordered","received","staged","billed"];
+function getNextStatus(current,path){const flow=path==='residential_stone'?STONE_FLOW:path==='no_submittals'?NO_SUB_FLOW:STANDARD_FLOW;const idx=flow.indexOf(current);return idx>=0&&idx<flow.length-1?flow[idx+1]:null;}
+function getPrevStatus(current,path){const flow=path==='residential_stone'?STONE_FLOW:path==='no_submittals'?NO_SUB_FLOW:STANDARD_FLOW;const idx=flow.indexOf(current);return idx>0?flow[idx-1]:null;}
+
 // ── Auth ──
 const AuthCtx=createContext(null);
 function useAuth(){return useContext(AuthCtx)}
@@ -83,11 +102,11 @@ function CrewTag({crew,laborType,compact}){
 
 // ── Edit Modal ──
 function EditModal({job,refData,onSave,onDelete,onClose,isAdmin}){
-  const[form,setForm]=useState({name:job.name,location:job.location||'',division:job.division,crew:job.crew||'',labor_type:job.labor_type||'',pm:job.pm,site_super:job.site_super||'',status:job.status,start_date:job.start_date,end_date:job.end_date,progress:job.progress,notes:job.notes||'',next_milestone:job.next_milestone||'',job_number:job.job_number||''});
+  const[form,setForm]=useState({name:job.name,location:job.location||'',division:job.division,crew:job.crew||'',labor_type:job.labor_type||'',pm:job.pm,site_super:job.site_super||'',status:job.status,start_date:job.start_date,end_date:job.end_date,progress:job.progress,notes:job.notes||'',next_milestone:job.next_milestone||'',job_number:job.job_number||'',material_status:job.material_status||'not_started',material_path:job.material_path||'standard'});
   const[saving,setSaving]=useState(false);const[confirmDel,setConfirmDel]=useState(false);const[deleting,setDeleting]=useState(false);
   const crews=refData?.divisions?.[form.division]||[];const showLT=form.division==="Unit Masonry"&&form.crew;
   const S={inp:{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12},lbl:{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:2}};
-  async function handleSave(){setSaving(true);try{await onSave({...form,crew:form.crew||null,labor_type:(form.division==="Unit Masonry"&&form.crew)?(form.labor_type||"JRE"):null,site_super:form.site_super||null,progress:parseInt(form.progress)||0,job_number:form.job_number||null});onClose()}catch(e){alert(e.message)}setSaving(false)}
+  async function handleSave(){setSaving(true);try{await onSave({...form,crew:form.crew||null,labor_type:(form.division==="Unit Masonry"&&form.crew)?(form.labor_type||"JRE"):null,site_super:form.site_super||null,progress:parseInt(form.progress)||0,job_number:form.job_number||null,material_status:form.material_status||'not_started',material_path:form.material_path||'standard'});onClose()}catch(e){alert(e.message)}setSaving(false)}
   return(<div style={{position:"fixed",inset:0,zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center"}} onClick={onClose}>
     <div style={{position:"fixed",inset:0,backgroundColor:"rgba(0,0,0,0.5)"}}/>
     <div onClick={e=>e.stopPropagation()} style={{position:"relative",backgroundColor:"white",borderRadius:12,padding:24,width:520,maxHeight:"90vh",overflowY:"auto",boxShadow:"0 20px 60px rgba(0,0,0,0.3)"}}>
@@ -105,6 +124,8 @@ function EditModal({job,refData,onSave,onDelete,onClose,isAdmin}){
         <div><div style={S.lbl}>Start Date</div><input type="date" value={form.start_date} onChange={e=>setForm({...form,start_date:e.target.value})} style={S.inp}/></div>
         <div><div style={S.lbl}>End Date</div><input type="date" value={form.end_date} onChange={e=>setForm({...form,end_date:e.target.value})} style={S.inp}/></div>
         <div><div style={S.lbl}>Progress %</div><input type="number" min="0" max="100" value={form.progress} onChange={e=>setForm({...form,progress:e.target.value})} style={S.inp}/></div>
+        <div><div style={S.lbl}>Material Path</div><select value={form.material_path} onChange={e=>setForm({...form,material_path:e.target.value})} style={S.inp}>{Object.entries(MAT_PATHS).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></div>
+        <div><div style={S.lbl}>Material Status</div><select value={form.material_status} onChange={e=>setForm({...form,material_status:e.target.value})} style={S.inp}>{Object.entries(MAT_STAGES).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></div>
         <div style={{gridColumn:"1/3"}}><div style={S.lbl}>Next Milestone</div><input value={form.next_milestone} onChange={e=>setForm({...form,next_milestone:e.target.value})} style={S.inp}/></div>
         <div style={{gridColumn:"1/3"}}><div style={S.lbl}>Notes</div><textarea value={form.notes} onChange={e=>setForm({...form,notes:e.target.value})} rows={3} style={{...S.inp,resize:"vertical"}}/></div>
       </div>
@@ -231,7 +252,7 @@ function FinancialPanel({jobNumber}){
 }
 
 // ── Job Card ──
-function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user}){
+function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user,apiFetch,refreshJobs}){
   const d=DIVISIONS[job.division]||{color:"#6b7280",bg:"#f9fafb"};
   const now=today();
   const dl=job.status==="pending"?diffDays(now,parseDate(job.start_date)):diffDays(now,parseDate(job.end_date));
@@ -239,6 +260,7 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user})
   const isPkg=job.division==="Package Project";
   const isStone=job.division==="Stone";
   const scopes=job.scopes||[];
+  const[matUpdating,setMatUpdating]=useState(false);
 
   return(<div style={{backgroundColor:"white",borderRadius:10,overflow:"hidden",cursor:"pointer",transition:"all 0.2s",boxShadow:expanded?"0 4px 20px rgba(0,0,0,0.1)":"0 1px 3px rgba(0,0,0,0.06)",border:`1px solid ${expanded?d.color+"44":"#e5e7eb"}`}}>
     <div style={{height:3,backgroundColor:d.color}}/>
@@ -264,6 +286,8 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user})
         <span><span style={{color:"#9ca3af"}}>PM </span><strong>{job.pm}</strong></span>
         <span><span style={{color:"#9ca3af"}}>Super </span><strong>{job.site_super||"TBD"}</strong></span>
       </div>
+      {/* Material pipeline badge */}
+      {job.material_status&&job.material_status!=='not_started'&&(()=>{const ms=MAT_STAGES[job.material_status]||MAT_STAGES.not_started;return<div style={{marginBottom:6}}><span style={{fontSize:9,fontWeight:700,padding:"2px 7px",borderRadius:4,backgroundColor:ms.bg,color:ms.color,textTransform:"uppercase",letterSpacing:"0.04em",border:`1px solid ${ms.color}33`}}>MAT: {ms.short}</span></div>})()}
       {job.next_milestone&&!isPkg&&(
         <div style={{fontSize:11,padding:"5px 8px",borderRadius:5,backgroundColor:"#fafafa",border:"1px solid #f0f0f0",color:"#4b5563",display:"flex",alignItems:"center",gap:4}}>
           <span style={{color:"#d97706",fontSize:12}}>→</span>{job.next_milestone}
@@ -295,6 +319,41 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user})
           )}
           {/* Stone: unbilled lots */}
           {isStone&&job.job_number&&(<div style={{marginBottom:8}}><StoneLotPanel jobNumber={job.job_number}/></div>)}
+          {/* Material Pipeline Status */}
+          {!isPkg&&job.status!=='done'&&(()=>{
+            const ms=job.material_status||'not_started';
+            const mp=job.material_path||'standard';
+            const stage=MAT_STAGES[ms]||MAT_STAGES.not_started;
+            const nextSt=getNextStatus(ms,mp);
+            const prevSt=getPrevStatus(ms,mp);
+            const flow=mp==='residential_stone'?STONE_FLOW:mp==='no_submittals'?NO_SUB_FLOW:STANDARD_FLOW;
+            const currentIdx=flow.indexOf(ms);
+            async function advanceMat(){if(!nextSt||matUpdating)return;setMatUpdating(true);try{await apiFetch('/api/jobs/'+job.id+'/material',{method:'PUT',body:JSON.stringify({material_status:nextSt,material_path:mp})});if(refreshJobs)refreshJobs()}catch(e){alert(e.message)}setMatUpdating(false)}
+            async function revertMat(){if(!prevSt||matUpdating)return;setMatUpdating(true);try{await apiFetch('/api/jobs/'+job.id+'/material',{method:'PUT',body:JSON.stringify({material_status:prevSt,material_path:mp})});if(refreshJobs)refreshJobs()}catch(e){alert(e.message)}setMatUpdating(false)}
+            return<div style={{padding:"10px 12px",borderRadius:8,border:"1px solid #e0e7ff",backgroundColor:"#fafbff",marginBottom:8}}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
+                <div style={{fontSize:11,fontWeight:700,color:"#4338ca",textTransform:"uppercase"}}>Material Pipeline</div>
+                <span style={{fontSize:9,fontWeight:600,padding:"2px 6px",borderRadius:3,backgroundColor:"#f3f4f6",color:"#6b7280"}}>{MAT_PATHS[mp]?.label||'Standard'}</span>
+              </div>
+              {/* Progress dots */}
+              <div style={{display:"flex",gap:3,marginBottom:8,alignItems:"center"}}>
+                {flow.map((st,i)=>{const s=MAT_STAGES[st];const active=i<=currentIdx;return<div key={st} style={{display:"flex",alignItems:"center",gap:3}}>
+                  <div title={s.label} style={{width:i===currentIdx?10:7,height:i===currentIdx?10:7,borderRadius:"50%",backgroundColor:active?s.color:"#e5e7eb",border:i===currentIdx?`2px solid ${s.color}`:"none",transition:"all 0.2s"}}/>
+                  {i<flow.length-1&&<div style={{width:8,height:2,backgroundColor:active?"#a5b4fc":"#e5e7eb"}}/>}
+                </div>})}
+              </div>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                <div><span style={{fontSize:12,fontWeight:700,color:stage.color}}>{stage.label}</span>
+                  {job.submittal_sent_date&&<span style={{fontSize:10,color:"#9ca3af",marginLeft:8}}>Sent: {fmtD(job.submittal_sent_date)}</span>}
+                  {job.submittal_approved_date&&<span style={{fontSize:10,color:"#9ca3af",marginLeft:8}}>Appr: {fmtD(job.submittal_approved_date)}</span>}
+                  {job.released_date&&<span style={{fontSize:10,color:"#9ca3af",marginLeft:8}}>Rel: {fmtD(job.released_date)}</span>}
+                </div>
+                {canEdit&&<div style={{display:"flex",gap:4}}>
+                  {prevSt&&<button onClick={e=>{e.stopPropagation();revertMat()}} disabled={matUpdating} style={{fontSize:10,padding:"3px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",cursor:"pointer",color:"#6b7280",fontWeight:600,opacity:matUpdating?.5:1}}>← Back</button>}
+                  {nextSt&&<button onClick={e=>{e.stopPropagation();advanceMat()}} disabled={matUpdating} style={{fontSize:10,padding:"3px 10px",borderRadius:4,border:"none",background:MAT_STAGES[nextSt].color,color:"white",cursor:"pointer",fontWeight:600,opacity:matUpdating?.5:1}}>{MAT_STAGES[nextSt].short} →</button>}
+                </div>}
+              </div>
+            </div>})()}
           <div style={{display:"flex",gap:6}}>
             {canEdit&&<button onClick={e=>{e.stopPropagation();onEdit(job)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #2563eb",background:"#eff6ff",color:"#2563eb",fontSize:11,fontWeight:600,cursor:"pointer"}}>Edit Job</button>}
             {canEdit&&isPkg&&<button onClick={e=>{e.stopPropagation();onAddScope(job)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #ea580c",background:"#fff7ed",color:"#ea580c",fontSize:11,fontWeight:600,cursor:"pointer"}}>+ Add Scope</button>}
@@ -838,6 +897,137 @@ function InventoryView({apiFetch,user}){
 
 
 // ═══════════════════════════════════════════
+// MATERIAL PIPELINE VIEW
+// ═══════════════════════════════════════════
+function PipelineView({apiFetch,user,jobs,refreshJobs}){
+  const[fPM,setFPM]=useState("All");const[fDiv,setFDiv]=useState("All");const[matUpdating,setMatUpdating]=useState(null);
+
+  // Filter to non-done, non-package parent jobs (scopes tracked separately later)
+  const pipelineJobs=useMemo(()=>{
+    return jobs.filter(j=>j.status!=='done'&&j.division!=='Package Project').filter(j=>{
+      if(fPM!=="All"&&j.pm!==fPM)return false;
+      if(fDiv!=="All"&&j.division!==fDiv)return false;
+      return true;
+    });
+  },[jobs,fPM,fDiv]);
+
+  // Group by material status
+  const byStage=useMemo(()=>{
+    const g={};Object.keys(MAT_STAGES).forEach(s=>g[s]=[]);
+    pipelineJobs.forEach(j=>{const s=j.material_status||'not_started';if(g[s])g[s].push(j);else g.not_started.push(j)});
+    return g;
+  },[pipelineJobs]);
+
+  // Summary counts
+  const totalActive=pipelineJobs.length;
+  const needsSetup=byStage.not_started?.length||0;
+  const inSubmittals=(byStage.submittals_pending?.length||0)+(byStage.submittals_sent?.length||0);
+  const readyToOrder=(byStage.approved?.length||0)+(byStage.queued?.length||0)+(byStage.released?.length||0);
+  const inFulfillment=(byStage.ordered?.length||0)+(byStage.received?.length||0)+(byStage.staged?.length||0);
+
+  async function advanceJob(job,newStatus){
+    setMatUpdating(job.id);
+    try{
+      await apiFetch('/api/jobs/'+job.id+'/material',{method:'PUT',body:JSON.stringify({material_status:newStatus,material_path:job.material_path||'standard'})});
+      refreshJobs();
+    }catch(e){alert(e.message)}
+    setMatUpdating(null);
+  }
+
+  async function setPath(job,path){
+    setMatUpdating(job.id);
+    try{
+      await apiFetch('/api/jobs/'+job.id+'/material',{method:'PUT',body:JSON.stringify({material_status:job.material_status||'not_started',material_path:path})});
+      refreshJobs();
+    }catch(e){alert(e.message)}
+    setMatUpdating(null);
+  }
+
+  // Pipeline columns — group related stages
+  const columns=[
+    {key:'setup',label:'Needs Setup',stages:['not_started'],color:'#9ca3af',bg:'#f9fafb',border:'#e5e7eb'},
+    {key:'submittals',label:'Submittals',stages:['submittals_pending','submittals_sent'],color:'#2563eb',bg:'#eff6ff',border:'#bfdbfe'},
+    {key:'approved',label:'Approved / Queued',stages:['approved','queued'],color:'#16a34a',bg:'#f0fdf4',border:'#bbf7d0'},
+    {key:'purchasing',label:'Released / Ordered',stages:['released','ordered'],color:'#ea580c',bg:'#fff7ed',border:'#fed7aa'},
+    {key:'fulfillment',label:'Received / Staged / Billed',stages:['received','staged','billed'],color:'#4338ca',bg:'#eef2ff',border:'#c7d2fe'},
+  ];
+
+  const S={card:{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:14}};
+
+  return(<div>
+    <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:16,flexWrap:"wrap"}}>
+      <h2 style={{fontSize:18,fontWeight:700}}>Material Pipeline</h2>
+      <span style={{fontSize:12,color:"#6b7280"}}>{totalActive} active jobs</span>
+      <div style={{flex:1}}/>
+      <select value={fDiv} onChange={e=>setFDiv(e.target.value)} style={{padding:"5px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}>
+        <option value="All">All Types</option>{Object.keys(DIVISIONS).filter(d=>d!=='Package Project').map(d=><option key={d}>{d}</option>)}
+      </select>
+      <select value={fPM} onChange={e=>setFPM(e.target.value)} style={{padding:"5px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}>
+        <option value="All">All PMs</option>{[...new Set(jobs.map(j=>j.pm))].sort().map(p=><option key={p}>{p}</option>)}
+      </select>
+    </div>
+
+    {/* Summary Cards */}
+    <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginBottom:16}}>
+      <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Needs Setup</div><div style={{fontSize:24,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:needsSetup>0?"#d97706":"#16a34a"}}>{needsSetup}</div></div>
+      <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>In Submittals</div><div style={{fontSize:24,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#2563eb"}}>{inSubmittals}</div></div>
+      <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Ready to Order</div><div style={{fontSize:24,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#16a34a"}}>{readyToOrder}</div></div>
+      <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>In Fulfillment</div><div style={{fontSize:24,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#4338ca"}}>{inFulfillment}</div></div>
+    </div>
+
+    {/* Kanban Columns */}
+    <div style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:10,alignItems:"start"}}>
+      {columns.map(col=>{
+        const colJobs=col.stages.flatMap(s=>byStage[s]||[]);
+        return<div key={col.key}>
+          <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:8,padding:"8px 10px",backgroundColor:col.bg,borderRadius:8,border:`1px solid ${col.border}`}}>
+            <span style={{fontSize:11,fontWeight:700,color:col.color}}>{col.label}</span>
+            <span style={{marginLeft:"auto",fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:col.color}}>{colJobs.length}</span>
+          </div>
+          <div style={{display:"flex",flexDirection:"column",gap:6}}>
+            {colJobs.map(j=>{
+              const d=DIVISIONS[j.division]||{color:"#6b7280",bg:"#f9fafb"};
+              const ms=MAT_STAGES[j.material_status||'not_started'];
+              const mp=j.material_path||'standard';
+              const nextSt=getNextStatus(j.material_status||'not_started',mp);
+              const isUpdating=matUpdating===j.id;
+              const canEdit=user&&(user.role==='admin'||j.pm===user.display_name);
+              return<div key={j.id} style={{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:"10px 12px",borderLeft:`3px solid ${d.color}`}}>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:4}}>
+                  <span style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:3,backgroundColor:d.bg,color:d.color,textTransform:"uppercase"}}>{j.division}</span>
+                  <span style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:3,backgroundColor:ms.bg,color:ms.color,border:`1px solid ${ms.color}33`}}>{ms.short}</span>
+                </div>
+                <div style={{fontSize:12,fontWeight:700,color:"#111827",marginBottom:2,lineHeight:1.3}}>{j.name}</div>
+                <div style={{fontSize:10,color:"#9ca3af",marginBottom:4}}>
+                  {j.job_number&&<span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#6b7280",marginRight:6}}>{j.job_number}</span>}
+                  {j.pm}
+                </div>
+                {/* Path selector for not_started jobs */}
+                {(j.material_status||'not_started')==='not_started'&&canEdit&&(
+                  <div style={{marginBottom:4}}>
+                    <select value={mp} onChange={e=>setPath(j,e.target.value)} style={{width:"100%",padding:"3px 6px",borderRadius:4,border:"1px solid #d1d5db",fontSize:10,color:"#374151"}} onClick={e=>e.stopPropagation()}>
+                      {Object.entries(MAT_PATHS).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}
+                    </select>
+                  </div>
+                )}
+                {/* Dates */}
+                <div style={{fontSize:9,color:"#9ca3af",marginBottom:4}}>
+                  {j.submittal_sent_date&&<span>Sent {fmtD(j.submittal_sent_date)} · </span>}
+                  {j.submittal_approved_date&&<span>Appr {fmtD(j.submittal_approved_date)} · </span>}
+                  {j.queued_date&&<span>Q {fmtD(j.queued_date)} · </span>}
+                  {j.released_date&&<span>Rel {fmtD(j.released_date)}</span>}
+                </div>
+                {canEdit&&nextSt&&<button onClick={()=>advanceJob(j,nextSt)} disabled={isUpdating} style={{width:"100%",fontSize:10,padding:"4px 8px",borderRadius:4,border:"none",background:MAT_STAGES[nextSt].color,color:"white",cursor:"pointer",fontWeight:600,opacity:isUpdating?.5:1}}>{isUpdating?'...':`→ ${MAT_STAGES[nextSt].label}`}</button>}
+              </div>})}
+            {!colJobs.length&&<div style={{padding:16,textAlign:"center",fontSize:11,color:"#d1d5db",fontStyle:"italic"}}>No jobs</div>}
+          </div>
+        </div>})}
+    </div>
+  </div>);
+}
+
+
+// ═══════════════════════════════════════════
 // MAIN DASHBOARD
 // ═══════════════════════════════════════════
 function Dashboard(){
@@ -849,7 +1039,7 @@ function Dashboard(){
   const[scopeParent,setScopeParent]=useState(null);
   const[showAdd,setShowAdd]=useState(false);const[loading,setLoading]=useState(true);
 
-  const emptyJob={name:"",location:"",division:"Unit Masonry",crew:"",labor_type:"",pm:user?.display_name||"Gladwell",site_super:"",status:"pending",start_date:"",end_date:"",notes:"",next_milestone:"",job_number:""};
+  const emptyJob={name:"",location:"",division:"Unit Masonry",crew:"",labor_type:"",pm:user?.display_name||"Gladwell",site_super:"",status:"pending",start_date:"",end_date:"",notes:"",next_milestone:"",job_number:"",material_path:"standard"};
   const[nj,setNj]=useState(emptyJob);
 
   useEffect(()=>{Promise.all([apiFetch('/api/jobs'),apiFetch('/api/reference')]).then(([j,r])=>{setJobs(j);setRefData(r);setLoading(false)}).catch(e=>{console.error(e);setLoading(false)})},[apiFetch]);
@@ -870,7 +1060,7 @@ function Dashboard(){
 
   async function handleAdd(){
     if(!nj.name||!nj.start_date||!nj.end_date)return;
-    try{await apiFetch('/api/jobs',{method:'POST',body:JSON.stringify({...nj,crew:nj.crew||null,labor_type:(nj.division==="Unit Masonry"&&nj.crew)?(nj.labor_type||"JRE"):null,site_super:nj.site_super||null,progress:0,job_number:nj.job_number||null})});setNj(emptyJob);setShowAdd(false);refreshJobs()}catch(e){alert(e.message)}
+    try{await apiFetch('/api/jobs',{method:'POST',body:JSON.stringify({...nj,crew:nj.crew||null,labor_type:(nj.division==="Unit Masonry"&&nj.crew)?(nj.labor_type||"JRE"):null,site_super:nj.site_super||null,progress:0,job_number:nj.job_number||null,material_status:'not_started',material_path:nj.material_path||'standard'})});setNj(emptyJob);setShowAdd(false);refreshJobs()}catch(e){alert(e.message)}
   }
   async function handleSaveEdit(data){await apiFetch(`/api/jobs/${editJob.id}`,{method:'PUT',body:JSON.stringify(data)});refreshJobs()}
   async function handleDeleteJob(id){await apiFetch(`/api/jobs/${id}`,{method:'DELETE'});refreshJobs()}
@@ -884,7 +1074,7 @@ function Dashboard(){
   // ── NAV VIEWS: added stone and reconcile ──
   const NAV_VIEWS=[
     ["board","Status Board"],["crew","By Crew"],["type","By Type"],["calendar","Calendar"],["list","List"],
-    ["stone","Stone"],["reconcile","Reconcile"],["inbox","Inbox"],["inventory","Inventory"]
+    ["pipeline","Pipeline"],["stone","Stone"],["reconcile","Reconcile"],["inbox","Inbox"],["inventory","Inventory"]
   ];
 
   return(<div style={{minHeight:"100vh"}}>
@@ -926,7 +1116,7 @@ function Dashboard(){
           <div><div style={S.lbl}>Job Name</div><input value={nj.name} onChange={e=>setNj({...nj,name:e.target.value})} style={S.inp} placeholder="Job name"/></div>
           <div><div style={S.lbl}>Location</div><input value={nj.location} onChange={e=>setNj({...nj,location:e.target.value})} style={S.inp} placeholder="City"/></div>
           <div><div style={S.lbl}>Job #</div><input value={nj.job_number} onChange={e=>setNj({...nj,job_number:e.target.value})} style={{...S.inp,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}} placeholder="e.g. 126-001"/></div>
-          <div><div style={S.lbl}>Job Type</div><select value={nj.division} onChange={e=>setNj({...nj,division:e.target.value,crew:"",labor_type:""})} style={S.inp}>{Object.keys(DIVISIONS).map(d=><option key={d}>{d}</option>)}</select></div>
+          <div><div style={S.lbl}>Job Type</div><select value={nj.division} onChange={e=>{const div=e.target.value;const mp=div==='Stone'?'residential_stone':'standard';setNj({...nj,division:div,crew:"",labor_type:"",material_path:mp})}} style={S.inp}>{Object.keys(DIVISIONS).map(d=><option key={d}>{d}</option>)}</select></div>
           <div><div style={S.lbl}>PM</div><select value={nj.pm} onChange={e=>setNj({...nj,pm:e.target.value})} style={S.inp}>{(refData?.pms||[]).map(p=><option key={p}>{p}</option>)}</select></div>
           <div><div style={S.lbl}>Site Super</div><input value={nj.site_super} onChange={e=>setNj({...nj,site_super:e.target.value})} style={S.inp}/></div>
           <div><div style={S.lbl}>Crew</div><select value={nj.crew} onChange={e=>setNj({...nj,crew:e.target.value,labor_type:(nj.division==="Unit Masonry"&&e.target.value)?"JRE":""})} style={S.inp}><option value="">Unassigned</option>{addCrews.map(c=><option key={c}>{c}</option>)}</select></div>
@@ -934,6 +1124,7 @@ function Dashboard(){
           <div><div style={S.lbl}>Status</div><select value={nj.status} onChange={e=>setNj({...nj,status:e.target.value})} style={S.inp}>{Object.entries(STATUS_CFG).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></div>
           <div><div style={S.lbl}>Start</div><input type="date" value={nj.start_date} onChange={e=>setNj({...nj,start_date:e.target.value})} style={S.inp}/></div>
           <div><div style={S.lbl}>End</div><input type="date" value={nj.end_date} onChange={e=>setNj({...nj,end_date:e.target.value})} style={S.inp}/></div>
+          <div><div style={S.lbl}>Mat Path</div><select value={nj.material_path} onChange={e=>setNj({...nj,material_path:e.target.value})} style={S.inp}>{Object.entries(MAT_PATHS).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></div>
           <div><div style={S.lbl}>Milestone</div><input value={nj.next_milestone} onChange={e=>setNj({...nj,next_milestone:e.target.value})} style={S.inp}/></div>
           <div style={{display:"flex",alignItems:"end"}}><button onClick={handleAdd} style={{padding:"7px 20px",borderRadius:6,border:"none",background:"#16a34a",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",width:"100%"}}>Add</button></div>
         </div>
@@ -945,7 +1136,7 @@ function Dashboard(){
       {view==="board"&&<div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:12,alignItems:"start"}}>
         {BOARD_COLUMNS.map((statuses,ci)=>{const primary=STATUS_CFG[statuses[0]];const colJobs=statuses.flatMap(s=>byStatus[s]||[]);const colLabel=statuses.length>1?statuses.map(s=>STATUS_CFG[s].label).join(" / "):primary.label;
           return<div key={ci}><div style={{display:"flex",alignItems:"center",gap:6,marginBottom:10,padding:"8px 10px",backgroundColor:primary.bg,borderRadius:8,border:`1px solid ${primary.border}`}}><span style={{fontSize:14}}>{primary.icon}</span><span style={{fontSize:12,fontWeight:700,color:primary.color}}>{colLabel}</span><span style={{marginLeft:"auto",fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:primary.color}}>{colJobs.length}</span></div>
-            <div style={{display:"flex",flexDirection:"column",gap:8}}>{colJobs.map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user}/>)}{!colJobs.length&&<div style={{padding:20,textAlign:"center",fontSize:12,color:"#9ca3af",fontStyle:"italic"}}>No jobs</div>}</div></div>})}
+            <div style={{display:"flex",flexDirection:"column",gap:8}}>{colJobs.map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user} apiFetch={apiFetch} refreshJobs={refreshJobs}/>)}{!colJobs.length&&<div style={{padding:20,textAlign:"center",fontSize:12,color:"#9ca3af",fontStyle:"italic"}}>No jobs</div>}</div></div>})}
       </div>}
 
       {view==="crew"&&<div style={{display:"flex",flexDirection:"column",gap:16}}>
@@ -955,35 +1146,36 @@ function Dashboard(){
             <span style={{fontSize:13,fontWeight:700,color:cn==="Unassigned"?"#92400e":"#166534"}}>{cn}</span>
             <span style={{fontSize:11,color:"#6b7280"}}>{cj.length} job{cj.length!==1?"s":""}</span>
             {!isMasonry&&cn!=="Unassigned"&&act>1&&<span style={{fontSize:10,fontWeight:600,padding:"2px 6px",borderRadius:4,backgroundColor:"#fef2f2",color:"#dc2626"}}>{act} active</span>}
-          </div><div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:8}}>{cj.map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user}/>)}</div></div>})}
+          </div><div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:8}}>{cj.map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user} apiFetch={apiFetch} refreshJobs={refreshJobs}/>)}</div></div>})}
       </div>}
 
       {view==="type"&&<div style={{display:"flex",flexDirection:"column",gap:16}}>
         {Object.entries(DIVISIONS).filter(([k])=>byDiv[k]?.length).map(([dn,dc])=><div key={dn}><div style={{display:"flex",alignItems:"center",gap:8,marginBottom:8,padding:"8px 12px",backgroundColor:dc.bg,borderRadius:8,borderLeft:`4px solid ${dc.color}`,border:`1px solid ${dc.color}22`,flexWrap:"wrap"}}><span style={{fontSize:13,fontWeight:700,color:dc.color}}>{dn}</span><span style={{fontSize:11,color:"#6b7280"}}>{byDiv[dn].length} job{byDiv[dn].length!==1?"s":""}</span></div>
-          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:8}}>{byDiv[dn].map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user}/>)}</div></div>)}
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:8}}>{byDiv[dn].map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user} apiFetch={apiFetch} refreshJobs={refreshJobs}/>)}</div></div>)}
       </div>}
 
       {view==="calendar"&&<CalendarView jobs={filtered} calMode={calMode} setCalMode={setCalMode}/>}
 
       {view==="list"&&<div style={{backgroundColor:"white",borderRadius:10,overflow:"hidden",border:"1px solid #e5e7eb"}}>
-        <div style={{display:"grid",gridTemplateColumns:"2fr 0.7fr 0.9fr 1fr 0.6fr 0.7fr 0.6fr 0.5fr 1.3fr",padding:"10px 14px",backgroundColor:"#f9fafb",borderBottom:"1px solid #e5e7eb",fontSize:10,fontWeight:700,color:"#6b7280",textTransform:"uppercase",letterSpacing:"0.06em"}}><div>Job</div><div>Job #</div><div>Type</div><div>Crew</div><div>PM</div><div>Super</div><div>Status</div><div>%</div><div>Milestone</div></div>
+        <div style={{display:"grid",gridTemplateColumns:"1.8fr 0.7fr 0.9fr 1fr 0.6fr 0.6fr 0.5fr 1fr 1.3fr",padding:"10px 14px",backgroundColor:"#f9fafb",borderBottom:"1px solid #e5e7eb",fontSize:10,fontWeight:700,color:"#6b7280",textTransform:"uppercase",letterSpacing:"0.06em"}}><div>Job</div><div>Job #</div><div>Type</div><div>Crew</div><div>PM</div><div>Status</div><div>%</div><div>Material</div><div>Milestone</div></div>
         {filtered.sort((a,b)=>(STATUS_CFG[a.status]?.order||0)-(STATUS_CFG[b.status]?.order||0)).map((job,i)=>{
           const d=DIVISIONS[job.division]||{color:"#6b7280",bg:"#f9fafb"};const sc=STATUS_CFG[job.status]||{color:"#6b7280"};
-          return<div key={job.id} onClick={()=>{if(canEditJob(job))setEditJob(job)}} style={{display:"grid",gridTemplateColumns:"2fr 0.7fr 0.9fr 1fr 0.6fr 0.7fr 0.6fr 0.5fr 1.3fr",padding:"10px 14px",borderBottom:"1px solid #f3f4f6",cursor:"pointer",alignItems:"center",backgroundColor:i%2===0?"white":"#fafbfc"}} onMouseEnter={e=>e.currentTarget.style.backgroundColor="#f5f7ff"} onMouseLeave={e=>e.currentTarget.style.backgroundColor=i%2===0?"white":"#fafbfc"}>
+          return<div key={job.id} onClick={()=>{if(canEditJob(job))setEditJob(job)}} style={{display:"grid",gridTemplateColumns:"1.8fr 0.7fr 0.9fr 1fr 0.6fr 0.6fr 0.5fr 1fr 1.3fr",padding:"10px 14px",borderBottom:"1px solid #f3f4f6",cursor:"pointer",alignItems:"center",backgroundColor:i%2===0?"white":"#fafbfc"}} onMouseEnter={e=>e.currentTarget.style.backgroundColor="#f5f7ff"} onMouseLeave={e=>e.currentTarget.style.backgroundColor=i%2===0?"white":"#fafbfc"}>
             <div><div style={{fontSize:13,fontWeight:600}}>{job.name}</div><div style={{fontSize:11,color:"#9ca3af"}}>{job.location} · {fmtD(job.start_date)} – {fmtD(job.end_date)}</div></div>
             <div style={{fontSize:11,fontWeight:600,fontFamily:"'IBM Plex Mono',monospace",color:"#6b7280"}}>{job.job_number||"—"}</div>
             <div><span style={{fontSize:9,fontWeight:700,padding:"2px 6px",borderRadius:3,backgroundColor:d.bg,color:d.color,textTransform:"uppercase"}}>{job.division}</span></div>
             <div style={{fontSize:12}}><CrewTag crew={job.crew} laborType={job.labor_type} compact/></div>
             <div style={{fontSize:12}}>{job.pm}</div>
-            <div style={{fontSize:12,color:"#6b7280"}}>{job.site_super||"—"}</div>
             <div style={{display:"flex",alignItems:"center",gap:4}}><span style={{width:7,height:7,borderRadius:"50%",backgroundColor:sc.color}}/><span style={{fontSize:11,fontWeight:600,color:sc.color}}>{sc.label?.split(" ")[0]}</span></div>
             <div style={{fontSize:12,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:d.color}}>{job.status==="pending"?"—":`${job.progress}%`}</div>
+            <div>{(()=>{const ms=MAT_STAGES[job.material_status||'not_started'];return job.material_status&&job.material_status!=='not_started'?<span style={{fontSize:9,fontWeight:600,padding:"2px 5px",borderRadius:3,backgroundColor:ms.bg,color:ms.color,border:`1px solid ${ms.color}33`}}>{ms.short}</span>:<span style={{fontSize:10,color:"#d1d5db"}}>—</span>})()}</div>
             <div style={{fontSize:11,color:"#6b7280"}}>{job.next_milestone||"—"}</div>
           </div>})}
       </div>}
 
       {view==="stone"&&<StoneTrackerView apiFetch={apiFetch}/>}
       {view==="reconcile"&&<ReconciliationView apiFetch={apiFetch}/>}
+      {view==="pipeline"&&<PipelineView apiFetch={apiFetch} user={user} jobs={jobs} refreshJobs={refreshJobs}/>}
       {view==="inbox"&&<InboxView apiFetch={apiFetch} user={user} refreshJobs={refreshJobs}/>}
       {view==="inventory"&&<InventoryView apiFetch={apiFetch} user={user}/>}
     </div>
