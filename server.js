@@ -680,10 +680,24 @@ app.post('/api/inventory/storage', requireAuth, (req, res) => {
       sq_feet: sq_feet || 0, covered: covered ? 1 : 0, conditioned: conditioned ? 1 : 0,
       max_pallets: max_pallets || 0, current_utilization: current_utilization || 0, notes: notes || null,
     });
-    res.json({ success: true });
+    const locations = stmts.getStorageLocations.all();
+    const summary = stmts.getStorageSummary.all();
+    res.json({ success: true, locations, summary });
   } catch (err) {
     console.error('Storage upsert error:', err);
     res.status(500).json({ error: 'Failed to save storage location' });
+  }
+});
+
+app.delete('/api/inventory/storage/:id', requireAuth, requireAdmin, (req, res) => {
+  const loc = stmts.getStorageById.get(req.params.id);
+  if (!loc) return res.status(404).json({ error: 'Storage location not found' });
+  try {
+    stmts.deleteStorageLocation.run(req.params.id);
+    res.json({ success: true });
+  } catch (err) {
+    console.error('Storage delete error:', err);
+    res.status(500).json({ error: 'Failed to delete storage location' });
   }
 });
 
