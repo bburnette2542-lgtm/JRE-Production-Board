@@ -901,10 +901,23 @@ function InventoryView({apiFetch,user}){
 // ═══════════════════════════════════════════
 function PipelineView({apiFetch,user,jobs,refreshJobs}){
   const[fPM,setFPM]=useState("All");const[fDiv,setFDiv]=useState("All");const[matUpdating,setMatUpdating]=useState(null);
+  const[editingId,setEditingId]=useState(null);
 
-  // Filter to non-done, non-package parent jobs (scopes tracked separately later)
+  // Flatten: standalone jobs + package project scopes (child jobs with real trades)
   const pipelineJobs=useMemo(()=>{
-    return jobs.filter(j=>j.status!=='done'&&j.division!=='Package Project').filter(j=>{
+    const flat=[];
+    jobs.forEach(j=>{
+      if(j.status==='done')return;
+      if(j.division==='Package Project'){
+        // Include each scope as its own pipeline item, tag with parent name
+        (j.scopes||[]).forEach(s=>{
+          if(s.status!=='done') flat.push({...s,_parentName:j.name,_parentJobNumber:j.job_number});
+        });
+      } else {
+        flat.push(j);
+      }
+    });
+    return flat.filter(j=>{
       if(fPM!=="All"&&j.pm!==fPM)return false;
       if(fDiv!=="All"&&j.division!==fDiv)return false;
       return true;
@@ -943,6 +956,17 @@ function PipelineView({apiFetch,user,jobs,refreshJobs}){
     setMatUpdating(null);
   }
 
+  // Direct status jump — for corrections
+  async function jumpStatus(job,newStatus){
+    setMatUpdating(job.id);
+    try{
+      await apiFetch('/api/jobs/'+job.id+'/material',{method:'PUT',body:JSON.stringify({material_status:newStatus,material_path:job.material_path||'standard'})});
+      setEditingId(null);
+      refreshJobs();
+    }catch(e){alert(e.message)}
+    setMatUpdating(null);
+  }
+
   // Pipeline columns — group related stages
   const columns=[
     {key:'setup',label:'Needs Setup',stages:['not_started'],color:'#9ca3af',bg:'#f9fafb',border:'#e5e7eb'},
@@ -951,6 +975,13 @@ function PipelineView({apiFetch,user,jobs,refreshJobs}){
     {key:'purchasing',label:'Released / Ordered',stages:['released','ordered'],color:'#ea580c',bg:'#fff7ed',border:'#fed7aa'},
     {key:'fulfillment',label:'Received / Staged / Billed',stages:['received','staged','billed'],color:'#4338ca',bg:'#eef2ff',border:'#c7d2fe'},
   ];
+
+  // Get valid stages for a given material path
+  function getFlowStages(mp){
+    if(mp==='residential_stone') return STONE_FLOW;
+    if(mp==='no_submittals') return NO_SUB_FLOW;
+    return STANDARD_FLOW;
+  }
 
   const S={card:{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:14}};
 
@@ -963,7 +994,7 @@ function PipelineView({apiFetch,user,jobs,refreshJobs}){
         <option value="All">All Types</option>{Object.keys(DIVISIONS).filter(d=>d!=='Package Project').map(d=><option key={d}>{d}</option>)}
       </select>
       <select value={fPM} onChange={e=>setFPM(e.target.value)} style={{padding:"5px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}>
-        <option value="All">All PMs</option>{[...new Set(jobs.map(j=>j.pm))].sort().map(p=><option key={p}>{p}</option>)}
+        <option value="All">All PMs</option>{[...new Set(pipelineJobs.map(j=>j.pm))].sort().map(p=><option key={p}>{p}</option>)}
       </select>
     </div>
 
@@ -990,20 +1021,38 @@ function PipelineView({apiFetch,user,jobs,refreshJobs}){
               const ms=MAT_STAGES[j.material_status||'not_started'];
               const mp=j.material_path||'standard';
               const nextSt=getNextStatus(j.material_status||'not_started',mp);
+              const prevSt=getPrevStatus(j.material_status||'not_started',mp);
               const isUpdating=matUpdating===j.id;
+              const isEditing=editingId===j.id;
               const canEdit=user&&(user.role==='admin'||j.pm===user.display_name);
+              const flowStages=getFlowStages(mp);
               return<div key={j.id} style={{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:"10px 12px",borderLeft:`3px solid ${d.color}`}}>
                 <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:4}}>
                   <span style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:3,backgroundColor:d.bg,color:d.color,textTransform:"uppercase"}}>{j.division}</span>
-                  <span style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:3,backgroundColor:ms.bg,color:ms.color,border:`1px solid ${ms.color}33`}}>{ms.short}</span>
+                  <span style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:3,backgroundColor:ms.bg,color:ms.color,border:`1px solid ${ms.color}33`,cursor:canEdit?"pointer":"default"}} onClick={()=>{if(canEdit)setEditingId(isEditing?null:j.id)}} title={canEdit?"Click to change status":""}>{ms.short}{canEdit&&<span style={{marginLeft:2,fontSize:8}}>✎</span>}</span>
                 </div>
                 <div style={{fontSize:12,fontWeight:700,color:"#111827",marginBottom:2,lineHeight:1.3}}>{j.name}</div>
+                {/* Show parent package project name if this is a scope */}
+                {j._parentName&&<div style={{fontSize:9,color:"#ea580c",fontWeight:600,marginBottom:2}}>↳ {j._parentName}{j._parentJobNumber?' · '+j._parentJobNumber:''}</div>}
                 <div style={{fontSize:10,color:"#9ca3af",marginBottom:4}}>
-                  {j.job_number&&<span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#6b7280",marginRight:6}}>{j.job_number}</span>}
+                  {j.job_number&&!j._parentName&&<span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#6b7280",marginRight:6}}>{j.job_number}</span>}
                   {j.pm}
                 </div>
+                {/* Direct status edit dropdown */}
+                {isEditing&&canEdit&&(
+                  <div style={{marginBottom:4,padding:6,backgroundColor:"#f9fafb",borderRadius:4,border:"1px solid #e5e7eb"}}>
+                    <div style={{fontSize:9,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:3}}>Jump to stage:</div>
+                    <div style={{display:"flex",flexDirection:"column",gap:2}}>
+                      {flowStages.map(st=>{
+                        const stg=MAT_STAGES[st];const isCurrent=(j.material_status||'not_started')===st;
+                        return<button key={st} onClick={()=>{if(!isCurrent)jumpStatus(j,st)}} disabled={isCurrent||isUpdating} style={{fontSize:10,padding:"3px 6px",borderRadius:3,border:isCurrent?"2px solid "+stg.color:"1px solid #e5e7eb",background:isCurrent?stg.bg:"white",color:isCurrent?stg.color:"#374151",cursor:isCurrent?"default":"pointer",fontWeight:isCurrent?700:500,textAlign:"left",opacity:isUpdating?.5:1}}>{isCurrent?"● ":""}{stg.label}</button>;
+                      })}
+                    </div>
+                    <button onClick={()=>setEditingId(null)} style={{fontSize:9,marginTop:4,padding:"2px 6px",borderRadius:3,border:"1px solid #d1d5db",background:"white",color:"#6b7280",cursor:"pointer"}}>Cancel</button>
+                  </div>
+                )}
                 {/* Path selector for not_started jobs */}
-                {(j.material_status||'not_started')==='not_started'&&canEdit&&(
+                {(j.material_status||'not_started')==='not_started'&&canEdit&&!isEditing&&(
                   <div style={{marginBottom:4}}>
                     <select value={mp} onChange={e=>setPath(j,e.target.value)} style={{width:"100%",padding:"3px 6px",borderRadius:4,border:"1px solid #d1d5db",fontSize:10,color:"#374151"}} onClick={e=>e.stopPropagation()}>
                       {Object.entries(MAT_PATHS).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}
@@ -1011,13 +1060,17 @@ function PipelineView({apiFetch,user,jobs,refreshJobs}){
                   </div>
                 )}
                 {/* Dates */}
-                <div style={{fontSize:9,color:"#9ca3af",marginBottom:4}}>
+                {!isEditing&&<div style={{fontSize:9,color:"#9ca3af",marginBottom:4}}>
                   {j.submittal_sent_date&&<span>Sent {fmtD(j.submittal_sent_date)} · </span>}
                   {j.submittal_approved_date&&<span>Appr {fmtD(j.submittal_approved_date)} · </span>}
                   {j.queued_date&&<span>Q {fmtD(j.queued_date)} · </span>}
                   {j.released_date&&<span>Rel {fmtD(j.released_date)}</span>}
-                </div>
-                {canEdit&&nextSt&&<button onClick={()=>advanceJob(j,nextSt)} disabled={isUpdating} style={{width:"100%",fontSize:10,padding:"4px 8px",borderRadius:4,border:"none",background:MAT_STAGES[nextSt].color,color:"white",cursor:"pointer",fontWeight:600,opacity:isUpdating?.5:1}}>{isUpdating?'...':`→ ${MAT_STAGES[nextSt].label}`}</button>}
+                </div>}
+                {/* Advance / Back buttons */}
+                {canEdit&&!isEditing&&<div style={{display:"flex",gap:4}}>
+                  {prevSt&&<button onClick={()=>advanceJob(j,prevSt)} disabled={isUpdating} style={{flex:"0 0 auto",fontSize:10,padding:"4px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",color:"#6b7280",cursor:"pointer",fontWeight:600,opacity:isUpdating?.5:1}} title={"Back to "+MAT_STAGES[prevSt].label}>←</button>}
+                  {nextSt&&<button onClick={()=>advanceJob(j,nextSt)} disabled={isUpdating} style={{flex:1,fontSize:10,padding:"4px 8px",borderRadius:4,border:"none",background:MAT_STAGES[nextSt].color,color:"white",cursor:"pointer",fontWeight:600,opacity:isUpdating?.5:1}}>{isUpdating?'...':"→ "+MAT_STAGES[nextSt].label}</button>}
+                </div>}
               </div>})}
             {!colJobs.length&&<div style={{padding:16,textAlign:"center",fontSize:11,color:"#d1d5db",fontStyle:"italic"}}>No jobs</div>}
           </div>
