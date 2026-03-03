@@ -639,16 +639,24 @@ function InventoryView({apiFetch,user}){
   const[tab,setTab]=useState('dashboard');const[summary,setSummary]=useState(null);const[parts,setParts]=useState([]);const[counts,setCounts]=useState([]);
   const[loading,setLoading]=useState(true);const[search,setSearch]=useState('');const[catFilter,setCatFilter]=useState('All');
   const[countForm,setCountForm]=useState(null);const[countQty,setCountQty]=useState('');const[countNotes,setCountNotes]=useState('');const[submitting,setSubmitting]=useState(false);
+  const[storageData,setStorageData]=useState(null);const[showStorageForm,setShowStorageForm]=useState(false);const[storageEdit,setStorageEdit]=useState(null);
+  const[stForm,setStForm]=useState({name:'',description:'',facility:'Sky Warehouse',zone_type:'Indoor',sq_feet:0,covered:false,conditioned:false,max_pallets:0,current_utilization:0,notes:''});
+  const[stSubmitting,setStSubmitting]=useState(false);const[stDeleting,setStDeleting]=useState(null);
   useEffect(()=>{loadSummary()},[]);
   async function loadSummary(){setLoading(true);try{const s=await apiFetch('/api/inventory/summary');setSummary(s)}catch(e){console.error(e)}setLoading(false)}
   async function loadParts(){setLoading(true);try{const q=search?`?search=${encodeURIComponent(search)}`:catFilter!=='All'?`?category=${encodeURIComponent(catFilter)}`:''
     ;const p=await apiFetch('/api/inventory/parts'+q);setParts(p)}catch(e){console.error(e)}setLoading(false)}
   async function loadCounts(){setLoading(true);try{const c=await apiFetch('/api/inventory/counts');setCounts(c)}catch(e){console.error(e)}setLoading(false)}
-  useEffect(()=>{if(tab==='parts')loadParts();else if(tab==='counts')loadCounts();else if(tab==='dashboard')loadSummary()},[tab]);
+  async function loadStorage(){setLoading(true);try{const d=await apiFetch('/api/inventory/storage');setStorageData(d)}catch(e){console.error(e)}setLoading(false)}
+  useEffect(()=>{if(tab==='parts')loadParts();else if(tab==='counts')loadCounts();else if(tab==='dashboard')loadSummary();else if(tab==='storage')loadStorage()},[tab]);
   useEffect(()=>{if(tab==='parts')loadParts()},[search,catFilter]);
   async function submitCount(){if(!countForm||countQty==='')return;setSubmitting(true);try{await apiFetch('/api/inventory/counts',{method:'POST',body:JSON.stringify({part_number:countForm.part_number,location_name:'Main',counted_qty:parseFloat(countQty),notes:countNotes||null})});setCountForm(null);setCountQty('');setCountNotes('');loadCounts();setTab('counts')}catch(e){alert(e.message)}setSubmitting(false)}
   async function approveCount(id){try{await apiFetch(`/api/inventory/counts/${id}/approve`,{method:'POST'});loadCounts()}catch(e){alert(e.message)}}
   async function rejectCount(id){try{await apiFetch(`/api/inventory/counts/${id}/reject`,{method:'POST'});loadCounts()}catch(e){alert(e.message)}}
+  function openStorageAdd(){setStorageEdit(null);setStForm({name:'',description:'',facility:'Sky Warehouse',zone_type:'Indoor',sq_feet:0,covered:false,conditioned:false,max_pallets:0,current_utilization:0,notes:''});setShowStorageForm(true)}
+  function openStorageEdit(loc){setStorageEdit(loc);setStForm({name:loc.name,description:loc.description||'',facility:loc.facility,zone_type:loc.zone_type||'Indoor',sq_feet:loc.sq_feet||0,covered:!!loc.covered,conditioned:!!loc.conditioned,max_pallets:loc.max_pallets||0,current_utilization:loc.current_utilization||0,notes:loc.notes||''});setShowStorageForm(true)}
+  async function submitStorage(){if(!stForm.name||!stForm.facility)return;setStSubmitting(true);try{const d=await apiFetch('/api/inventory/storage',{method:'POST',body:JSON.stringify(stForm)});setStorageData(d);setShowStorageForm(false)}catch(e){alert(e.message)}setStSubmitting(false)}
+  async function deleteStorage(id){if(!confirm('Delete this storage zone?'))return;setStDeleting(id);try{await apiFetch('/api/inventory/storage/'+id,{method:'DELETE'});loadStorage()}catch(e){alert(e.message)}setStDeleting(null)}
   const S={card:{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:16,marginBottom:12}};
 
   return(<div>
@@ -656,7 +664,7 @@ function InventoryView({apiFetch,user}){
       <h2 style={{fontSize:18,fontWeight:700}}>Sky Inventory</h2>
       {summary&&<span style={{fontSize:11,fontWeight:600,padding:"3px 8px",borderRadius:5,backgroundColor:summary.sync_status==='connected'?"#dcfce7":"#fef3c7",color:summary.sync_status==='connected'?"#15803d":"#92400e"}}>{summary.sync_status==='connected'?`Synced ${timeAgo(summary.last_sync?.completed_at)}`:'Awaiting first sync'}</span>}
       <div style={{display:"flex",gap:4}}>
-        {['dashboard','parts','counts'].map(t=><button key={t} onClick={()=>setTab(t)} style={{padding:"4px 10px",borderRadius:5,border:tab===t?"1px solid #2563eb":"1px solid #d1d5db",background:tab===t?"#eff6ff":"white",color:tab===t?"#2563eb":"#374151",fontSize:11,fontWeight:600,cursor:"pointer",textTransform:"capitalize"}}>{t}</button>)}
+        {['dashboard','parts','counts','storage'].map(t=><button key={t} onClick={()=>setTab(t)} style={{padding:"4px 10px",borderRadius:5,border:tab===t?"1px solid #2563eb":"1px solid #d1d5db",background:tab===t?"#eff6ff":"white",color:tab===t?"#2563eb":"#374151",fontSize:11,fontWeight:600,cursor:"pointer",textTransform:"capitalize"}}>{t}</button>)}
       </div>
     </div>
     {tab==='dashboard'&&(loading?<div style={{padding:40,textAlign:"center",color:"#9ca3af"}}>Loading...</div>:
@@ -716,7 +724,103 @@ function InventoryView({apiFetch,user}){
         </div>})}
       </div>
     }</div>}
-    {countForm&&<div style={{position:"fixed",inset:0,zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center"}} onClick={()=>setCountForm(null)}>
+    {tab==='storage'&&<div>{loading?<div style={{padding:40,textAlign:"center",color:"#9ca3af"}}>Loading...</div>:
+      <div>
+        {/* Facility Summary Cards */}
+        {storageData&&storageData.summary&&storageData.summary.length>0&&(
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:12,marginBottom:16}}>
+            {storageData.summary.map(fac=>{const pct=Math.round(fac.avg_utilization||0);const pctColor=pct>=80?"#dc2626":pct>=50?"#d97706":"#16a34a";
+              return<div key={fac.facility} style={{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:16,borderLeft:"4px solid #2563eb"}}>
+                <div style={{fontSize:14,fontWeight:700,color:"#111827",marginBottom:8}}>{fac.facility}</div>
+                <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,fontSize:12}}>
+                  <div><span style={{color:"#9ca3af"}}>Total Area</span><div style={{fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",fontSize:16}}>{(fac.total_sqft||0).toLocaleString()} <span style={{fontSize:10,fontWeight:500,color:"#6b7280"}}>sq ft</span></div></div>
+                  <div><span style={{color:"#9ca3af"}}>Covered</span><div style={{fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",fontSize:16}}>{(fac.covered_sqft||0).toLocaleString()} <span style={{fontSize:10,fontWeight:500,color:"#6b7280"}}>sq ft</span></div></div>
+                  <div><span style={{color:"#9ca3af"}}>Pallet Capacity</span><div style={{fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",fontSize:16}}>{fac.total_pallets||0}</div></div>
+                  <div><span style={{color:"#9ca3af"}}>Avg Utilization</span><div style={{fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",fontSize:16,color:pctColor}}>{pct}%</div></div>
+                </div>
+              </div>})}
+          </div>
+        )}
+
+        {/* Zone List */}
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:12}}>
+          <div style={{fontSize:14,fontWeight:700,color:"#374151"}}>Storage Zones {storageData&&storageData.locations&&<span style={{fontWeight:500,color:"#9ca3af"}}>({storageData.locations.length})</span>}</div>
+          <button onClick={openStorageAdd} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"#2563eb",color:"white",fontSize:12,fontWeight:600,cursor:"pointer"}}>+ Add Zone</button>
+        </div>
+
+        {(!storageData||!storageData.locations||storageData.locations.length===0)?
+          <div style={{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:40,textAlign:"center"}}>
+            <div style={{fontSize:36,marginBottom:8}}>🏗️</div>
+            <div style={{fontSize:14,fontWeight:700,marginBottom:4}}>No Storage Zones Defined</div>
+            <div style={{fontSize:12,color:"#6b7280",marginBottom:12}}>Map your warehouse and yard zones so the system knows physical constraints for staging.</div>
+            <button onClick={openStorageAdd} style={{padding:"8px 20px",borderRadius:6,border:"none",background:"#2563eb",color:"white",fontSize:12,fontWeight:600,cursor:"pointer"}}>Add First Zone</button>
+          </div>
+        :
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(320px,1fr))",gap:10}}>
+            {storageData.locations.map(loc=>{const pct=loc.current_utilization||0;const pctColor=pct>=80?"#dc2626":pct>=50?"#d97706":"#16a34a";
+              const isCovered=!!loc.covered;const isCond=!!loc.conditioned;
+              const facColor=loc.facility==='Sky Warehouse'?"#2563eb":"#16a34a";
+              return<div key={loc.id} style={{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",overflow:"hidden"}}>
+                <div style={{height:3,backgroundColor:facColor}}/>
+                <div style={{padding:"12px 14px"}}>
+                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:6}}>
+                    <div>
+                      <div style={{fontSize:13,fontWeight:700,color:"#111827"}}>{loc.name}</div>
+                      <div style={{fontSize:10,fontWeight:600,color:facColor,marginTop:2}}>{loc.facility}</div>
+                    </div>
+                    <div style={{display:"flex",gap:4}}>
+                      <button onClick={()=>openStorageEdit(loc)} style={{fontSize:10,padding:"3px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",cursor:"pointer",color:"#6b7280",fontWeight:600}}>Edit</button>
+                      {user&&user.role==='admin'&&<button onClick={()=>deleteStorage(loc.id)} disabled={stDeleting===loc.id} style={{fontSize:10,padding:"3px 8px",borderRadius:4,border:"1px solid #fecaca",background:"#fef2f2",cursor:"pointer",color:"#dc2626",fontWeight:600,opacity:stDeleting===loc.id?0.5:1}}>{stDeleting===loc.id?"...":"Del"}</button>}
+                    </div>
+                  </div>
+                  <div style={{display:"flex",gap:4,marginBottom:8,flexWrap:"wrap"}}>
+                    <span style={{fontSize:9,fontWeight:600,padding:"2px 6px",borderRadius:3,backgroundColor:isCovered?"#dcfce7":"#fef3c7",color:isCovered?"#15803d":"#92400e"}}>{isCovered?"COVERED":"OPEN"}</span>
+                    {isCond&&<span style={{fontSize:9,fontWeight:600,padding:"2px 6px",borderRadius:3,backgroundColor:"#eff6ff",color:"#2563eb"}}>CONDITIONED</span>}
+                    <span style={{fontSize:9,fontWeight:600,padding:"2px 6px",borderRadius:3,backgroundColor:"#f3f4f6",color:"#6b7280"}}>{loc.zone_type||'General'}</span>
+                  </div>
+                  <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:6,fontSize:11,marginBottom:8}}>
+                    <div><span style={{color:"#9ca3af",fontSize:10}}>Area</span><div style={{fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>{(loc.sq_feet||0).toLocaleString()} sf</div></div>
+                    <div><span style={{color:"#9ca3af",fontSize:10}}>Pallets</span><div style={{fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>{loc.max_pallets||0}</div></div>
+                    <div><span style={{color:"#9ca3af",fontSize:10}}>Utilization</span><div style={{fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:pctColor}}>{pct}%</div></div>
+                  </div>
+                  <div style={{height:4,borderRadius:2,backgroundColor:"#f3f4f6",overflow:"hidden"}}><div style={{height:"100%",borderRadius:2,width:pct+"%",backgroundColor:pctColor,transition:"width 0.3s"}}/></div>
+                  {loc.description&&<div style={{fontSize:11,color:"#6b7280",fontStyle:"italic",marginTop:6}}>{loc.description}</div>}
+                  {loc.notes&&<div style={{fontSize:11,color:"#9ca3af",marginTop:4}}>{loc.notes}</div>}
+                </div>
+              </div>})}
+          </div>
+        }
+
+        {/* Add/Edit Storage Zone Modal */}
+        {showStorageForm&&<div style={{position:"fixed",inset:0,zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center"}} onClick={()=>setShowStorageForm(false)}>
+          <div style={{position:"fixed",inset:0,backgroundColor:"rgba(0,0,0,0.5)"}}/>
+          <div onClick={e=>e.stopPropagation()} style={{position:"relative",backgroundColor:"white",borderRadius:12,padding:24,width:480,maxHeight:"90vh",overflowY:"auto",boxShadow:"0 20px 60px rgba(0,0,0,0.3)"}}>
+            <h2 style={{fontSize:16,fontWeight:700,marginBottom:4}}>{storageEdit?"Edit Zone":"Add Storage Zone"}</h2>
+            <p style={{fontSize:12,color:"#6b7280",marginBottom:16}}>Define a physical storage area at one of your facilities.</p>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+              <div style={{gridColumn:"1/3"}}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Zone Name</div><input value={stForm.name} onChange={e=>setStForm({...stForm,name:e.target.value})} placeholder="e.g. Main Warehouse Floor" style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}} disabled={!!storageEdit}/></div>
+              <div><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Facility</div><select value={stForm.facility} onChange={e=>setStForm({...stForm,facility:e.target.value})} style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}><option>Sky Warehouse</option><option>7811 Iron Bridge Road</option></select></div>
+              <div><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Zone Type</div><select value={stForm.zone_type} onChange={e=>setStForm({...stForm,zone_type:e.target.value})} style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}><option>Indoor</option><option>Covered Outdoor</option><option>Uncovered Outdoor</option><option>Office/Conditioned</option></select></div>
+              <div><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Square Feet</div><input type="number" value={stForm.sq_feet} onChange={e=>setStForm({...stForm,sq_feet:parseFloat(e.target.value)||0})} style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}/></div>
+              <div><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Max Pallets</div><input type="number" value={stForm.max_pallets} onChange={e=>setStForm({...stForm,max_pallets:parseInt(e.target.value)||0})} style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}/></div>
+              <div><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Current Utilization %</div><input type="number" min="0" max="100" value={stForm.current_utilization} onChange={e=>setStForm({...stForm,current_utilization:parseFloat(e.target.value)||0})} style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}/></div>
+              <div style={{display:"flex",alignItems:"center",gap:12,gridColumn:"1/3"}}>
+                <label style={{display:"flex",alignItems:"center",gap:4,fontSize:12,cursor:"pointer"}}><input type="checkbox" checked={stForm.covered} onChange={e=>setStForm({...stForm,covered:e.target.checked})}/> Covered</label>
+                <label style={{display:"flex",alignItems:"center",gap:4,fontSize:12,cursor:"pointer"}}><input type="checkbox" checked={stForm.conditioned} onChange={e=>setStForm({...stForm,conditioned:e.target.checked})}/> Climate Controlled</label>
+              </div>
+              <div style={{gridColumn:"1/3"}}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Description</div><input value={stForm.description} onChange={e=>setStForm({...stForm,description:e.target.value})} placeholder="What's stored here, any constraints" style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}/></div>
+              <div style={{gridColumn:"1/3"}}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Notes</div><input value={stForm.notes} onChange={e=>setStForm({...stForm,notes:e.target.value})} placeholder="Access notes, restrictions, etc." style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}/></div>
+            </div>
+            <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:16}}>
+              <button onClick={()=>setShowStorageForm(false)} style={{padding:"8px 16px",borderRadius:6,border:"1px solid #d1d5db",background:"white",fontSize:12,fontWeight:600,cursor:"pointer"}}>Cancel</button>
+              <button onClick={submitStorage} disabled={stSubmitting||!stForm.name} style={{padding:"8px 20px",borderRadius:6,border:"none",background:"#2563eb",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",opacity:(stSubmitting||!stForm.name)?0.5:1}}>{stSubmitting?"Saving...":(storageEdit?"Save Changes":"Add Zone")}</button>
+            </div>
+          </div>
+        </div>}
+      </div>
+    }</div>}
+    
+        {countForm&&<div style={{position:"fixed",inset:0,zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center"}} onClick={()=>setCountForm(null)}>
       <div style={{position:"fixed",inset:0,backgroundColor:"rgba(0,0,0,0.5)"}}/>
       <div onClick={e=>e.stopPropagation()} style={{position:"relative",backgroundColor:"white",borderRadius:12,padding:24,width:400,boxShadow:"0 20px 60px rgba(0,0,0,0.3)"}}>
         <h2 style={{fontSize:16,fontWeight:700,marginBottom:4}}>Cycle Count</h2>
