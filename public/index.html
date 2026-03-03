@@ -1081,6 +1081,340 @@ function PipelineView({apiFetch,user,jobs,refreshJobs}){
 
 
 // ═══════════════════════════════════════════
+// PHASE 2E: STORED MATERIAL BILLING ENGINE
+// ═══════════════════════════════════════════
+function BillingView({apiFetch,user}){
+  const[tab,setTab]=useState('engine');// engine | cycles | history
+  const[aggr,setAggr]=useState(100);
+  const[preview,setPreview]=useState(null);const[previewLoading,setPreviewLoading]=useState(false);
+  const[dashboard,setDashboard]=useState(null);const[dashLoading,setDashLoading]=useState(true);
+  const[cycles,setCycles]=useState([]);
+  const[activeCycle,setActiveCycle]=useState(null);const[cycleLoading,setCycleLoading]=useState(false);
+  const[generating,setGenerating]=useState(false);const[submitting,setSubmitting]=useState(false);
+
+  // Load dashboard on mount
+  useEffect(()=>{
+    loadDashboard();
+    loadCycles();
+  },[]);
+
+  async function loadDashboard(){
+    setDashLoading(true);
+    try{const d=await apiFetch('/api/billing/dashboard');setDashboard(d)}catch(e){console.error(e)}
+    setDashLoading(false);
+  }
+
+  async function loadCycles(){
+    try{const c=await apiFetch('/api/billing/cycles');setCycles(c)}catch(e){console.error(e)}
+  }
+
+  async function loadPreview(){
+    setPreviewLoading(true);
+    try{const p=await apiFetch('/api/billing/preview?aggressiveness='+aggr);setPreview(p)}catch(e){alert(e.message)}
+    setPreviewLoading(false);
+  }
+
+  async function loadCycleDetail(id){
+    setCycleLoading(true);
+    try{const c=await apiFetch('/api/billing/cycles/'+id);setActiveCycle(c)}catch(e){alert(e.message)}
+    setCycleLoading(false);
+  }
+
+  async function generateCycle(){
+    if(!preview||!preview.items.length)return;
+    const now=new Date();
+    const m=now.getMonth()+1,y=now.getFullYear();
+    setGenerating(true);
+    try{
+      const cycle=await apiFetch('/api/billing/cycles',{method:'POST',body:JSON.stringify({
+        cycle_month:m,cycle_year:y,aggressiveness:aggr,items:preview.items,
+        notes:'Generated at '+aggr+'% aggressiveness'
+      })});
+      setActiveCycle(cycle);setTab('cycles');loadCycles();loadDashboard();
+    }catch(e){alert(e.message)}
+    setGenerating(false);
+  }
+
+  async function submitCycle(id){
+    if(!confirm('Submit this billing cycle? This will advance staged jobs to "billed" status.'))return;
+    setSubmitting(true);
+    try{
+      const c=await apiFetch('/api/billing/cycles/'+id+'/submit',{method:'POST'});
+      setActiveCycle(c);loadCycles();loadDashboard();
+    }catch(e){alert(e.message)}
+    setSubmitting(false);
+  }
+
+  async function deleteCycle(id){
+    if(!confirm('Delete this draft cycle?'))return;
+    try{await apiFetch('/api/billing/cycles/'+id,{method:'DELETE'});setActiveCycle(null);loadCycles();loadDashboard()}catch(e){alert(e.message)}
+  }
+
+  async function updateItem(itemId,updates){
+    try{
+      await apiFetch('/api/billing/items/'+itemId,{method:'PUT',body:JSON.stringify(updates)});
+      if(activeCycle)loadCycleDetail(activeCycle.id);
+    }catch(e){alert(e.message)}
+  }
+
+  const S={card:{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:14}};
+  const now=new Date();
+  const currentMonthLabel=now.toLocaleDateString('en-US',{month:'long',year:'numeric'});
+  const day19=new Date(now.getFullYear(),now.getMonth(),19);
+  const daysUntil19=Math.ceil((day19-now)/(1000*60*60*24));
+  const billingWindowOpen=daysUntil19>=0&&daysUntil19<=19;
+
+  // Aggressiveness label
+  function aggrLabel(v){if(v>=100)return'Maximum — Pull everything billable';if(v>=75)return'High — Material in motion (ordered+)';if(v>=50)return'Medium — Material at hand (received+)';if(v>=25)return'Conservative — Staged only';return'Off — No pre-purchasing'}
+  const aggrColor=aggr>=100?'#16a34a':aggr>=75?'#2563eb':aggr>=50?'#d97706':aggr>=25?'#ea580c':'#dc2626';
+
+  return(<div>
+    <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:16,flexWrap:"wrap"}}>
+      <h2 style={{fontSize:18,fontWeight:700}}>Stored Material Billing</h2>
+      <div style={{display:"flex",gap:4}}>
+        {[['engine','Engine'],['cycles','Cycles'],['history','History']].map(([k,l])=>
+          <button key={k} onClick={()=>setTab(k)} style={{padding:"4px 10px",borderRadius:5,border:tab===k?"1px solid #4338ca":"1px solid #d1d5db",background:tab===k?"#eef2ff":"white",color:tab===k?"#4338ca":"#374151",fontSize:11,fontWeight:600,cursor:"pointer"}}>{l}</button>
+        )}
+      </div>
+      <div style={{flex:1}}/>
+      {billingWindowOpen&&<span style={{fontSize:11,fontWeight:700,padding:"3px 10px",borderRadius:10,backgroundColor:"#dcfce7",color:"#15803d"}}>Billing window: {daysUntil19<=0?'TODAY':'in '+daysUntil19+'d'}</span>}
+      {!billingWindowOpen&&daysUntil19<0&&<span style={{fontSize:11,fontWeight:600,padding:"3px 10px",borderRadius:10,backgroundColor:"#fef3c7",color:"#92400e"}}>Past billing date — next cycle {new Date(now.getFullYear(),now.getMonth()+1,19).toLocaleDateString('en-US',{month:'short',day:'numeric'})}</span>}
+    </div>
+
+    {/* ═══ DASHBOARD CARDS ═══ */}
+    {!dashLoading&&dashboard&&<div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginBottom:16}}>
+      <div style={S.card}>
+        <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Staged / Ready</div>
+        <div style={{fontSize:24,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#4338ca"}}>{dashboard.staged_jobs_count}</div>
+        <div style={{fontSize:10,color:"#9ca3af"}}>jobs with material staged or in transit</div>
+      </div>
+      <div style={S.card}>
+        <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Current Cycle</div>
+        <div style={{fontSize:16,fontWeight:700,color:dashboard.current_cycle?"#16a34a":"#d97706"}}>{dashboard.current_cycle?dashboard.current_cycle.status.toUpperCase():'NOT GENERATED'}</div>
+        <div style={{fontSize:10,color:"#9ca3af"}}>{currentMonthLabel}</div>
+      </div>
+      <div style={S.card}>
+        <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Cycles Submitted</div>
+        <div style={{fontSize:24,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#16a34a"}}>{dashboard.submitted_cycles}</div>
+      </div>
+      <div style={S.card}>
+        <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Total Billed</div>
+        <div style={{fontSize:20,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#16a34a"}}>{fmtMoney(dashboard.total_billed_all_time)}</div>
+        <div style={{fontSize:10,color:"#9ca3af"}}>all-time stored material</div>
+      </div>
+    </div>}
+
+    {/* ═══ ENGINE TAB ═══ */}
+    {tab==='engine'&&<div>
+      {/* Aggressiveness Dial */}
+      <div style={{backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:20,marginBottom:16}}>
+        <div style={{display:"flex",alignItems:"center",gap:16,marginBottom:12}}>
+          <div style={{flex:1}}>
+            <div style={{fontSize:13,fontWeight:700,color:"#111827",marginBottom:4}}>Aggressiveness Dial</div>
+            <div style={{fontSize:11,color:"#6b7280"}}>{aggrLabel(aggr)}</div>
+          </div>
+          <div style={{fontSize:32,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:aggrColor}}>{aggr}%</div>
+        </div>
+        <div style={{display:"flex",alignItems:"center",gap:12}}>
+          <span style={{fontSize:10,color:"#9ca3af",minWidth:20}}>0%</span>
+          <input type="range" min="0" max="100" step="25" value={aggr} onChange={e=>setAggr(parseInt(e.target.value))}
+            style={{flex:1,height:8,borderRadius:4,cursor:"pointer",accentColor:aggrColor}} />
+          <span style={{fontSize:10,color:"#9ca3af",minWidth:30}}>100%</span>
+          <button onClick={loadPreview} disabled={previewLoading||aggr===0} style={{padding:"8px 20px",borderRadius:6,border:"none",background:aggr===0?"#d1d5db":"#4338ca",color:"white",fontSize:12,fontWeight:600,cursor:aggr===0?"not-allowed":"pointer",opacity:previewLoading?.7:1,marginLeft:8}}>
+            {previewLoading?'Scanning...':'Scan Pipeline'}
+          </button>
+        </div>
+        {/* Quick-set buttons */}
+        <div style={{display:"flex",gap:6,marginTop:10}}>
+          {[{v:100,l:'Max (100%)'},{v:75,l:'High (75%)'},{v:50,l:'Medium (50%)'},{v:25,l:'Conservative (25%)'}].map(b=>
+            <button key={b.v} onClick={()=>setAggr(b.v)} style={{padding:"4px 10px",borderRadius:4,border:aggr===b.v?"2px solid "+aggrColor:"1px solid #d1d5db",background:aggr===b.v?"#f5f3ff":"white",color:aggr===b.v?"#4338ca":"#6b7280",fontSize:10,fontWeight:600,cursor:"pointer"}}>{b.l}</button>
+          )}
+        </div>
+      </div>
+
+      {/* Preview Results */}
+      {preview&&<div>
+        {/* Summary */}
+        <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginBottom:16}}>
+          <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Billable Items</div><div style={{fontSize:24,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#4338ca"}}>{preview.summary.total_items}</div></div>
+          <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Total Billable</div><div style={{fontSize:20,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#16a34a"}}>{fmtMoney(preview.summary.total_billable)}</div></div>
+          <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Est. Cost</div><div style={{fontSize:20,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#374151"}}>{fmtMoney(preview.summary.total_cost)}</div></div>
+          <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Est. Margin</div><div style={{fontSize:20,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:preview.summary.margin_pct>=25?"#16a34a":"#d97706"}}>{fmtMoney(preview.summary.total_margin)} ({preview.summary.margin_pct}%)</div></div>
+        </div>
+
+        {/* Stage breakdown */}
+        {Object.keys(preview.summary.by_stage).length>0&&<div style={{display:"flex",gap:8,marginBottom:12,flexWrap:"wrap"}}>
+          {Object.entries(preview.summary.by_stage).map(([stage,data])=>{
+            const ms=MAT_STAGES[stage]||{label:stage,color:"#6b7280",bg:"#f9fafb"};
+            return<div key={stage} style={{padding:"6px 12px",borderRadius:6,backgroundColor:ms.bg,border:`1px solid ${ms.color}33`,display:"flex",alignItems:"center",gap:6}}>
+              <span style={{fontSize:10,fontWeight:700,color:ms.color}}>{ms.label}</span>
+              <span style={{fontSize:12,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:ms.color}}>{data.count}</span>
+              <span style={{fontSize:10,color:"#6b7280"}}>({fmtMoney(data.billable)})</span>
+            </div>;
+          })}
+        </div>}
+
+        {/* Storage constraint */}
+        {preview.storage&&preview.storage.facilities.length>0&&<div style={{padding:"10px 14px",borderRadius:8,border:"1px solid #bfdbfe",backgroundColor:"#eff6ff",marginBottom:12,display:"flex",alignItems:"center",gap:12}}>
+          <span style={{fontSize:12}}>🏭</span>
+          <div style={{flex:1}}>
+            <span style={{fontSize:11,fontWeight:600,color:"#1e40af"}}>Storage Capacity: </span>
+            {preview.storage.facilities.map(f=>
+              <span key={f.facility} style={{fontSize:11,color:"#374151",marginRight:12}}>{f.facility}: {f.total_pallets} pallets @ {Math.round(f.avg_utilization)}% util</span>
+            )}
+          </div>
+          {preview.storage.avg_utilization>80&&<span style={{fontSize:10,fontWeight:700,padding:"2px 8px",borderRadius:4,backgroundColor:"#fef2f2",color:"#dc2626"}}>HIGH UTILIZATION</span>}
+        </div>}
+
+        {/* Items list */}
+        <div style={{backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb",overflow:"hidden",marginBottom:16}}>
+          <div style={{display:"grid",gridTemplateColumns:"2fr 0.8fr 0.8fr 0.8fr 0.8fr 0.6fr",padding:"10px 14px",backgroundColor:"#f9fafb",borderBottom:"1px solid #e5e7eb",fontSize:10,fontWeight:700,color:"#6b7280",textTransform:"uppercase"}}>
+            <div>Job</div><div>Stage</div><div>Contract</div><div>Billable</div><div>Margin</div><div>Data</div>
+          </div>
+          {preview.items.map((item,i)=>{
+            const ms=MAT_STAGES[item.material_status]||{color:"#6b7280",bg:"#f9fafb",label:item.material_status};
+            const d=DIVISIONS[item.division]||{color:"#6b7280",bg:"#f9fafb"};
+            return<div key={i} style={{display:"grid",gridTemplateColumns:"2fr 0.8fr 0.8fr 0.8fr 0.8fr 0.6fr",padding:"10px 14px",borderBottom:"1px solid #f3f4f6",alignItems:"center",backgroundColor:i%2===0?"white":"#fafbfc"}}>
+              <div>
+                <div style={{fontSize:12,fontWeight:600,color:"#111827"}}>{item.job_name}</div>
+                <div style={{fontSize:10,color:"#9ca3af"}}>{item.job_number&&<span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#6b7280",marginRight:4}}>{item.job_number}</span>}<span style={{padding:"1px 4px",borderRadius:2,backgroundColor:d.bg,color:d.color,fontSize:8,fontWeight:700}}>{item.division}</span> · {item.pm}</div>
+                {item._parentName&&<div style={{fontSize:9,color:"#ea580c",fontWeight:600}}>↳ {item._parentName}</div>}
+              </div>
+              <div><span style={{fontSize:10,fontWeight:600,padding:"2px 6px",borderRadius:3,backgroundColor:ms.bg,color:ms.color,border:`1px solid ${ms.color}33`}}>{ms.label}</span></div>
+              <div style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#374151"}}>{fmtMoney(item.contract_value)}</div>
+              <div style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#16a34a"}}>{fmtMoney(item.billable_amount)}</div>
+              <div style={{fontSize:11,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:item.margin_pct>=25?"#16a34a":"#d97706"}}>{item.margin_pct}%</div>
+              <div>{item.has_plexxis_data?<span style={{fontSize:9,fontWeight:600,padding:"2px 5px",borderRadius:3,backgroundColor:"#dcfce7",color:"#15803d"}}>Plexxis</span>:<span style={{fontSize:9,fontWeight:600,padding:"2px 5px",borderRadius:3,backgroundColor:"#fef3c7",color:"#92400e"}}>Est.</span>}</div>
+            </div>;
+          })}
+          {preview.items.length===0&&<div style={{padding:24,textAlign:"center",fontSize:12,color:"#9ca3af"}}>No billable items at {aggr}% aggressiveness. Advance jobs in the pipeline first.</div>}
+        </div>
+
+        {/* Generate button */}
+        {preview.items.length>0&&<div style={{display:"flex",justifyContent:"flex-end",gap:8}}>
+          <button onClick={generateCycle} disabled={generating} style={{padding:"10px 28px",borderRadius:8,border:"none",background:"#4338ca",color:"white",fontSize:14,fontWeight:700,cursor:"pointer",opacity:generating?.7:1}}>
+            {generating?'Generating...':'Generate '+currentMonthLabel+' Billing Cycle'}
+          </button>
+        </div>}
+      </div>}
+
+      {!preview&&!previewLoading&&<div style={{padding:40,textAlign:"center",backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb"}}>
+        <div style={{fontSize:36,marginBottom:8}}>💰</div>
+        <div style={{fontSize:14,fontWeight:600,color:"#374151",marginBottom:4}}>Set aggressiveness and scan the pipeline</div>
+        <div style={{fontSize:12,color:"#9ca3af"}}>The engine identifies jobs with material ready to bill at contract markup on the 19th.</div>
+      </div>}
+    </div>}
+
+    {/* ═══ CYCLES TAB ═══ */}
+    {tab==='cycles'&&<div>
+      {!activeCycle&&<div>
+        {cycles.length===0&&<div style={{padding:40,textAlign:"center",backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb"}}>
+          <div style={{fontSize:14,color:"#9ca3af"}}>No billing cycles yet. Use the Engine tab to generate your first cycle.</div>
+        </div>}
+        {cycles.map(c=>{
+          const statusColors={draft:{color:"#d97706",bg:"#fffbeb"},generated:{color:"#2563eb",bg:"#eff6ff"},submitted:{color:"#16a34a",bg:"#f0fdf4"}};
+          const sc=statusColors[c.status]||{color:"#6b7280",bg:"#f9fafb"};
+          const monthLabel=new Date(c.cycle_year,c.cycle_month-1).toLocaleDateString('en-US',{month:'long',year:'numeric'});
+          return<div key={c.id} onClick={()=>loadCycleDetail(c.id)} style={{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:"14px 18px",marginBottom:8,cursor:"pointer",display:"flex",alignItems:"center",gap:16,transition:"all 0.15s"}} onMouseEnter={e=>e.currentTarget.style.borderColor='#4338ca'} onMouseLeave={e=>e.currentTarget.style.borderColor='#e5e7eb'}>
+            <div style={{flex:1}}>
+              <div style={{fontSize:14,fontWeight:700,color:"#111827"}}>{monthLabel}</div>
+              <div style={{fontSize:11,color:"#9ca3af"}}>Target: {fmtDF(c.target_date)} · {c.items_count} items · {c.aggressiveness}% aggressiveness</div>
+            </div>
+            <div style={{fontSize:16,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#16a34a"}}>{fmtMoney(c.total_billable)}</div>
+            <span style={{fontSize:10,fontWeight:700,padding:"3px 10px",borderRadius:5,backgroundColor:sc.bg,color:sc.color,textTransform:"uppercase"}}>{c.status}</span>
+          </div>;
+        })}
+      </div>}
+
+      {/* Cycle Detail */}
+      {activeCycle&&!cycleLoading&&<div>
+        <button onClick={()=>setActiveCycle(null)} style={{padding:"5px 12px",borderRadius:5,border:"1px solid #d1d5db",background:"white",fontSize:11,fontWeight:600,cursor:"pointer",color:"#6b7280",marginBottom:12}}>← Back to Cycles</button>
+
+        {/* Cycle header */}
+        <div style={{backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:20,marginBottom:16}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+            <div>
+              <h3 style={{fontSize:16,fontWeight:700}}>{new Date(activeCycle.cycle_year,activeCycle.cycle_month-1).toLocaleDateString('en-US',{month:'long',year:'numeric'})} Billing Cycle</h3>
+              <div style={{fontSize:11,color:"#9ca3af"}}>Target: {fmtDF(activeCycle.target_date)} · {activeCycle.aggressiveness}% aggressiveness</div>
+            </div>
+            <div style={{display:"flex",gap:6,alignItems:"center"}}>
+              {activeCycle.status!=='submitted'&&<button onClick={()=>deleteCycle(activeCycle.id)} style={{padding:"6px 12px",borderRadius:5,border:"1px solid #fecaca",background:"#fef2f2",color:"#dc2626",fontSize:11,fontWeight:600,cursor:"pointer"}}>Delete Draft</button>}
+              {activeCycle.status!=='submitted'&&<button onClick={()=>submitCycle(activeCycle.id)} disabled={submitting} style={{padding:"8px 20px",borderRadius:6,border:"none",background:"#16a34a",color:"white",fontSize:12,fontWeight:700,cursor:"pointer",opacity:submitting?.7:1}}>{submitting?'Submitting...':'Submit Billing Cycle'}</button>}
+              {activeCycle.status==='submitted'&&<span style={{fontSize:12,fontWeight:700,padding:"6px 14px",borderRadius:6,backgroundColor:"#dcfce7",color:"#15803d"}}>✓ SUBMITTED {activeCycle.submitted_at?timeAgo(activeCycle.submitted_at):''}</span>}
+            </div>
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10}}>
+            <div><div style={{fontSize:10,color:"#6b7280"}}>Items</div><div style={{fontSize:18,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>{activeCycle.items_count}</div></div>
+            <div><div style={{fontSize:10,color:"#6b7280"}}>Total Billable</div><div style={{fontSize:18,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#16a34a"}}>{fmtMoney(activeCycle.total_billable)}</div></div>
+            <div><div style={{fontSize:10,color:"#6b7280"}}>Total Cost</div><div style={{fontSize:18,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>{fmtMoney(activeCycle.total_cost)}</div></div>
+            <div><div style={{fontSize:10,color:"#6b7280"}}>Margin</div><div style={{fontSize:18,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:activeCycle.total_margin>0?"#16a34a":"#dc2626"}}>{fmtMoney(activeCycle.total_margin)}</div></div>
+          </div>
+        </div>
+
+        {/* Items table with documentation checklist */}
+        <div style={{backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb",overflow:"hidden"}}>
+          <div style={{display:"grid",gridTemplateColumns:"2fr 0.7fr 0.7fr 0.5fr 0.5fr 0.5fr 0.4fr 0.6fr",padding:"10px 14px",backgroundColor:"#f9fafb",borderBottom:"1px solid #e5e7eb",fontSize:10,fontWeight:700,color:"#6b7280",textTransform:"uppercase"}}>
+            <div>Job</div><div>Billable</div><div>Margin</div><div>Photos</div><div>BoS</div><div>COI</div><div>Doc</div><div>Status</div>
+          </div>
+          {(activeCycle.items||[]).map((item,i)=>{
+            const d=DIVISIONS[item.division]||{color:"#6b7280"};
+            const isSubmitted=activeCycle.status==='submitted';
+            return<div key={item.id} style={{display:"grid",gridTemplateColumns:"2fr 0.7fr 0.7fr 0.5fr 0.5fr 0.5fr 0.4fr 0.6fr",padding:"10px 14px",borderBottom:"1px solid #f3f4f6",alignItems:"center",backgroundColor:i%2===0?"white":"#fafbfc"}}>
+              <div>
+                <div style={{fontSize:12,fontWeight:600}}>{item.job_name}</div>
+                <div style={{fontSize:10,color:"#9ca3af"}}>{item.job_number&&<span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#6b7280",marginRight:4}}>{item.job_number}</span>}{item.pm}</div>
+              </div>
+              <div style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#16a34a"}}>{fmtMoney(item.billable_amount)}</div>
+              <div style={{fontSize:11,fontFamily:"'IBM Plex Mono',monospace",color:item.margin_pct>=25?"#16a34a":"#d97706"}}>{item.margin_pct}%</div>
+              {/* Documentation checkboxes — Sean's workflow */}
+              <div style={{textAlign:"center"}}><input type="checkbox" checked={!!item.has_photos} disabled={isSubmitted} onChange={e=>updateItem(item.id,{has_photos:e.target.checked})} style={{cursor:isSubmitted?"default":"pointer",accentColor:"#4338ca"}}/></div>
+              <div style={{textAlign:"center"}}><input type="checkbox" checked={!!item.has_bill_of_sale} disabled={isSubmitted} onChange={e=>updateItem(item.id,{has_bill_of_sale:e.target.checked})} style={{cursor:isSubmitted?"default":"pointer",accentColor:"#4338ca"}}/></div>
+              <div style={{textAlign:"center"}}><input type="checkbox" checked={!!item.has_coi} disabled={isSubmitted} onChange={e=>updateItem(item.id,{has_coi:e.target.checked})} style={{cursor:isSubmitted?"default":"pointer",accentColor:"#4338ca"}}/></div>
+              <div style={{textAlign:"center"}}>{item.doc_complete?<span style={{fontSize:12,color:"#16a34a"}}>✓</span>:<span style={{fontSize:12,color:"#d1d5db"}}>○</span>}</div>
+              <div><span style={{fontSize:10,fontWeight:600,padding:"2px 6px",borderRadius:3,backgroundColor:item.item_status==='ready'?"#dcfce7":"#f3f4f6",color:item.item_status==='ready'?"#15803d":"#6b7280"}}>{item.item_status}</span></div>
+            </div>;
+          })}
+        </div>
+
+        {/* Legend */}
+        <div style={{display:"flex",gap:16,marginTop:10,fontSize:10,color:"#9ca3af"}}>
+          <span>Photos = material staged at warehouse</span>
+          <span>BoS = Bill of Sale from supplier</span>
+          <span>COI = Certificate of Insurance</span>
+          <span>Doc ✓ = all three complete → ready to bill</span>
+        </div>
+      </div>}
+      {cycleLoading&&<div style={{padding:40,textAlign:"center",color:"#9ca3af"}}>Loading cycle...</div>}
+    </div>}
+
+    {/* ═══ HISTORY TAB ═══ */}
+    {tab==='history'&&<div>
+      <div style={{backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb",overflow:"hidden"}}>
+        <div style={{display:"grid",gridTemplateColumns:"1.5fr 0.8fr 0.8fr 0.8fr 0.8fr 0.6fr",padding:"10px 14px",backgroundColor:"#f9fafb",borderBottom:"1px solid #e5e7eb",fontSize:10,fontWeight:700,color:"#6b7280",textTransform:"uppercase"}}>
+          <div>Cycle</div><div>Items</div><div>Billed</div><div>Cost</div><div>Margin</div><div>Status</div>
+        </div>
+        {cycles.map((c,i)=>{
+          const sc={draft:{color:"#d97706",bg:"#fffbeb"},generated:{color:"#2563eb",bg:"#eff6ff"},submitted:{color:"#16a34a",bg:"#f0fdf4"}}[c.status]||{color:"#6b7280",bg:"#f9fafb"};
+          return<div key={c.id} style={{display:"grid",gridTemplateColumns:"1.5fr 0.8fr 0.8fr 0.8fr 0.8fr 0.6fr",padding:"10px 14px",borderBottom:"1px solid #f3f4f6",alignItems:"center",backgroundColor:i%2===0?"white":"#fafbfc",cursor:"pointer"}} onClick={()=>{loadCycleDetail(c.id);setTab('cycles')}}>
+            <div>
+              <div style={{fontSize:13,fontWeight:600}}>{new Date(c.cycle_year,c.cycle_month-1).toLocaleDateString('en-US',{month:'long',year:'numeric'})}</div>
+              <div style={{fontSize:10,color:"#9ca3af"}}>{c.aggressiveness}% · {c.submitted_at?'Submitted '+timeAgo(c.submitted_at):'Generated '+timeAgo(c.generated_at)}</div>
+            </div>
+            <div style={{fontSize:13,fontWeight:600,fontFamily:"'IBM Plex Mono',monospace"}}>{c.items_count}</div>
+            <div style={{fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#16a34a"}}>{fmtMoney(c.total_billable)}</div>
+            <div style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",color:"#374151"}}>{fmtMoney(c.total_cost)}</div>
+            <div style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",color:c.total_margin>0?"#16a34a":"#dc2626"}}>{fmtMoney(c.total_margin)}</div>
+            <div><span style={{fontSize:10,fontWeight:700,padding:"2px 8px",borderRadius:4,backgroundColor:sc.bg,color:sc.color,textTransform:"uppercase"}}>{c.status}</span></div>
+          </div>;
+        })}
+        {cycles.length===0&&<div style={{padding:40,textAlign:"center",fontSize:12,color:"#9ca3af"}}>No billing cycles yet.</div>}
+      </div>
+    </div>}
+  </div>);
+}
+
+
+// ═══════════════════════════════════════════
 // MAIN DASHBOARD
 // ═══════════════════════════════════════════
 function Dashboard(){
@@ -1127,7 +1461,7 @@ function Dashboard(){
   // ── NAV VIEWS: added stone and reconcile ──
   const NAV_VIEWS=[
     ["board","Status Board"],["crew","By Crew"],["type","By Type"],["calendar","Calendar"],["list","List"],
-    ["pipeline","Pipeline"],["stone","Stone"],["reconcile","Reconcile"],["inbox","Inbox"],["inventory","Inventory"]
+    ["pipeline","Pipeline"],["billing","Billing"],["stone","Stone"],["reconcile","Reconcile"],["inbox","Inbox"],["inventory","Inventory"]
   ];
 
   return(<div style={{minHeight:"100vh"}}>
@@ -1229,6 +1563,7 @@ function Dashboard(){
       {view==="stone"&&<StoneTrackerView apiFetch={apiFetch}/>}
       {view==="reconcile"&&<ReconciliationView apiFetch={apiFetch}/>}
       {view==="pipeline"&&<PipelineView apiFetch={apiFetch} user={user} jobs={jobs} refreshJobs={refreshJobs}/>}
+      {view==="billing"&&<BillingView apiFetch={apiFetch} user={user}/>}
       {view==="inbox"&&<InboxView apiFetch={apiFetch} user={user} refreshJobs={refreshJobs}/>}
       {view==="inventory"&&<InventoryView apiFetch={apiFetch} user={user}/>}
     </div>
