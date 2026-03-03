@@ -1235,24 +1235,30 @@ function BillingView({apiFetch,user}){
       {/* Preview Results */}
       {preview&&<div>
         {/* Summary */}
-        <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginBottom:16}}>
+        <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginBottom:12}}>
           <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Billable Items</div><div style={{fontSize:24,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#4338ca"}}>{preview.summary.total_items}</div></div>
-          <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Total Billable</div><div style={{fontSize:20,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#16a34a"}}>{fmtMoney(preview.summary.total_billable)}</div></div>
-          <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Est. Cost</div><div style={{fontSize:20,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#374151"}}>{fmtMoney(preview.summary.total_cost)}</div></div>
-          <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Est. Margin</div><div style={{fontSize:20,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:preview.summary.margin_pct>=25?"#16a34a":"#d97706"}}>{fmtMoney(preview.summary.total_margin)} ({preview.summary.margin_pct}%)</div></div>
+          <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Material Billable</div><div style={{fontSize:20,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#16a34a"}}>{fmtMoney(preview.summary.total_billable)}</div></div>
+          <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Cost to Release</div><div style={{fontSize:20,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#dc2626"}}>{fmtMoney(preview.summary.total_cost)}</div></div>
+          <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Margin</div><div style={{fontSize:20,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:preview.summary.margin_pct>=25?"#16a34a":"#d97706"}}>{fmtMoney(preview.summary.total_margin)} <span style={{fontSize:14}}>({preview.summary.margin_pct}%)</span></div></div>
         </div>
 
-        {/* Stage breakdown */}
-        {Object.keys(preview.summary.by_stage).length>0&&<div style={{display:"flex",gap:8,marginBottom:12,flexWrap:"wrap"}}>
-          {Object.entries(preview.summary.by_stage).map(([stage,data])=>{
+        {/* Data source indicator */}
+        <div style={{display:"flex",gap:8,marginBottom:12,flexWrap:"wrap",alignItems:"center"}}>
+          <span style={{fontSize:10,fontWeight:600,color:"#6b7280"}}>Data Source:</span>
+          {(preview.summary.sov_count||0)>0&&<span style={{fontSize:10,fontWeight:600,padding:"3px 8px",borderRadius:4,backgroundColor:"#dcfce7",color:"#15803d"}}>SOV from Plexxis: {preview.summary.sov_count}</span>}
+          {(preview.summary.est_count||0)>0&&<span style={{fontSize:10,fontWeight:600,padding:"3px 8px",borderRadius:4,backgroundColor:"#dbeafe",color:"#1e40af"}}>54% Est: {preview.summary.est_count}</span>}
+          {(preview.summary.no_data_count||0)>0&&<span style={{fontSize:10,fontWeight:600,padding:"3px 8px",borderRadius:4,backgroundColor:"#fef3c7",color:"#92400e"}}>No Plexxis #: {preview.summary.no_data_count}</span>}
+          <div style={{flex:1}}/>
+          {/* Stage breakdown chips */}
+          {Object.entries(preview.summary.by_stage||{}).map(([stage,data])=>{
             const ms=MAT_STAGES[stage]||{label:stage,color:"#6b7280",bg:"#f9fafb"};
-            return<div key={stage} style={{padding:"6px 12px",borderRadius:6,backgroundColor:ms.bg,border:`1px solid ${ms.color}33`,display:"flex",alignItems:"center",gap:6}}>
-              <span style={{fontSize:10,fontWeight:700,color:ms.color}}>{ms.label}</span>
-              <span style={{fontSize:12,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:ms.color}}>{data.count}</span>
-              <span style={{fontSize:10,color:"#6b7280"}}>({fmtMoney(data.billable)})</span>
+            return<div key={stage} style={{padding:"4px 10px",borderRadius:5,backgroundColor:ms.bg,border:`1px solid ${ms.color}33`,display:"flex",alignItems:"center",gap:5}}>
+              <span style={{fontSize:9,fontWeight:700,color:ms.color}}>{ms.label}</span>
+              <span style={{fontSize:11,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:ms.color}}>{data.count}</span>
+              <span style={{fontSize:9,color:"#6b7280"}}>({fmtMoney(data.billable)})</span>
             </div>;
           })}
-        </div>}
+        </div>
 
         {/* Storage constraint */}
         {preview.storage&&preview.storage.facilities.length>0&&<div style={{padding:"10px 14px",borderRadius:8,border:"1px solid #bfdbfe",backgroundColor:"#eff6ff",marginBottom:12,display:"flex",alignItems:"center",gap:12}}>
@@ -1266,25 +1272,30 @@ function BillingView({apiFetch,user}){
           {preview.storage.avg_utilization>80&&<span style={{fontSize:10,fontWeight:700,padding:"2px 8px",borderRadius:4,backgroundColor:"#fef2f2",color:"#dc2626"}}>HIGH UTILIZATION</span>}
         </div>}
 
-        {/* Items list */}
+        {/* Items list — Material Billable / Cost to Release / Margin */}
         <div style={{backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb",overflow:"hidden",marginBottom:16}}>
-          <div style={{display:"grid",gridTemplateColumns:"2fr 0.8fr 0.8fr 0.8fr 0.8fr 0.6fr",padding:"10px 14px",backgroundColor:"#f9fafb",borderBottom:"1px solid #e5e7eb",fontSize:10,fontWeight:700,color:"#6b7280",textTransform:"uppercase"}}>
-            <div>Job</div><div>Stage</div><div>Contract</div><div>Billable</div><div>Margin</div><div>Data</div>
+          <div style={{display:"grid",gridTemplateColumns:"2.2fr 0.7fr 0.9fr 0.9fr 0.7fr 0.5fr 0.6fr",padding:"10px 14px",backgroundColor:"#f9fafb",borderBottom:"1px solid #e5e7eb",fontSize:10,fontWeight:700,color:"#6b7280",textTransform:"uppercase"}}>
+            <div>Job</div><div>Stage</div><div style={{textAlign:"right"}}>Mat. Billable</div><div style={{textAlign:"right"}}>Cost to Release</div><div style={{textAlign:"right"}}>Margin $</div><div style={{textAlign:"right"}}>Margin %</div><div>Source</div>
           </div>
           {preview.items.map((item,i)=>{
             const ms=MAT_STAGES[item.material_status]||{color:"#6b7280",bg:"#f9fafb",label:item.material_status};
             const d=DIVISIONS[item.division]||{color:"#6b7280",bg:"#f9fafb"};
-            return<div key={i} style={{display:"grid",gridTemplateColumns:"2fr 0.8fr 0.8fr 0.8fr 0.8fr 0.6fr",padding:"10px 14px",borderBottom:"1px solid #f3f4f6",alignItems:"center",backgroundColor:i%2===0?"white":"#fafbfc"}}>
+            const marginColor=item.margin_pct>=25?"#16a34a":item.margin_pct>=15?"#d97706":"#dc2626";
+            const srcLabel=item.sov_source==='sov'?'SOV':item.sov_source==='est'?'54%':'—';
+            const srcBg=item.sov_source==='sov'?"#dcfce7":item.sov_source==='est'?"#dbeafe":"#fef3c7";
+            const srcColor=item.sov_source==='sov'?"#15803d":item.sov_source==='est'?"#1e40af":"#92400e";
+            return<div key={i} style={{display:"grid",gridTemplateColumns:"2.2fr 0.7fr 0.9fr 0.9fr 0.7fr 0.5fr 0.6fr",padding:"10px 14px",borderBottom:"1px solid #f3f4f6",alignItems:"center",backgroundColor:i%2===0?"white":"#fafbfc"}}>
               <div>
                 <div style={{fontSize:12,fontWeight:600,color:"#111827"}}>{item.job_name}</div>
-                <div style={{fontSize:10,color:"#9ca3af"}}>{item.job_number&&<span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#6b7280",marginRight:4}}>{item.job_number}</span>}<span style={{padding:"1px 4px",borderRadius:2,backgroundColor:d.bg,color:d.color,fontSize:8,fontWeight:700}}>{item.division}</span> · {item.pm}</div>
-                {item._parentName&&<div style={{fontSize:9,color:"#ea580c",fontWeight:600}}>↳ {item._parentName}</div>}
+                <div style={{fontSize:10,color:"#9ca3af"}}>{item.job_number?<span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#6b7280",marginRight:4}}>{item.job_number}</span>:null}<span style={{padding:"1px 4px",borderRadius:2,backgroundColor:d.bg,color:d.color,fontSize:8,fontWeight:700}}>{item.division}</span> · {item.pm}{item.contract_value>0?<span style={{marginLeft:4,color:"#9ca3af",fontSize:9}}>({fmtMoney(item.contract_value)} contract)</span>:null}</div>
+                {item._parentName?<div style={{fontSize:9,color:"#ea580c",fontWeight:600}}>↳ {item._parentName}</div>:null}
               </div>
               <div><span style={{fontSize:10,fontWeight:600,padding:"2px 6px",borderRadius:3,backgroundColor:ms.bg,color:ms.color,border:`1px solid ${ms.color}33`}}>{ms.label}</span></div>
-              <div style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#374151"}}>{fmtMoney(item.contract_value)}</div>
-              <div style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#16a34a"}}>{fmtMoney(item.billable_amount)}</div>
-              <div style={{fontSize:11,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:item.margin_pct>=25?"#16a34a":"#d97706"}}>{item.margin_pct}%</div>
-              <div>{item.has_plexxis_data?<span style={{fontSize:9,fontWeight:600,padding:"2px 5px",borderRadius:3,backgroundColor:"#dcfce7",color:"#15803d"}}>Plexxis</span>:<span style={{fontSize:9,fontWeight:600,padding:"2px 5px",borderRadius:3,backgroundColor:"#fef3c7",color:"#92400e"}}>Est.</span>}</div>
+              <div style={{textAlign:"right",fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#16a34a"}}>{item.material_billable>0?fmtMoney(item.material_billable):'—'}</div>
+              <div style={{textAlign:"right",fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#dc2626"}}>{item.release_cost>0?fmtMoney(item.release_cost):'—'}</div>
+              <div style={{textAlign:"right",fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:marginColor}}>{item.margin_amount>0?fmtMoney(item.margin_amount):'—'}</div>
+              <div style={{textAlign:"right",fontSize:11,fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:marginColor}}>{item.margin_pct>0?item.margin_pct+'%':'—'}</div>
+              <div><span style={{fontSize:9,fontWeight:600,padding:"2px 5px",borderRadius:3,backgroundColor:srcBg,color:srcColor}}>{srcLabel}</span></div>
             </div>;
           })}
           {preview.items.length===0&&<div style={{padding:24,textAlign:"center",fontSize:12,color:"#9ca3af"}}>No billable items at {aggr}% aggressiveness. Advance jobs in the pipeline first.</div>}
@@ -1301,7 +1312,7 @@ function BillingView({apiFetch,user}){
       {!preview&&!previewLoading&&<div style={{padding:40,textAlign:"center",backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb"}}>
         <div style={{fontSize:36,marginBottom:8}}>💰</div>
         <div style={{fontSize:14,fontWeight:600,color:"#374151",marginBottom:4}}>Set aggressiveness and scan the pipeline</div>
-        <div style={{fontSize:12,color:"#9ca3af"}}>The engine identifies jobs with material ready to bill at contract markup on the 19th.</div>
+        <div style={{fontSize:12,color:"#9ca3af"}}>The engine pulls material billable from your Plexxis SOV (or estimates at 54%) and shows cost to release vs. margin for each job.</div>
       </div>}
     </div>}
 
