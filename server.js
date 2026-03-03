@@ -9,7 +9,7 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 
 app.use(cors());
-app.use(express.json({ limit: '10mb' })); // increased for sync payloads
+app.use(express.json({ limit: '10mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ── AUTH ──
@@ -108,10 +108,9 @@ app.put('/api/jobs/:id', requireAuth, (req, res) => {
 
   try {
     stmts.updateJob.run({
-      id: parseInt(req.params.id), name, location: location||null, division,
-      crew: crew||null, labor_type: labor_type||null, pm, site_super: site_super||null,
-      status, start_date, end_date, progress: progress||0, notes: notes||null,
-      next_milestone: next_milestone||null, job_number: job_number||null,
+      id: parseInt(req.params.id), name, location: location||null, division, crew: crew||null,
+      labor_type: labor_type||null, pm, site_super: site_super||null, status, start_date, end_date,
+      progress: progress||0, notes: notes||null, next_milestone: next_milestone||null, job_number: job_number||null,
     });
     res.json(stmts.getJobById.get(req.params.id));
   } catch (err) {
@@ -190,11 +189,8 @@ app.post('/api/inbox/manual', requireAuth, async (req, res) => {
   if (!body_text) return res.status(400).json({ error: 'Email text is required' });
   try {
     const result = stmts.createInboxEmail.run({
-      sender: sender || req.user.display_name,
-      subject: subject || 'Manual submission',
-      body_text,
-      raw_from: sender || req.user.display_name,
-      status: 'received'
+      sender: sender || req.user.display_name, subject: subject || 'Manual submission',
+      body_text, raw_from: sender || req.user.display_name, status: 'received'
     });
     if (process.env.ANTHROPIC_API_KEY) {
       await parseEmailAsync(result.lastInsertRowid);
@@ -335,14 +331,10 @@ Rules:
       for (const s of suggestions) {
         const job = stmts.getJobById.get(s.job_id);
         stmts.createSuggestion.run({
-          email_id: emailId,
-          job_id: s.job_id,
+          email_id: emailId, job_id: s.job_id,
           job_name: s.job_name || (job ? job.name : 'Unknown'),
-          field_name: s.field_name,
-          current_value: job ? String(job[s.field_name] || '') : '',
-          suggested_value: String(s.suggested_value),
-          reason: s.reason || '',
-          status: 'pending',
+          field_name: s.field_name, current_value: job ? String(job[s.field_name] || '') : '',
+          suggested_value: String(s.suggested_value), reason: s.reason || '', status: 'pending',
         });
       }
     })();
@@ -353,7 +345,11 @@ Rules:
   }
 }
 
-// ── PLEXXIS INTEGRATION (Stone Lot Data) ──
+
+// ═══════════════════════════════════════════════════════════
+// PLEXXIS INTEGRATION
+// ═══════════════════════════════════════════════════════════
+
 let plexxis = null;
 try {
   if (process.env.PLEXXIS_CLIENT_ID && process.env.PLEXXIS_CLIENT_SECRET) {
@@ -366,6 +362,7 @@ try {
   console.error('  Plexxis module load error:', e.message);
 }
 
+// ── Stone: Unbilled lots for a specific neighborhood ──
 app.get('/api/plexxis/stone-lots/:jobNumber', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   try {
@@ -377,6 +374,7 @@ app.get('/api/plexxis/stone-lots/:jobNumber', requireAuth, async (req, res) => {
   }
 });
 
+// ── Stone: ALL neighborhoods with unbilled lots ──
 app.get('/api/plexxis/stone-summary', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   try {
@@ -388,18 +386,100 @@ app.get('/api/plexxis/stone-summary', requireAuth, async (req, res) => {
   }
 });
 
+// ── FEATURE 1A: Job Financials — Budget vs. Actual ──
+app.get('/api/plexxis/job-financials/:jobNumber', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+  try {
+    const financials = await plexxis.getJobFinancials(req.params.jobNumber);
+    res.json(financials);
+  } catch (err) {
+    console.error('Plexxis financials error:', err.message);
+    res.status(500).json({ error: 'Failed to fetch financial data' });
+  }
+});
+
+// ── FEATURE 1C: Reconciliation — Plexxis vs Board ──
+app.get('/api/plexxis/reconciliation', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+  try {
+    const plexxisJobs = await plexxis.getActiveJobs();
+    const boardJobs = stmts.getAllJobsFlat.all();
+
+    // Build lookup maps
+    const boardByNumber = {};
+    const boardWithoutNumber = [];
+    boardJobs.forEach(j => {
+      if (j.job_number) {
+        boardByNumber[j.job_number] = j;
+      } else if (j.status !== 'done') {
+        boardWithoutNumber.push(j);
+      }
+    });
+
+    const plexxisByNumber = {};
+    plexxisJobs.forEach(j => {
+      plexxisByNumber[j.job_number] = j;
+    });
+
+    // Jobs in Plexxis WIP but NOT on the board
+    const missingFromBoard = plexxisJobs.filter(pj => !boardByNumber[pj.job_number]);
+
+    // Jobs on the board with a Plexxis number — check for matches
+    const matched = [];
+    Object.entries(boardByNumber).forEach(([num, bj]) => {
+      const pj = plexxisByNumber[num];
+      if (pj) {
+        matched.push({
+          job_number: num,
+          board_name: bj.name,
+          plexxis_name: pj.job_name,
+          board_status: bj.status,
+          plexxis_status: pj.status,
+          board_pm: bj.pm,
+          plexxis_pm: pj.pm,
+          board_division: bj.division,
+          plexxis_division: pj.division,
+        });
+      }
+    });
+
+    // Board jobs with numbers not found in active Plexxis (might be closed in Plexxis)
+    const notInPlexxis = Object.entries(boardByNumber)
+      .filter(([num, bj]) => !plexxisByNumber[num] && bj.status !== 'done')
+      .map(([num, bj]) => ({ job_number: num, name: bj.name, status: bj.status, pm: bj.pm, division: bj.division }));
+
+    res.json({
+      summary: {
+        plexxis_active: plexxisJobs.length,
+        board_total: boardJobs.filter(j => j.status !== 'done').length,
+        matched: matched.length,
+        missing_from_board: missingFromBoard.length,
+        board_without_number: boardWithoutNumber.length,
+        board_not_in_plexxis: notInPlexxis.length,
+      },
+      missing_from_board: missingFromBoard,
+      board_without_number: boardWithoutNumber.map(j => ({ id: j.id, name: j.name, status: j.status, pm: j.pm, division: j.division })),
+      board_not_in_plexxis: notInPlexxis,
+      matched,
+    });
+  } catch (err) {
+    console.error('Reconciliation error:', err.message);
+    res.status(500).json({ error: 'Failed to run reconciliation' });
+  }
+});
+
+// ── Force refresh Plexxis cache ──
 app.post('/api/plexxis/refresh', requireAuth, (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   plexxis.clearCache();
   res.json({ success: true, message: 'Plexxis cache cleared' });
 });
 
+
 // ═══════════════════════════════════════════════════════════
 // PHASE 2A: FISHBOWL INVENTORY / SKY SUPPLY CHAIN
 // ═══════════════════════════════════════════════════════════
 
-// ── SYNC ENDPOINT — receives data pushed from Sky's network ──
-// The sync script at Sky hits this endpoint every 15 min with fresh Fishbowl data
 app.post('/api/inventory/sync', (req, res) => {
   const syncSecret = process.env.FISHBOWL_SYNC_SECRET;
   if (syncSecret && req.query.secret !== syncSecret && req.headers['x-sync-secret'] !== syncSecret) {
@@ -416,11 +496,9 @@ app.post('/api/inventory/sync', (req, res) => {
 
   try {
     db.transaction(() => {
-      // Sync parts catalog
       if (parts && Array.isArray(parts)) {
         for (const p of parts) {
           try {
-            // Derive category from part number prefix
             const prefix = (p.part_number || p.num || '').split('-')[0].toUpperCase();
             const categoryMap = { ST: 'Stone', ES: 'EIFS/Stucco', CW: 'Coatings', BA: 'Beads/Accessories', MI: 'Siding/Misc', SF: 'Fasteners', JR: 'JRE Items' };
             const category = categoryMap[prefix] || 'Other';
@@ -444,9 +522,7 @@ app.post('/api/inventory/sync', (req, res) => {
         }
       }
 
-      // Sync inventory levels
       if (inventory && Array.isArray(inventory)) {
-        // Clear old inventory and replace with fresh snapshot
         stmts.clearInventory.run();
         for (const inv of inventory) {
           try {
@@ -476,7 +552,6 @@ app.post('/api/inventory/sync', (req, res) => {
   }
 });
 
-// ── INVENTORY DASHBOARD ──
 app.get('/api/inventory/summary', requireAuth, (req, res) => {
   try {
     const categories = stmts.getInventorySummary.all();
@@ -499,12 +574,10 @@ app.get('/api/inventory/summary', requireAuth, (req, res) => {
   }
 });
 
-// ── PARTS BROWSER ──
 app.get('/api/inventory/parts', requireAuth, (req, res) => {
   try {
-    const { category, search, page } = req.query;
+    const { category, search } = req.query;
     let parts;
-
     if (search) {
       const term = '%' + search + '%';
       parts = stmts.searchParts.all(term, term);
@@ -513,7 +586,6 @@ app.get('/api/inventory/parts', requireAuth, (req, res) => {
     } else {
       parts = stmts.getAllParts.all();
     }
-
     res.json(parts);
   } catch (err) {
     console.error('Parts fetch error:', err);
@@ -521,15 +593,12 @@ app.get('/api/inventory/parts', requireAuth, (req, res) => {
   }
 });
 
-// ── SINGLE PART DETAIL (with inventory by location and count history) ──
 app.get('/api/inventory/parts/:partNumber', requireAuth, (req, res) => {
   try {
     const part = stmts.getPartByNumber.get(req.params.partNumber);
     if (!part) return res.status(404).json({ error: 'Part not found' });
-
     const inventory = stmts.getInventoryForPart.all(req.params.partNumber);
     const counts = stmts.getCountsByPart.all(req.params.partNumber);
-
     res.json({ ...part, inventory, count_history: counts });
   } catch (err) {
     console.error('Part detail error:', err);
@@ -537,7 +606,6 @@ app.get('/api/inventory/parts/:partNumber', requireAuth, (req, res) => {
   }
 });
 
-// ── CYCLE COUNTS ──
 app.get('/api/inventory/counts', requireAuth, (req, res) => {
   try {
     const status = req.query.status;
@@ -552,39 +620,24 @@ app.get('/api/inventory/counts', requireAuth, (req, res) => {
 app.post('/api/inventory/counts', requireAuth, (req, res) => {
   const { part_number, location_name, counted_qty, notes } = req.body;
   if (!part_number || counted_qty === undefined) return res.status(400).json({ error: 'Part number and counted quantity required' });
-
   try {
     const part = stmts.getPartByNumber.get(part_number);
     const partDesc = part ? part.description : '';
-
-    // Get current system qty
     const invRows = stmts.getInventoryForPart.all(part_number);
     const systemQty = invRows.reduce((s, r) => s + r.qty_on_hand, 0);
     const variance = counted_qty - systemQty;
     const variancePct = systemQty > 0 ? Math.round((variance / systemQty) * 100) : (counted_qty > 0 ? 100 : 0);
 
     const result = stmts.createCount.run({
-      part_number,
-      part_description: partDesc,
-      location_name: location_name || 'Main',
-      system_qty: systemQty,
-      counted_qty,
-      variance,
-      variance_pct: variancePct,
-      counted_by: req.user.id,
-      counted_by_name: req.user.display_name || 'Unknown',
-      notes: notes || null,
-      status: 'pending',
+      part_number, part_description: partDesc, location_name: location_name || 'Main',
+      system_qty: systemQty, counted_qty, variance, variance_pct: variancePct,
+      counted_by: req.user.id, counted_by_name: req.user.display_name || 'Unknown',
+      notes: notes || null, status: 'pending',
     });
 
     res.json({
-      id: result.lastInsertRowid,
-      part_number,
-      system_qty: systemQty,
-      counted_qty,
-      variance,
-      variance_pct: variancePct,
-      status: 'pending',
+      id: result.lastInsertRowid, part_number, system_qty: systemQty,
+      counted_qty, variance, variance_pct: variancePct, status: 'pending',
     });
   } catch (err) {
     console.error('Count create error:', err);
@@ -593,43 +646,29 @@ app.post('/api/inventory/counts', requireAuth, (req, res) => {
 });
 
 app.post('/api/inventory/counts/:id/approve', requireAuth, (req, res) => {
-  try {
-    stmts.updateCountStatus.run('approved', req.user.id, req.params.id);
-    res.json({ success: true });
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to approve count' });
-  }
+  try { stmts.updateCountStatus.run('approved', req.user.id, req.params.id); res.json({ success: true }); }
+  catch (err) { res.status(500).json({ error: 'Failed to approve count' }); }
 });
 
 app.post('/api/inventory/counts/:id/reject', requireAuth, (req, res) => {
-  try {
-    stmts.updateCountStatus.run('rejected', req.user.id, req.params.id);
-    res.json({ success: true });
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to reject count' });
-  }
+  try { stmts.updateCountStatus.run('rejected', req.user.id, req.params.id); res.json({ success: true }); }
+  catch (err) { res.status(500).json({ error: 'Failed to reject count' }); }
 });
 
-// ── SYNC STATUS ──
 app.get('/api/inventory/sync-status', requireAuth, (req, res) => {
   try {
     const lastSync = stmts.getLastSync.get();
     const recent = stmts.getRecentSyncs.all();
     res.json({ last_sync: lastSync || null, recent_syncs: recent });
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to load sync status' });
-  }
+  } catch (err) { res.status(500).json({ error: 'Failed to load sync status' }); }
 });
 
-// ── STORAGE LOCATIONS (Phase 2B) ──
 app.get('/api/inventory/storage', requireAuth, (req, res) => {
   try {
     const locations = stmts.getStorageLocations.all();
     const summary = stmts.getStorageSummary.all();
     res.json({ locations, summary });
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to load storage data' });
-  }
+  } catch (err) { res.status(500).json({ error: 'Failed to load storage data' }); }
 });
 
 app.post('/api/inventory/storage', requireAuth, (req, res) => {
