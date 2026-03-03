@@ -318,6 +318,7 @@ app.post('/api/inbox/suggestions/:id/approve', requireAuth, (req, res) => {
       status: job.status, start_date: job.start_date, end_date: job.end_date,
       progress: job.progress, notes: job.notes, next_milestone: job.next_milestone,
       job_number: job.job_number,
+      material_status: job.material_status || 'not_started', material_path: job.material_path || null,
     };
 
     if (suggestion.field_name === 'progress') {
