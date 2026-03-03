@@ -780,6 +780,399 @@ app.delete('/api/inventory/storage/:id', requireAuth, requireAdmin, (req, res) =
   }
 });
 
+// ═══════════════════════════════════════════════════════════
+// PHASE 2E: STORED MATERIAL BILLING ENGINE
+// ═══════════════════════════════════════════════════════════
+
+// Get all billing cycles
+app.get('/api/billing/cycles', requireAuth, (req, res) => {
+  try {
+    const cycles = stmts.getAllBillingCycles.all();
+    res.json(cycles);
+  } catch (err) {
+    console.error('Billing cycles error:', err);
+    res.status(500).json({ error: 'Failed to load billing cycles' });
+  }
+});
+
+// Get a specific cycle with its items
+app.get('/api/billing/cycles/:id', requireAuth, (req, res) => {
+  try {
+    const cycle = stmts.getBillingCycle.get(req.params.id);
+    if (!cycle) return res.status(404).json({ error: 'Cycle not found' });
+    const items = stmts.getBillingItemsByCycle.all(cycle.id);
+    res.json({ ...cycle, items });
+  } catch (err) {
+    console.error('Billing cycle detail error:', err);
+    res.status(500).json({ error: 'Failed to load billing cycle' });
+  }
+});
+
+// Preview what the engine would pull in at a given aggressiveness
+app.get('/api/billing/preview', requireAuth, async (req, res) => {
+  try {
+    const aggressiveness = parseInt(req.query.aggressiveness) || 100;
+
+    // Get all non-done jobs with material tracking
+    const allJobs = stmts.getBillableJobs.all();
+
+    // Also pull scopes from package projects
+    const parentJobs = stmts.getAllJobs.all();
+    const scopeJobs = [];
+    parentJobs.forEach(j => {
+      if (j.division === 'Package Project') {
+        const scopes = stmts.getJobScopes.all(j.id);
+        scopes.forEach(s => {
+          if (s.material_status && s.material_status !== 'not_started' && s.material_status !== 'billed' && s.status !== 'done') {
+            scopeJobs.push({ ...s, _parentName: j.name, _parentJobNumber: j.job_number });
+          }
+        });
+      }
+    });
+
+    const combined = [...allJobs.filter(j => !j.parent_id), ...scopeJobs];
+
+    // Aggressiveness determines which pipeline stages get pulled in:
+    // 100% = staged + received + ordered + released + queued + approved (everything ready or close)
+    // 75%  = staged + received + ordered (material in motion)
+    // 50%  = staged + received (material at hand)
+    // 25%  = staged only (already documented and ready)
+    // 0%   = nothing
+    let eligibleStatuses;
+    if (aggressiveness >= 100) {
+      eligibleStatuses = ['staged', 'received', 'ordered', 'released', 'queued', 'approved'];
+    } else if (aggressiveness >= 75) {
+      eligibleStatuses = ['staged', 'received', 'ordered'];
+    } else if (aggressiveness >= 50) {
+      eligibleStatuses = ['staged', 'received'];
+    } else if (aggressiveness > 0) {
+      eligibleStatuses = ['staged'];
+    } else {
+      eligibleStatuses = [];
+    }
+
+    const eligible = combined.filter(j => eligibleStatuses.includes(j.material_status));
+
+    // For each eligible job, try to get financial data from Plexxis if available
+    const items = [];
+    for (const job of eligible) {
+      let contractValue = 0, materialCost = 0, billableAmount = 0;
+
+      if (plexxis && job.job_number) {
+        try {
+          const fin = await plexxis.getJobFinancials(job.job_number);
+          if (fin) {
+            contractValue = fin.contract_value || 0;
+            materialCost = fin.budget_cost || 0;
+            // Material portion estimate: typically 40-50% of contract
+            // Use budget material cost code data if available
+            const materialPct = contractValue > 0 ? Math.min((materialCost / contractValue), 0.6) : 0.45;
+            billableAmount = Math.round(contractValue * materialPct);
+          }
+        } catch (e) {
+          // Plexxis unavailable — use estimates
+        }
+      }
+
+      // Fallback: estimate based on division typical material percentages
+      if (billableAmount === 0) {
+        const typicalMaterialPct = {
+          'Stone': 0.50, 'EIFS/Stucco': 0.45, 'Siding & Trim': 0.40,
+          'Unit Masonry': 0.35, 'Joint Sealants': 0.30, 'Comm/Res Repairs': 0.35,
+          'Air & Water Barrier': 0.40,
+        };
+        const pct = typicalMaterialPct[job.division] || 0.40;
+        // If we have contract value from Plexxis, use it; otherwise mark as needing data
+        billableAmount = Math.round(contractValue * pct);
+      }
+
+      const marginAmount = billableAmount - materialCost;
+      const marginPct = billableAmount > 0 ? Math.round((marginAmount / billableAmount) * 100) : 0;
+
+      items.push({
+        job_id: job.id,
+        job_name: job.name,
+        job_number: job.job_number || (job._parentJobNumber || null),
+        division: job.division,
+        pm: job.pm,
+        material_status: job.material_status,
+        contract_value: contractValue,
+        material_cost: materialCost,
+        billable_amount: billableAmount,
+        margin_amount: marginAmount,
+        margin_pct: marginPct,
+        _parentName: job._parentName || null,
+        has_plexxis_data: contractValue > 0,
+      });
+    }
+
+    // Get storage capacity for constraint check
+    const storageSummary = stmts.getStorageSummary.all();
+    const totalPallets = storageSummary.reduce((s, f) => s + (f.total_pallets || 0), 0);
+    const avgUtilization = storageSummary.length > 0 ? Math.round(storageSummary.reduce((s, f) => s + (f.avg_utilization || 0), 0) / storageSummary.length) : 0;
+
+    const totalBillable = items.reduce((s, i) => s + i.billable_amount, 0);
+    const totalCost = items.reduce((s, i) => s + i.material_cost, 0);
+    const totalMargin = items.reduce((s, i) => s + i.margin_amount, 0);
+
+    // Group by stage for breakdown
+    const byStage = {};
+    items.forEach(i => {
+      if (!byStage[i.material_status]) byStage[i.material_status] = { count: 0, billable: 0 };
+      byStage[i.material_status].count++;
+      byStage[i.material_status].billable += i.billable_amount;
+    });
+
+    res.json({
+      aggressiveness,
+      items,
+      summary: {
+        total_items: items.length,
+        total_billable: totalBillable,
+        total_cost: totalCost,
+        total_margin: totalMargin,
+        margin_pct: totalBillable > 0 ? Math.round((totalMargin / totalBillable) * 100) : 0,
+        by_stage: byStage,
+      },
+      storage: {
+        total_pallets: totalPallets,
+        avg_utilization: avgUtilization,
+        facilities: storageSummary,
+      },
+    });
+  } catch (err) {
+    console.error('Billing preview error:', err);
+    res.status(500).json({ error: 'Failed to generate billing preview' });
+  }
+});
+
+// Create/generate a billing cycle from preview
+app.post('/api/billing/cycles', requireAuth, async (req, res) => {
+  const { cycle_month, cycle_year, aggressiveness, items, notes } = req.body;
+  if (!cycle_month || !cycle_year) return res.status(400).json({ error: 'Month and year required' });
+
+  // Check for existing cycle
+  const existing = stmts.getBillingCycleByMonth.get(cycle_month, cycle_year);
+  if (existing && existing.status !== 'draft') {
+    return res.status(409).json({ error: 'A billing cycle already exists for this month. Delete the draft first to regenerate.' });
+  }
+
+  try {
+    let cycleId;
+
+    // If draft exists, reuse it (clear old items)
+    if (existing) {
+      cycleId = existing.id;
+      stmts.deleteBillingItemsByCycle.run(cycleId);
+    } else {
+      // Target date = 19th of the month
+      const targetDate = `${cycle_year}-${String(cycle_month).padStart(2, '0')}-19`;
+      const result = stmts.createBillingCycle.run({
+        cycle_month, cycle_year, target_date: targetDate,
+        aggressiveness: aggressiveness || 100, status: 'draft',
+        generated_by: req.user.id,
+      });
+      cycleId = result.lastInsertRowid;
+    }
+
+    // Insert billing items
+    let totalBillable = 0, totalCost = 0, totalMargin = 0;
+
+    if (items && Array.isArray(items)) {
+      db.transaction(() => {
+        for (const item of items) {
+          stmts.createBillingItem.run({
+            cycle_id: cycleId,
+            job_id: item.job_id,
+            job_name: item.job_name,
+            job_number: item.job_number || null,
+            division: item.division,
+            pm: item.pm,
+            material_status: item.material_status,
+            contract_value: item.contract_value || 0,
+            material_cost: item.material_cost || 0,
+            billable_amount: item.billable_amount || 0,
+            margin_amount: item.margin_amount || 0,
+            margin_pct: item.margin_pct || 0,
+            item_status: item.material_status === 'staged' ? 'ready' : 'pending',
+            notes: item.notes || null,
+          });
+          totalBillable += item.billable_amount || 0;
+          totalCost += item.material_cost || 0;
+          totalMargin += item.margin_amount || 0;
+        }
+      })();
+    }
+
+    // Update cycle totals
+    stmts.updateBillingCycle.run({
+      id: cycleId, status: 'draft',
+      total_billable: totalBillable, total_cost: totalCost, total_margin: totalMargin,
+      items_count: items ? items.length : 0,
+      aggressiveness: aggressiveness || 100,
+      notes: notes || null,
+    });
+
+    stmts.markCycleGenerated.run(cycleId);
+
+    const cycle = stmts.getBillingCycle.get(cycleId);
+    const billingItems = stmts.getBillingItemsByCycle.all(cycleId);
+    res.json({ ...cycle, items: billingItems });
+  } catch (err) {
+    console.error('Create billing cycle error:', err);
+    res.status(500).json({ error: 'Failed to create billing cycle' });
+  }
+});
+
+// Update a billing item (documentation checklist, status, amount override)
+app.put('/api/billing/items/:id', requireAuth, (req, res) => {
+  const item = stmts.getBillingItem.get(req.params.id);
+  if (!item) return res.status(404).json({ error: 'Billing item not found' });
+
+  const { has_photos, has_bill_of_sale, has_coi, item_status, notes, billable_amount } = req.body;
+
+  const photos = has_photos !== undefined ? (has_photos ? 1 : 0) : item.has_photos;
+  const bos = has_bill_of_sale !== undefined ? (has_bill_of_sale ? 1 : 0) : item.has_bill_of_sale;
+  const coi = has_coi !== undefined ? (has_coi ? 1 : 0) : item.has_coi;
+  const docComplete = (photos && bos && coi) ? 1 : 0;
+
+  try {
+    stmts.updateBillingItem.run({
+      id: item.id,
+      has_photos: photos,
+      has_bill_of_sale: bos,
+      has_coi: coi,
+      doc_complete: docComplete,
+      item_status: item_status || item.item_status,
+      notes: notes !== undefined ? notes : item.notes,
+      billable_amount: billable_amount !== undefined ? billable_amount : item.billable_amount,
+    });
+
+    // Recalculate cycle totals
+    const cycle = stmts.getBillingCycle.get(item.cycle_id);
+    if (cycle) {
+      const allItems = stmts.getBillingItemsByCycle.all(cycle.id);
+      const totals = allItems.reduce((acc, i) => ({
+        billable: acc.billable + (i.billable_amount || 0),
+        cost: acc.cost + (i.material_cost || 0),
+        margin: acc.margin + ((i.billable_amount || 0) - (i.material_cost || 0)),
+      }), { billable: 0, cost: 0, margin: 0 });
+
+      stmts.updateBillingCycle.run({
+        id: cycle.id, status: cycle.status,
+        total_billable: totals.billable, total_cost: totals.cost, total_margin: totals.margin,
+        items_count: allItems.length, aggressiveness: cycle.aggressiveness, notes: cycle.notes,
+      });
+    }
+
+    res.json(stmts.getBillingItem.get(item.id));
+  } catch (err) {
+    console.error('Update billing item error:', err);
+    res.status(500).json({ error: 'Failed to update billing item' });
+  }
+});
+
+// Submit a billing cycle (marks it as submitted, advances staged jobs to billed)
+app.post('/api/billing/cycles/:id/submit', requireAuth, (req, res) => {
+  const cycle = stmts.getBillingCycle.get(req.params.id);
+  if (!cycle) return res.status(404).json({ error: 'Cycle not found' });
+  if (cycle.status === 'submitted') return res.status(400).json({ error: 'Cycle already submitted' });
+
+  try {
+    db.transaction(() => {
+      stmts.submitBillingCycle.run(req.user.id, cycle.id);
+
+      // Advance all ready/doc-complete items' jobs to "billed" in the pipeline
+      const items = stmts.getBillingItemsByCycle.all(cycle.id);
+      for (const item of items) {
+        if (item.item_status === 'ready' || item.doc_complete) {
+          const job = stmts.getJobById.get(item.job_id);
+          if (job && job.material_status === 'staged') {
+            stmts.updateMaterialStatus.run({
+              id: job.id, material_status: 'billed',
+              submittal_sent_date: job.submittal_sent_date,
+              submittal_approved_date: job.submittal_approved_date,
+              queued_date: job.queued_date,
+              released_date: job.released_date,
+            });
+            stmts.logChange.run(job.id, req.user.id, 'material_status', 'staged', 'billed');
+          }
+        }
+      }
+    })();
+
+    const updated = stmts.getBillingCycle.get(cycle.id);
+    const items = stmts.getBillingItemsByCycle.all(cycle.id);
+    res.json({ ...updated, items });
+  } catch (err) {
+    console.error('Submit billing cycle error:', err);
+    res.status(500).json({ error: 'Failed to submit billing cycle' });
+  }
+});
+
+// Delete a draft billing cycle
+app.delete('/api/billing/cycles/:id', requireAuth, requireAdmin, (req, res) => {
+  const cycle = stmts.getBillingCycle.get(req.params.id);
+  if (!cycle) return res.status(404).json({ error: 'Cycle not found' });
+  if (cycle.status === 'submitted') return res.status(400).json({ error: 'Cannot delete submitted cycle' });
+
+  try {
+    db.transaction(() => {
+      stmts.deleteBillingItemsByCycle.run(cycle.id);
+      stmts.deleteBillingCycle.run(cycle.id);
+    })();
+    res.json({ success: true });
+  } catch (err) {
+    console.error('Delete billing cycle error:', err);
+    res.status(500).json({ error: 'Failed to delete billing cycle' });
+  }
+});
+
+// Get billing engine dashboard summary
+app.get('/api/billing/dashboard', requireAuth, async (req, res) => {
+  try {
+    const cycles = stmts.getAllBillingCycles.all();
+    const stagedJobs = stmts.getStagedJobs.all();
+
+    // Also get scopes from package projects
+    const parentJobs = stmts.getAllJobs.all();
+    let scopeStaged = 0;
+    parentJobs.forEach(j => {
+      if (j.division === 'Package Project') {
+        const scopes = stmts.getJobScopes.all(j.id);
+        scopes.forEach(s => {
+          if (['staged', 'received', 'ordered'].includes(s.material_status) && s.status !== 'done') scopeStaged++;
+        });
+      }
+    });
+
+    const currentMonth = new Date().getMonth() + 1;
+    const currentYear = new Date().getFullYear();
+    const currentCycle = cycles.find(c => c.cycle_month === currentMonth && c.cycle_year === currentYear);
+
+    // Historical totals
+    const submitted = cycles.filter(c => c.status === 'submitted');
+    const totalBilledAllTime = submitted.reduce((s, c) => s + (c.total_billable || 0), 0);
+
+    // Storage capacity
+    const storageSummary = stmts.getStorageSummary.all();
+
+    res.json({
+      current_cycle: currentCycle || null,
+      staged_jobs_count: stagedJobs.length + scopeStaged,
+      total_cycles: cycles.length,
+      submitted_cycles: submitted.length,
+      total_billed_all_time: totalBilledAllTime,
+      recent_cycles: cycles.slice(0, 6),
+      storage: storageSummary,
+    });
+  } catch (err) {
+    console.error('Billing dashboard error:', err);
+    res.status(500).json({ error: 'Failed to load billing dashboard' });
+  }
+});
+
+
 // ── REFERENCE DATA ──
 app.get('/api/reference', requireAuth, (req, res) => {
   res.json({
