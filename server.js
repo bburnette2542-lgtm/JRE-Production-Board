@@ -853,56 +853,66 @@ app.get('/api/billing/preview', requireAuth, async (req, res) => {
 
     const eligible = combined.filter(j => eligibleStatuses.includes(j.material_status));
 
-    // For each eligible job, try to get financial data from Plexxis if available
+    // For each eligible job, pull material SOV from Plexxis or estimate at 54%
     const items = [];
-    for (const job of eligible) {
-      let contractValue = 0, materialCost = 0, billableAmount = 0;
+    const DEFAULT_MATERIAL_PCT = 0.54; // 54% of contract for jobs without SOV
 
-      if (plexxis && job.job_number) {
+    for (const job of eligible) {
+      let contractValue = 0, materialBillable = 0, releaseCost = 0;
+      let sovSource = 'none'; // 'sov' = from Plexxis SOV, 'est' = 54% estimate, 'none' = no data
+
+      const jobNum = job.job_number || (job._parentJobNumber || null);
+
+      if (plexxis && jobNum) {
         try {
-          const fin = await plexxis.getJobFinancials(job.job_number);
-          if (fin) {
-            contractValue = fin.contract_value || 0;
-            materialCost = fin.budget_cost || 0;
-            // Material portion estimate: typically 40-50% of contract
-            // Use budget material cost code data if available
-            const materialPct = contractValue > 0 ? Math.min((materialCost / contractValue), 0.6) : 0.45;
-            billableAmount = Math.round(contractValue * materialPct);
+          // Try to get material breakdown from SOV (budget details)
+          const matData = await plexxis.getMaterialBreakdown(jobNum);
+
+          if (matData && matData.contract_value > 0) {
+            contractValue = matData.contract_value;
+
+            if (matData.has_sov && matData.material_billable > 0) {
+              // Has real SOV data — use actual material lines
+              materialBillable = matData.material_billable;
+              releaseCost = matData.material_cost;
+              sovSource = 'sov';
+            } else {
+              // Has Plexxis contract data but no SOV breakdown — use 54%
+              materialBillable = Math.round(contractValue * DEFAULT_MATERIAL_PCT);
+              // Estimate release cost from budget proportionally
+              if (matData.budget_cost > 0 && contractValue > 0) {
+                releaseCost = Math.round(matData.budget_cost * DEFAULT_MATERIAL_PCT);
+              }
+              sovSource = 'est';
+            }
           }
         } catch (e) {
-          // Plexxis unavailable — use estimates
+          // Plexxis unavailable — leave as no data
         }
       }
 
-      // Fallback: estimate based on division typical material percentages
-      if (billableAmount === 0) {
-        const typicalMaterialPct = {
-          'Stone': 0.50, 'EIFS/Stucco': 0.45, 'Siding & Trim': 0.40,
-          'Unit Masonry': 0.35, 'Joint Sealants': 0.30, 'Comm/Res Repairs': 0.35,
-          'Air & Water Barrier': 0.40,
-        };
-        const pct = typicalMaterialPct[job.division] || 0.40;
-        // If we have contract value from Plexxis, use it; otherwise mark as needing data
-        billableAmount = Math.round(contractValue * pct);
+      // No Plexxis data at all — flag as needing job number
+      if (contractValue === 0) {
+        sovSource = 'none';
       }
 
-      const marginAmount = billableAmount - materialCost;
-      const marginPct = billableAmount > 0 ? Math.round((marginAmount / billableAmount) * 100) : 0;
+      const marginAmount = materialBillable - releaseCost;
+      const marginPct = materialBillable > 0 ? Math.round((marginAmount / materialBillable) * 100) : 0;
 
       items.push({
         job_id: job.id,
         job_name: job.name,
-        job_number: job.job_number || (job._parentJobNumber || null),
+        job_number: jobNum,
         division: job.division,
         pm: job.pm,
         material_status: job.material_status,
         contract_value: contractValue,
-        material_cost: materialCost,
-        billable_amount: billableAmount,
+        material_billable: materialBillable,
+        release_cost: releaseCost,
         margin_amount: marginAmount,
         margin_pct: marginPct,
+        sov_source: sovSource, // 'sov' | 'est' | 'none'
         _parentName: job._parentName || null,
-        has_plexxis_data: contractValue > 0,
       });
     }
 
@@ -911,8 +921,8 @@ app.get('/api/billing/preview', requireAuth, async (req, res) => {
     const totalPallets = storageSummary.reduce((s, f) => s + (f.total_pallets || 0), 0);
     const avgUtilization = storageSummary.length > 0 ? Math.round(storageSummary.reduce((s, f) => s + (f.avg_utilization || 0), 0) / storageSummary.length) : 0;
 
-    const totalBillable = items.reduce((s, i) => s + i.billable_amount, 0);
-    const totalCost = items.reduce((s, i) => s + i.material_cost, 0);
+    const totalBillable = items.reduce((s, i) => s + i.material_billable, 0);
+    const totalCost = items.reduce((s, i) => s + i.release_cost, 0);
     const totalMargin = items.reduce((s, i) => s + i.margin_amount, 0);
 
     // Group by stage for breakdown
@@ -920,8 +930,13 @@ app.get('/api/billing/preview', requireAuth, async (req, res) => {
     items.forEach(i => {
       if (!byStage[i.material_status]) byStage[i.material_status] = { count: 0, billable: 0 };
       byStage[i.material_status].count++;
-      byStage[i.material_status].billable += i.billable_amount;
+      byStage[i.material_status].billable += i.material_billable;
     });
+
+    // Count SOV vs estimate
+    const sovCount = items.filter(i => i.sov_source === 'sov').length;
+    const estCount = items.filter(i => i.sov_source === 'est').length;
+    const noDataCount = items.filter(i => i.sov_source === 'none').length;
 
     res.json({
       aggressiveness,
@@ -933,6 +948,9 @@ app.get('/api/billing/preview', requireAuth, async (req, res) => {
         total_margin: totalMargin,
         margin_pct: totalBillable > 0 ? Math.round((totalMargin / totalBillable) * 100) : 0,
         by_stage: byStage,
+        sov_count: sovCount,
+        est_count: estCount,
+        no_data_count: noDataCount,
       },
       storage: {
         total_pallets: totalPallets,
@@ -981,6 +999,11 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
     if (items && Array.isArray(items)) {
       db.transaction(() => {
         for (const item of items) {
+          // Accept both old (billable_amount/material_cost) and new (material_billable/release_cost) field names
+          const billable = item.material_billable || item.billable_amount || 0;
+          const cost = item.release_cost || item.material_cost || 0;
+          const margin = item.margin_amount || (billable - cost);
+
           stmts.createBillingItem.run({
             cycle_id: cycleId,
             job_id: item.job_id,
@@ -990,16 +1013,16 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
             pm: item.pm,
             material_status: item.material_status,
             contract_value: item.contract_value || 0,
-            material_cost: item.material_cost || 0,
-            billable_amount: item.billable_amount || 0,
-            margin_amount: item.margin_amount || 0,
-            margin_pct: item.margin_pct || 0,
+            material_cost: cost,
+            billable_amount: billable,
+            margin_amount: margin,
+            margin_pct: billable > 0 ? Math.round((margin / billable) * 100) : 0,
             item_status: item.material_status === 'staged' ? 'ready' : 'pending',
-            notes: item.notes || null,
+            notes: item.sov_source ? ('Source: ' + (item.sov_source === 'sov' ? 'Plexxis SOV' : '54% Est.') + (item.notes ? ' | ' + item.notes : '')) : (item.notes || null),
           });
-          totalBillable += item.billable_amount || 0;
-          totalCost += item.material_cost || 0;
-          totalMargin += item.margin_amount || 0;
+          totalBillable += billable;
+          totalCost += cost;
+          totalMargin += margin;
         }
       })();
     }
