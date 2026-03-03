@@ -71,7 +71,7 @@ app.get('/api/jobs/:id', requireAuth, (req, res) => {
 });
 
 app.post('/api/jobs', requireAuth, (req, res) => {
-  const { name, location, division, crew, labor_type, pm, site_super, status, start_date, end_date, progress, notes, next_milestone, parent_id, job_number } = req.body;
+  const { name, location, division, crew, labor_type, pm, site_super, status, start_date, end_date, progress, notes, next_milestone, parent_id, job_number, material_status, material_path } = req.body;
   if (!name || !division || !pm || !start_date || !end_date) return res.status(400).json({ error: 'Name, division, PM, start and end date required' });
   try {
     const result = stmts.createJob.run({
@@ -79,6 +79,7 @@ app.post('/api/jobs', requireAuth, (req, res) => {
       pm, site_super: site_super||null, status: status||'pending', start_date, end_date,
       progress: progress||0, notes: notes||null, next_milestone: next_milestone||null,
       parent_id: parent_id||null, created_by: req.user.id, job_number: job_number||null,
+      material_status: material_status||'not_started', material_path: material_path||null,
     });
     const job = stmts.getJobById.get(result.lastInsertRowid);
     res.json(job);
@@ -94,10 +95,10 @@ app.put('/api/jobs/:id', requireAuth, (req, res) => {
   if (req.user.role !== 'admin' && existing.pm !== req.user.display_name)
     return res.status(403).json({ error: 'You can only edit jobs assigned to you' });
 
-  const { name, location, division, crew, labor_type, pm, site_super, status, start_date, end_date, progress, notes, next_milestone, job_number } = req.body;
+  const { name, location, division, crew, labor_type, pm, site_super, status, start_date, end_date, progress, notes, next_milestone, job_number, material_status, material_path } = req.body;
 
-  const fields = { name, location, division, crew, labor_type, pm, site_super, status, start_date, end_date, progress: String(progress), notes, next_milestone, job_number };
-  const existingF = { name:existing.name, location:existing.location, division:existing.division, crew:existing.crew, labor_type:existing.labor_type, pm:existing.pm, site_super:existing.site_super, status:existing.status, start_date:existing.start_date, end_date:existing.end_date, progress:String(existing.progress), notes:existing.notes, next_milestone:existing.next_milestone, job_number:existing.job_number };
+  const fields = { name, location, division, crew, labor_type, pm, site_super, status, start_date, end_date, progress: String(progress), notes, next_milestone, job_number, material_status, material_path };
+  const existingF = { name:existing.name, location:existing.location, division:existing.division, crew:existing.crew, labor_type:existing.labor_type, pm:existing.pm, site_super:existing.site_super, status:existing.status, start_date:existing.start_date, end_date:existing.end_date, progress:String(existing.progress), notes:existing.notes, next_milestone:existing.next_milestone, job_number:existing.job_number, material_status:existing.material_status, material_path:existing.material_path };
 
   db.transaction(() => {
     for (const [f, nv] of Object.entries(fields)) {
@@ -111,6 +112,7 @@ app.put('/api/jobs/:id', requireAuth, (req, res) => {
       id: parseInt(req.params.id), name, location: location||null, division, crew: crew||null,
       labor_type: labor_type||null, pm, site_super: site_super||null, status, start_date, end_date,
       progress: progress||0, notes: notes||null, next_milestone: next_milestone||null, job_number: job_number||null,
+      material_status: material_status||existing.material_status||'not_started', material_path: material_path||existing.material_path||null,
     });
     res.json(stmts.getJobById.get(req.params.id));
   } catch (err) {
@@ -137,6 +139,82 @@ app.delete('/api/jobs/:id', requireAuth, requireAdmin, (req, res) => {
 });
 
 app.get('/api/jobs/:id/history', requireAuth, (req, res) => res.json(stmts.getJobHistory.all(req.params.id)));
+
+// ── MATERIAL PIPELINE ──
+app.put('/api/jobs/:id/material', requireAuth, (req, res) => {
+  const job = stmts.getJobById.get(req.params.id);
+  if (!job) return res.status(404).json({ error: 'Job not found' });
+  if (req.user.role !== 'admin' && job.pm !== req.user.display_name)
+    return res.status(403).json({ error: 'You can only update jobs assigned to you' });
+
+  const { material_status, material_path } = req.body;
+  const now = new Date().toISOString().split('T')[0];
+
+  // Build date fields based on status advancement
+  const dates = {
+    submittal_sent_date: job.submittal_sent_date,
+    submittal_approved_date: job.submittal_approved_date,
+    queued_date: job.queued_date,
+    released_date: job.released_date,
+  };
+
+  if (material_status === 'submittals_sent' && !dates.submittal_sent_date) dates.submittal_sent_date = now;
+  if (material_status === 'approved' && !dates.submittal_approved_date) dates.submittal_approved_date = now;
+  if (material_status === 'queued' && !dates.queued_date) dates.queued_date = now;
+  if (material_status === 'released' && !dates.released_date) dates.released_date = now;
+
+  try {
+    // Log changes
+    if (material_status && material_status !== job.material_status) {
+      stmts.logChange.run(job.id, req.user.id, 'material_status', job.material_status || 'not_started', material_status);
+    }
+    if (material_path && material_path !== job.material_path) {
+      stmts.logChange.run(job.id, req.user.id, 'material_path', job.material_path || null, material_path);
+    }
+
+    stmts.updateMaterialStatus.run({
+      id: job.id,
+      material_status: material_status || job.material_status || 'not_started',
+      submittal_sent_date: dates.submittal_sent_date || null,
+      submittal_approved_date: dates.submittal_approved_date || null,
+      queued_date: dates.queued_date || null,
+      released_date: dates.released_date || null,
+    });
+
+    // If material_path changed, update that too via a separate exec
+    if (material_path && material_path !== job.material_path) {
+      db.prepare('UPDATE jobs SET material_path = ? WHERE id = ?').run(material_path, job.id);
+    }
+
+    res.json(stmts.getJobById.get(job.id));
+  } catch (err) {
+    console.error('Material update error:', err);
+    res.status(500).json({ error: 'Failed to update material status' });
+  }
+});
+
+app.get('/api/pipeline', requireAuth, (req, res) => {
+  try {
+    const allJobs = stmts.getAllJobs.all();
+    // Include scopes for package projects
+    const jobs = allJobs.map(j => {
+      if (j.division === 'Package Project') {
+        const scopes = stmts.getJobScopes.all(j.id);
+        return { ...j, scopes };
+      }
+      return { ...j, scopes: [] };
+    });
+
+    // Filter to non-done jobs only
+    const activeJobs = jobs.filter(j => j.status !== 'done');
+
+    const summary = stmts.getPipelineSummary.all();
+    res.json({ jobs: activeJobs, summary });
+  } catch (err) {
+    console.error('Pipeline error:', err);
+    res.status(500).json({ error: 'Failed to load pipeline data' });
+  }
+});
 
 // ── INBOX: Email Webhook (from Mailgun) ──
 const multer = require('multer');
