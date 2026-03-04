@@ -735,10 +735,10 @@ function IntelView({apiFetch}){
     <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(180px,1fr))",gap:10,marginBottom:20}}>
       {[
         {label:"Material Budget",value:fmt(overview.total_material_budget),color:"#2563eb",bg:"#eff6ff"},
-        {label:"Actual Spent",value:fmt(overview.total_material_actual),color:"#0d9488",bg:"#f0fdfa"},
-        {label:"Variance",value:fmt(overview.total_material_budget-overview.total_material_actual),color:overview.total_material_budget-overview.total_material_actual>=0?"#16a34a":"#dc2626",bg:overview.total_material_budget-overview.total_material_actual>=0?"#f0fdf4":"#fef2f2"},
-        {label:"Overruns",value:String(overview.overruns),color:"#dc2626",bg:"#fef2f2"},
-        {label:"At Risk",value:String(overview.warnings),color:"#d97706",bg:"#fffbeb"},
+        {label:"Actual Posted",value:fmt(overview.total_material_posted),color:"#0d9488",bg:"#f0fdfa"},
+        {label:"Open Committed",value:fmt(overview.total_material_committed),color:"#d97706",bg:"#fffbeb"},
+        {label:"Variance (excl. committed)",value:fmt(overview.total_material_budget-overview.total_material_posted),color:overview.total_material_budget-overview.total_material_posted>=0?"#16a34a":"#dc2626",bg:overview.total_material_budget-overview.total_material_posted>=0?"#f0fdf4":"#fef2f2"},
+        {label:"Overruns (w/ committed)",value:String(overview.overruns),color:"#dc2626",bg:"#fef2f2"},
       ].map((c,i)=><div key={i} style={{padding:"12px 16px",borderRadius:8,backgroundColor:c.bg,border:"1px solid "+c.color+"22"}}>
         <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>{c.label}</div>
         <div style={{fontSize:20,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:c.color}}>{c.value}</div>
@@ -748,7 +748,7 @@ function IntelView({apiFetch}){
     {/* Job table */}
     <div style={{backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb",overflow:"hidden"}}>
       <div style={{display:"grid",gridTemplateColumns:"2.5fr 1fr 1fr 1fr 1fr 0.7fr 0.8fr",padding:"10px 14px",backgroundColor:"#f9fafb",borderBottom:"1px solid #e5e7eb",fontSize:10,fontWeight:700,color:"#6b7280",textTransform:"uppercase",letterSpacing:"0.06em"}}>
-        <div>Job</div><div style={{textAlign:"right"}}>Mat Budget</div><div style={{textAlign:"right"}}>Actual</div><div style={{textAlign:"right"}}>Committed</div><div style={{textAlign:"right"}}>Variance</div><div style={{textAlign:"center"}}>Used</div><div style={{textAlign:"center"}}>Status</div>
+        <div>Job</div><div style={{textAlign:"right"}}>Mat Budget</div><div style={{textAlign:"right"}}>Posted</div><div style={{textAlign:"right"}}>Committed</div><div style={{textAlign:"right"}}>Variance</div><div style={{textAlign:"center"}}>Used</div><div style={{textAlign:"center"}}>Status</div>
       </div>
       {overview.jobs.map((j,i)=>{
         const isSelected=selectedJob===j.job_number;
@@ -759,12 +759,12 @@ function IntelView({apiFetch}){
               <div style={{fontSize:11,color:"#9ca3af"}}><span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#6b7280",marginRight:6}}>{j.job_number}</span>{j.pm} · {j.division||''}</div>
             </div>
             <div style={{textAlign:"right",fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}}>{fmt(j.material_budget)}</div>
-            <div style={{textAlign:"right",fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}}>{fmt(j.material_actual)}</div>
-            <div style={{textAlign:"right",fontSize:12,fontFamily:"'IBM Plex Mono',monospace",color:"#6b7280"}}>{fmt(j.material_committed)}</div>
-            <div style={{textAlign:"right",fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:j.material_variance>=0?"#16a34a":"#dc2626"}}>{fmt(j.material_variance)}</div>
+            <div style={{textAlign:"right",fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}}>{fmt(j.material_posted)}</div>
+            <div style={{textAlign:"right",fontSize:12,fontFamily:"'IBM Plex Mono',monospace",color:"#d97706"}}>{fmt(j.material_committed)}</div>
+            <div style={{textAlign:"right",fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:j.material_variance_with_committed>=0?"#16a34a":"#dc2626"}}>{fmt(j.material_variance_with_committed)}</div>
             <div style={{textAlign:"center"}}>
-              <div style={{width:"100%",height:6,borderRadius:3,backgroundColor:"#f3f4f6",overflow:"hidden"}}><div style={{height:"100%",borderRadius:3,width:Math.min(j.material_pct_used,100)+"%",backgroundColor:statusColor[j.status],transition:"width 0.3s"}}/></div>
-              <div style={{fontSize:10,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:statusColor[j.status],marginTop:2}}>{j.material_pct_used}%</div>
+              <div style={{width:"100%",height:6,borderRadius:3,backgroundColor:"#f3f4f6",overflow:"hidden"}}><div style={{height:"100%",borderRadius:3,width:Math.min(j.material_pct_with_committed,100)+"%",backgroundColor:statusColor[j.status],transition:"width 0.3s"}}/></div>
+              <div style={{fontSize:10,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:statusColor[j.status],marginTop:2}}>{j.material_pct_with_committed}%</div>
             </div>
             <div style={{textAlign:"center"}}><span style={{fontSize:9,fontWeight:700,padding:"2px 6px",borderRadius:4,backgroundColor:statusBg[j.status],color:statusColor[j.status],textTransform:"uppercase"}}>{statusLabel[j.status]}</span></div>
           </div>
