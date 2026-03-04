@@ -338,14 +338,19 @@ const getBudgetVsActual = cached('bva', async function (jobNumber) {
   };
 
   for (const d of data) {
+    // Skip burden lines (overhead markup duplicates) and null cost code lines (overhead allocations)
+    if (d.is_burden === 1) continue;
+    if (!d.cost_code) continue;
+
     const budgetRev = (d.cost_budget_revised || 0);
-    const actualTotal = (d.cost_actual_total || 0);
+    const posted = (d.cost_actual_posted || 0);
+    const committed = (d.cost_actual_committed || 0);
 
     result.totals.budget_original += (d.cost_budget_original || 0);
     result.totals.budget_revised += budgetRev;
-    result.totals.actual_posted += (d.cost_actual_posted || 0);
-    result.totals.actual_committed += (d.cost_actual_committed || 0);
-    result.totals.actual_total += actualTotal;
+    result.totals.actual_posted += posted;
+    result.totals.actual_committed += committed;
+    result.totals.actual_total += posted + committed;
 
     const cc = (d.cost_code || '').trim();
     result.lines.push({
@@ -356,10 +361,10 @@ const getBudgetVsActual = cached('bva', async function (jobNumber) {
       budget_original: d.cost_budget_original || 0,
       budget_extras: d.cost_budget_extras || 0,
       budget_revised: budgetRev,
-      actual_posted: d.cost_actual_posted || 0,
-      actual_committed: d.cost_actual_committed || 0,
-      actual_total: actualTotal,
-      variance: budgetRev - actualTotal,
+      actual_posted: posted,
+      actual_committed: committed,
+      actual_total: posted + committed,
+      variance: budgetRev - (posted + committed),
       hours_budget: d.hours_budget_revised || 0,
       hours_actual: d.hours_actual_total || 0,
     });
@@ -382,9 +387,11 @@ const getMaterialOverview = cached('matoverview', async function () {
       if (matLines.length === 0) continue;
 
       const matBudget = matLines.reduce((s, l) => s + l.budget_revised, 0);
-      const matActual = matLines.reduce((s, l) => s + l.actual_total, 0);
+      const matPosted = matLines.reduce((s, l) => s + l.actual_posted, 0);
       const matCommitted = matLines.reduce((s, l) => s + l.actual_committed, 0);
-      const pctUsed = matBudget > 0 ? Math.round((matActual / matBudget) * 100) : 0;
+      const matTotal = matPosted + matCommitted;
+      const pctUsed = matBudget > 0 ? Math.round((matPosted / matBudget) * 100) : 0;
+      const pctWithCommitted = matBudget > 0 ? Math.round((matTotal / matBudget) * 100) : 0;
 
       overview.push({
         job_number: job.job_number,
@@ -394,11 +401,14 @@ const getMaterialOverview = cached('matoverview', async function () {
         division: job.division,
         contract_value: job.original_contract || 0,
         material_budget: matBudget,
-        material_actual: matActual,
+        material_posted: matPosted,
         material_committed: matCommitted,
-        material_variance: matBudget - matActual,
+        material_total: matTotal,
+        material_variance: matBudget - matPosted,
+        material_variance_with_committed: matBudget - matTotal,
         material_pct_used: pctUsed,
-        status: pctUsed > 100 ? 'overrun' : pctUsed > 85 ? 'warning' : 'ok',
+        material_pct_with_committed: pctWithCommitted,
+        status: pctWithCommitted > 100 ? 'overrun' : pctWithCommitted > 85 ? 'warning' : 'ok',
         cost_codes: matLines.map(l => ({
           cost_code: l.cost_code,
           division: l.division,
@@ -424,7 +434,8 @@ const getMaterialOverview = cached('matoverview', async function () {
     overruns: overview.filter(j => j.status === 'overrun').length,
     warnings: overview.filter(j => j.status === 'warning').length,
     total_material_budget: overview.reduce((s, j) => s + j.material_budget, 0),
-    total_material_actual: overview.reduce((s, j) => s + j.material_actual, 0),
+    total_material_posted: overview.reduce((s, j) => s + j.material_posted, 0),
+    total_material_committed: overview.reduce((s, j) => s + j.material_committed, 0),
     jobs: overview,
   };
 });
