@@ -31,11 +31,11 @@ async function getToken() {
   return _token;
 }
 
-// ── Generic API call ──
-async function plexxisFetch(endpoint, query = {}) {
+// ── Generic API call with pagination ──
+async function plexxisFetch(endpoint, query = {}, limit = 500) {
   const token = await getToken();
   const q = Object.keys(query).length ? '&q=' + encodeURIComponent(JSON.stringify(query)) : '';
-  const url = PLEXXIS_BASE + endpoint + '?limit=500' + q;
+  const url = PLEXXIS_BASE + endpoint + '?limit=' + limit + q;
   const resp = await fetch(url, { headers: { 'Authorization': 'Bearer ' + token } });
   if (!resp.ok) throw new Error('Plexxis API error: ' + resp.status + ' on ' + endpoint);
   const data = await resp.json();
@@ -69,92 +69,7 @@ function cached(key, fn) {
 }
 
 // ══════════════════════════════════════════════════════════
-// FEATURE 1A: Job Financials — Budget vs. Actual for any job
-// ══════════════════════════════════════════════════════════
-
-const getJobFinancials = cached('financials', async function (jobNumber) {
-  // Pull ALL contracts for this job (lots, base, extras, everything)
-  const allContracts = await plexxisFetch('/contracts', {
-    job_number: { $eq: jobNumber }
-  });
-
-  // Pull all invoice details for this job
-  const invoiceDetails = await plexxisFetch('/ar_invoice_details', {
-    job_number: { $eq: jobNumber }
-  });
-
-  // Sum invoiced amounts by contract reference
-  const invoicedByRef = {};
-  let totalBilled = 0;
-  invoiceDetails.forEach(d => {
-    const amt = d.line_amount || 0;
-    invoicedByRef[d.contract_ref] = (invoicedByRef[d.contract_ref] || 0) + amt;
-    totalBilled += amt;
-  });
-
-  // Calculate contract totals
-  let contractValue = 0;
-  let budgetCost = 0;
-  let baseContractValue = 0;
-  let extrasValue = 0;
-  let extrasCount = 0;
-
-  const contractLines = [];
-
-  for (const c of allContracts) {
-    const approved = c.approved_amount || 0;
-    const budget = c.budget_cost || 0;
-    const billed = invoicedByRef[c.reference] || 0;
-    const isExtra = (c.contract_type || '').toLowerCase().includes('extra');
-
-    contractValue += approved;
-    budgetCost += budget;
-
-    if (isExtra) {
-      extrasValue += approved;
-      extrasCount++;
-    } else {
-      baseContractValue += approved;
-    }
-
-    if (approved > 0) {
-      contractLines.push({
-        ref: c.reference,
-        description: c.description || '',
-        type: c.contract_type || 'Base',
-        approved,
-        budget,
-        billed,
-        outstanding: approved - billed,
-        billed_pct: approved > 0 ? Math.round((billed / approved) * 100) : 0,
-        margin_pct: approved > 0 ? Math.round((1 - budget / approved) * 100) : 0,
-      });
-    }
-  }
-
-  const outstanding = contractValue - totalBilled;
-  const projectedMargin = contractValue > 0 ? Math.round((1 - budgetCost / contractValue) * 100) : 0;
-  const billedPct = contractValue > 0 ? Math.round((totalBilled / contractValue) * 100) : 0;
-
-  return {
-    job_number: jobNumber,
-    contract_value: contractValue,
-    base_contract: baseContractValue,
-    extras_value: extrasValue,
-    extras_count: extrasCount,
-    budget_cost: budgetCost,
-    projected_margin_pct: projectedMargin,
-    projected_margin_dollars: contractValue - budgetCost,
-    total_billed: totalBilled,
-    outstanding,
-    billed_pct: billedPct,
-    contract_lines: contractLines.sort((a, b) => a.ref.localeCompare(b.ref)),
-  };
-});
-
-
-// ══════════════════════════════════════════════════════════
-// FEATURE 1B: Stone Lot Panel — unbilled lots for a job
+// Stone Lot Functions (existing)
 // ══════════════════════════════════════════════════════════
 
 const getUnbilledLots = cached('lots', async function (jobNumber) {
@@ -224,11 +139,6 @@ const getUnbilledLots = cached('lots', async function (jobNumber) {
   return lots;
 });
 
-
-// ══════════════════════════════════════════════════════════
-// FEATURE 1B: Stone Summary — all neighborhoods w/ unbilled lots
-// ══════════════════════════════════════════════════════════
-
 const getStoneSummary = cached('summary', async function () {
   const statusValues = ['Work in Progress - Green', 'Work in Progress - Yellow', 'Work in Progress - Red'];
   let allJobs = [];
@@ -274,147 +184,186 @@ const getStoneSummary = cached('summary', async function () {
   };
 });
 
-
 // ══════════════════════════════════════════════════════════
-// FEATURE 1C: Reconciliation — Plexxis vs Board comparison
+// Material Intelligence Functions (new)
 // ══════════════════════════════════════════════════════════
 
-const getActiveJobs = cached('activeJobs', async function () {
-  const statusValues = [
-    'Work in Progress - Green',
-    'Work in Progress - Yellow',
-    'Work in Progress - Red',
-    'Monthly Billing'
-  ];
+// Get budget details for a specific job
+const getBudgetDetails = cached('budget', async function (jobNumber) {
+  const details = await plexxisFetch('/budget_details', {
+    job_number: { $eq: jobNumber }
+  });
+
+  const summary = {
+    job_number: jobNumber,
+    job_name: details.length > 0 ? details[0].job_name : jobNumber,
+    lines: [],
+    totals: { material: 0, labor: 0, equipment: 0, subcontract: 0, other: 0, total: 0 }
+  };
+
+  for (const d of details) {
+    const cost = d.total_cost || 0;
+    const expType = (d.expense_type || '').toLowerCase();
+
+    if (expType.includes('material')) summary.totals.material += cost;
+    else if (expType.includes('labor')) summary.totals.labor += cost;
+    else if (expType.includes('equipment')) summary.totals.equipment += cost;
+    else if (expType.includes('sub')) summary.totals.subcontract += cost;
+    else summary.totals.other += cost;
+    summary.totals.total += cost;
+
+    summary.lines.push({
+      budget_detail_id: d.budget_detail_id,
+      description: d.description,
+      cost_code: d.cost_code,
+      expense_type: d.expense_type,
+      tab: d.tab,
+      item_id: d.item_id,
+      item_code: d.item_code,
+      quantity: d.quantity,
+      uom: d.uom,
+      unit_cost: d.unit_cost,
+      total_cost: cost,
+      dimension_code: d.dimension_code,
+    });
+  }
+
+  return summary;
+});
+
+// Get budget vs actual for a job
+const getBudgetVsActual = cached('bva', async function (jobNumber) {
+  const data = await plexxisFetch('/job_budget_vs_actual', {
+    job_number: { $eq: jobNumber }
+  });
+
+  const result = {
+    job_number: jobNumber,
+    job_name: data.length > 0 ? data[0].job_name : jobNumber,
+    lines: [],
+    totals: {
+      budget_original: 0, budget_revised: 0,
+      actual_posted: 0, actual_committed: 0, actual_total: 0,
+      variance: 0
+    }
+  };
+
+  for (const d of data) {
+    const budgetRev = (d.cost_budget_revised || 0);
+    const actualTotal = (d.cost_actual_total || 0);
+
+    result.totals.budget_original += (d.cost_budget_original || 0);
+    result.totals.budget_revised += budgetRev;
+    result.totals.actual_posted += (d.cost_actual_posted || 0);
+    result.totals.actual_committed += (d.cost_actual_committed || 0);
+    result.totals.actual_total += actualTotal;
+
+    result.lines.push({
+      expense_type: d.expense_type,
+      cost_code: d.cost_code,
+      division: d.division,
+      budget_original: d.cost_budget_original || 0,
+      budget_extras: d.cost_budget_extras || 0,
+      budget_revised: budgetRev,
+      actual_posted: d.cost_actual_posted || 0,
+      actual_committed: d.cost_actual_committed || 0,
+      actual_total: actualTotal,
+      variance: budgetRev - actualTotal,
+      hours_budget: d.hours_budget_revised || 0,
+      hours_actual: d.hours_actual_total || 0,
+    });
+  }
+
+  result.totals.variance = result.totals.budget_revised - result.totals.actual_total;
+  return result;
+});
+
+// Get all active WIP jobs from Plexxis
+const getActiveJobs = cached('activejobs', async function () {
+  const statusValues = ['Work in Progress - Green', 'Work in Progress - Yellow', 'Work in Progress - Red'];
   let allJobs = [];
 
   for (const status of statusValues) {
-    const jobs = await plexxisFetch('/jobs', {
-      job_status: { $eq: status }
-    });
+    const jobs = await plexxisFetch('/jobs', { job_status: { $eq: status } });
     allJobs = allJobs.concat(jobs);
   }
 
   return allJobs.map(j => ({
+    job_id: j.job_id,
     job_number: j.job_number,
     job_name: j.job_name,
+    job_type: j.job_type,
+    job_status: j.job_status,
     customer: j.customer_name,
     pm: j.project_manager,
-    status: j.job_status,
-    job_type: j.job_type,
     division: j.division,
-    city: j.city,
-    start_date: j.start_date,
-    est_completion: j.est_completion_date,
-    original_contract: j.original_contract || 0,
+    original_contract: j.original_contract,
+    original_estimate: j.original_estimate,
   }));
 });
 
+// Material overview: budget vs actual for material lines across all active jobs
+const getMaterialOverview = cached('matoverview', async function () {
+  const jobs = await getActiveJobs();
+  const overview = [];
 
-// ══════════════════════════════════════════════════════════
-// Material SOV Breakdown — for Billing Engine
-// ══════════════════════════════════════════════════════════
-
-const getMaterialBreakdown = cached('matbreakdown', async function (jobNumber) {
-  // Step 1: Get the job's financials (contract value, total budget cost)
-  const financials = await getJobFinancials(jobNumber);
-  if (!financials || financials.contract_value === 0) {
-    return { has_sov: false, contract_value: 0, material_billable: 0, material_cost: 0, margin_amount: 0, margin_pct: 0 };
-  }
-
-  // Step 2: Pull budget(s) for this job
-  let budgets = [];
-  try {
-    budgets = await plexxisFetch('/budgets', { job_number: { $eq: jobNumber } });
-  } catch (e) {
-    // budgets endpoint might not exist or return empty — fall back
-  }
-
-  // Step 3: If we have budgets, pull budget details and filter for material lines
-  let materialBudgetCost = 0;
-  let totalBudgetCost = 0;
-  let hasBudgetDetails = false;
-
-  for (const budget of budgets) {
-    const budgetId = budget.budget_id || budget.id;
-    if (!budgetId) continue;
-
+  for (const job of jobs) {
+    if (!job.job_number) continue;
     try {
-      const details = await plexxisFetch('/budget_details', { budget_id: { $eq: budgetId } });
-      if (details && details.length > 0) {
-        hasBudgetDetails = true;
-        for (const d of details) {
-          const cost = d.total_cost || (d.quantity || 0) * (d.unit_cost || 0);
-          totalBudgetCost += cost;
+      const bva = await getBudgetVsActual(job.job_number);
+      const matLines = bva.lines.filter(l =>
+        (l.expense_type || '').toLowerCase().includes('material')
+      );
+      if (matLines.length === 0) continue;
 
-          // Material lines: tab = "MAT" OR cost code ends in .02
-          const isMaterial = (d.tab && d.tab.toUpperCase() === 'MAT') ||
-            (d.expense_type && d.expense_type.toLowerCase() === 'material') ||
-            (d.cost_code && d.cost_code.match(/\.02$/));
+      const matBudget = matLines.reduce((s, l) => s + l.budget_revised, 0);
+      const matActual = matLines.reduce((s, l) => s + l.actual_total, 0);
+      const matCommitted = matLines.reduce((s, l) => s + l.actual_committed, 0);
+      const pctUsed = matBudget > 0 ? Math.round((matActual / matBudget) * 100) : 0;
 
-          if (isMaterial) {
-            materialBudgetCost += cost;
-          }
-        }
-      }
+      overview.push({
+        job_number: job.job_number,
+        job_name: job.job_name,
+        customer: job.customer,
+        pm: job.pm,
+        division: job.division,
+        contract_value: job.original_contract || 0,
+        material_budget: matBudget,
+        material_actual: matActual,
+        material_committed: matCommitted,
+        material_variance: matBudget - matActual,
+        material_pct_used: pctUsed,
+        status: pctUsed > 100 ? 'overrun' : pctUsed > 85 ? 'warning' : 'ok',
+        cost_codes: matLines.map(l => ({
+          cost_code: l.cost_code,
+          division: l.division,
+          budget: l.budget_revised,
+          actual: l.actual_total,
+          committed: l.actual_committed,
+          variance: l.variance,
+        })),
+      });
     } catch (e) {
-      // budget_details query failed — continue
+      console.error('Intel error for', job.job_number, e.message);
     }
   }
 
-  const contractValue = financials.contract_value;
-  const budgetCost = financials.budget_cost || totalBudgetCost;
-
-  // If we have budget details with material breakdown, calculate proportional billable
-  if (hasBudgetDetails && totalBudgetCost > 0 && materialBudgetCost > 0) {
-    // Material's share of the contract value = (material_cost / total_budget_cost) × contract_value
-    const materialBillable = Math.round((materialBudgetCost / totalBudgetCost) * contractValue);
-    const marginAmount = materialBillable - materialBudgetCost;
-    const marginPct = materialBillable > 0 ? Math.round((marginAmount / materialBillable) * 100) : 0;
-
-    return {
-      has_sov: true,
-      contract_value: contractValue,
-      budget_cost: budgetCost,
-      material_billable: materialBillable,
-      material_cost: materialBudgetCost,
-      material_pct_of_contract: Math.round((materialBillable / contractValue) * 100),
-      margin_amount: marginAmount,
-      margin_pct: marginPct,
-      total_budget_cost: totalBudgetCost,
-    };
-  }
-
-  // Fallback: we have contract data from Plexxis but no budget detail breakdown
-  // Use budget_cost from contracts as a proxy for total cost
-  // Material cost estimated from budget_cost × material ratio
-  if (budgetCost > 0) {
-    // We know the total budget but not the material split
-    // Return contract/budget data so the server can apply the 54% rule
-    return {
-      has_sov: false,
-      contract_value: contractValue,
-      budget_cost: budgetCost,
-      material_billable: 0,
-      material_cost: 0,
-      margin_amount: 0,
-      margin_pct: 0,
-    };
-  }
+  overview.sort((a, b) => {
+    const order = { overrun: 0, warning: 1, ok: 2 };
+    if (order[a.status] !== order[b.status]) return order[a.status] - order[b.status];
+    return b.material_pct_used - a.material_pct_used;
+  });
 
   return {
-    has_sov: false,
-    contract_value: contractValue,
-    budget_cost: 0,
-    material_billable: 0,
-    material_cost: 0,
-    margin_amount: 0,
-    margin_pct: 0,
+    total_jobs: overview.length,
+    overruns: overview.filter(j => j.status === 'overrun').length,
+    warnings: overview.filter(j => j.status === 'warning').length,
+    total_material_budget: overview.reduce((s, j) => s + j.material_budget, 0),
+    total_material_actual: overview.reduce((s, j) => s + j.material_actual, 0),
+    jobs: overview,
   };
 });
 
-
-// ── Clear cache ──
 function clearCache() {
   Object.keys(_cache).forEach(k => delete _cache[k]);
 }
@@ -422,8 +371,9 @@ function clearCache() {
 module.exports = {
   getUnbilledLots,
   getStoneSummary,
-  getJobFinancials,
-  getMaterialBreakdown,
+  getBudgetDetails,
+  getBudgetVsActual,
   getActiveJobs,
-  clearCache,
+  getMaterialOverview,
+  clearCache
 };
