@@ -803,6 +803,223 @@ app.get('/api/plexxis/intel/job/:jobNumber', requireAuth, async (req, res) => {
   }
 });
 
+// ── BILLING ENGINE ──
+
+// List all billing cycles
+app.get('/api/billing/cycles', requireAuth, (req, res) => {
+  try {
+    const cycles = stmts.getAllBillingCycles.all();
+    res.json(cycles);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Create new billing cycle — scans billable jobs, applies aggressiveness, pulls SOV from Plexxis
+app.post('/api/billing/cycles', requireAuth, async (req, res) => {
+  try {
+    const { cycle_month, cycle_year, aggressiveness = 100, notes } = req.body;
+    if (!cycle_month || !cycle_year) return res.status(400).json({ error: 'cycle_month and cycle_year required' });
+
+    const existing = stmts.getBillingCycleByMonth.get(cycle_month, cycle_year);
+    if (existing) return res.status(409).json({ error: 'A cycle already exists for this month', cycle: existing });
+
+    const target_date = `${cycle_year}-${String(cycle_month).padStart(2,'0')}-19`;
+    const aggPct = Math.min(100, Math.max(0, Number(aggressiveness))) / 100;
+
+    // Scan jobs eligible for billing
+    const eligibleJobs = stmts.getBillableJobs.all();
+
+    // Create the cycle record
+    const cycleResult = stmts.createBillingCycle.run({
+      cycle_month, cycle_year, target_date,
+      aggressiveness: Math.round(aggPct * 100),
+      status: 'draft',
+      generated_by: req.user.id
+    });
+    const cycleId = cycleResult.lastInsertRowid;
+
+    // Pull Plexxis SOV/financials for each job in parallel batches
+    const BATCH = 8;
+    let totalBillable = 0, totalCost = 0, totalMargin = 0;
+    const items = [];
+
+    for (let i = 0; i < eligibleJobs.length; i += BATCH) {
+      const batch = eligibleJobs.slice(i, i + BATCH);
+      await Promise.all(batch.map(async (job) => {
+        let contractValue = 0, materialCost = 0;
+        if (job.job_number) {
+          try {
+            const fin = await plexxis.getJobFinancials(job.job_number);
+            contractValue = fin.contract_value || 0;
+            // Pull material cost from BVA
+            const bva = await plexxis.getJobBudgetVsActual(job.job_number);
+            const matLines = (bva || []).filter(l => l.is_burden === 0 && l.cost_code && l.cost_code.endsWith('.02'));
+            materialCost = matLines.reduce((s, l) => s + (l.cost_actual_committed || 0) + (l.cost_actual_posted || 0), 0);
+          } catch (e) { /* skip Plexxis errors */ }
+        }
+        const billableAmount = contractValue * aggPct;
+        const marginAmount = billableAmount - materialCost;
+        const marginPct = billableAmount > 0 ? (marginAmount / billableAmount) * 100 : 0;
+
+        items.push({ job, contractValue, materialCost, billableAmount, marginAmount, marginPct });
+        totalBillable += billableAmount;
+        totalCost += materialCost;
+        totalMargin += marginAmount;
+      }));
+    }
+
+    // Insert line items
+    for (const { job, contractValue, materialCost, billableAmount, marginAmount, marginPct } of items) {
+      stmts.createBillingItem.run({
+        cycle_id: cycleId,
+        job_id: job.id,
+        job_name: job.name,
+        job_number: job.job_number || null,
+        division: job.division,
+        pm: job.pm,
+        material_status: job.material_status,
+        contract_value: contractValue,
+        material_cost: materialCost,
+        billable_amount: billableAmount,
+        margin_amount: marginAmount,
+        margin_pct: marginPct,
+        item_status: 'pending',
+        notes: null
+      });
+    }
+
+    // Update cycle totals
+    stmts.updateBillingCycle.run({
+      id: cycleId,
+      status: 'draft',
+      total_billable: totalBillable,
+      total_cost: totalCost,
+      total_margin: totalMargin,
+      items_count: items.length,
+      aggressiveness: Math.round(aggPct * 100),
+      notes: notes || null
+    });
+
+    const cycle = stmts.getBillingCycle.get(cycleId);
+    const lineItems = stmts.getBillingItemsByCycle.all(cycleId);
+    res.json({ cycle, items: lineItems });
+  } catch (err) {
+    console.error('Create billing cycle error:', err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Get single cycle with line items
+app.get('/api/billing/cycles/:id', requireAuth, (req, res) => {
+  try {
+    const cycle = stmts.getBillingCycle.get(Number(req.params.id));
+    if (!cycle) return res.status(404).json({ error: 'Cycle not found' });
+    const items = stmts.getBillingItemsByCycle.all(cycle.id);
+    res.json({ cycle, items });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Update cycle aggressiveness / notes — regenerates billable amounts
+app.put('/api/billing/cycles/:id', requireAuth, (req, res) => {
+  try {
+    const cycle = stmts.getBillingCycle.get(Number(req.params.id));
+    if (!cycle) return res.status(404).json({ error: 'Cycle not found' });
+    if (cycle.status === 'submitted') return res.status(400).json({ error: 'Cannot edit a submitted cycle' });
+
+    const { aggressiveness, notes, status } = req.body;
+    const aggPct = Math.min(100, Math.max(0, Number(aggressiveness ?? cycle.aggressiveness))) / 100;
+
+    // Recalculate billable amounts for all items
+    const items = stmts.getBillingItemsByCycle.all(cycle.id);
+    let totalBillable = 0, totalCost = 0, totalMargin = 0;
+    for (const item of items) {
+      const billableAmount = item.contract_value * aggPct;
+      const marginAmount = billableAmount - item.material_cost;
+      const marginPct = billableAmount > 0 ? (marginAmount / billableAmount) * 100 : 0;
+      stmts.updateBillingItem.run({
+        id: item.id,
+        has_photos: item.has_photos,
+        has_bill_of_sale: item.has_bill_of_sale,
+        has_coi: item.has_coi,
+        doc_complete: item.doc_complete,
+        item_status: item.item_status,
+        notes: item.notes,
+        billable_amount: billableAmount
+      });
+      totalBillable += billableAmount;
+      totalCost += item.material_cost;
+      totalMargin += marginAmount;
+    }
+
+    stmts.updateBillingCycle.run({
+      id: cycle.id,
+      status: status || cycle.status,
+      total_billable: totalBillable,
+      total_cost: totalCost,
+      total_margin: totalMargin,
+      items_count: items.length,
+      aggressiveness: Math.round(aggPct * 100),
+      notes: notes !== undefined ? notes : cycle.notes
+    });
+
+    const updated = stmts.getBillingCycle.get(cycle.id);
+    const updatedItems = stmts.getBillingItemsByCycle.all(cycle.id);
+    res.json({ cycle: updated, items: updatedItems });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Submit cycle (lock it)
+app.post('/api/billing/cycles/:id/submit', requireAuth, (req, res) => {
+  try {
+    const cycle = stmts.getBillingCycle.get(Number(req.params.id));
+    if (!cycle) return res.status(404).json({ error: 'Cycle not found' });
+    stmts.submitBillingCycle.run(req.user.id, cycle.id);
+    res.json({ success: true, cycle: stmts.getBillingCycle.get(cycle.id) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Delete cycle (draft only)
+app.delete('/api/billing/cycles/:id', requireAuth, (req, res) => {
+  try {
+    const cycle = stmts.getBillingCycle.get(Number(req.params.id));
+    if (!cycle) return res.status(404).json({ error: 'Cycle not found' });
+    if (cycle.status === 'submitted') return res.status(400).json({ error: 'Cannot delete a submitted cycle' });
+    stmts.deleteBillingCycle.run(cycle.id);
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Update individual billing line item (docs, override amount, status)
+app.put('/api/billing/items/:id', requireAuth, (req, res) => {
+  try {
+    const item = stmts.getBillingItem.get(Number(req.params.id));
+    if (!item) return res.status(404).json({ error: 'Item not found' });
+    const { has_photos, has_bill_of_sale, has_coi, doc_complete, item_status, notes, billable_amount } = req.body;
+    stmts.updateBillingItem.run({
+      id: item.id,
+      has_photos: has_photos !== undefined ? has_photos : item.has_photos,
+      has_bill_of_sale: has_bill_of_sale !== undefined ? has_bill_of_sale : item.has_bill_of_sale,
+      has_coi: has_coi !== undefined ? has_coi : item.has_coi,
+      doc_complete: doc_complete !== undefined ? doc_complete : item.doc_complete,
+      item_status: item_status || item.item_status,
+      notes: notes !== undefined ? notes : item.notes,
+      billable_amount: billable_amount !== undefined ? billable_amount : item.billable_amount
+    });
+    res.json({ success: true, item: stmts.getBillingItem.get(item.id) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // ── REFERENCE DATA ──
 app.get('/api/reference', requireAuth, (req, res) => {
   res.json({
