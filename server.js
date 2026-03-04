@@ -9,7 +9,7 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '10mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ── AUTH ──
@@ -71,26 +71,15 @@ app.get('/api/jobs/:id', requireAuth, (req, res) => {
 });
 
 app.post('/api/jobs', requireAuth, (req, res) => {
-  const { name, location, division, crew, labor_type, pm, site_super, status, start_date, end_date, progress, notes, next_milestone, parent_id, job_number } = req.body;
+  const { name, location, division, crew, labor_type, pm, site_super, status, start_date, end_date, progress, notes, next_milestone, parent_id, job_number, material_status, material_path } = req.body;
   if (!name || !division || !pm || !start_date || !end_date) return res.status(400).json({ error: 'Name, division, PM, start and end date required' });
   try {
     const result = stmts.createJob.run({
-      name,
-      location: location||null,
-      division,
-      crew: crew||null,
-      labor_type: labor_type||null,
-      pm,
-      site_super: site_super||null,
-      status: status||'pending',
-      start_date,
-      end_date,
-      progress: progress||0,
-      notes: notes||null,
-      next_milestone: next_milestone||null,
-      parent_id: parent_id||null,
-      created_by: req.user.id,
-      job_number: job_number||null,
+      name, location: location||null, division, crew: crew||null, labor_type: labor_type||null,
+      pm, site_super: site_super||null, status: status||'pending', start_date, end_date,
+      progress: progress||0, notes: notes||null, next_milestone: next_milestone||null,
+      parent_id: parent_id||null, created_by: req.user.id, job_number: job_number||null,
+      material_status: material_status||'not_started', material_path: material_path||null,
     });
     const job = stmts.getJobById.get(result.lastInsertRowid);
     res.json(job);
@@ -106,10 +95,10 @@ app.put('/api/jobs/:id', requireAuth, (req, res) => {
   if (req.user.role !== 'admin' && existing.pm !== req.user.display_name)
     return res.status(403).json({ error: 'You can only edit jobs assigned to you' });
 
-  const { name, location, division, crew, labor_type, pm, site_super, status, start_date, end_date, progress, notes, next_milestone, job_number } = req.body;
+  const { name, location, division, crew, labor_type, pm, site_super, status, start_date, end_date, progress, notes, next_milestone, job_number, material_status, material_path } = req.body;
 
-  const fields = { name, location, division, crew, labor_type, pm, site_super, status, start_date, end_date, progress: String(progress), notes, next_milestone, job_number };
-  const existingF = { name:existing.name, location:existing.location, division:existing.division, crew:existing.crew, labor_type:existing.labor_type, pm:existing.pm, site_super:existing.site_super, status:existing.status, start_date:existing.start_date, end_date:existing.end_date, progress:String(existing.progress), notes:existing.notes, next_milestone:existing.next_milestone, job_number:existing.job_number };
+  const fields = { name, location, division, crew, labor_type, pm, site_super, status, start_date, end_date, progress: String(progress), notes, next_milestone, job_number, material_status, material_path };
+  const existingF = { name:existing.name, location:existing.location, division:existing.division, crew:existing.crew, labor_type:existing.labor_type, pm:existing.pm, site_super:existing.site_super, status:existing.status, start_date:existing.start_date, end_date:existing.end_date, progress:String(existing.progress), notes:existing.notes, next_milestone:existing.next_milestone, job_number:existing.job_number, material_status:existing.material_status, material_path:existing.material_path };
 
   db.transaction(() => {
     for (const [f, nv] of Object.entries(fields)) {
@@ -120,21 +109,10 @@ app.put('/api/jobs/:id', requireAuth, (req, res) => {
 
   try {
     stmts.updateJob.run({
-      id: parseInt(req.params.id),
-      name,
-      location: location||null,
-      division,
-      crew: crew||null,
-      labor_type: labor_type||null,
-      pm,
-      site_super: site_super||null,
-      status,
-      start_date,
-      end_date,
-      progress: progress||0,
-      notes: notes||null,
-      next_milestone: next_milestone||null,
-      job_number: job_number||null,
+      id: parseInt(req.params.id), name, location: location||null, division, crew: crew||null,
+      labor_type: labor_type||null, pm, site_super: site_super||null, status, start_date, end_date,
+      progress: progress||0, notes: notes||null, next_milestone: next_milestone||null, job_number: job_number||null,
+      material_status: material_status||existing.material_status||'not_started', material_path: material_path||existing.material_path||null,
     });
     res.json(stmts.getJobById.get(req.params.id));
   } catch (err) {
@@ -161,6 +139,82 @@ app.delete('/api/jobs/:id', requireAuth, requireAdmin, (req, res) => {
 });
 
 app.get('/api/jobs/:id/history', requireAuth, (req, res) => res.json(stmts.getJobHistory.all(req.params.id)));
+
+// ── MATERIAL PIPELINE ──
+app.put('/api/jobs/:id/material', requireAuth, (req, res) => {
+  const job = stmts.getJobById.get(req.params.id);
+  if (!job) return res.status(404).json({ error: 'Job not found' });
+  if (req.user.role !== 'admin' && job.pm !== req.user.display_name)
+    return res.status(403).json({ error: 'You can only update jobs assigned to you' });
+
+  const { material_status, material_path } = req.body;
+  const now = new Date().toISOString().split('T')[0];
+
+  // Build date fields based on status advancement
+  const dates = {
+    submittal_sent_date: job.submittal_sent_date,
+    submittal_approved_date: job.submittal_approved_date,
+    queued_date: job.queued_date,
+    released_date: job.released_date,
+  };
+
+  if (material_status === 'submittals_sent' && !dates.submittal_sent_date) dates.submittal_sent_date = now;
+  if (material_status === 'approved' && !dates.submittal_approved_date) dates.submittal_approved_date = now;
+  if (material_status === 'queued' && !dates.queued_date) dates.queued_date = now;
+  if (material_status === 'released' && !dates.released_date) dates.released_date = now;
+
+  try {
+    // Log changes
+    if (material_status && material_status !== job.material_status) {
+      stmts.logChange.run(job.id, req.user.id, 'material_status', job.material_status || 'not_started', material_status);
+    }
+    if (material_path && material_path !== job.material_path) {
+      stmts.logChange.run(job.id, req.user.id, 'material_path', job.material_path || null, material_path);
+    }
+
+    stmts.updateMaterialStatus.run({
+      id: job.id,
+      material_status: material_status || job.material_status || 'not_started',
+      submittal_sent_date: dates.submittal_sent_date || null,
+      submittal_approved_date: dates.submittal_approved_date || null,
+      queued_date: dates.queued_date || null,
+      released_date: dates.released_date || null,
+    });
+
+    // If material_path changed, update that too via a separate exec
+    if (material_path && material_path !== job.material_path) {
+      db.prepare('UPDATE jobs SET material_path = ? WHERE id = ?').run(material_path, job.id);
+    }
+
+    res.json(stmts.getJobById.get(job.id));
+  } catch (err) {
+    console.error('Material update error:', err);
+    res.status(500).json({ error: 'Failed to update material status' });
+  }
+});
+
+app.get('/api/pipeline', requireAuth, (req, res) => {
+  try {
+    const allJobs = stmts.getAllJobs.all();
+    // Include scopes for package projects
+    const jobs = allJobs.map(j => {
+      if (j.division === 'Package Project') {
+        const scopes = stmts.getJobScopes.all(j.id);
+        return { ...j, scopes };
+      }
+      return { ...j, scopes: [] };
+    });
+
+    // Filter to non-done jobs only
+    const activeJobs = jobs.filter(j => j.status !== 'done');
+
+    const summary = stmts.getPipelineSummary.all();
+    res.json({ jobs: activeJobs, summary });
+  } catch (err) {
+    console.error('Pipeline error:', err);
+    res.status(500).json({ error: 'Failed to load pipeline data' });
+  }
+});
 
 // ── INBOX: Email Webhook (from Mailgun) ──
 const multer = require('multer');
@@ -193,14 +247,14 @@ app.post('/api/inbox/webhook', upload.any(), async (req, res) => {
     }
 
     const result = stmts.createInboxEmail.run({
-      sender: sender.substring(0, 200),
-      subject: subject.substring(0, 500),
-      body_text: bodyText.substring(0, 50000),
-      raw_from: sender,
-      status: 'pending',
+      sender, subject, body_text: bodyText,
+      raw_from: req.body.from || sender, status: 'received'
     });
 
-    parseEmailAsync(result.lastInsertRowid).catch(e => console.error('Parse error:', e));
+    if (process.env.ANTHROPIC_API_KEY) {
+      parseEmailAsync(result.lastInsertRowid).catch(err => console.error('Parse error:', err));
+    }
+
     res.json({ success: true, id: result.lastInsertRowid });
   } catch (err) {
     console.error('Webhook error:', err);
@@ -210,27 +264,41 @@ app.post('/api/inbox/webhook', upload.any(), async (req, res) => {
 
 app.post('/api/inbox/manual', requireAuth, async (req, res) => {
   const { sender, subject, body_text } = req.body;
-  if (!body_text) return res.status(400).json({ error: 'Body text required' });
+  if (!body_text) return res.status(400).json({ error: 'Email text is required' });
   try {
     const result = stmts.createInboxEmail.run({
-      sender: sender || 'Manual Entry',
-      subject: subject || 'Pasted Update',
-      body_text: body_text.substring(0, 50000),
-      raw_from: sender || 'manual',
-      status: 'pending',
+      sender: sender || req.user.display_name, subject: subject || 'Manual submission',
+      body_text, raw_from: sender || req.user.display_name, status: 'received'
     });
-    parseEmailAsync(result.lastInsertRowid).catch(e => console.error('Parse error:', e));
-    res.json({ success: true, id: result.lastInsertRowid });
+    if (process.env.ANTHROPIC_API_KEY) {
+      await parseEmailAsync(result.lastInsertRowid);
+    }
+    const email = stmts.getInboxEmailById.get(result.lastInsertRowid);
+    const suggestions = stmts.getSuggestionsByEmail.all(result.lastInsertRowid);
+    res.json({ email, suggestions });
   } catch (err) {
-    console.error('Manual inbox error:', err);
-    res.status(500).json({ error: 'Failed' });
+    console.error('Manual submit error:', err);
+    res.status(500).json({ error: 'Failed to process' });
+  }
+});
+
+app.post('/api/inbox/:id/parse', requireAuth, async (req, res) => {
+  if (!process.env.ANTHROPIC_API_KEY) return res.status(400).json({ error: 'ANTHROPIC_API_KEY not configured' });
+  try {
+    await parseEmailAsync(req.params.id);
+    const suggestions = stmts.getSuggestionsByEmail.all(req.params.id);
+    res.json({ suggestions });
+  } catch (err) {
+    console.error('Parse error:', err);
+    res.status(500).json({ error: 'Failed to parse' });
   }
 });
 
 app.get('/api/inbox', requireAuth, (req, res) => res.json(stmts.getInboxEmails.all()));
+
 app.get('/api/inbox/suggestions', requireAuth, (req, res) => {
-  if (req.query.status === 'pending') return res.json(stmts.getPendingSuggestions.all());
-  return res.json(stmts.getAllSuggestions.all());
+  const pending = req.query.status === 'pending';
+  res.json(pending ? stmts.getPendingSuggestions.all() : stmts.getAllSuggestions.all());
 });
 
 app.post('/api/inbox/suggestions/:id/approve', requireAuth, (req, res) => {
@@ -250,6 +318,7 @@ app.post('/api/inbox/suggestions/:id/approve', requireAuth, (req, res) => {
       status: job.status, start_date: job.start_date, end_date: job.end_date,
       progress: job.progress, notes: job.notes, next_milestone: job.next_milestone,
       job_number: job.job_number,
+      material_status: job.material_status || 'not_started', material_path: job.material_path || null,
     };
 
     if (suggestion.field_name === 'progress') {
@@ -341,14 +410,10 @@ Rules:
       for (const s of suggestions) {
         const job = stmts.getJobById.get(s.job_id);
         stmts.createSuggestion.run({
-          email_id: emailId,
-          job_id: s.job_id,
+          email_id: emailId, job_id: s.job_id,
           job_name: s.job_name || (job ? job.name : 'Unknown'),
-          field_name: s.field_name,
-          current_value: job ? String(job[s.field_name] || '') : '',
-          suggested_value: String(s.suggested_value),
-          reason: s.reason || '',
-          status: 'pending',
+          field_name: s.field_name, current_value: job ? String(job[s.field_name] || '') : '',
+          suggested_value: String(s.suggested_value), reason: s.reason || '', status: 'pending',
         });
       }
     })();
@@ -359,7 +424,11 @@ Rules:
   }
 }
 
-// ── PLEXXIS INTEGRATION ──
+
+// ═══════════════════════════════════════════════════════════
+// PLEXXIS INTEGRATION
+// ═══════════════════════════════════════════════════════════
+
 let plexxis = null;
 try {
   if (process.env.PLEXXIS_CLIENT_ID && process.env.PLEXXIS_CLIENT_SECRET) {
@@ -372,7 +441,7 @@ try {
   console.error('  Plexxis module load error:', e.message);
 }
 
-// Stone lots (existing)
+// ── Stone: Unbilled lots for a specific neighborhood ──
 app.get('/api/plexxis/stone-lots/:jobNumber', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   try {
@@ -384,6 +453,7 @@ app.get('/api/plexxis/stone-lots/:jobNumber', requireAuth, async (req, res) => {
   }
 });
 
+// ── Stone: ALL neighborhoods with unbilled lots ──
 app.get('/api/plexxis/stone-summary', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   try {
@@ -395,9 +465,322 @@ app.get('/api/plexxis/stone-summary', requireAuth, async (req, res) => {
   }
 });
 
-// ── MATERIAL INTELLIGENCE (new) ──
+// ── FEATURE 1A: Job Financials — Budget vs. Actual ──
+app.get('/api/plexxis/job-financials/:jobNumber', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+  try {
+    const financials = await plexxis.getJobFinancials(req.params.jobNumber);
+    res.json(financials);
+  } catch (err) {
+    console.error('Plexxis financials error:', err.message);
+    res.status(500).json({ error: 'Failed to fetch financial data' });
+  }
+});
 
-// Overview: material budget vs actual across all active jobs
+// ── FEATURE 1C: Reconciliation — Plexxis vs Board ──
+app.get('/api/plexxis/reconciliation', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+  try {
+    const plexxisJobs = await plexxis.getActiveJobs();
+    const boardJobs = stmts.getAllJobsFlat.all();
+
+    // Build lookup maps
+    const boardByNumber = {};
+    const boardWithoutNumber = [];
+    boardJobs.forEach(j => {
+      if (j.job_number) {
+        boardByNumber[j.job_number] = j;
+      } else if (j.status !== 'done') {
+        boardWithoutNumber.push(j);
+      }
+    });
+
+    const plexxisByNumber = {};
+    plexxisJobs.forEach(j => {
+      plexxisByNumber[j.job_number] = j;
+    });
+
+    // Jobs in Plexxis WIP but NOT on the board
+    const missingFromBoard = plexxisJobs.filter(pj => !boardByNumber[pj.job_number]);
+
+    // Jobs on the board with a Plexxis number — check for matches
+    const matched = [];
+    Object.entries(boardByNumber).forEach(([num, bj]) => {
+      const pj = plexxisByNumber[num];
+      if (pj) {
+        matched.push({
+          job_number: num,
+          board_name: bj.name,
+          plexxis_name: pj.job_name,
+          board_status: bj.status,
+          plexxis_status: pj.status,
+          board_pm: bj.pm,
+          plexxis_pm: pj.pm,
+          board_division: bj.division,
+          plexxis_division: pj.division,
+        });
+      }
+    });
+
+    // Board jobs with numbers not found in active Plexxis (might be closed in Plexxis)
+    const notInPlexxis = Object.entries(boardByNumber)
+      .filter(([num, bj]) => !plexxisByNumber[num] && bj.status !== 'done')
+      .map(([num, bj]) => ({ job_number: num, name: bj.name, status: bj.status, pm: bj.pm, division: bj.division }));
+
+    res.json({
+      summary: {
+        plexxis_active: plexxisJobs.length,
+        board_total: boardJobs.filter(j => j.status !== 'done').length,
+        matched: matched.length,
+        missing_from_board: missingFromBoard.length,
+        board_without_number: boardWithoutNumber.length,
+        board_not_in_plexxis: notInPlexxis.length,
+      },
+      missing_from_board: missingFromBoard,
+      board_without_number: boardWithoutNumber.map(j => ({ id: j.id, name: j.name, status: j.status, pm: j.pm, division: j.division })),
+      board_not_in_plexxis: notInPlexxis,
+      matched,
+    });
+  } catch (err) {
+    console.error('Reconciliation error:', err.message);
+    res.status(500).json({ error: 'Failed to run reconciliation' });
+  }
+});
+
+// ── Force refresh Plexxis cache ──
+app.post('/api/plexxis/refresh', requireAuth, (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+  plexxis.clearCache();
+  res.json({ success: true, message: 'Plexxis cache cleared' });
+});
+
+
+// ═══════════════════════════════════════════════════════════
+// PHASE 2A: FISHBOWL INVENTORY / SKY SUPPLY CHAIN
+// ═══════════════════════════════════════════════════════════
+
+app.post('/api/inventory/sync', (req, res) => {
+  const syncSecret = process.env.FISHBOWL_SYNC_SECRET;
+  if (syncSecret && req.query.secret !== syncSecret && req.headers['x-sync-secret'] !== syncSecret) {
+    return res.status(403).json({ error: 'Invalid sync secret' });
+  }
+
+  const { parts, inventory } = req.body;
+  if (!parts && !inventory) return res.status(400).json({ error: 'No data to sync' });
+
+  const logResult = stmts.createSyncLog.run('push', 'running');
+  const logId = logResult.lastInsertRowid;
+  let partCount = 0, invCount = 0;
+  const errors = [];
+
+  try {
+    db.transaction(() => {
+      if (parts && Array.isArray(parts)) {
+        for (const p of parts) {
+          try {
+            const prefix = (p.part_number || p.num || '').split('-')[0].toUpperCase();
+            const categoryMap = { ST: 'Stone', ES: 'EIFS/Stucco', CW: 'Coatings', BA: 'Beads/Accessories', MI: 'Siding/Misc', SF: 'Fasteners', JR: 'JRE Items' };
+            const category = categoryMap[prefix] || 'Other';
+
+            stmts.upsertPart.run({
+              fb_part_id: p.id || p.partId || null,
+              part_number: p.part_number || p.num || p.partNumber,
+              description: p.description || p.desc || '',
+              category,
+              uom: p.uom || p.unitOfMeasure || 'EA',
+              active: p.active !== false && p.activeFlag !== false ? 1 : 0,
+              avg_cost: p.avg_cost || p.avgCost || 0,
+              std_cost: p.std_cost || p.stdCost || 0,
+              last_cost: p.last_cost || p.lastCost || 0,
+              vendor: p.vendor || p.defaultVendor || null,
+            });
+            partCount++;
+          } catch (e) {
+            errors.push(`Part ${p.part_number || p.num}: ${e.message}`);
+          }
+        }
+      }
+
+      if (inventory && Array.isArray(inventory)) {
+        stmts.clearInventory.run();
+        for (const inv of inventory) {
+          try {
+            stmts.upsertInventory.run({
+              part_number: inv.part_number || inv.partNumber || inv.num,
+              location_name: inv.location || inv.locationName || 'Main',
+              qty_on_hand: inv.qty_on_hand || inv.qtyOnHand || 0,
+              qty_allocated: inv.qty_allocated || inv.qtyAllocated || 0,
+              qty_available: inv.qty_available || inv.qtyAvailable || 0,
+              qty_on_order: inv.qty_on_order || inv.qtyOnOrder || 0,
+            });
+            invCount++;
+          } catch (e) {
+            errors.push(`Inventory ${inv.part_number || inv.num}: ${e.message}`);
+          }
+        }
+      }
+    })();
+
+    stmts.updateSyncLog.run('completed', partCount, invCount, errors.length ? errors.join('; ') : null, logId);
+    console.log(`  Fishbowl sync: ${partCount} parts, ${invCount} inventory records${errors.length ? ', ' + errors.length + ' errors' : ''}`);
+    res.json({ success: true, parts_synced: partCount, inventory_synced: invCount, errors: errors.length });
+  } catch (err) {
+    stmts.updateSyncLog.run('failed', partCount, invCount, err.message, logId);
+    console.error('Sync error:', err);
+    res.status(500).json({ error: 'Sync failed: ' + err.message });
+  }
+});
+
+app.get('/api/inventory/summary', requireAuth, (req, res) => {
+  try {
+    const categories = stmts.getInventorySummary.all();
+    const totalParts = stmts.getPartsCount.get();
+    const withStock = stmts.getPartsWithStock.get();
+    const lastSync = stmts.getLastSync.get();
+    const pendingCounts = stmts.getPendingCounts.all();
+
+    res.json({
+      total_parts: totalParts.count,
+      parts_with_stock: withStock.count,
+      categories,
+      last_sync: lastSync || null,
+      pending_cycle_counts: pendingCounts.length,
+      sync_status: lastSync ? 'connected' : 'awaiting_first_sync',
+    });
+  } catch (err) {
+    console.error('Inventory summary error:', err);
+    res.status(500).json({ error: 'Failed to load inventory summary' });
+  }
+});
+
+app.get('/api/inventory/parts', requireAuth, (req, res) => {
+  try {
+    const { category, search } = req.query;
+    let parts;
+    if (search) {
+      const term = '%' + search + '%';
+      parts = stmts.searchParts.all(term, term);
+    } else if (category && category !== 'All') {
+      parts = stmts.getPartsByCategory.all(category);
+    } else {
+      parts = stmts.getAllParts.all();
+    }
+    res.json(parts);
+  } catch (err) {
+    console.error('Parts fetch error:', err);
+    res.status(500).json({ error: 'Failed to load parts' });
+  }
+});
+
+app.get('/api/inventory/parts/:partNumber', requireAuth, (req, res) => {
+  try {
+    const part = stmts.getPartByNumber.get(req.params.partNumber);
+    if (!part) return res.status(404).json({ error: 'Part not found' });
+    const inventory = stmts.getInventoryForPart.all(req.params.partNumber);
+    const counts = stmts.getCountsByPart.all(req.params.partNumber);
+    res.json({ ...part, inventory, count_history: counts });
+  } catch (err) {
+    console.error('Part detail error:', err);
+    res.status(500).json({ error: 'Failed to load part detail' });
+  }
+});
+
+app.get('/api/inventory/counts', requireAuth, (req, res) => {
+  try {
+    const status = req.query.status;
+    const counts = status === 'pending' ? stmts.getPendingCounts.all() : stmts.getCounts.all();
+    res.json(counts);
+  } catch (err) {
+    console.error('Counts fetch error:', err);
+    res.status(500).json({ error: 'Failed to load counts' });
+  }
+});
+
+app.post('/api/inventory/counts', requireAuth, (req, res) => {
+  const { part_number, location_name, counted_qty, notes } = req.body;
+  if (!part_number || counted_qty === undefined) return res.status(400).json({ error: 'Part number and counted quantity required' });
+  try {
+    const part = stmts.getPartByNumber.get(part_number);
+    const partDesc = part ? part.description : '';
+    const invRows = stmts.getInventoryForPart.all(part_number);
+    const systemQty = invRows.reduce((s, r) => s + r.qty_on_hand, 0);
+    const variance = counted_qty - systemQty;
+    const variancePct = systemQty > 0 ? Math.round((variance / systemQty) * 100) : (counted_qty > 0 ? 100 : 0);
+
+    const result = stmts.createCount.run({
+      part_number, part_description: partDesc, location_name: location_name || 'Main',
+      system_qty: systemQty, counted_qty, variance, variance_pct: variancePct,
+      counted_by: req.user.id, counted_by_name: req.user.display_name || 'Unknown',
+      notes: notes || null, status: 'pending',
+    });
+
+    res.json({
+      id: result.lastInsertRowid, part_number, system_qty: systemQty,
+      counted_qty, variance, variance_pct: variancePct, status: 'pending',
+    });
+  } catch (err) {
+    console.error('Count create error:', err);
+    res.status(500).json({ error: 'Failed to record count' });
+  }
+});
+
+app.post('/api/inventory/counts/:id/approve', requireAuth, (req, res) => {
+  try { stmts.updateCountStatus.run('approved', req.user.id, req.params.id); res.json({ success: true }); }
+  catch (err) { res.status(500).json({ error: 'Failed to approve count' }); }
+});
+
+app.post('/api/inventory/counts/:id/reject', requireAuth, (req, res) => {
+  try { stmts.updateCountStatus.run('rejected', req.user.id, req.params.id); res.json({ success: true }); }
+  catch (err) { res.status(500).json({ error: 'Failed to reject count' }); }
+});
+
+app.get('/api/inventory/sync-status', requireAuth, (req, res) => {
+  try {
+    const lastSync = stmts.getLastSync.get();
+    const recent = stmts.getRecentSyncs.all();
+    res.json({ last_sync: lastSync || null, recent_syncs: recent });
+  } catch (err) { res.status(500).json({ error: 'Failed to load sync status' }); }
+});
+
+app.get('/api/inventory/storage', requireAuth, (req, res) => {
+  try {
+    const locations = stmts.getStorageLocations.all();
+    const summary = stmts.getStorageSummary.all();
+    res.json({ locations, summary });
+  } catch (err) { res.status(500).json({ error: 'Failed to load storage data' }); }
+});
+
+app.post('/api/inventory/storage', requireAuth, (req, res) => {
+  const { name, description, facility, zone_type, sq_feet, covered, conditioned, max_pallets, current_utilization, notes } = req.body;
+  if (!name || !facility) return res.status(400).json({ error: 'Name and facility required' });
+  try {
+    stmts.upsertStorageLocation.run({
+      name, description: description || null, facility, zone_type: zone_type || null,
+      sq_feet: sq_feet || 0, covered: covered ? 1 : 0, conditioned: conditioned ? 1 : 0,
+      max_pallets: max_pallets || 0, current_utilization: current_utilization || 0, notes: notes || null,
+    });
+    const locations = stmts.getStorageLocations.all();
+    const summary = stmts.getStorageSummary.all();
+    res.json({ success: true, locations, summary });
+  } catch (err) {
+    console.error('Storage upsert error:', err);
+    res.status(500).json({ error: 'Failed to save storage location' });
+  }
+});
+
+app.delete('/api/inventory/storage/:id', requireAuth, requireAdmin, (req, res) => {
+  const loc = stmts.getStorageById.get(req.params.id);
+  if (!loc) return res.status(404).json({ error: 'Storage location not found' });
+  try {
+    stmts.deleteStorageLocation.run(req.params.id);
+    res.json({ success: true });
+  } catch (err) {
+    console.error('Storage delete error:', err);
+    res.status(500).json({ error: 'Failed to delete storage location' });
+  }
+});
+
+// ── MATERIAL INTELLIGENCE ──
 app.get('/api/plexxis/intel/overview', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   try {
@@ -409,26 +792,15 @@ app.get('/api/plexxis/intel/overview', requireAuth, async (req, res) => {
   }
 });
 
-// Job detail: budget breakdown for a specific job
 app.get('/api/plexxis/intel/job/:jobNumber', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   try {
-    const [budget, bva] = await Promise.all([
-      plexxis.getBudgetDetails(req.params.jobNumber),
-      plexxis.getBudgetVsActual(req.params.jobNumber),
-    ]);
-    res.json({ budget, bva });
+    const bva = await plexxis.getBudgetVsActual(req.params.jobNumber);
+    res.json({ bva });
   } catch (err) {
     console.error('Intel job error:', err.message);
     res.status(500).json({ error: 'Failed to fetch job intel' });
   }
-});
-
-// Force refresh Plexxis cache
-app.post('/api/plexxis/refresh', requireAuth, (req, res) => {
-  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
-  plexxis.clearCache();
-  res.json({ success: true, message: 'Plexxis cache cleared' });
 });
 
 // ── REFERENCE DATA ──
