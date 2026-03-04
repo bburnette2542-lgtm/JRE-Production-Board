@@ -27,26 +27,6 @@ const DIVISIONS={"Unit Masonry":{color:"#b91c1c",bg:"#fef2f2"},"EIFS/Stucco":{co
 const STATUS_CFG={active:{label:"Active",color:"#16a34a",bg:"#f0fdf4",border:"#bbf7d0",icon:"●",order:0},pending:{label:"Pending Mob",color:"#d97706",bg:"#fffbeb",border:"#fde68a",icon:"◌",order:1},demobilizing:{label:"Demobilizing",color:"#2563eb",bg:"#eff6ff",border:"#bfdbfe",icon:"◉",order:2},delayed:{label:"Delayed",color:"#dc2626",bg:"#fef2f2",border:"#fecaca",icon:"⚠",order:3},done:{label:"Done",color:"#6b7280",bg:"#f9fafb",border:"#e5e7eb",icon:"✓",order:4}};
 const BOARD_COLUMNS=[["active"],["pending"],["demobilizing"],["delayed","done"]];
 const JRE_MASONRY=["K. Harper","M. Hennig","D. Johnson","J. Thomas","B. Zhe"];
-const CAT_COLORS={Stone:{color:"#78716c",bg:"#f5f5f4"},"EIFS/Stucco":{color:"#2563eb",bg:"#eff6ff"},Coatings:{color:"#7c3aed",bg:"#f5f3ff"},"Beads/Accessories":{color:"#0891b2",bg:"#ecfeff"},"Siding/Misc":{color:"#ca8a04",bg:"#fefce8"},Fasteners:{color:"#dc2626",bg:"#fef2f2"},"JRE Items":{color:"#ea580c",bg:"#fff7ed"},Other:{color:"#6b7280",bg:"#f9fafb"}};
-
-const MAT_STAGES={
-  not_started:{label:"Not Started",color:"#9ca3af",bg:"#f9fafb",short:"—",order:0},
-  submittals_pending:{label:"Submittals Pending",color:"#d97706",bg:"#fffbeb",short:"Sub Pend",order:1},
-  submittals_sent:{label:"Submittals Sent",color:"#2563eb",bg:"#eff6ff",short:"Sub Sent",order:2},
-  approved:{label:"Approved",color:"#16a34a",bg:"#f0fdf4",short:"Approved",order:3},
-  queued:{label:"Queued at Sky",color:"#7c3aed",bg:"#f5f3ff",short:"Queued",order:4},
-  released:{label:"Released",color:"#0891b2",bg:"#ecfeff",short:"Released",order:5},
-  ordered:{label:"Ordered",color:"#ea580c",bg:"#fff7ed",short:"Ordered",order:6},
-  received:{label:"Received",color:"#15803d",bg:"#dcfce7",short:"Received",order:7},
-  staged:{label:"Staged",color:"#4338ca",bg:"#eef2ff",short:"Staged",order:8},
-  billed:{label:"Billed",color:"#6b7280",bg:"#f3f4f6",short:"Billed",order:9},
-};
-const MAT_PATHS={standard:{label:"Standard (Submittals)"},residential_stone:{label:"Residential Stone (PO)"},no_submittals:{label:"No Submittals Needed"}};
-const STANDARD_FLOW=["not_started","submittals_pending","submittals_sent","approved","queued","released","ordered","received","staged","billed"];
-const STONE_FLOW=["not_started","queued","released","ordered","received","staged","billed"];
-const NO_SUB_FLOW=["not_started","approved","queued","released","ordered","received","staged","billed"];
-function getNextStatus(current,path){const flow=path==='residential_stone'?STONE_FLOW:path==='no_submittals'?NO_SUB_FLOW:STANDARD_FLOW;const idx=flow.indexOf(current);return idx>=0&&idx<flow.length-1?flow[idx+1]:null;}
-function getPrevStatus(current,path){const flow=path==='residential_stone'?STONE_FLOW:path==='no_submittals'?NO_SUB_FLOW:STANDARD_FLOW;const idx=flow.indexOf(current);return idx>0?flow[idx-1]:null;}
 
 // ── Auth ──
 const AuthCtx=createContext(null);
@@ -69,8 +49,6 @@ function today(){return new Date()}
 function dateStr(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 function isJobActiveOnDate(job,date){const s=parseDate(job.start_date),e=parseDate(job.end_date);return date>=s&&date<=e}
 function addDays(d,n){const r=new Date(d);r.setDate(r.getDate()+n);return r}
-function fmtMoney(v){if(v===null||v===undefined)return'—';return v>=0?'$'+v.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}):'-$'+Math.abs(v).toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0})}
-function timeAgo(ts){if(!ts)return'never';const d=new Date(ts);const s=Math.floor((Date.now()-d.getTime())/1000);if(s<60)return'just now';if(s<3600)return Math.floor(s/60)+'m ago';if(s<86400)return Math.floor(s/3600)+'h ago';return Math.floor(s/86400)+'d ago'}
 
 // ── Login ──
 function LoginPage(){
@@ -102,11 +80,11 @@ function CrewTag({crew,laborType,compact}){
 
 // ── Edit Modal ──
 function EditModal({job,refData,onSave,onDelete,onClose,isAdmin}){
-  const[form,setForm]=useState({name:job.name,location:job.location||'',division:job.division,crew:job.crew||'',labor_type:job.labor_type||'',pm:job.pm,site_super:job.site_super||'',status:job.status,start_date:job.start_date,end_date:job.end_date,progress:job.progress,notes:job.notes||'',next_milestone:job.next_milestone||'',job_number:job.job_number||'',material_status:job.material_status||'not_started',material_path:job.material_path||'standard'});
+  const[form,setForm]=useState({name:job.name,location:job.location||'',division:job.division,crew:job.crew||'',labor_type:job.labor_type||'',pm:job.pm,site_super:job.site_super||'',status:job.status,start_date:job.start_date,end_date:job.end_date,progress:job.progress,notes:job.notes||'',next_milestone:job.next_milestone||'',job_number:job.job_number||''});
   const[saving,setSaving]=useState(false);const[confirmDel,setConfirmDel]=useState(false);const[deleting,setDeleting]=useState(false);
   const crews=refData?.divisions?.[form.division]||[];const showLT=form.division==="Unit Masonry"&&form.crew;
   const S={inp:{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12},lbl:{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:2}};
-  async function handleSave(){setSaving(true);try{await onSave({...form,crew:form.crew||null,labor_type:(form.division==="Unit Masonry"&&form.crew)?(form.labor_type||"JRE"):null,site_super:form.site_super||null,progress:parseInt(form.progress)||0,job_number:form.job_number||null,material_status:form.material_status||'not_started',material_path:form.material_path||'standard'});onClose()}catch(e){alert(e.message)}setSaving(false)}
+  async function handleSave(){setSaving(true);try{await onSave({...form,crew:form.crew||null,labor_type:(form.division==="Unit Masonry"&&form.crew)?(form.labor_type||"JRE"):null,site_super:form.site_super||null,progress:parseInt(form.progress)||0,job_number:form.job_number||null});onClose()}catch(e){alert(e.message)}setSaving(false)}
   return(<div style={{position:"fixed",inset:0,zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center"}} onClick={onClose}>
     <div style={{position:"fixed",inset:0,backgroundColor:"rgba(0,0,0,0.5)"}}/>
     <div onClick={e=>e.stopPropagation()} style={{position:"relative",backgroundColor:"white",borderRadius:12,padding:24,width:520,maxHeight:"90vh",overflowY:"auto",boxShadow:"0 20px 60px rgba(0,0,0,0.3)"}}>
@@ -124,8 +102,6 @@ function EditModal({job,refData,onSave,onDelete,onClose,isAdmin}){
         <div><div style={S.lbl}>Start Date</div><input type="date" value={form.start_date} onChange={e=>setForm({...form,start_date:e.target.value})} style={S.inp}/></div>
         <div><div style={S.lbl}>End Date</div><input type="date" value={form.end_date} onChange={e=>setForm({...form,end_date:e.target.value})} style={S.inp}/></div>
         <div><div style={S.lbl}>Progress %</div><input type="number" min="0" max="100" value={form.progress} onChange={e=>setForm({...form,progress:e.target.value})} style={S.inp}/></div>
-        <div><div style={S.lbl}>Material Path</div><select value={form.material_path} onChange={e=>setForm({...form,material_path:e.target.value})} style={S.inp}>{Object.entries(MAT_PATHS).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></div>
-        <div><div style={S.lbl}>Material Status</div><select value={form.material_status} onChange={e=>setForm({...form,material_status:e.target.value})} style={S.inp}>{Object.entries(MAT_STAGES).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></div>
         <div style={{gridColumn:"1/3"}}><div style={S.lbl}>Next Milestone</div><input value={form.next_milestone} onChange={e=>setForm({...form,next_milestone:e.target.value})} style={S.inp}/></div>
         <div style={{gridColumn:"1/3"}}><div style={S.lbl}>Notes</div><textarea value={form.notes} onChange={e=>setForm({...form,notes:e.target.value})} rows={3} style={{...S.inp,resize:"vertical"}}/></div>
       </div>
@@ -147,7 +123,7 @@ function EditModal({job,refData,onSave,onDelete,onClose,isAdmin}){
   </div>);
 }
 
-// ── Scope Card ──
+// ── Scope Card (mini card for package project scopes) ──
 function ScopeCard({scope,onEdit,canEdit}){
   const d=DIVISIONS[scope.division]||{color:"#6b7280",bg:"#f9fafb"};
   const sc=STATUS_CFG[scope.status]||{color:"#6b7280"};
@@ -159,16 +135,18 @@ function ScopeCard({scope,onEdit,canEdit}){
     <div style={{display:"flex",gap:8,fontSize:10,color:"#6b7280",flexWrap:"wrap",marginBottom:3}}>
       <span>Crew: <strong style={{color:"#374151"}}><CrewTag crew={scope.crew} laborType={scope.labor_type} compact/></strong></span>
       <span>PM: <strong style={{color:"#374151"}}>{scope.pm}</strong></span>
+      <span>Super: <strong style={{color:"#374151"}}>{scope.site_super||"TBD"}</strong></span>
     </div>
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
       <span style={{fontSize:10,color:"#9ca3af"}}>{fmtD(scope.start_date)} – {fmtD(scope.end_date)}</span>
       {scope.status!=="pending"&&<span style={{fontSize:10,fontWeight:700,color:d.color,fontFamily:"'IBM Plex Mono',monospace"}}>{scope.progress}%</span>}
       {canEdit&&<button onClick={e=>{e.stopPropagation();onEdit(scope)}} style={{fontSize:10,padding:"2px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",cursor:"pointer",color:"#6b7280"}}>Edit</button>}
     </div>
+    {scope.next_milestone&&<div style={{fontSize:10,color:"#d97706",marginTop:3}}>→ {scope.next_milestone}</div>}
   </div>);
 }
 
-// ── Stone Lot Panel ──
+// ── Stone Lot Panel (auto-fetches unbilled lots from Plexxis) ──
 function StoneLotPanel({jobNumber}){
   const{apiFetch}=useAuth();
   const[lots,setLots]=useState(null);const[loading,setLoading]=useState(true);const[error,setError]=useState(null);
@@ -182,13 +160,13 @@ function StoneLotPanel({jobNumber}){
 
   if(loading)return<div style={{fontSize:11,color:"#9ca3af",padding:"8px 0"}}>Loading Plexxis lots...</div>;
   if(error)return<div style={{fontSize:11,color:"#dc2626",padding:"8px 0"}}>Plexxis: {error}</div>;
-  if(!lots||!lots.length)return<div style={{fontSize:11,color:"#16a34a",padding:"8px 0"}}>All lots billed</div>;
+  if(!lots||!lots.length)return<div style={{fontSize:11,color:"#16a34a",padding:"8px 0"}}>✓ All lots billed</div>;
 
   const totalOutstanding=lots.reduce((s,l)=>s+l.outstanding,0);
   return(<div>
     <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:6}}>
       <span style={{fontSize:11,fontWeight:700,color:"#78716c",textTransform:"uppercase"}}>Unbilled Lots ({lots.length})</span>
-      <span style={{fontSize:11,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#78716c"}}>{fmtMoney(totalOutstanding)}</span>
+      <span style={{fontSize:11,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#78716c"}}>${totalOutstanding.toLocaleString()}</span>
     </div>
     {lots.map(lot=>{
       const margin=lot.margin_pct;const marginColor=margin>=25?"#16a34a":margin>=15?"#d97706":"#dc2626";
@@ -198,61 +176,18 @@ function StoneLotPanel({jobNumber}){
           <span style={{fontSize:10,fontWeight:600,fontFamily:"'IBM Plex Mono',monospace",color:"#78716c"}}>{lot.ref}</span>
         </div>
         <div style={{display:"flex",gap:12,fontSize:10,color:"#6b7280",flexWrap:"wrap"}}>
-          <span>Value: <strong style={{color:"#374151"}}>{fmtMoney(lot.approved)}</strong></span>
-          <span>Outstanding: <strong style={{color:"#dc2626"}}>{fmtMoney(lot.outstanding)}</strong></span>
+          <span>Value: <strong style={{color:"#374151"}}>${lot.approved.toLocaleString()}</strong></span>
+          <span>Outstanding: <strong style={{color:"#dc2626"}}>${lot.outstanding.toLocaleString()}</strong></span>
           <span>Margin: <strong style={{color:marginColor}}>{margin}%</strong></span>
+          {lot.extras_count>0&&<span>Extras: <strong style={{color:"#d97706"}}>{lot.extras_count} (${lot.extras_value.toLocaleString()})</strong></span>}
         </div>
       </div>;
     })}
   </div>);
 }
 
-// ══════════════════════════════════════════════
-// FEATURE 1A: Financial Panel — Budget vs Actual
-// ══════════════════════════════════════════════
-function FinancialPanel({jobNumber}){
-  const{apiFetch}=useAuth();
-  const[data,setData]=useState(null);const[loading,setLoading]=useState(true);const[error,setError]=useState(null);
-  useEffect(()=>{
-    if(!jobNumber)return;
-    setLoading(true);setError(null);
-    apiFetch('/api/plexxis/job-financials/'+encodeURIComponent(jobNumber))
-      .then(d=>{setData(d);setLoading(false)})
-      .catch(e=>{setError(e.message);setLoading(false)});
-  },[jobNumber,apiFetch]);
-
-  if(loading)return<div style={{fontSize:11,color:"#9ca3af",padding:"8px 0"}}>Loading financials...</div>;
-  if(error)return<div style={{fontSize:11,color:"#dc2626",padding:"8px 0"}}>Financials: {error}</div>;
-  if(!data||data.contract_value===0)return<div style={{fontSize:11,color:"#9ca3af",padding:"8px 0"}}>No contract data in Plexxis</div>;
-
-  const marginColor=data.projected_margin_pct>=25?"#16a34a":data.projected_margin_pct>=15?"#d97706":"#dc2626";
-  const billedColor=data.billed_pct>=90?"#16a34a":data.billed_pct>=50?"#2563eb":"#d97706";
-
-  return(<div style={{padding:"10px 12px",borderRadius:8,border:"1px solid #e0e7ff",backgroundColor:"#f8faff",marginBottom:8}}>
-    <div style={{fontSize:11,fontWeight:700,color:"#4338ca",textTransform:"uppercase",marginBottom:8}}>Financials</div>
-    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:6,fontSize:11}}>
-      <div><span style={{color:"#6b7280"}}>Contract: </span><strong style={{fontFamily:"'IBM Plex Mono',monospace"}}>{fmtMoney(data.contract_value)}</strong></div>
-      <div><span style={{color:"#6b7280"}}>Budget Cost: </span><strong style={{fontFamily:"'IBM Plex Mono',monospace"}}>{fmtMoney(data.budget_cost)}</strong></div>
-      <div><span style={{color:"#6b7280"}}>Margin: </span><strong style={{fontFamily:"'IBM Plex Mono',monospace",color:marginColor}}>{data.projected_margin_pct}% ({fmtMoney(data.projected_margin_dollars)})</strong></div>
-      <div><span style={{color:"#6b7280"}}>Billed: </span><strong style={{fontFamily:"'IBM Plex Mono',monospace",color:billedColor}}>{fmtMoney(data.total_billed)} ({data.billed_pct}%)</strong></div>
-      <div><span style={{color:"#6b7280"}}>Outstanding: </span><strong style={{fontFamily:"'IBM Plex Mono',monospace",color:"#dc2626"}}>{fmtMoney(data.outstanding)}</strong></div>
-      {data.extras_count>0&&<div><span style={{color:"#6b7280"}}>Extras: </span><strong style={{fontFamily:"'IBM Plex Mono',monospace",color:"#d97706"}}>{data.extras_count} ({fmtMoney(data.extras_value)})</strong></div>}
-    </div>
-    {/* Billing progress bar */}
-    <div style={{marginTop:8}}>
-      <div style={{display:"flex",justifyContent:"space-between",marginBottom:2}}>
-        <span style={{fontSize:9,color:"#6b7280"}}>Billing Progress</span>
-        <span style={{fontSize:9,fontWeight:700,color:billedColor}}>{data.billed_pct}%</span>
-      </div>
-      <div style={{height:4,borderRadius:2,backgroundColor:"#e5e7eb",overflow:"hidden"}}>
-        <div style={{height:"100%",borderRadius:2,width:`${Math.min(data.billed_pct,100)}%`,backgroundColor:billedColor,transition:"width 0.4s"}}/>
-      </div>
-    </div>
-  </div>);
-}
-
 // ── Job Card ──
-function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user,apiFetch,refreshJobs}){
+function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user}){
   const d=DIVISIONS[job.division]||{color:"#6b7280",bg:"#f9fafb"};
   const now=today();
   const dl=job.status==="pending"?diffDays(now,parseDate(job.start_date)):diffDays(now,parseDate(job.end_date));
@@ -260,7 +195,6 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user,a
   const isPkg=job.division==="Package Project";
   const isStone=job.division==="Stone";
   const scopes=job.scopes||[];
-  const[matUpdating,setMatUpdating]=useState(false);
 
   return(<div style={{backgroundColor:"white",borderRadius:10,overflow:"hidden",cursor:"pointer",transition:"all 0.2s",boxShadow:expanded?"0 4px 20px rgba(0,0,0,0.1)":"0 1px 3px rgba(0,0,0,0.06)",border:`1px solid ${expanded?d.color+"44":"#e5e7eb"}`}}>
     <div style={{height:3,backgroundColor:d.color}}/>
@@ -280,20 +214,21 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user,a
           <div style={{height:5,borderRadius:3,backgroundColor:"#f3f4f6",overflow:"hidden"}}><div style={{height:"100%",borderRadius:3,width:`${job.progress}%`,backgroundColor:d.color,transition:"width 0.4s"}}/></div>
         </div>
       )}
-      {isPkg&&scopes.length>0&&(<div style={{fontSize:11,color:"#ea580c",fontWeight:600,marginBottom:6}}>{scopes.length} trade scope{scopes.length!==1?"s":""}</div>)}
+      {/* Package: show scope count */}
+      {isPkg&&scopes.length>0&&(
+        <div style={{fontSize:11,color:"#ea580c",fontWeight:600,marginBottom:6}}>{scopes.length} trade scope{scopes.length!==1?"s":""}</div>
+      )}
       <div style={{display:"flex",gap:10,marginBottom:6,fontSize:11,color:"#374151",flexWrap:"wrap"}}>
         {!isPkg&&<span><span style={{color:"#9ca3af"}}>Crew </span><CrewTag crew={job.crew} laborType={job.labor_type}/></span>}
         <span><span style={{color:"#9ca3af"}}>PM </span><strong>{job.pm}</strong></span>
         <span><span style={{color:"#9ca3af"}}>Super </span><strong>{job.site_super||"TBD"}</strong></span>
       </div>
-      {/* Material pipeline badge */}
-      {job.material_status&&job.material_status!=='not_started'&&(()=>{const ms=MAT_STAGES[job.material_status]||MAT_STAGES.not_started;return<div style={{marginBottom:6}}><span style={{fontSize:9,fontWeight:700,padding:"2px 7px",borderRadius:4,backgroundColor:ms.bg,color:ms.color,textTransform:"uppercase",letterSpacing:"0.04em",border:`1px solid ${ms.color}33`}}>MAT: {ms.short}</span></div>})()}
       {job.next_milestone&&!isPkg&&(
         <div style={{fontSize:11,padding:"5px 8px",borderRadius:5,backgroundColor:"#fafafa",border:"1px solid #f0f0f0",color:"#4b5563",display:"flex",alignItems:"center",gap:4}}>
           <span style={{color:"#d97706",fontSize:12}}>→</span>{job.next_milestone}
         </div>
       )}
-      {/* ── EXPANDED SECTION ── */}
+      {/* Expanded */}
       {expanded&&(
         <div style={{marginTop:10,paddingTop:10,borderTop:"1px solid #f3f4f6"}}>
           {!isPkg&&(
@@ -305,11 +240,6 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user,a
             </div>
           )}
           {job.notes&&<div style={{fontSize:12,color:"#6b7280",fontStyle:"italic",marginBottom:8}}>{job.notes}</div>}
-          {/* FEATURE 1A: Financial panel for ANY job with a Plexxis number */}
-          {job.job_number&&<FinancialPanel jobNumber={job.job_number}/>}
-          {!job.job_number&&job.status!=='done'&&(
-            <div style={{fontSize:11,color:"#d97706",fontStyle:"italic",marginBottom:8}}>Add a Plexxis job number to see financials</div>
-          )}
           {/* Package scopes */}
           {isPkg&&scopes.length>0&&(
             <div style={{marginBottom:8}}>
@@ -317,43 +247,15 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user,a
               {scopes.map(s=><ScopeCard key={s.id} scope={s} onEdit={onEdit} canEdit={canEdit||(user&&(user.role==='admin'||s.pm===user.display_name))}/>)}
             </div>
           )}
-          {/* Stone: unbilled lots */}
-          {isStone&&job.job_number&&(<div style={{marginBottom:8}}><StoneLotPanel jobNumber={job.job_number}/></div>)}
-          {/* Material Pipeline Status */}
-          {!isPkg&&job.status!=='done'&&(()=>{
-            const ms=job.material_status||'not_started';
-            const mp=job.material_path||'standard';
-            const stage=MAT_STAGES[ms]||MAT_STAGES.not_started;
-            const nextSt=getNextStatus(ms,mp);
-            const prevSt=getPrevStatus(ms,mp);
-            const flow=mp==='residential_stone'?STONE_FLOW:mp==='no_submittals'?NO_SUB_FLOW:STANDARD_FLOW;
-            const currentIdx=flow.indexOf(ms);
-            async function advanceMat(){if(!nextSt||matUpdating)return;setMatUpdating(true);try{await apiFetch('/api/jobs/'+job.id+'/material',{method:'PUT',body:JSON.stringify({material_status:nextSt,material_path:mp})});if(refreshJobs)refreshJobs()}catch(e){alert(e.message)}setMatUpdating(false)}
-            async function revertMat(){if(!prevSt||matUpdating)return;setMatUpdating(true);try{await apiFetch('/api/jobs/'+job.id+'/material',{method:'PUT',body:JSON.stringify({material_status:prevSt,material_path:mp})});if(refreshJobs)refreshJobs()}catch(e){alert(e.message)}setMatUpdating(false)}
-            return<div style={{padding:"10px 12px",borderRadius:8,border:"1px solid #e0e7ff",backgroundColor:"#fafbff",marginBottom:8}}>
-              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
-                <div style={{fontSize:11,fontWeight:700,color:"#4338ca",textTransform:"uppercase"}}>Material Pipeline</div>
-                <span style={{fontSize:9,fontWeight:600,padding:"2px 6px",borderRadius:3,backgroundColor:"#f3f4f6",color:"#6b7280"}}>{MAT_PATHS[mp]?.label||'Standard'}</span>
-              </div>
-              {/* Progress dots */}
-              <div style={{display:"flex",gap:3,marginBottom:8,alignItems:"center"}}>
-                {flow.map((st,i)=>{const s=MAT_STAGES[st];const active=i<=currentIdx;return<div key={st} style={{display:"flex",alignItems:"center",gap:3}}>
-                  <div title={s.label} style={{width:i===currentIdx?10:7,height:i===currentIdx?10:7,borderRadius:"50%",backgroundColor:active?s.color:"#e5e7eb",border:i===currentIdx?`2px solid ${s.color}`:"none",transition:"all 0.2s"}}/>
-                  {i<flow.length-1&&<div style={{width:8,height:2,backgroundColor:active?"#a5b4fc":"#e5e7eb"}}/>}
-                </div>})}
-              </div>
-              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-                <div><span style={{fontSize:12,fontWeight:700,color:stage.color}}>{stage.label}</span>
-                  {job.submittal_sent_date&&<span style={{fontSize:10,color:"#9ca3af",marginLeft:8}}>Sent: {fmtD(job.submittal_sent_date)}</span>}
-                  {job.submittal_approved_date&&<span style={{fontSize:10,color:"#9ca3af",marginLeft:8}}>Appr: {fmtD(job.submittal_approved_date)}</span>}
-                  {job.released_date&&<span style={{fontSize:10,color:"#9ca3af",marginLeft:8}}>Rel: {fmtD(job.released_date)}</span>}
-                </div>
-                {canEdit&&<div style={{display:"flex",gap:4}}>
-                  {prevSt&&<button onClick={e=>{e.stopPropagation();revertMat()}} disabled={matUpdating} style={{fontSize:10,padding:"3px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",cursor:"pointer",color:"#6b7280",fontWeight:600,opacity:matUpdating?.5:1}}>← Back</button>}
-                  {nextSt&&<button onClick={e=>{e.stopPropagation();advanceMat()}} disabled={matUpdating} style={{fontSize:10,padding:"3px 10px",borderRadius:4,border:"none",background:MAT_STAGES[nextSt].color,color:"white",cursor:"pointer",fontWeight:600,opacity:matUpdating?.5:1}}>{MAT_STAGES[nextSt].short} →</button>}
-                </div>}
-              </div>
-            </div>})()}
+          {/* Stone: show unbilled lots from Plexxis */}
+          {isStone&&job.job_number&&(
+            <div style={{marginBottom:8}}>
+              <StoneLotPanel jobNumber={job.job_number}/>
+            </div>
+          )}
+          {isStone&&!job.job_number&&(
+            <div style={{fontSize:11,color:"#d97706",fontStyle:"italic",marginBottom:8}}>Add a Plexxis job number to see unbilled lots</div>
+          )}
           <div style={{display:"flex",gap:6}}>
             {canEdit&&<button onClick={e=>{e.stopPropagation();onEdit(job)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #2563eb",background:"#eff6ff",color:"#2563eb",fontSize:11,fontWeight:600,cursor:"pointer"}}>Edit Job</button>}
             {canEdit&&isPkg&&<button onClick={e=>{e.stopPropagation();onAddScope(job)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #ea580c",background:"#fff7ed",color:"#ea580c",fontSize:11,fontWeight:600,cursor:"pointer"}}>+ Add Scope</button>}
@@ -376,12 +278,13 @@ function AddScopeModal({parentJob,refData,onSave,onClose}){
     <div style={{position:"fixed",inset:0,backgroundColor:"rgba(0,0,0,0.5)"}}/>
     <div onClick={e=>e.stopPropagation()} style={{position:"relative",backgroundColor:"white",borderRadius:12,padding:24,width:480,maxHeight:"90vh",overflowY:"auto",boxShadow:"0 20px 60px rgba(0,0,0,0.3)"}}>
       <h2 style={{fontSize:16,fontWeight:700,marginBottom:4}}>Add Scope to {parentJob.name}</h2>
-      <p style={{fontSize:12,color:"#6b7280",marginBottom:16}}>Each scope tracks a trade independently.</p>
+      <p style={{fontSize:12,color:"#6b7280",marginBottom:16}}>Each scope tracks a trade independently with its own crew, PM, dates, and progress.</p>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
         <div><div style={S.lbl}>Trade</div><select value={form.division} onChange={e=>setForm({...form,division:e.target.value,crew:""})} style={S.inp}>{scopeDivs.map(d=><option key={d}>{d}</option>)}</select></div>
         <div><div style={S.lbl}>PM</div><select value={form.pm} onChange={e=>setForm({...form,pm:e.target.value})} style={S.inp}>{(refData?.pms||[]).map(p=><option key={p}>{p}</option>)}</select></div>
-        <div><div style={S.lbl}>Site Super</div><input value={form.site_super} onChange={e=>setForm({...form,site_super:e.target.value})} style={S.inp}/></div>
-        <div><div style={S.lbl}>Crew</div><select value={form.crew} onChange={e=>setForm({...form,crew:e.target.value})} style={S.inp}><option value="">Unassigned</option>{crews.map(c=><option key={c}>{c}</option>)}</select></div>
+        <div><div style={S.lbl}>Site Super</div><input value={form.site_super} onChange={e=>setForm({...form,site_super:e.target.value})} style={S.inp} placeholder="e.g. R. Dawson"/></div>
+        <div><div style={S.lbl}>Crew</div><select value={form.crew} onChange={e=>setForm({...form,crew:e.target.value,labor_type:(form.division==="Unit Masonry"&&e.target.value)?"JRE":""})} style={S.inp}><option value="">Unassigned</option>{crews.map(c=><option key={c}>{c}</option>)}</select></div>
+        {(form.division==="Unit Masonry"&&form.crew)&&<div><div style={S.lbl}>Labor Type</div><select value={form.labor_type} onChange={e=>setForm({...form,labor_type:e.target.value})} style={S.inp}><option value="JRE">JRE (In-House)</option><option value="MMA">MMA (Sub)</option></select></div>}
         <div><div style={S.lbl}>Status</div><select value={form.status} onChange={e=>setForm({...form,status:e.target.value})} style={S.inp}>{Object.entries(STATUS_CFG).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></div>
         <div><div style={S.lbl}>Start</div><input type="date" value={form.start_date} onChange={e=>setForm({...form,start_date:e.target.value})} style={S.inp}/></div>
         <div><div style={S.lbl}>End</div><input type="date" value={form.end_date} onChange={e=>setForm({...form,end_date:e.target.value})} style={S.inp}/></div>
@@ -395,19 +298,50 @@ function AddScopeModal({parentJob,refData,onSave,onClose}){
   </div>);
 }
 
-// ── Calendar View ──
+// ── Calendar Views ──
 function CalendarView({jobs,calMode,setCalMode}){
   const[monthDate,setMonthDate]=useState(new Date(today().getFullYear(),today().getMonth(),1));
   const[weekStart,setWeekStart]=useState(()=>{const d=today();const day=d.getDay();return addDays(d,day===0?-6:1-day)});
-  const allJobs=useMemo(()=>{const flat=[];jobs.forEach(j=>{if(j.division==="Package Project"&&j.scopes?.length){j.scopes.forEach(s=>flat.push(s))}else if(j.division!=="Package Project"){flat.push(j)}});return flat},[jobs]);
-  const now=today();const nowStr=dateStr(now);
-  const monthDays=useMemo(()=>{const y=monthDate.getFullYear(),m=monthDate.getMonth();const first=new Date(y,m,1);const last=new Date(y,m+1,0);const startDay=first.getDay()||7;const days=[];for(let i=1-startDay+1;i<=last.getDate()+(7-(last.getDay()||7));i++){days.push(new Date(y,m,i))}return days},[monthDate]);
+
+  // Flatten: include scopes from package projects
+  const allJobs=useMemo(()=>{
+    const flat=[];
+    jobs.forEach(j=>{
+      if(j.division==="Package Project"&&j.scopes?.length){
+        j.scopes.forEach(s=>flat.push(s));
+      } else if(j.division!=="Package Project"){
+        flat.push(j);
+      }
+    });
+    return flat;
+  },[jobs]);
+
+  const now=today();
+  const nowStr=dateStr(now);
+
+  // Month view
+  const monthDays=useMemo(()=>{
+    const y=monthDate.getFullYear(),m=monthDate.getMonth();
+    const first=new Date(y,m,1);const last=new Date(y,m+1,0);
+    const startDay=first.getDay()||7; // Mon=1
+    const days=[];
+    for(let i=1-startDay+1;i<=last.getDate()+(7-(last.getDay()||7));i++){
+      days.push(new Date(y,m,i));
+    }
+    return days;
+  },[monthDate]);
+
   const monthLabel=monthDate.toLocaleDateString("en-US",{month:"long",year:"numeric"});
   const weekLabel=`${weekStart.toLocaleDateString("en-US",{month:"short",day:"numeric"})} – ${addDays(weekStart,6).toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"})}`;
+
   function jobsOnDate(date){return allJobs.filter(j=>isJobActiveOnDate(j,date))}
-  const weekDays=useMemo(()=>{const d=[];for(let i=0;i<7;i++)d.push(addDays(weekStart,i));return d},[weekStart]);
+
+  const weekDays=useMemo(()=>{
+    const d=[];for(let i=0;i<7;i++)d.push(addDays(weekStart,i));return d;
+  },[weekStart]);
 
   return(<div>
+    {/* Calendar controls */}
     <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:12}}>
       <button onClick={()=>setCalMode("month")} style={{padding:"4px 10px",borderRadius:5,border:calMode==="month"?"1px solid #2563eb":"1px solid #d1d5db",background:calMode==="month"?"#eff6ff":"white",color:calMode==="month"?"#2563eb":"#374151",fontSize:11,fontWeight:600,cursor:"pointer"}}>Month</button>
       <button onClick={()=>setCalMode("week")} style={{padding:"4px 10px",borderRadius:5,border:calMode==="week"?"1px solid #2563eb":"1px solid #d1d5db",background:calMode==="week"?"#eff6ff":"white",color:calMode==="week"?"#2563eb":"#374151",fontSize:11,fontWeight:600,cursor:"pointer"}}>Week</button>
@@ -424,24 +358,225 @@ function CalendarView({jobs,calMode,setCalMode}){
         <button onClick={()=>{const d=today();const day=d.getDay();setWeekStart(addDays(d,day===0?-6:1-day))}} style={{padding:"4px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",cursor:"pointer",fontSize:11,fontWeight:600,color:"#6b7280"}}>This Week</button>
       </>)}
     </div>
-    {calMode==="month"&&(<div style={{backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb",overflow:"hidden"}}>
-      <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)"}}>{["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(d=>(<div key={d} style={{padding:"8px 4px",textAlign:"center",fontSize:10,fontWeight:700,color:"#6b7280",textTransform:"uppercase",borderBottom:"1px solid #e5e7eb",backgroundColor:"#f9fafb"}}>{d}</div>))}</div>
-      <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)"}}>{monthDays.map((date,i)=>{const isCurrentMonth=date.getMonth()===monthDate.getMonth();const isToday=dateStr(date)===nowStr;const active=jobsOnDate(date);return(<div key={i} style={{minHeight:80,padding:4,borderRight:i%7<6?"1px solid #f3f4f6":"none",borderBottom:"1px solid #f3f4f6",backgroundColor:isToday?"#eff6ff":isCurrentMonth?"white":"#fafbfc",opacity:isCurrentMonth?1:0.4}}><div style={{fontSize:11,fontWeight:isToday?700:500,color:isToday?"#2563eb":"#374151",marginBottom:3}}>{date.getDate()}</div><div style={{display:"flex",flexDirection:"column",gap:1}}>{active.slice(0,4).map(j=>{const d=DIVISIONS[j.division]||{color:"#6b7280",bg:"#f9fafb"};return(<div key={j.id} style={{fontSize:8,padding:"1px 4px",borderRadius:2,backgroundColor:d.bg,color:d.color,fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={`${j.name} — ${j.crew||'TBD'}`}>{j.name.length>18?j.name.slice(0,16)+'…':j.name}</div>)})}{active.length>4&&<div style={{fontSize:8,color:"#9ca3af",fontWeight:600}}>+{active.length-4} more</div>}</div></div>)})}</div>
-    </div>)}
-    {calMode==="week"&&(<div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:8}}>{weekDays.map((date,i)=>{const isToday=dateStr(date)===nowStr;const active=jobsOnDate(date);const dayLabel=date.toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric"});return(<div key={i} style={{backgroundColor:isToday?"#eff6ff":"white",borderRadius:8,border:`1px solid ${isToday?"#bfdbfe":"#e5e7eb"}`,overflow:"hidden"}}><div style={{padding:"8px 8px 6px",borderBottom:"1px solid #f3f4f6",backgroundColor:isToday?"#dbeafe":"#f9fafb"}}><div style={{fontSize:11,fontWeight:700,color:isToday?"#2563eb":"#374151"}}>{dayLabel}</div><div style={{fontSize:10,color:"#9ca3af"}}>{active.length} job{active.length!==1?"s":""}</div></div><div style={{padding:6,display:"flex",flexDirection:"column",gap:4,maxHeight:400,overflowY:"auto"}}>{active.map(j=>{const d=DIVISIONS[j.division]||{color:"#6b7280",bg:"#f9fafb"};const sc=STATUS_CFG[j.status]||{color:"#6b7280"};return(<div key={j.id} style={{padding:"6px 8px",borderRadius:5,borderLeft:`3px solid ${d.color}`,backgroundColor:d.bg,fontSize:10}}><div style={{fontWeight:700,color:"#111827",marginBottom:2}}>{j.name}</div><div style={{color:"#6b7280"}}><CrewTag crew={j.crew} laborType={j.labor_type} compact/></div><div style={{display:"flex",justifyContent:"space-between",marginTop:2}}><span style={{color:sc.color,fontWeight:600}}>{STATUS_CFG[j.status]?.label}</span>{j.status!=="pending"&&<span style={{fontWeight:700,color:d.color}}>{j.progress}%</span>}</div></div>)})}{!active.length&&<div style={{padding:12,textAlign:"center",fontSize:11,color:"#d1d5db",fontStyle:"italic"}}>No jobs</div>}</div></div>)})}</div>)}
+
+    {/* MONTH VIEW */}
+    {calMode==="month"&&(
+      <div style={{backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb",overflow:"hidden"}}>
+        <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)"}}>
+          {["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(d=>(
+            <div key={d} style={{padding:"8px 4px",textAlign:"center",fontSize:10,fontWeight:700,color:"#6b7280",textTransform:"uppercase",borderBottom:"1px solid #e5e7eb",backgroundColor:"#f9fafb"}}>{d}</div>
+          ))}
+        </div>
+        <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)"}}>
+          {monthDays.map((date,i)=>{
+            const isCurrentMonth=date.getMonth()===monthDate.getMonth();
+            const isToday=dateStr(date)===nowStr;
+            const active=jobsOnDate(date);
+            return(<div key={i} style={{minHeight:80,padding:4,borderRight:i%7<6?"1px solid #f3f4f6":"none",borderBottom:"1px solid #f3f4f6",backgroundColor:isToday?"#eff6ff":isCurrentMonth?"white":"#fafbfc",opacity:isCurrentMonth?1:0.4}}>
+              <div style={{fontSize:11,fontWeight:isToday?700:500,color:isToday?"#2563eb":"#374151",marginBottom:3}}>{date.getDate()}</div>
+              <div style={{display:"flex",flexDirection:"column",gap:1}}>
+                {active.slice(0,4).map(j=>{
+                  const d=DIVISIONS[j.division]||{color:"#6b7280",bg:"#f9fafb"};
+                  return(<div key={j.id} style={{fontSize:8,padding:"1px 4px",borderRadius:2,backgroundColor:d.bg,color:d.color,fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={`${j.name} — ${j.crew||'TBD'}`}>
+                    {j.name.length>18?j.name.slice(0,16)+'…':j.name}
+                  </div>);
+                })}
+                {active.length>4&&<div style={{fontSize:8,color:"#9ca3af",fontWeight:600}}>+{active.length-4} more</div>}
+              </div>
+            </div>);
+          })}
+        </div>
+      </div>
+    )}
+
+    {/* WEEK VIEW */}
+    {calMode==="week"&&(
+      <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:8}}>
+        {weekDays.map((date,i)=>{
+          const isToday=dateStr(date)===nowStr;
+          const active=jobsOnDate(date);
+          const dayLabel=date.toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric"});
+          return(<div key={i} style={{backgroundColor:isToday?"#eff6ff":"white",borderRadius:8,border:`1px solid ${isToday?"#bfdbfe":"#e5e7eb"}`,overflow:"hidden"}}>
+            <div style={{padding:"8px 8px 6px",borderBottom:"1px solid #f3f4f6",backgroundColor:isToday?"#dbeafe":"#f9fafb"}}>
+              <div style={{fontSize:11,fontWeight:700,color:isToday?"#2563eb":"#374151"}}>{dayLabel}</div>
+              <div style={{fontSize:10,color:"#9ca3af"}}>{active.length} job{active.length!==1?"s":""}</div>
+            </div>
+            <div style={{padding:6,display:"flex",flexDirection:"column",gap:4,maxHeight:400,overflowY:"auto"}}>
+              {active.map(j=>{
+                const d=DIVISIONS[j.division]||{color:"#6b7280",bg:"#f9fafb"};
+                const sc=STATUS_CFG[j.status]||{color:"#6b7280"};
+                return(<div key={j.id} style={{padding:"6px 8px",borderRadius:5,borderLeft:`3px solid ${d.color}`,backgroundColor:d.bg,fontSize:10}}>
+                  <div style={{fontWeight:700,color:"#111827",marginBottom:2}}>{j.name}</div>
+                  <div style={{color:"#6b7280"}}>
+                    <span><CrewTag crew={j.crew} laborType={j.labor_type} compact/></span>
+                    {j.site_super&&<span style={{marginLeft:6}}>Super: {j.site_super}</span>}
+                  </div>
+                  <div style={{display:"flex",justifyContent:"space-between",marginTop:2}}>
+                    <span style={{color:sc.color,fontWeight:600}}>{STATUS_CFG[j.status]?.label}</span>
+                    {j.status!=="pending"&&<span style={{fontWeight:700,color:d.color}}>{j.progress}%</span>}
+                  </div>
+                </div>);
+              })}
+              {!active.length&&<div style={{padding:12,textAlign:"center",fontSize:11,color:"#d1d5db",fontStyle:"italic"}}>No jobs</div>}
+            </div>
+          </div>);
+        })}
+      </div>
+    )}
+  </div>);
+}
+
+// ── Intel View (Material Intelligence) ──
+function IntelView({apiFetch}){
+  const[overview,setOverview]=useState(null);const[loading,setLoading]=useState(true);const[error,setError]=useState(null);
+  const[selectedJob,setSelectedJob]=useState(null);const[jobDetail,setJobDetail]=useState(null);const[detailLoading,setDetailLoading]=useState(false);
+
+  useEffect(()=>{
+    setLoading(true);setError(null);
+    apiFetch('/api/plexxis/intel/overview')
+      .then(d=>{setOverview(d);setLoading(false)})
+      .catch(e=>{setError(e.message);setLoading(false)});
+  },[apiFetch]);
+
+  function loadJobDetail(jobNumber){
+    setSelectedJob(jobNumber);setDetailLoading(true);setJobDetail(null);
+    apiFetch('/api/plexxis/intel/job/'+encodeURIComponent(jobNumber))
+      .then(d=>{setJobDetail(d);setDetailLoading(false)})
+      .catch(e=>{console.error(e);setDetailLoading(false)});
+  }
+
+  const fmt=n=>n!=null?'$'+Math.round(n).toLocaleString():'—';
+  const fmtPct=n=>n!=null?n+'%':'—';
+
+  if(loading)return<div style={{padding:40,textAlign:"center",color:"#6b7280"}}>Loading material intelligence from Plexxis...</div>;
+  if(error)return<div style={{padding:40,textAlign:"center",color:"#dc2626"}}>Error: {error}</div>;
+  if(!overview)return null;
+
+  const statusColor={overrun:"#dc2626",warning:"#d97706",ok:"#16a34a"};
+  const statusBg={overrun:"#fef2f2",warning:"#fffbeb",ok:"#f0fdf4"};
+  const statusLabel={overrun:"OVERRUN",warning:"WARNING",ok:"ON TRACK"};
+
+  return(<div>
+    <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:16,flexWrap:"wrap"}}>
+      <h2 style={{fontSize:18,fontWeight:700}}>Material Intelligence</h2>
+      <span style={{fontSize:12,color:"#6b7280"}}>{overview.total_jobs} active jobs with material budgets</span>
+      {overview.overruns>0&&<span style={{fontSize:12,fontWeight:700,padding:"2px 8px",borderRadius:10,backgroundColor:"#fef2f2",color:"#dc2626"}}>{overview.overruns} overrun{overview.overruns!==1?"s":""}</span>}
+      {overview.warnings>0&&<span style={{fontSize:12,fontWeight:700,padding:"2px 8px",borderRadius:10,backgroundColor:"#fffbeb",color:"#d97706"}}>{overview.warnings} warning{overview.warnings!==1?"s":""}</span>}
+    </div>
+
+    {/* Summary cards */}
+    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(180px,1fr))",gap:10,marginBottom:20}}>
+      {[
+        {label:"Material Budget",value:fmt(overview.total_material_budget),color:"#2563eb",bg:"#eff6ff"},
+        {label:"Actual Spent",value:fmt(overview.total_material_actual),color:"#0d9488",bg:"#f0fdfa"},
+        {label:"Variance",value:fmt(overview.total_material_budget-overview.total_material_actual),color:overview.total_material_budget-overview.total_material_actual>=0?"#16a34a":"#dc2626",bg:overview.total_material_budget-overview.total_material_actual>=0?"#f0fdf4":"#fef2f2"},
+        {label:"Overruns",value:String(overview.overruns),color:"#dc2626",bg:"#fef2f2"},
+        {label:"At Risk",value:String(overview.warnings),color:"#d97706",bg:"#fffbeb"},
+      ].map((c,i)=><div key={i} style={{padding:"12px 16px",borderRadius:8,backgroundColor:c.bg,border:"1px solid "+c.color+"22"}}>
+        <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>{c.label}</div>
+        <div style={{fontSize:20,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:c.color}}>{c.value}</div>
+      </div>)}
+    </div>
+
+    {/* Job table */}
+    <div style={{backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb",overflow:"hidden"}}>
+      <div style={{display:"grid",gridTemplateColumns:"2.5fr 1fr 1fr 1fr 1fr 0.7fr 0.8fr",padding:"10px 14px",backgroundColor:"#f9fafb",borderBottom:"1px solid #e5e7eb",fontSize:10,fontWeight:700,color:"#6b7280",textTransform:"uppercase",letterSpacing:"0.06em"}}>
+        <div>Job</div><div style={{textAlign:"right"}}>Mat Budget</div><div style={{textAlign:"right"}}>Actual</div><div style={{textAlign:"right"}}>Committed</div><div style={{textAlign:"right"}}>Variance</div><div style={{textAlign:"center"}}>Used</div><div style={{textAlign:"center"}}>Status</div>
+      </div>
+      {overview.jobs.map((j,i)=>{
+        const isSelected=selectedJob===j.job_number;
+        return<div key={j.job_number}>
+          <div onClick={()=>isSelected?setSelectedJob(null):loadJobDetail(j.job_number)} style={{display:"grid",gridTemplateColumns:"2.5fr 1fr 1fr 1fr 1fr 0.7fr 0.8fr",padding:"10px 14px",borderBottom:"1px solid #f3f4f6",cursor:"pointer",alignItems:"center",backgroundColor:isSelected?"#f0f9ff":i%2===0?"white":"#fafbfc",transition:"background 0.15s"}} onMouseEnter={e=>{if(!isSelected)e.currentTarget.style.backgroundColor="#f5f7ff"}} onMouseLeave={e=>{if(!isSelected)e.currentTarget.style.backgroundColor=i%2===0?"white":"#fafbfc"}}>
+            <div>
+              <div style={{fontSize:13,fontWeight:600}}>{j.job_name}</div>
+              <div style={{fontSize:11,color:"#9ca3af"}}><span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#6b7280",marginRight:6}}>{j.job_number}</span>{j.pm} · {j.division||''}</div>
+            </div>
+            <div style={{textAlign:"right",fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}}>{fmt(j.material_budget)}</div>
+            <div style={{textAlign:"right",fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}}>{fmt(j.material_actual)}</div>
+            <div style={{textAlign:"right",fontSize:12,fontFamily:"'IBM Plex Mono',monospace",color:"#6b7280"}}>{fmt(j.material_committed)}</div>
+            <div style={{textAlign:"right",fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:j.material_variance>=0?"#16a34a":"#dc2626"}}>{fmt(j.material_variance)}</div>
+            <div style={{textAlign:"center"}}>
+              <div style={{width:"100%",height:6,borderRadius:3,backgroundColor:"#f3f4f6",overflow:"hidden"}}><div style={{height:"100%",borderRadius:3,width:Math.min(j.material_pct_used,100)+"%",backgroundColor:statusColor[j.status],transition:"width 0.3s"}}/></div>
+              <div style={{fontSize:10,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:statusColor[j.status],marginTop:2}}>{fmtPct(j.material_pct_used)}</div>
+            </div>
+            <div style={{textAlign:"center"}}><span style={{fontSize:9,fontWeight:700,padding:"2px 6px",borderRadius:4,backgroundColor:statusBg[j.status],color:statusColor[j.status],textTransform:"uppercase"}}>{statusLabel[j.status]}</span></div>
+          </div>
+
+          {/* Expanded job detail */}
+          {isSelected&&<div style={{padding:"12px 14px",backgroundColor:"#f8fafc",borderBottom:"2px solid #e5e7eb"}}>
+            {detailLoading&&<div style={{padding:12,textAlign:"center",fontSize:12,color:"#6b7280"}}>Loading budget details...</div>}
+            {jobDetail&&!detailLoading&&<div>
+              {/* Budget breakdown by expense type */}
+              <div style={{fontSize:11,fontWeight:700,color:"#374151",textTransform:"uppercase",marginBottom:8}}>Budget Breakdown</div>
+              <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(140px,1fr))",gap:8,marginBottom:12}}>
+                {jobDetail.budget&&[
+                  {label:"Material",val:jobDetail.budget.totals.material},
+                  {label:"Labor",val:jobDetail.budget.totals.labor},
+                  {label:"Equipment",val:jobDetail.budget.totals.equipment},
+                  {label:"Subcontract",val:jobDetail.budget.totals.subcontract},
+                  {label:"Other",val:jobDetail.budget.totals.other},
+                  {label:"Total Budget",val:jobDetail.budget.totals.total},
+                ].filter(x=>x.val>0).map((x,xi)=><div key={xi} style={{padding:"8px 10px",borderRadius:6,backgroundColor:"white",border:"1px solid #e5e7eb"}}>
+                  <div style={{fontSize:9,fontWeight:600,color:"#9ca3af",textTransform:"uppercase"}}>{x.label}</div>
+                  <div style={{fontSize:14,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:x.label==="Total Budget"?"#2563eb":"#374151"}}>{fmt(x.val)}</div>
+                </div>)}
+              </div>
+
+              {/* BVA cost code lines */}
+              {jobDetail.bva&&jobDetail.bva.lines.length>0&&<div>
+                <div style={{fontSize:11,fontWeight:700,color:"#374151",textTransform:"uppercase",marginBottom:6}}>Cost Code Detail</div>
+                <div style={{backgroundColor:"white",borderRadius:6,border:"1px solid #e5e7eb",overflow:"hidden"}}>
+                  <div style={{display:"grid",gridTemplateColumns:"1.5fr 1.5fr 1fr 1fr 1fr 1fr",padding:"6px 10px",backgroundColor:"#f9fafb",borderBottom:"1px solid #e5e7eb",fontSize:9,fontWeight:700,color:"#6b7280",textTransform:"uppercase"}}>
+                    <div>Cost Code</div><div>Type</div><div style={{textAlign:"right"}}>Budget</div><div style={{textAlign:"right"}}>Actual</div><div style={{textAlign:"right"}}>Committed</div><div style={{textAlign:"right"}}>Variance</div>
+                  </div>
+                  {jobDetail.bva.lines.sort((a,b)=>(a.cost_code||'').localeCompare(b.cost_code||'')).map((line,li)=>{
+                    const v=line.variance;const isMat=(line.expense_type||'').toLowerCase().includes('material');
+                    return<div key={li} style={{display:"grid",gridTemplateColumns:"1.5fr 1.5fr 1fr 1fr 1fr 1fr",padding:"6px 10px",borderBottom:"1px solid #f3f4f6",fontSize:11,backgroundColor:isMat?"#fefce8":"white"}}>
+                      <div style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#374151"}}>{line.cost_code}</div>
+                      <div style={{color:"#6b7280"}}>{line.division}{line.expense_type?' — '+line.expense_type:''}</div>
+                      <div style={{textAlign:"right",fontFamily:"'IBM Plex Mono',monospace"}}>{fmt(line.budget_revised)}</div>
+                      <div style={{textAlign:"right",fontFamily:"'IBM Plex Mono',monospace"}}>{fmt(line.actual_total)}</div>
+                      <div style={{textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",color:"#6b7280"}}>{fmt(line.actual_committed)}</div>
+                      <div style={{textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:v>=0?"#16a34a":"#dc2626"}}>{fmt(v)}</div>
+                    </div>;
+                  })}
+                  {/* Totals row */}
+                  <div style={{display:"grid",gridTemplateColumns:"1.5fr 1.5fr 1fr 1fr 1fr 1fr",padding:"8px 10px",backgroundColor:"#f0f9ff",fontSize:11,fontWeight:700}}>
+                    <div style={{color:"#2563eb"}}>TOTALS</div><div></div>
+                    <div style={{textAlign:"right",fontFamily:"'IBM Plex Mono',monospace"}}>{fmt(jobDetail.bva.totals.budget_revised)}</div>
+                    <div style={{textAlign:"right",fontFamily:"'IBM Plex Mono',monospace"}}>{fmt(jobDetail.bva.totals.actual_total)}</div>
+                    <div style={{textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",color:"#6b7280"}}>{fmt(jobDetail.bva.totals.actual_committed)}</div>
+                    <div style={{textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",color:jobDetail.bva.totals.variance>=0?"#16a34a":"#dc2626"}}>{fmt(jobDetail.bva.totals.variance)}</div>
+                  </div>
+                </div>
+                <div style={{fontSize:10,color:"#9ca3af",marginTop:4,fontStyle:"italic"}}>Material lines highlighted in yellow</div>
+              </div>}
+            </div>}
+          </div>}
+        </div>;
+      })}
+    </div>
   </div>);
 }
 
 // ── Inbox View ──
 function InboxView({apiFetch,user,refreshJobs}){
-  const[suggestions,setSuggestions]=useState([]);const[emails,setEmails]=useState([]);const[loading,setLoading]=useState(true);const[showManual,setShowManual]=useState(false);
-  const[manualText,setManualText]=useState('');const[manualSubject,setManualSubject]=useState('');const[manualSender,setManualSender]=useState('');const[submitting,setSubmitting]=useState(false);const[tab,setTab]=useState('pending');
+  const[suggestions,setSuggestions]=useState([]);const[emails,setEmails]=useState([]);
+  const[loading,setLoading]=useState(true);const[showManual,setShowManual]=useState(false);
+  const[manualText,setManualText]=useState('');const[manualSubject,setManualSubject]=useState('');
+  const[manualSender,setManualSender]=useState('');const[submitting,setSubmitting]=useState(false);
+  const[tab,setTab]=useState('pending');
+
   async function load(){setLoading(true);try{const[s,e]=await Promise.all([apiFetch('/api/inbox/suggestions?status='+(tab==='pending'?'pending':'all')),apiFetch('/api/inbox')]);setSuggestions(s);setEmails(e)}catch(e){console.error(e)}setLoading(false)}
   useEffect(()=>{load()},[tab]);
+
   async function approve(id){try{await apiFetch(`/api/inbox/suggestions/${id}/approve`,{method:'POST'});load();refreshJobs()}catch(e){alert(e.message)}}
   async function reject(id){try{await apiFetch(`/api/inbox/suggestions/${id}/reject`,{method:'POST'});load()}catch(e){alert(e.message)}}
   async function submitManual(){if(!manualText.trim())return;setSubmitting(true);try{await apiFetch('/api/inbox/manual',{method:'POST',body:JSON.stringify({sender:manualSender||'Manual',subject:manualSubject||'Pasted update',body_text:manualText})});setManualText('');setManualSubject('');setManualSender('');setShowManual(false);load()}catch(e){alert(e.message)}setSubmitting(false)}
+
   const pendingCount=suggestions.filter(s=>s.status==='pending').length;
+  const S={card:{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",overflow:"hidden",marginBottom:8}};
+
   return(<div>
     <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:16,flexWrap:"wrap"}}>
       <h2 style={{fontSize:18,fontWeight:700}}>Inbox</h2>
@@ -454,976 +589,76 @@ function InboxView({apiFetch,user,refreshJobs}){
       <button onClick={()=>setShowManual(!showManual)} style={{padding:"6px 14px",borderRadius:6,border:"none",background:showManual?"#6b7280":"#2563eb",color:"white",fontSize:12,fontWeight:600,cursor:"pointer"}}>{showManual?"Cancel":"Paste Email"}</button>
       <button onClick={load} style={{padding:"6px 12px",borderRadius:6,border:"1px solid #d1d5db",background:"white",fontSize:12,fontWeight:600,cursor:"pointer",color:"#374151"}}>↻</button>
     </div>
+
+    {/* Manual paste form */}
     {showManual&&<div style={{backgroundColor:"#f0f9ff",borderRadius:8,padding:16,marginBottom:16,border:"1px solid #bae6fd"}}>
       <div style={{fontSize:13,fontWeight:700,marginBottom:8}}>Paste a GC email or meeting minutes</div>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:8}}>
-        <div><label style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase"}}>From</label><input value={manualSender} onChange={e=>setManualSender(e.target.value)} style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,marginTop:2}}/></div>
-        <div><label style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase"}}>Subject</label><input value={manualSubject} onChange={e=>setManualSubject(e.target.value)} style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,marginTop:2}}/></div>
+        <div><label style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase"}}>From (GC Name)</label><input value={manualSender} onChange={e=>setManualSender(e.target.value)} style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,marginTop:2}} placeholder="e.g. Henderson Inc"/></div>
+        <div><label style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase"}}>Subject</label><input value={manualSubject} onChange={e=>setManualSubject(e.target.value)} style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,marginTop:2}} placeholder="e.g. CBH Trade Meeting 2/17"/></div>
       </div>
-      <textarea value={manualText} onChange={e=>setManualText(e.target.value)} rows={8} style={{width:"100%",padding:8,borderRadius:5,border:"1px solid #d1d5db",fontSize:12,resize:"vertical",marginBottom:8}} placeholder="Paste email text..."/>
+      <textarea value={manualText} onChange={e=>setManualText(e.target.value)} rows={8} style={{width:"100%",padding:8,borderRadius:5,border:"1px solid #d1d5db",fontSize:12,resize:"vertical",marginBottom:8}} placeholder="Paste the full email text or meeting minutes here..."/>
       <button onClick={submitManual} disabled={submitting} style={{padding:"8px 20px",borderRadius:6,border:"none",background:"#16a34a",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",opacity:submitting?.7:1}}>{submitting?"Parsing...":"Submit & Parse"}</button>
     </div>}
-    {loading?<div style={{padding:40,textAlign:"center",color:"#9ca3af"}}>Loading...</div>:
-      suggestions.length===0?<div style={{padding:40,textAlign:"center"}}><div style={{fontSize:14,color:"#9ca3af"}}>{tab==='pending'?"No pending suggestions":"No suggestions yet"}</div></div>:
-      <div>{suggestions.map(s=>{
-        const isPending=s.status==='pending';const bgColor=s.status==='approved'?"#f0fdf4":s.status==='rejected'?"#fef2f2":"white";
-        return(<div key={s.id} style={{backgroundColor:bgColor,borderRadius:8,border:"1px solid #e5e7eb",overflow:"hidden",marginBottom:8}}>
-          <div style={{padding:"12px 16px"}}>
-            <div style={{display:"flex",justifyContent:"space-between",marginBottom:6,flexWrap:"wrap",gap:6}}>
-              <div><div style={{fontSize:14,fontWeight:700}}>{s.job_name}</div><div style={{fontSize:11,color:"#9ca3af"}}>From: {s.email_sender} · {s.email_subject}</div></div>
-              {!isPending&&<span style={{fontSize:10,fontWeight:600,padding:"2px 8px",borderRadius:4,backgroundColor:s.status==='approved'?"#dcfce7":"#fecaca",color:s.status==='approved'?"#15803d":"#dc2626",textTransform:"uppercase"}}>{s.status}</span>}
-            </div>
-            <div style={{display:"flex",gap:16,fontSize:12,marginBottom:6,flexWrap:"wrap"}}>
-              <div><span style={{color:"#9ca3af"}}>Field: </span><strong style={{textTransform:"capitalize"}}>{s.field_name.replace(/_/g,' ')}</strong></div>
-              <div><span style={{color:"#9ca3af"}}>Current: </span><strong>{s.current_value||"—"}</strong></div>
-              <div><span style={{color:"#16a34a"}}>→ </span><strong style={{color:"#16a34a"}}>{s.suggested_value}</strong></div>
-            </div>
-            {s.reason&&<div style={{fontSize:11,color:"#6b7280",fontStyle:"italic",marginBottom:8}}>{s.reason}</div>}
-            {isPending&&<div style={{display:"flex",gap:6}}>
-              <button onClick={()=>approve(s.id)} style={{padding:"5px 14px",borderRadius:5,border:"none",background:"#16a34a",color:"white",fontSize:11,fontWeight:600,cursor:"pointer"}}>Approve</button>
-              <button onClick={()=>reject(s.id)} style={{padding:"5px 14px",borderRadius:5,border:"1px solid #fecaca",background:"#fef2f2",color:"#dc2626",fontSize:11,fontWeight:600,cursor:"pointer"}}>Reject</button>
-            </div>}
-          </div>
-        </div>);
-      })}</div>
-    }
-  </div>);
-}
 
-// ══════════════════════════════════════════════
-// FEATURE 1B: Stone Tracker View
-// ══════════════════════════════════════════════
-function StoneTrackerView({apiFetch}){
-  const[data,setData]=useState(null);const[loading,setLoading]=useState(true);const[error,setError]=useState(null);const[expanded,setExpanded]=useState(null);
-  useEffect(()=>{loadData()},[]);
-  async function loadData(){setLoading(true);setError(null);try{const d=await apiFetch('/api/plexxis/stone-summary');setData(d)}catch(e){setError(e.message)}setLoading(false)}
-  async function refresh(){await apiFetch('/api/plexxis/refresh',{method:'POST'});loadData()}
-
-  if(loading)return<div style={{padding:40,textAlign:"center",color:"#9ca3af"}}>Loading stone data from Plexxis...</div>;
-  if(error)return<div style={{padding:40,textAlign:"center",color:"#dc2626"}}>Failed to load: {error}</div>;
-  if(!data)return null;
-
-  return(<div>
-    <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:16,flexWrap:"wrap"}}>
-      <h2 style={{fontSize:18,fontWeight:700}}>Stone Tracker</h2>
-      <span style={{fontSize:11,fontWeight:600,padding:"3px 8px",borderRadius:5,backgroundColor:"#f5f5f4",color:"#78716c"}}>{data.active_neighborhoods} of {data.total_neighborhoods} neighborhoods with unbilled lots</span>
-      <div style={{flex:1}}/>
-      <button onClick={refresh} style={{padding:"6px 12px",borderRadius:6,border:"1px solid #d1d5db",background:"white",fontSize:12,fontWeight:600,cursor:"pointer",color:"#374151"}}>↻ Refresh</button>
-    </div>
-
-    {/* Summary cards */}
-    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(200px,1fr))",gap:12,marginBottom:20}}>
-      <div style={{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:16}}>
-        <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Total Outstanding</div>
-        <div style={{fontSize:28,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#78716c"}}>{fmtMoney(data.total_outstanding)}</div>
-      </div>
-      <div style={{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:16}}>
-        <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Unbilled Lots</div>
-        <div style={{fontSize:28,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#dc2626"}}>{data.total_unbilled_lots}</div>
-      </div>
-      <div style={{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:16}}>
-        <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Active Neighborhoods</div>
-        <div style={{fontSize:28,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>{data.active_neighborhoods}</div>
-      </div>
-    </div>
-
-    {/* Neighborhood cards */}
-    {data.neighborhoods.length===0?<div style={{padding:40,textAlign:"center",color:"#16a34a",fontSize:14,fontWeight:600}}>All lots billed across all neighborhoods</div>:
-    <div style={{display:"flex",flexDirection:"column",gap:8}}>
-      {data.neighborhoods.map(n=>{
-        const isExp=expanded===n.job_number;
-        return(<div key={n.job_number} style={{backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb",overflow:"hidden"}}>
-          <div onClick={()=>setExpanded(isExp?null:n.job_number)} style={{padding:"14px 16px",cursor:"pointer",display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8}}>
-            <div>
-              <div style={{fontSize:14,fontWeight:700,color:"#111827",marginBottom:2}}>{n.job_name}</div>
-              <div style={{fontSize:11,color:"#9ca3af"}}><span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#6b7280",marginRight:6}}>{n.job_number}</span>{n.customer} · {n.city} · PM: {n.pm}</div>
-            </div>
-            <div style={{display:"flex",gap:16,alignItems:"center"}}>
-              <div style={{textAlign:"right"}}>
-                <div style={{fontSize:10,color:"#6b7280",textTransform:"uppercase"}}>Outstanding</div>
-                <div style={{fontSize:16,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#dc2626"}}>{fmtMoney(n.total_outstanding)}</div>
-              </div>
-              <div style={{textAlign:"right"}}>
-                <div style={{fontSize:10,color:"#6b7280",textTransform:"uppercase"}}>Lots</div>
-                <div style={{fontSize:16,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>{n.total_unbilled_lots}</div>
-              </div>
-              <span style={{fontSize:16,color:"#9ca3af"}}>{isExp?'▼':'▶'}</span>
-            </div>
-          </div>
-          {isExp&&<div style={{padding:"0 16px 14px",borderTop:"1px solid #f3f4f6"}}>
-            <div style={{paddingTop:10}}>
-              {n.lots.map(lot=>{
-                const marginColor=lot.margin_pct>=25?"#16a34a":lot.margin_pct>=15?"#d97706":"#dc2626";
-                return<div key={lot.ref} style={{padding:"8px 12px",borderRadius:6,border:"1px solid #e7e5e4",borderLeft:"3px solid #78716c",backgroundColor:"#fafaf9",marginBottom:4}}>
-                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:3}}>
-                    <span style={{fontSize:12,fontWeight:700,color:"#44403c"}}>{lot.description}</span>
-                    <span style={{fontSize:10,fontWeight:600,fontFamily:"'IBM Plex Mono',monospace",color:"#78716c"}}>{lot.ref}</span>
+    {loading?<div style={{padding:40,textAlign:"center",color:"#9ca3af"}}>Loading...</div>:(
+      suggestions.length===0?<div style={{padding:40,textAlign:"center"}}>
+        <div style={{fontSize:14,color:"#9ca3af",marginBottom:8}}>{tab==='pending'?"No pending suggestions":"No suggestions yet"}</div>
+        <div style={{fontSize:12,color:"#d1d5db"}}>Forward GC emails to your inbound address, or use "Paste Email" above.</div>
+      </div>:(
+        <div>
+          {suggestions.map(s=>{
+            const isPending=s.status==='pending';
+            const bgColor=s.status==='approved'?"#f0fdf4":s.status==='rejected'?"#fef2f2":"white";
+            return(<div key={s.id} style={{...S.card,backgroundColor:bgColor}}>
+              <div style={{padding:"12px 16px"}}>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:6,flexWrap:"wrap",gap:6}}>
+                  <div>
+                    <div style={{fontSize:14,fontWeight:700,color:"#111827"}}>{s.job_name}</div>
+                    <div style={{fontSize:11,color:"#9ca3af"}}>From: {s.email_sender} · {s.email_subject}</div>
                   </div>
-                  <div style={{display:"flex",gap:16,fontSize:11,color:"#6b7280",flexWrap:"wrap"}}>
-                    <span>Value: <strong style={{color:"#374151"}}>{fmtMoney(lot.approved)}</strong></span>
-                    <span>Billed: <strong>{fmtMoney(lot.invoiced)}</strong> ({lot.invoiced_pct}%)</span>
-                    <span>Outstanding: <strong style={{color:"#dc2626"}}>{fmtMoney(lot.outstanding)}</strong></span>
-                    <span>Margin: <strong style={{color:marginColor}}>{lot.margin_pct}%</strong></span>
-                    {lot.extras_count>0&&<span>Extras: <strong style={{color:"#d97706"}}>{lot.extras_count} ({fmtMoney(lot.extras_value)})</strong></span>}
+                  <div style={{display:"flex",alignItems:"center",gap:4}}>
+                    {!isPending&&<span style={{fontSize:10,fontWeight:600,padding:"2px 8px",borderRadius:4,backgroundColor:s.status==='approved'?"#dcfce7":"#fecaca",color:s.status==='approved'?"#15803d":"#dc2626",textTransform:"uppercase"}}>{s.status}</span>}
                   </div>
-                </div>;
-              })}
-            </div>
-          </div>}
-        </div>);
-      })}
-    </div>}
-  </div>);
-}
-
-// ══════════════════════════════════════════════
-// FEATURE 1C: Reconciliation View
-// ══════════════════════════════════════════════
-function ReconciliationView({apiFetch}){
-  const[data,setData]=useState(null);const[loading,setLoading]=useState(true);const[error,setError]=useState(null);const[tab,setTab]=useState('missing');
-  useEffect(()=>{loadData()},[]);
-  async function loadData(){setLoading(true);setError(null);try{const d=await apiFetch('/api/plexxis/reconciliation');setData(d)}catch(e){setError(e.message)}setLoading(false)}
-  async function refresh(){await apiFetch('/api/plexxis/refresh',{method:'POST'});loadData()}
-
-  if(loading)return<div style={{padding:40,textAlign:"center",color:"#9ca3af"}}>Running reconciliation against Plexxis...</div>;
-  if(error)return<div style={{padding:40,textAlign:"center",color:"#dc2626"}}>Failed: {error}</div>;
-  if(!data)return null;
-
-  const s=data.summary;
-  const hasIssues=s.missing_from_board>0||s.board_without_number>0||s.board_not_in_plexxis>0;
-
-  return(<div>
-    <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:16,flexWrap:"wrap"}}>
-      <h2 style={{fontSize:18,fontWeight:700}}>Reconciliation</h2>
-      <span style={{fontSize:11,fontWeight:600,padding:"3px 8px",borderRadius:5,backgroundColor:hasIssues?"#fef2f2":"#dcfce7",color:hasIssues?"#dc2626":"#15803d"}}>{hasIssues?`${s.missing_from_board+s.board_without_number+s.board_not_in_plexxis} issues found`:'Systems in sync'}</span>
-      <div style={{flex:1}}/>
-      <button onClick={refresh} style={{padding:"6px 12px",borderRadius:6,border:"1px solid #d1d5db",background:"white",fontSize:12,fontWeight:600,cursor:"pointer",color:"#374151"}}>↻ Refresh</button>
-    </div>
-
-    {/* Summary */}
-    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(160px,1fr))",gap:12,marginBottom:20}}>
-      <div style={{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:14}}>
-        <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Plexxis Active</div>
-        <div style={{fontSize:24,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>{s.plexxis_active}</div>
-      </div>
-      <div style={{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:14}}>
-        <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Board Active</div>
-        <div style={{fontSize:24,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>{s.board_total}</div>
-      </div>
-      <div style={{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:14}}>
-        <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Matched</div>
-        <div style={{fontSize:24,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#16a34a"}}>{s.matched}</div>
-      </div>
-      <div style={{backgroundColor:"white",borderRadius:8,border:s.missing_from_board>0?"1px solid #fecaca":"1px solid #e5e7eb",padding:14}}>
-        <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Missing from Board</div>
-        <div style={{fontSize:24,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:s.missing_from_board>0?"#dc2626":"#16a34a"}}>{s.missing_from_board}</div>
-      </div>
-    </div>
-
-    {/* Tabs */}
-    <div style={{display:"flex",gap:4,marginBottom:12}}>
-      {[['missing',`Missing from Board (${s.missing_from_board})`],['noNumber',`No Plexxis # (${s.board_without_number})`],['notActive',`Not in Plexxis WIP (${s.board_not_in_plexxis})`],['matched',`Matched (${s.matched})`]].map(([k,label])=>
-        <button key={k} onClick={()=>setTab(k)} style={{padding:"5px 12px",borderRadius:5,border:tab===k?"1px solid #2563eb":"1px solid #d1d5db",background:tab===k?"#eff6ff":"white",color:tab===k?"#2563eb":"#374151",fontSize:11,fontWeight:600,cursor:"pointer"}}>{label}</button>
-      )}
-    </div>
-
-    {/* Missing from Board — jobs in Plexxis not on the board */}
-    {tab==='missing'&&(data.missing_from_board.length===0?<div style={{padding:30,textAlign:"center",color:"#16a34a",fontWeight:600}}>All Plexxis WIP jobs are on the board</div>:
-      <div style={{backgroundColor:"white",borderRadius:10,overflow:"hidden",border:"1px solid #e5e7eb"}}>
-        <div style={{display:"grid",gridTemplateColumns:"0.8fr 2fr 1fr 1fr 0.8fr 1fr",padding:"10px 14px",backgroundColor:"#fef2f2",borderBottom:"1px solid #fecaca",fontSize:10,fontWeight:700,color:"#991b1b",textTransform:"uppercase"}}>
-          <div>Job #</div><div>Name</div><div>Customer</div><div>PM</div><div>Type</div><div>Status</div>
-        </div>
-        {data.missing_from_board.map((j,i)=><div key={j.job_number} style={{display:"grid",gridTemplateColumns:"0.8fr 2fr 1fr 1fr 0.8fr 1fr",padding:"8px 14px",borderBottom:"1px solid #f3f4f6",fontSize:12,backgroundColor:i%2===0?"white":"#fffbfb"}}>
-          <div style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}}>{j.job_number}</div>
-          <div style={{fontWeight:600}}>{j.job_name}</div>
-          <div style={{color:"#6b7280"}}>{j.customer}</div>
-          <div>{j.pm}</div>
-          <div style={{color:"#6b7280"}}>{j.job_type}</div>
-          <div style={{fontSize:10,color:"#6b7280"}}>{j.status}</div>
-        </div>)}
-      </div>
-    )}
-
-    {/* Board jobs without Plexxis numbers */}
-    {tab==='noNumber'&&(data.board_without_number.length===0?<div style={{padding:30,textAlign:"center",color:"#16a34a",fontWeight:600}}>All active board jobs have Plexxis numbers</div>:
-      <div style={{backgroundColor:"white",borderRadius:10,overflow:"hidden",border:"1px solid #e5e7eb"}}>
-        <div style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr 1fr",padding:"10px 14px",backgroundColor:"#fef3c7",borderBottom:"1px solid #fde68a",fontSize:10,fontWeight:700,color:"#92400e",textTransform:"uppercase"}}>
-          <div>Job Name</div><div>Division</div><div>PM</div><div>Status</div>
-        </div>
-        {data.board_without_number.map((j,i)=><div key={j.id} style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr 1fr",padding:"8px 14px",borderBottom:"1px solid #f3f4f6",fontSize:12,backgroundColor:i%2===0?"white":"#fffef7"}}>
-          <div style={{fontWeight:600}}>{j.name}</div>
-          <div><span style={{fontSize:9,fontWeight:700,padding:"2px 6px",borderRadius:3,backgroundColor:(DIVISIONS[j.division]||{bg:"#f9fafb"}).bg,color:(DIVISIONS[j.division]||{color:"#6b7280"}).color,textTransform:"uppercase"}}>{j.division}</span></div>
-          <div>{j.pm}</div>
-          <div><span style={{fontSize:10,fontWeight:600,color:(STATUS_CFG[j.status]||{color:"#6b7280"}).color}}>{(STATUS_CFG[j.status]||{label:j.status}).label}</span></div>
-        </div>)}
-      </div>
-    )}
-
-    {/* Board jobs not found in active Plexxis */}
-    {tab==='notActive'&&(data.board_not_in_plexxis.length===0?<div style={{padding:30,textAlign:"center",color:"#16a34a",fontWeight:600}}>All numbered board jobs match active Plexxis jobs</div>:
-      <div style={{backgroundColor:"white",borderRadius:10,overflow:"hidden",border:"1px solid #e5e7eb"}}>
-        <div style={{display:"grid",gridTemplateColumns:"0.8fr 2fr 1fr 1fr 1fr",padding:"10px 14px",backgroundColor:"#fff7ed",borderBottom:"1px solid #fed7aa",fontSize:10,fontWeight:700,color:"#9a3412",textTransform:"uppercase"}}>
-          <div>Job #</div><div>Name</div><div>Division</div><div>PM</div><div>Board Status</div>
-        </div>
-        {data.board_not_in_plexxis.map((j,i)=><div key={j.job_number} style={{display:"grid",gridTemplateColumns:"0.8fr 2fr 1fr 1fr 1fr",padding:"8px 14px",borderBottom:"1px solid #f3f4f6",fontSize:12,backgroundColor:i%2===0?"white":"#fffcf7"}}>
-          <div style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}}>{j.job_number}</div>
-          <div style={{fontWeight:600}}>{j.name}</div>
-          <div style={{color:"#6b7280"}}>{j.division}</div>
-          <div>{j.pm}</div>
-          <div style={{fontSize:10,color:(STATUS_CFG[j.status]||{color:"#6b7280"}).color,fontWeight:600}}>{(STATUS_CFG[j.status]||{label:j.status}).label}</div>
-        </div>)}
-      </div>
-    )}
-
-    {/* Matched — for reference */}
-    {tab==='matched'&&(data.matched.length===0?<div style={{padding:30,textAlign:"center",color:"#9ca3af"}}>No matched jobs</div>:
-      <div style={{backgroundColor:"white",borderRadius:10,overflow:"hidden",border:"1px solid #e5e7eb"}}>
-        <div style={{display:"grid",gridTemplateColumns:"0.7fr 1.8fr 1.8fr 0.8fr 0.8fr",padding:"10px 14px",backgroundColor:"#f0fdf4",borderBottom:"1px solid #bbf7d0",fontSize:10,fontWeight:700,color:"#166534",textTransform:"uppercase"}}>
-          <div>Job #</div><div>Board Name</div><div>Plexxis Name</div><div>Board PM</div><div>Plexxis PM</div>
-        </div>
-        {data.matched.map((j,i)=><div key={j.job_number} style={{display:"grid",gridTemplateColumns:"0.7fr 1.8fr 1.8fr 0.8fr 0.8fr",padding:"8px 14px",borderBottom:"1px solid #f3f4f6",fontSize:12,backgroundColor:i%2===0?"white":"#f7fdf9"}}>
-          <div style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,fontSize:11}}>{j.job_number}</div>
-          <div>{j.board_name}</div>
-          <div style={{color:"#6b7280"}}>{j.plexxis_name}</div>
-          <div>{j.board_pm}</div>
-          <div style={{color:"#6b7280"}}>{j.plexxis_pm}</div>
-        </div>)}
-      </div>
-    )}
-  </div>);
-}
-
-// ── Inventory View (unchanged from Phase 2A) ──
-function InventoryView({apiFetch,user}){
-  const[tab,setTab]=useState('dashboard');const[summary,setSummary]=useState(null);const[parts,setParts]=useState([]);const[counts,setCounts]=useState([]);
-  const[loading,setLoading]=useState(true);const[search,setSearch]=useState('');const[catFilter,setCatFilter]=useState('All');
-  const[countForm,setCountForm]=useState(null);const[countQty,setCountQty]=useState('');const[countNotes,setCountNotes]=useState('');const[submitting,setSubmitting]=useState(false);
-  const[storageData,setStorageData]=useState(null);const[showStorageForm,setShowStorageForm]=useState(false);const[storageEdit,setStorageEdit]=useState(null);
-  const[stForm,setStForm]=useState({name:'',description:'',facility:'Sky Warehouse',zone_type:'Indoor',sq_feet:0,covered:false,conditioned:false,max_pallets:0,current_utilization:0,notes:''});
-  const[stSubmitting,setStSubmitting]=useState(false);const[stDeleting,setStDeleting]=useState(null);
-  useEffect(()=>{loadSummary()},[]);
-  async function loadSummary(){setLoading(true);try{const s=await apiFetch('/api/inventory/summary');setSummary(s)}catch(e){console.error(e)}setLoading(false)}
-  async function loadParts(){setLoading(true);try{const q=search?`?search=${encodeURIComponent(search)}`:catFilter!=='All'?`?category=${encodeURIComponent(catFilter)}`:''
-    ;const p=await apiFetch('/api/inventory/parts'+q);setParts(p)}catch(e){console.error(e)}setLoading(false)}
-  async function loadCounts(){setLoading(true);try{const c=await apiFetch('/api/inventory/counts');setCounts(c)}catch(e){console.error(e)}setLoading(false)}
-  async function loadStorage(){setLoading(true);try{const d=await apiFetch('/api/inventory/storage');setStorageData(d)}catch(e){console.error(e)}setLoading(false)}
-  useEffect(()=>{if(tab==='parts')loadParts();else if(tab==='counts')loadCounts();else if(tab==='dashboard')loadSummary();else if(tab==='storage')loadStorage()},[tab]);
-  useEffect(()=>{if(tab==='parts')loadParts()},[search,catFilter]);
-  async function submitCount(){if(!countForm||countQty==='')return;setSubmitting(true);try{await apiFetch('/api/inventory/counts',{method:'POST',body:JSON.stringify({part_number:countForm.part_number,location_name:'Main',counted_qty:parseFloat(countQty),notes:countNotes||null})});setCountForm(null);setCountQty('');setCountNotes('');loadCounts();setTab('counts')}catch(e){alert(e.message)}setSubmitting(false)}
-  async function approveCount(id){try{await apiFetch(`/api/inventory/counts/${id}/approve`,{method:'POST'});loadCounts()}catch(e){alert(e.message)}}
-  async function rejectCount(id){try{await apiFetch(`/api/inventory/counts/${id}/reject`,{method:'POST'});loadCounts()}catch(e){alert(e.message)}}
-  function openStorageAdd(){setStorageEdit(null);setStForm({name:'',description:'',facility:'Sky Warehouse',zone_type:'Indoor',sq_feet:0,covered:false,conditioned:false,max_pallets:0,current_utilization:0,notes:''});setShowStorageForm(true)}
-  function openStorageEdit(loc){setStorageEdit(loc);setStForm({name:loc.name,description:loc.description||'',facility:loc.facility,zone_type:loc.zone_type||'Indoor',sq_feet:loc.sq_feet||0,covered:!!loc.covered,conditioned:!!loc.conditioned,max_pallets:loc.max_pallets||0,current_utilization:loc.current_utilization||0,notes:loc.notes||''});setShowStorageForm(true)}
-  async function submitStorage(){if(!stForm.name||!stForm.facility)return;setStSubmitting(true);try{const d=await apiFetch('/api/inventory/storage',{method:'POST',body:JSON.stringify(stForm)});setStorageData(d);setShowStorageForm(false)}catch(e){alert(e.message)}setStSubmitting(false)}
-  async function deleteStorage(id){if(!confirm('Delete this storage zone?'))return;setStDeleting(id);try{await apiFetch('/api/inventory/storage/'+id,{method:'DELETE'});loadStorage()}catch(e){alert(e.message)}setStDeleting(null)}
-  const S={card:{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:16,marginBottom:12}};
-
-  return(<div>
-    <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:16,flexWrap:"wrap"}}>
-      <h2 style={{fontSize:18,fontWeight:700}}>Sky Inventory</h2>
-      {summary&&<span style={{fontSize:11,fontWeight:600,padding:"3px 8px",borderRadius:5,backgroundColor:summary.sync_status==='connected'?"#dcfce7":"#fef3c7",color:summary.sync_status==='connected'?"#15803d":"#92400e"}}>{summary.sync_status==='connected'?`Synced ${timeAgo(summary.last_sync?.completed_at)}`:'Awaiting first sync'}</span>}
-      <div style={{display:"flex",gap:4}}>
-        {['dashboard','parts','counts','storage'].map(t=><button key={t} onClick={()=>setTab(t)} style={{padding:"4px 10px",borderRadius:5,border:tab===t?"1px solid #2563eb":"1px solid #d1d5db",background:tab===t?"#eff6ff":"white",color:tab===t?"#2563eb":"#374151",fontSize:11,fontWeight:600,cursor:"pointer",textTransform:"capitalize"}}>{t}</button>)}
-      </div>
-    </div>
-    {tab==='dashboard'&&(loading?<div style={{padding:40,textAlign:"center",color:"#9ca3af"}}>Loading...</div>:
-      !summary||summary.total_parts===0?
-      <div style={{...S.card,textAlign:"center",padding:40}}><div style={{fontSize:48,marginBottom:12}}>📦</div><div style={{fontSize:16,fontWeight:700,marginBottom:8}}>No Inventory Data Yet</div><div style={{fontSize:13,color:"#6b7280",maxWidth:400,margin:"0 auto"}}>Install fishbowl-sync.js at Sky to start syncing.</div></div>:
-      <div>
-        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(180px,1fr))",gap:12,marginBottom:16}}>
-          <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Total Parts</div><div style={{fontSize:28,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>{summary.total_parts.toLocaleString()}</div></div>
-          <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>With Stock</div><div style={{fontSize:28,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#16a34a"}}>{summary.parts_with_stock}</div></div>
-          <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Last Sync</div><div style={{fontSize:16,fontWeight:700,color:"#374151"}}>{timeAgo(summary.last_sync?.completed_at)}</div></div>
-        </div>
-        <div style={S.card}><div style={{fontSize:12,fontWeight:700,textTransform:"uppercase",color:"#6b7280",marginBottom:12}}>By Category</div>
-          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(200px,1fr))",gap:8}}>
-            {(summary.categories||[]).map(cat=>{const cc=CAT_COLORS[cat.category]||CAT_COLORS.Other;return<div key={cat.category} style={{padding:"10px 12px",borderRadius:6,borderLeft:`3px solid ${cc.color}`,backgroundColor:cc.bg,cursor:"pointer"}} onClick={()=>{setCatFilter(cat.category);setTab('parts')}}>
-              <div style={{fontSize:12,fontWeight:700,color:cc.color,marginBottom:4}}>{cat.category}</div>
-              <div style={{display:"flex",gap:12,fontSize:11,color:"#6b7280"}}><span><strong>{cat.part_count}</strong> parts</span><span><strong style={{color:"#16a34a"}}>{cat.with_stock}</strong> stocked</span></div>
-            </div>})}
-          </div>
-        </div>
-      </div>
-    )}
-    {tab==='parts'&&<div>
-      <div style={{display:"flex",gap:8,marginBottom:12,flexWrap:"wrap"}}>
-        <input value={search} onChange={e=>{setSearch(e.target.value);setCatFilter('All')}} placeholder="Search part # or description..." style={{padding:"6px 10px",borderRadius:6,border:"1px solid #d1d5db",fontSize:12,width:260}}/>
-        <select value={catFilter} onChange={e=>{setCatFilter(e.target.value);setSearch('')}} style={{padding:"6px 8px",borderRadius:6,border:"1px solid #d1d5db",fontSize:12}}><option value="All">All Categories</option>{Object.keys(CAT_COLORS).map(c=><option key={c}>{c}</option>)}</select>
-        <span style={{fontSize:11,color:"#9ca3af",alignSelf:"center"}}>{parts.length} parts</span>
-      </div>
-      {loading?<div style={{padding:40,textAlign:"center",color:"#9ca3af"}}>Loading...</div>:
-        parts.length===0?<div style={{padding:40,textAlign:"center",color:"#9ca3af"}}>No parts match</div>:
-        <div style={{backgroundColor:"white",borderRadius:10,overflow:"hidden",border:"1px solid #e5e7eb"}}>
-          <div style={{display:"grid",gridTemplateColumns:"1.2fr 2.5fr 0.6fr 0.6fr 0.8fr 0.8fr 0.6fr",padding:"10px 14px",backgroundColor:"#f9fafb",borderBottom:"1px solid #e5e7eb",fontSize:10,fontWeight:700,color:"#6b7280",textTransform:"uppercase"}}><div>Part #</div><div>Description</div><div>Cat</div><div>UOM</div><div style={{textAlign:"right"}}>On Hand</div><div style={{textAlign:"right"}}>Avg Cost</div><div></div></div>
-          {parts.slice(0,100).map((p,i)=>{const cc=CAT_COLORS[p.category]||CAT_COLORS.Other;return<div key={p.part_number} style={{display:"grid",gridTemplateColumns:"1.2fr 2.5fr 0.6fr 0.6fr 0.8fr 0.8fr 0.6fr",padding:"8px 14px",borderBottom:"1px solid #f3f4f6",fontSize:12,alignItems:"center",backgroundColor:i%2===0?"white":"#fafbfc"}}>
-            <div style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,fontSize:11}}>{p.part_number}</div>
-            <div style={{fontSize:11}}>{p.description}</div>
-            <div><span style={{fontSize:9,fontWeight:600,padding:"2px 5px",borderRadius:3,backgroundColor:cc.bg,color:cc.color}}>{p.category}</span></div>
-            <div style={{fontSize:11,color:"#6b7280"}}>{p.uom}</div>
-            <div style={{textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:p.qty_on_hand>0?"#16a34a":"#9ca3af"}}>{p.qty_on_hand>0?p.qty_on_hand:'—'}</div>
-            <div style={{textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontSize:11,color:"#6b7280"}}>{p.avg_cost>0?fmtMoney(p.avg_cost):'—'}</div>
-            <div><button onClick={()=>{setCountForm({part_number:p.part_number,part_description:p.description});setCountQty('');setCountNotes('')}} style={{fontSize:10,padding:"3px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",cursor:"pointer",color:"#6b7280",fontWeight:600}}>Count</button></div>
-          </div>})}
-        </div>
-      }
-    </div>}
-    {tab==='counts'&&<div>{loading?<div style={{padding:40,textAlign:"center",color:"#9ca3af"}}>Loading...</div>:
-      counts.length===0?<div style={{padding:40,textAlign:"center",color:"#9ca3af"}}>No cycle counts yet</div>:
-      <div style={{backgroundColor:"white",borderRadius:10,overflow:"hidden",border:"1px solid #e5e7eb"}}>
-        <div style={{display:"grid",gridTemplateColumns:"1fr 2fr 0.7fr 0.7fr 0.8fr 0.8fr 0.7fr 0.8fr",padding:"10px 14px",backgroundColor:"#f9fafb",borderBottom:"1px solid #e5e7eb",fontSize:10,fontWeight:700,color:"#6b7280",textTransform:"uppercase"}}><div>Part #</div><div>Description</div><div style={{textAlign:"right"}}>System</div><div style={{textAlign:"right"}}>Counted</div><div style={{textAlign:"right"}}>Variance</div><div>By</div><div>Status</div><div></div></div>
-        {counts.map((c,i)=>{const hv=c.variance!==0;const bv=Math.abs(c.variance_pct)>10;return<div key={c.id} style={{display:"grid",gridTemplateColumns:"1fr 2fr 0.7fr 0.7fr 0.8fr 0.8fr 0.7fr 0.8fr",padding:"8px 14px",borderBottom:"1px solid #f3f4f6",fontSize:11,alignItems:"center",backgroundColor:i%2===0?"white":"#fafbfc"}}>
-          <div style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,fontSize:10}}>{c.part_number}</div>
-          <div style={{fontSize:10}}>{c.part_description}</div>
-          <div style={{textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",color:"#6b7280"}}>{c.system_qty}</div>
-          <div style={{textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700}}>{c.counted_qty}</div>
-          <div style={{textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:!hv?"#16a34a":bv?"#dc2626":"#d97706"}}>{hv?(c.variance>0?'+':'')+c.variance:'✓'}</div>
-          <div style={{fontSize:10,color:"#6b7280"}}>{c.counted_by_name}</div>
-          <div><span style={{fontSize:9,fontWeight:600,padding:"2px 6px",borderRadius:3,backgroundColor:c.status==='approved'?"#dcfce7":c.status==='rejected'?"#fecaca":"#fef3c7",color:c.status==='approved'?"#15803d":c.status==='rejected'?"#dc2626":"#92400e",textTransform:"uppercase"}}>{c.status}</span></div>
-          <div>{c.status==='pending'&&<div style={{display:"flex",gap:4}}><button onClick={()=>approveCount(c.id)} style={{fontSize:9,padding:"2px 6px",borderRadius:3,border:"none",background:"#16a34a",color:"white",cursor:"pointer",fontWeight:600}}>✓</button><button onClick={()=>rejectCount(c.id)} style={{fontSize:9,padding:"2px 6px",borderRadius:3,border:"1px solid #fecaca",background:"#fef2f2",color:"#dc2626",cursor:"pointer",fontWeight:600}}>✕</button></div>}</div>
-        </div>})}
-      </div>
-    }</div>}
-    {tab==='storage'&&<div>{loading?<div style={{padding:40,textAlign:"center",color:"#9ca3af"}}>Loading...</div>:
-      <div>
-        {/* Facility Summary Cards */}
-        {storageData&&storageData.summary&&storageData.summary.length>0&&(
-          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:12,marginBottom:16}}>
-            {storageData.summary.map(fac=>{const pct=Math.round(fac.avg_utilization||0);const pctColor=pct>=80?"#dc2626":pct>=50?"#d97706":"#16a34a";
-              return<div key={fac.facility} style={{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:16,borderLeft:"4px solid #2563eb"}}>
-                <div style={{fontSize:14,fontWeight:700,color:"#111827",marginBottom:8}}>{fac.facility}</div>
-                <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,fontSize:12}}>
-                  <div><span style={{color:"#9ca3af"}}>Total Area</span><div style={{fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",fontSize:16}}>{(fac.total_sqft||0).toLocaleString()} <span style={{fontSize:10,fontWeight:500,color:"#6b7280"}}>sq ft</span></div></div>
-                  <div><span style={{color:"#9ca3af"}}>Covered</span><div style={{fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",fontSize:16}}>{(fac.covered_sqft||0).toLocaleString()} <span style={{fontSize:10,fontWeight:500,color:"#6b7280"}}>sq ft</span></div></div>
-                  <div><span style={{color:"#9ca3af"}}>Pallet Capacity</span><div style={{fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",fontSize:16}}>{fac.total_pallets||0}</div></div>
-                  <div><span style={{color:"#9ca3af"}}>Avg Utilization</span><div style={{fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",fontSize:16,color:pctColor}}>{pct}%</div></div>
                 </div>
-              </div>})}
-          </div>
-        )}
-
-        {/* Zone List */}
-        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:12}}>
-          <div style={{fontSize:14,fontWeight:700,color:"#374151"}}>Storage Zones {storageData&&storageData.locations&&<span style={{fontWeight:500,color:"#9ca3af"}}>({storageData.locations.length})</span>}</div>
-          <button onClick={openStorageAdd} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"#2563eb",color:"white",fontSize:12,fontWeight:600,cursor:"pointer"}}>+ Add Zone</button>
-        </div>
-
-        {(!storageData||!storageData.locations||storageData.locations.length===0)?
-          <div style={{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:40,textAlign:"center"}}>
-            <div style={{fontSize:36,marginBottom:8}}>🏗️</div>
-            <div style={{fontSize:14,fontWeight:700,marginBottom:4}}>No Storage Zones Defined</div>
-            <div style={{fontSize:12,color:"#6b7280",marginBottom:12}}>Map your warehouse and yard zones so the system knows physical constraints for staging.</div>
-            <button onClick={openStorageAdd} style={{padding:"8px 20px",borderRadius:6,border:"none",background:"#2563eb",color:"white",fontSize:12,fontWeight:600,cursor:"pointer"}}>Add First Zone</button>
-          </div>
-        :
-          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(320px,1fr))",gap:10}}>
-            {storageData.locations.map(loc=>{const pct=loc.current_utilization||0;const pctColor=pct>=80?"#dc2626":pct>=50?"#d97706":"#16a34a";
-              const isCovered=!!loc.covered;const isCond=!!loc.conditioned;
-              const facColor=loc.facility==='Sky Warehouse'?"#2563eb":"#16a34a";
-              return<div key={loc.id} style={{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",overflow:"hidden"}}>
-                <div style={{height:3,backgroundColor:facColor}}/>
-                <div style={{padding:"12px 14px"}}>
-                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:6}}>
-                    <div>
-                      <div style={{fontSize:13,fontWeight:700,color:"#111827"}}>{loc.name}</div>
-                      <div style={{fontSize:10,fontWeight:600,color:facColor,marginTop:2}}>{loc.facility}</div>
-                    </div>
-                    <div style={{display:"flex",gap:4}}>
-                      <button onClick={()=>openStorageEdit(loc)} style={{fontSize:10,padding:"3px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",cursor:"pointer",color:"#6b7280",fontWeight:600}}>Edit</button>
-                      {user&&user.role==='admin'&&<button onClick={()=>deleteStorage(loc.id)} disabled={stDeleting===loc.id} style={{fontSize:10,padding:"3px 8px",borderRadius:4,border:"1px solid #fecaca",background:"#fef2f2",cursor:"pointer",color:"#dc2626",fontWeight:600,opacity:stDeleting===loc.id?0.5:1}}>{stDeleting===loc.id?"...":"Del"}</button>}
-                    </div>
-                  </div>
-                  <div style={{display:"flex",gap:4,marginBottom:8,flexWrap:"wrap"}}>
-                    <span style={{fontSize:9,fontWeight:600,padding:"2px 6px",borderRadius:3,backgroundColor:isCovered?"#dcfce7":"#fef3c7",color:isCovered?"#15803d":"#92400e"}}>{isCovered?"COVERED":"OPEN"}</span>
-                    {isCond&&<span style={{fontSize:9,fontWeight:600,padding:"2px 6px",borderRadius:3,backgroundColor:"#eff6ff",color:"#2563eb"}}>CONDITIONED</span>}
-                    <span style={{fontSize:9,fontWeight:600,padding:"2px 6px",borderRadius:3,backgroundColor:"#f3f4f6",color:"#6b7280"}}>{loc.zone_type||'General'}</span>
-                  </div>
-                  <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:6,fontSize:11,marginBottom:8}}>
-                    <div><span style={{color:"#9ca3af",fontSize:10}}>Area</span><div style={{fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>{(loc.sq_feet||0).toLocaleString()} sf</div></div>
-                    <div><span style={{color:"#9ca3af",fontSize:10}}>Pallets</span><div style={{fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>{loc.max_pallets||0}</div></div>
-                    <div><span style={{color:"#9ca3af",fontSize:10}}>Utilization</span><div style={{fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:pctColor}}>{pct}%</div></div>
-                  </div>
-                  <div style={{height:4,borderRadius:2,backgroundColor:"#f3f4f6",overflow:"hidden"}}><div style={{height:"100%",borderRadius:2,width:pct+"%",backgroundColor:pctColor,transition:"width 0.3s"}}/></div>
-                  {loc.description&&<div style={{fontSize:11,color:"#6b7280",fontStyle:"italic",marginTop:6}}>{loc.description}</div>}
-                  {loc.notes&&<div style={{fontSize:11,color:"#9ca3af",marginTop:4}}>{loc.notes}</div>}
+                <div style={{display:"flex",gap:16,fontSize:12,marginBottom:6,flexWrap:"wrap"}}>
+                  <div><span style={{color:"#9ca3af"}}>Field: </span><strong style={{textTransform:"capitalize"}}>{s.field_name.replace(/_/g,' ')}</strong></div>
+                  <div><span style={{color:"#9ca3af"}}>Current: </span><strong>{s.current_value||"—"}</strong></div>
+                  <div><span style={{color:"#16a34a"}}>→ </span><strong style={{color:"#16a34a"}}>{s.suggested_value}</strong></div>
                 </div>
-              </div>})}
-          </div>
-        }
-
-        {/* Add/Edit Storage Zone Modal */}
-        {showStorageForm&&<div style={{position:"fixed",inset:0,zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center"}} onClick={()=>setShowStorageForm(false)}>
-          <div style={{position:"fixed",inset:0,backgroundColor:"rgba(0,0,0,0.5)"}}/>
-          <div onClick={e=>e.stopPropagation()} style={{position:"relative",backgroundColor:"white",borderRadius:12,padding:24,width:480,maxHeight:"90vh",overflowY:"auto",boxShadow:"0 20px 60px rgba(0,0,0,0.3)"}}>
-            <h2 style={{fontSize:16,fontWeight:700,marginBottom:4}}>{storageEdit?"Edit Zone":"Add Storage Zone"}</h2>
-            <p style={{fontSize:12,color:"#6b7280",marginBottom:16}}>Define a physical storage area at one of your facilities.</p>
-            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
-              <div style={{gridColumn:"1/3"}}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Zone Name</div><input value={stForm.name} onChange={e=>setStForm({...stForm,name:e.target.value})} placeholder="e.g. Main Warehouse Floor" style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}} disabled={!!storageEdit}/></div>
-              <div><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Facility</div><select value={stForm.facility} onChange={e=>setStForm({...stForm,facility:e.target.value})} style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}><option>Sky Warehouse</option><option>7811 Iron Bridge Road</option></select></div>
-              <div><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Zone Type</div><select value={stForm.zone_type} onChange={e=>setStForm({...stForm,zone_type:e.target.value})} style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}><option>Indoor</option><option>Covered Outdoor</option><option>Uncovered Outdoor</option><option>Office/Conditioned</option></select></div>
-              <div><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Square Feet</div><input type="number" value={stForm.sq_feet} onChange={e=>setStForm({...stForm,sq_feet:parseFloat(e.target.value)||0})} style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}/></div>
-              <div><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Max Pallets</div><input type="number" value={stForm.max_pallets} onChange={e=>setStForm({...stForm,max_pallets:parseInt(e.target.value)||0})} style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}/></div>
-              <div><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Current Utilization %</div><input type="number" min="0" max="100" value={stForm.current_utilization} onChange={e=>setStForm({...stForm,current_utilization:parseFloat(e.target.value)||0})} style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}/></div>
-              <div style={{display:"flex",alignItems:"center",gap:12,gridColumn:"1/3"}}>
-                <label style={{display:"flex",alignItems:"center",gap:4,fontSize:12,cursor:"pointer"}}><input type="checkbox" checked={stForm.covered} onChange={e=>setStForm({...stForm,covered:e.target.checked})}/> Covered</label>
-                <label style={{display:"flex",alignItems:"center",gap:4,fontSize:12,cursor:"pointer"}}><input type="checkbox" checked={stForm.conditioned} onChange={e=>setStForm({...stForm,conditioned:e.target.checked})}/> Climate Controlled</label>
-              </div>
-              <div style={{gridColumn:"1/3"}}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Description</div><input value={stForm.description} onChange={e=>setStForm({...stForm,description:e.target.value})} placeholder="What's stored here, any constraints" style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}/></div>
-              <div style={{gridColumn:"1/3"}}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Notes</div><input value={stForm.notes} onChange={e=>setStForm({...stForm,notes:e.target.value})} placeholder="Access notes, restrictions, etc." style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}/></div>
-            </div>
-            <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:16}}>
-              <button onClick={()=>setShowStorageForm(false)} style={{padding:"8px 16px",borderRadius:6,border:"1px solid #d1d5db",background:"white",fontSize:12,fontWeight:600,cursor:"pointer"}}>Cancel</button>
-              <button onClick={submitStorage} disabled={stSubmitting||!stForm.name} style={{padding:"8px 20px",borderRadius:6,border:"none",background:"#2563eb",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",opacity:(stSubmitting||!stForm.name)?0.5:1}}>{stSubmitting?"Saving...":(storageEdit?"Save Changes":"Add Zone")}</button>
-            </div>
-          </div>
-        </div>}
-      </div>
-    }</div>}
-    
-        {countForm&&<div style={{position:"fixed",inset:0,zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center"}} onClick={()=>setCountForm(null)}>
-      <div style={{position:"fixed",inset:0,backgroundColor:"rgba(0,0,0,0.5)"}}/>
-      <div onClick={e=>e.stopPropagation()} style={{position:"relative",backgroundColor:"white",borderRadius:12,padding:24,width:400,boxShadow:"0 20px 60px rgba(0,0,0,0.3)"}}>
-        <h2 style={{fontSize:16,fontWeight:700,marginBottom:4}}>Cycle Count</h2>
-        <div style={{fontSize:12,color:"#6b7280",marginBottom:16}}><span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}}>{countForm.part_number}</span> — {countForm.part_description}</div>
-        <div style={{marginBottom:12}}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Physical Count</div><input type="number" value={countQty} onChange={e=>setCountQty(e.target.value)} placeholder="Quantity on hand" autoFocus style={{width:"100%",padding:"10px 12px",borderRadius:6,border:"1px solid #d1d5db",fontSize:16,fontFamily:"'IBM Plex Mono',monospace",fontWeight:700}}/></div>
-        <div style={{marginBottom:16}}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Notes</div><input value={countNotes} onChange={e=>setCountNotes(e.target.value)} placeholder="Optional" style={{width:"100%",padding:"8px 12px",borderRadius:6,border:"1px solid #d1d5db",fontSize:12}}/></div>
-        <div style={{display:"flex",justifyContent:"flex-end",gap:8}}>
-          <button onClick={()=>setCountForm(null)} style={{padding:"8px 16px",borderRadius:6,border:"1px solid #d1d5db",background:"white",fontSize:12,fontWeight:600,cursor:"pointer"}}>Cancel</button>
-          <button onClick={submitCount} disabled={submitting||countQty===''} style={{padding:"8px 20px",borderRadius:6,border:"none",background:"#16a34a",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",opacity:(submitting||countQty==='')?0.5:1}}>{submitting?"Saving...":"Submit Count"}</button>
-        </div>
-      </div>
-    </div>}
-  </div>);
-}
-
-
-// ═══════════════════════════════════════════
-// MATERIAL PIPELINE VIEW
-// ═══════════════════════════════════════════
-function PipelineView({apiFetch,user,jobs,refreshJobs}){
-  const[fPM,setFPM]=useState("All");const[fDiv,setFDiv]=useState("All");const[matUpdating,setMatUpdating]=useState(null);
-  const[editingId,setEditingId]=useState(null);
-
-  // Flatten: standalone jobs + package project scopes (child jobs with real trades)
-  const pipelineJobs=useMemo(()=>{
-    const flat=[];
-    jobs.forEach(j=>{
-      if(j.status==='done')return;
-      if(j.division==='Package Project'){
-        // Include each scope as its own pipeline item, tag with parent name
-        (j.scopes||[]).forEach(s=>{
-          if(s.status!=='done') flat.push({...s,_parentName:j.name,_parentJobNumber:j.job_number});
-        });
-      } else {
-        flat.push(j);
-      }
-    });
-    return flat.filter(j=>{
-      if(fPM!=="All"&&j.pm!==fPM)return false;
-      if(fDiv!=="All"&&j.division!==fDiv)return false;
-      return true;
-    });
-  },[jobs,fPM,fDiv]);
-
-  // Group by material status
-  const byStage=useMemo(()=>{
-    const g={};Object.keys(MAT_STAGES).forEach(s=>g[s]=[]);
-    pipelineJobs.forEach(j=>{const s=j.material_status||'not_started';if(g[s])g[s].push(j);else g.not_started.push(j)});
-    return g;
-  },[pipelineJobs]);
-
-  // Summary counts
-  const totalActive=pipelineJobs.length;
-  const needsSetup=byStage.not_started?.length||0;
-  const inSubmittals=(byStage.submittals_pending?.length||0)+(byStage.submittals_sent?.length||0);
-  const readyToOrder=(byStage.approved?.length||0)+(byStage.queued?.length||0)+(byStage.released?.length||0);
-  const inFulfillment=(byStage.ordered?.length||0)+(byStage.received?.length||0)+(byStage.staged?.length||0);
-
-  async function advanceJob(job,newStatus){
-    setMatUpdating(job.id);
-    try{
-      await apiFetch('/api/jobs/'+job.id+'/material',{method:'PUT',body:JSON.stringify({material_status:newStatus,material_path:job.material_path||'standard'})});
-      refreshJobs();
-    }catch(e){alert(e.message)}
-    setMatUpdating(null);
-  }
-
-  async function setPath(job,path){
-    setMatUpdating(job.id);
-    try{
-      await apiFetch('/api/jobs/'+job.id+'/material',{method:'PUT',body:JSON.stringify({material_status:job.material_status||'not_started',material_path:path})});
-      refreshJobs();
-    }catch(e){alert(e.message)}
-    setMatUpdating(null);
-  }
-
-  // Direct status jump — for corrections
-  async function jumpStatus(job,newStatus){
-    setMatUpdating(job.id);
-    try{
-      await apiFetch('/api/jobs/'+job.id+'/material',{method:'PUT',body:JSON.stringify({material_status:newStatus,material_path:job.material_path||'standard'})});
-      setEditingId(null);
-      refreshJobs();
-    }catch(e){alert(e.message)}
-    setMatUpdating(null);
-  }
-
-  // Pipeline columns — group related stages
-  const columns=[
-    {key:'setup',label:'Needs Setup',stages:['not_started'],color:'#9ca3af',bg:'#f9fafb',border:'#e5e7eb'},
-    {key:'submittals',label:'Submittals',stages:['submittals_pending','submittals_sent'],color:'#2563eb',bg:'#eff6ff',border:'#bfdbfe'},
-    {key:'approved',label:'Approved / Queued',stages:['approved','queued'],color:'#16a34a',bg:'#f0fdf4',border:'#bbf7d0'},
-    {key:'purchasing',label:'Released / Ordered',stages:['released','ordered'],color:'#ea580c',bg:'#fff7ed',border:'#fed7aa'},
-    {key:'fulfillment',label:'Received / Staged / Billed',stages:['received','staged','billed'],color:'#4338ca',bg:'#eef2ff',border:'#c7d2fe'},
-  ];
-
-  // Get valid stages for a given material path
-  function getFlowStages(mp){
-    if(mp==='residential_stone') return STONE_FLOW;
-    if(mp==='no_submittals') return NO_SUB_FLOW;
-    return STANDARD_FLOW;
-  }
-
-  const S={card:{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:14}};
-
-  return(<div>
-    <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:16,flexWrap:"wrap"}}>
-      <h2 style={{fontSize:18,fontWeight:700}}>Material Pipeline</h2>
-      <span style={{fontSize:12,color:"#6b7280"}}>{totalActive} active jobs</span>
-      <div style={{flex:1}}/>
-      <select value={fDiv} onChange={e=>setFDiv(e.target.value)} style={{padding:"5px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}>
-        <option value="All">All Types</option>{Object.keys(DIVISIONS).filter(d=>d!=='Package Project').map(d=><option key={d}>{d}</option>)}
-      </select>
-      <select value={fPM} onChange={e=>setFPM(e.target.value)} style={{padding:"5px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}>
-        <option value="All">All PMs</option>{[...new Set(pipelineJobs.map(j=>j.pm))].sort().map(p=><option key={p}>{p}</option>)}
-      </select>
-    </div>
-
-    {/* Summary Cards */}
-    <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginBottom:16}}>
-      <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Needs Setup</div><div style={{fontSize:24,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:needsSetup>0?"#d97706":"#16a34a"}}>{needsSetup}</div></div>
-      <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>In Submittals</div><div style={{fontSize:24,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#2563eb"}}>{inSubmittals}</div></div>
-      <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Ready to Order</div><div style={{fontSize:24,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#16a34a"}}>{readyToOrder}</div></div>
-      <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>In Fulfillment</div><div style={{fontSize:24,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#4338ca"}}>{inFulfillment}</div></div>
-    </div>
-
-    {/* Kanban Columns */}
-    <div style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:10,alignItems:"start"}}>
-      {columns.map(col=>{
-        const colJobs=col.stages.flatMap(s=>byStage[s]||[]);
-        return<div key={col.key}>
-          <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:8,padding:"8px 10px",backgroundColor:col.bg,borderRadius:8,border:`1px solid ${col.border}`}}>
-            <span style={{fontSize:11,fontWeight:700,color:col.color}}>{col.label}</span>
-            <span style={{marginLeft:"auto",fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:col.color}}>{colJobs.length}</span>
-          </div>
-          <div style={{display:"flex",flexDirection:"column",gap:6}}>
-            {colJobs.map(j=>{
-              const d=DIVISIONS[j.division]||{color:"#6b7280",bg:"#f9fafb"};
-              const ms=MAT_STAGES[j.material_status||'not_started'];
-              const mp=j.material_path||'standard';
-              const nextSt=getNextStatus(j.material_status||'not_started',mp);
-              const prevSt=getPrevStatus(j.material_status||'not_started',mp);
-              const isUpdating=matUpdating===j.id;
-              const isEditing=editingId===j.id;
-              const canEdit=user&&(user.role==='admin'||j.pm===user.display_name);
-              const flowStages=getFlowStages(mp);
-              return<div key={j.id} style={{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:"10px 12px",borderLeft:`3px solid ${d.color}`}}>
-                <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:4}}>
-                  <span style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:3,backgroundColor:d.bg,color:d.color,textTransform:"uppercase"}}>{j.division}</span>
-                  <span style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:3,backgroundColor:ms.bg,color:ms.color,border:`1px solid ${ms.color}33`,cursor:canEdit?"pointer":"default"}} onClick={()=>{if(canEdit)setEditingId(isEditing?null:j.id)}} title={canEdit?"Click to change status":""}>{ms.short}{canEdit&&<span style={{marginLeft:2,fontSize:8}}>✎</span>}</span>
-                </div>
-                <div style={{fontSize:12,fontWeight:700,color:"#111827",marginBottom:2,lineHeight:1.3}}>{j.name}</div>
-                {/* Show parent package project name if this is a scope */}
-                {j._parentName&&<div style={{fontSize:9,color:"#ea580c",fontWeight:600,marginBottom:2}}>↳ {j._parentName}{j._parentJobNumber?' · '+j._parentJobNumber:''}</div>}
-                <div style={{fontSize:10,color:"#9ca3af",marginBottom:4}}>
-                  {j.job_number&&!j._parentName&&<span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#6b7280",marginRight:6}}>{j.job_number}</span>}
-                  {j.pm}
-                </div>
-                {/* Direct status edit dropdown */}
-                {isEditing&&canEdit&&(
-                  <div style={{marginBottom:4,padding:6,backgroundColor:"#f9fafb",borderRadius:4,border:"1px solid #e5e7eb"}}>
-                    <div style={{fontSize:9,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:3}}>Jump to stage:</div>
-                    <div style={{display:"flex",flexDirection:"column",gap:2}}>
-                      {flowStages.map(st=>{
-                        const stg=MAT_STAGES[st];const isCurrent=(j.material_status||'not_started')===st;
-                        return<button key={st} onClick={()=>{if(!isCurrent)jumpStatus(j,st)}} disabled={isCurrent||isUpdating} style={{fontSize:10,padding:"3px 6px",borderRadius:3,border:isCurrent?"2px solid "+stg.color:"1px solid #e5e7eb",background:isCurrent?stg.bg:"white",color:isCurrent?stg.color:"#374151",cursor:isCurrent?"default":"pointer",fontWeight:isCurrent?700:500,textAlign:"left",opacity:isUpdating?.5:1}}>{isCurrent?"● ":""}{stg.label}</button>;
-                      })}
-                    </div>
-                    <button onClick={()=>setEditingId(null)} style={{fontSize:9,marginTop:4,padding:"2px 6px",borderRadius:3,border:"1px solid #d1d5db",background:"white",color:"#6b7280",cursor:"pointer"}}>Cancel</button>
-                  </div>
-                )}
-                {/* Path selector for not_started jobs */}
-                {(j.material_status||'not_started')==='not_started'&&canEdit&&!isEditing&&(
-                  <div style={{marginBottom:4}}>
-                    <select value={mp} onChange={e=>setPath(j,e.target.value)} style={{width:"100%",padding:"3px 6px",borderRadius:4,border:"1px solid #d1d5db",fontSize:10,color:"#374151"}} onClick={e=>e.stopPropagation()}>
-                      {Object.entries(MAT_PATHS).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}
-                    </select>
-                  </div>
-                )}
-                {/* Dates */}
-                {!isEditing&&<div style={{fontSize:9,color:"#9ca3af",marginBottom:4}}>
-                  {j.submittal_sent_date&&<span>Sent {fmtD(j.submittal_sent_date)} · </span>}
-                  {j.submittal_approved_date&&<span>Appr {fmtD(j.submittal_approved_date)} · </span>}
-                  {j.queued_date&&<span>Q {fmtD(j.queued_date)} · </span>}
-                  {j.released_date&&<span>Rel {fmtD(j.released_date)}</span>}
+                {s.reason&&<div style={{fontSize:11,color:"#6b7280",fontStyle:"italic",marginBottom:8}}>{s.reason}</div>}
+                {isPending&&<div style={{display:"flex",gap:6}}>
+                  <button onClick={()=>approve(s.id)} style={{padding:"5px 14px",borderRadius:5,border:"none",background:"#16a34a",color:"white",fontSize:11,fontWeight:600,cursor:"pointer"}}>Approve</button>
+                  <button onClick={()=>reject(s.id)} style={{padding:"5px 14px",borderRadius:5,border:"1px solid #fecaca",background:"#fef2f2",color:"#dc2626",fontSize:11,fontWeight:600,cursor:"pointer"}}>Reject</button>
                 </div>}
-                {/* Advance / Back buttons */}
-                {canEdit&&!isEditing&&<div style={{display:"flex",gap:4}}>
-                  {prevSt&&<button onClick={()=>advanceJob(j,prevSt)} disabled={isUpdating} style={{flex:"0 0 auto",fontSize:10,padding:"4px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",color:"#6b7280",cursor:"pointer",fontWeight:600,opacity:isUpdating?.5:1}} title={"Back to "+MAT_STAGES[prevSt].label}>←</button>}
-                  {nextSt&&<button onClick={()=>advanceJob(j,nextSt)} disabled={isUpdating} style={{flex:1,fontSize:10,padding:"4px 8px",borderRadius:4,border:"none",background:MAT_STAGES[nextSt].color,color:"white",cursor:"pointer",fontWeight:600,opacity:isUpdating?.5:1}}>{isUpdating?'...':"→ "+MAT_STAGES[nextSt].label}</button>}
-                </div>}
-              </div>})}
-            {!colJobs.length&&<div style={{padding:16,textAlign:"center",fontSize:11,color:"#d1d5db",fontStyle:"italic"}}>No jobs</div>}
-          </div>
-        </div>})}
-    </div>
-  </div>);
-}
-
-
-// ═══════════════════════════════════════════
-// PHASE 2E: STORED MATERIAL BILLING ENGINE
-// ═══════════════════════════════════════════
-function BillingView({apiFetch,user}){
-  const[tab,setTab]=useState('engine');// engine | cycles | history
-  const[aggr,setAggr]=useState(100);
-  const[preview,setPreview]=useState(null);const[previewLoading,setPreviewLoading]=useState(false);
-  const[dashboard,setDashboard]=useState(null);const[dashLoading,setDashLoading]=useState(true);
-  const[cycles,setCycles]=useState([]);
-  const[activeCycle,setActiveCycle]=useState(null);const[cycleLoading,setCycleLoading]=useState(false);
-  const[generating,setGenerating]=useState(false);const[submitting,setSubmitting]=useState(false);
-
-  // Load dashboard on mount
-  useEffect(()=>{
-    loadDashboard();
-    loadCycles();
-  },[]);
-
-  async function loadDashboard(){
-    setDashLoading(true);
-    try{const d=await apiFetch('/api/billing/dashboard');setDashboard(d)}catch(e){console.error(e)}
-    setDashLoading(false);
-  }
-
-  async function loadCycles(){
-    try{const c=await apiFetch('/api/billing/cycles');setCycles(c)}catch(e){console.error(e)}
-  }
-
-  async function loadPreview(){
-    setPreviewLoading(true);
-    try{const p=await apiFetch('/api/billing/preview?aggressiveness='+aggr);setPreview(p)}catch(e){alert(e.message)}
-    setPreviewLoading(false);
-  }
-
-  async function loadCycleDetail(id){
-    setCycleLoading(true);
-    try{const c=await apiFetch('/api/billing/cycles/'+id);setActiveCycle(c)}catch(e){alert(e.message)}
-    setCycleLoading(false);
-  }
-
-  async function generateCycle(){
-    if(!preview||!preview.items.length)return;
-    const now=new Date();
-    const m=now.getMonth()+1,y=now.getFullYear();
-    setGenerating(true);
-    try{
-      const cycle=await apiFetch('/api/billing/cycles',{method:'POST',body:JSON.stringify({
-        cycle_month:m,cycle_year:y,aggressiveness:aggr,items:preview.items,
-        notes:'Generated at '+aggr+'% aggressiveness'
-      })});
-      setActiveCycle(cycle);setTab('cycles');loadCycles();loadDashboard();
-    }catch(e){alert(e.message)}
-    setGenerating(false);
-  }
-
-  async function submitCycle(id){
-    if(!confirm('Submit this billing cycle? This will advance staged jobs to "billed" status.'))return;
-    setSubmitting(true);
-    try{
-      const c=await apiFetch('/api/billing/cycles/'+id+'/submit',{method:'POST'});
-      setActiveCycle(c);loadCycles();loadDashboard();
-    }catch(e){alert(e.message)}
-    setSubmitting(false);
-  }
-
-  async function deleteCycle(id){
-    if(!confirm('Delete this draft cycle?'))return;
-    try{await apiFetch('/api/billing/cycles/'+id,{method:'DELETE'});setActiveCycle(null);loadCycles();loadDashboard()}catch(e){alert(e.message)}
-  }
-
-  async function updateItem(itemId,updates){
-    try{
-      await apiFetch('/api/billing/items/'+itemId,{method:'PUT',body:JSON.stringify(updates)});
-      if(activeCycle)loadCycleDetail(activeCycle.id);
-    }catch(e){alert(e.message)}
-  }
-
-  const S={card:{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:14}};
-  const now=new Date();
-  const currentMonthLabel=now.toLocaleDateString('en-US',{month:'long',year:'numeric'});
-  const day19=new Date(now.getFullYear(),now.getMonth(),19);
-  const daysUntil19=Math.ceil((day19-now)/(1000*60*60*24));
-  const billingWindowOpen=daysUntil19>=0&&daysUntil19<=19;
-
-  // Aggressiveness label
-  function aggrLabel(v){if(v>=100)return'Maximum — Pull everything billable';if(v>=75)return'High — Material in motion (ordered+)';if(v>=50)return'Medium — Material at hand (received+)';if(v>=25)return'Conservative — Staged only';return'Off — No pre-purchasing'}
-  const aggrColor=aggr>=100?'#16a34a':aggr>=75?'#2563eb':aggr>=50?'#d97706':aggr>=25?'#ea580c':'#dc2626';
-
-  return(<div>
-    <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:16,flexWrap:"wrap"}}>
-      <h2 style={{fontSize:18,fontWeight:700}}>Stored Material Billing</h2>
-      <div style={{display:"flex",gap:4}}>
-        {[['engine','Engine'],['cycles','Cycles'],['history','History']].map(([k,l])=>
-          <button key={k} onClick={()=>setTab(k)} style={{padding:"4px 10px",borderRadius:5,border:tab===k?"1px solid #4338ca":"1px solid #d1d5db",background:tab===k?"#eef2ff":"white",color:tab===k?"#4338ca":"#374151",fontSize:11,fontWeight:600,cursor:"pointer"}}>{l}</button>
-        )}
-      </div>
-      <div style={{flex:1}}/>
-      {billingWindowOpen&&<span style={{fontSize:11,fontWeight:700,padding:"3px 10px",borderRadius:10,backgroundColor:"#dcfce7",color:"#15803d"}}>Billing window: {daysUntil19<=0?'TODAY':'in '+daysUntil19+'d'}</span>}
-      {!billingWindowOpen&&daysUntil19<0&&<span style={{fontSize:11,fontWeight:600,padding:"3px 10px",borderRadius:10,backgroundColor:"#fef3c7",color:"#92400e"}}>Past billing date — next cycle {new Date(now.getFullYear(),now.getMonth()+1,19).toLocaleDateString('en-US',{month:'short',day:'numeric'})}</span>}
-    </div>
-
-    {/* ═══ DASHBOARD CARDS ═══ */}
-    {!dashLoading&&dashboard&&<div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginBottom:16}}>
-      <div style={S.card}>
-        <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Staged / Ready</div>
-        <div style={{fontSize:24,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#4338ca"}}>{dashboard.staged_jobs_count}</div>
-        <div style={{fontSize:10,color:"#9ca3af"}}>jobs with material staged or in transit</div>
-      </div>
-      <div style={S.card}>
-        <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Current Cycle</div>
-        <div style={{fontSize:16,fontWeight:700,color:dashboard.current_cycle?"#16a34a":"#d97706"}}>{dashboard.current_cycle?dashboard.current_cycle.status.toUpperCase():'NOT GENERATED'}</div>
-        <div style={{fontSize:10,color:"#9ca3af"}}>{currentMonthLabel}</div>
-      </div>
-      <div style={S.card}>
-        <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Cycles Submitted</div>
-        <div style={{fontSize:24,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#16a34a"}}>{dashboard.submitted_cycles}</div>
-      </div>
-      <div style={S.card}>
-        <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Total Billed</div>
-        <div style={{fontSize:20,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#16a34a"}}>{fmtMoney(dashboard.total_billed_all_time)}</div>
-        <div style={{fontSize:10,color:"#9ca3af"}}>all-time stored material</div>
-      </div>
-    </div>}
-
-    {/* ═══ ENGINE TAB ═══ */}
-    {tab==='engine'&&<div>
-      {/* Aggressiveness Dial */}
-      <div style={{backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:20,marginBottom:16}}>
-        <div style={{display:"flex",alignItems:"center",gap:16,marginBottom:12}}>
-          <div style={{flex:1}}>
-            <div style={{fontSize:13,fontWeight:700,color:"#111827",marginBottom:4}}>Aggressiveness Dial</div>
-            <div style={{fontSize:11,color:"#6b7280"}}>{aggrLabel(aggr)}</div>
-          </div>
-          <div style={{fontSize:32,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:aggrColor}}>{aggr}%</div>
-        </div>
-        <div style={{display:"flex",alignItems:"center",gap:12}}>
-          <span style={{fontSize:10,color:"#9ca3af",minWidth:20}}>0%</span>
-          <input type="range" min="0" max="100" step="25" value={aggr} onChange={e=>setAggr(parseInt(e.target.value))}
-            style={{flex:1,height:8,borderRadius:4,cursor:"pointer",accentColor:aggrColor}} />
-          <span style={{fontSize:10,color:"#9ca3af",minWidth:30}}>100%</span>
-          <button onClick={loadPreview} disabled={previewLoading||aggr===0} style={{padding:"8px 20px",borderRadius:6,border:"none",background:aggr===0?"#d1d5db":"#4338ca",color:"white",fontSize:12,fontWeight:600,cursor:aggr===0?"not-allowed":"pointer",opacity:previewLoading?.7:1,marginLeft:8}}>
-            {previewLoading?'Scanning...':'Scan Pipeline'}
-          </button>
-        </div>
-        {/* Quick-set buttons */}
-        <div style={{display:"flex",gap:6,marginTop:10}}>
-          {[{v:100,l:'Max (100%)'},{v:75,l:'High (75%)'},{v:50,l:'Medium (50%)'},{v:25,l:'Conservative (25%)'}].map(b=>
-            <button key={b.v} onClick={()=>setAggr(b.v)} style={{padding:"4px 10px",borderRadius:4,border:aggr===b.v?"2px solid "+aggrColor:"1px solid #d1d5db",background:aggr===b.v?"#f5f3ff":"white",color:aggr===b.v?"#4338ca":"#6b7280",fontSize:10,fontWeight:600,cursor:"pointer"}}>{b.l}</button>
-          )}
-        </div>
-      </div>
-
-      {/* Preview Results */}
-      {preview&&<div>
-        {/* Summary */}
-        <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginBottom:12}}>
-          <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Billable Items</div><div style={{fontSize:24,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#4338ca"}}>{preview.summary.total_items}</div></div>
-          <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Material Billable</div><div style={{fontSize:20,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#16a34a"}}>{fmtMoney(preview.summary.total_billable)}</div></div>
-          <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Cost to Release</div><div style={{fontSize:20,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#dc2626"}}>{fmtMoney(preview.summary.total_cost)}</div></div>
-          <div style={S.card}><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Margin</div><div style={{fontSize:20,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:preview.summary.margin_pct>=25?"#16a34a":"#d97706"}}>{fmtMoney(preview.summary.total_margin)} <span style={{fontSize:14}}>({preview.summary.margin_pct}%)</span></div></div>
-        </div>
-
-        {/* Data source indicator */}
-        <div style={{display:"flex",gap:8,marginBottom:12,flexWrap:"wrap",alignItems:"center"}}>
-          <span style={{fontSize:10,fontWeight:600,color:"#6b7280"}}>Data Source:</span>
-          {(preview.summary.sov_count||0)>0&&<span style={{fontSize:10,fontWeight:600,padding:"3px 8px",borderRadius:4,backgroundColor:"#dcfce7",color:"#15803d"}}>SOV from Plexxis: {preview.summary.sov_count}</span>}
-          {(preview.summary.est_count||0)>0&&<span style={{fontSize:10,fontWeight:600,padding:"3px 8px",borderRadius:4,backgroundColor:"#dbeafe",color:"#1e40af"}}>54% Est: {preview.summary.est_count}</span>}
-          {(preview.summary.no_data_count||0)>0&&<span style={{fontSize:10,fontWeight:600,padding:"3px 8px",borderRadius:4,backgroundColor:"#fef3c7",color:"#92400e"}}>No Plexxis #: {preview.summary.no_data_count}</span>}
-          <div style={{flex:1}}/>
-          {/* Stage breakdown chips */}
-          {Object.entries(preview.summary.by_stage||{}).map(([stage,data])=>{
-            const ms=MAT_STAGES[stage]||{label:stage,color:"#6b7280",bg:"#f9fafb"};
-            return<div key={stage} style={{padding:"4px 10px",borderRadius:5,backgroundColor:ms.bg,border:`1px solid ${ms.color}33`,display:"flex",alignItems:"center",gap:5}}>
-              <span style={{fontSize:9,fontWeight:700,color:ms.color}}>{ms.label}</span>
-              <span style={{fontSize:11,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:ms.color}}>{data.count}</span>
-              <span style={{fontSize:9,color:"#6b7280"}}>({fmtMoney(data.billable)})</span>
-            </div>;
-          })}
-        </div>
-
-        {/* Storage constraint */}
-        {preview.storage&&preview.storage.facilities.length>0&&<div style={{padding:"10px 14px",borderRadius:8,border:"1px solid #bfdbfe",backgroundColor:"#eff6ff",marginBottom:12,display:"flex",alignItems:"center",gap:12}}>
-          <span style={{fontSize:12}}>🏭</span>
-          <div style={{flex:1}}>
-            <span style={{fontSize:11,fontWeight:600,color:"#1e40af"}}>Storage Capacity: </span>
-            {preview.storage.facilities.map(f=>
-              <span key={f.facility} style={{fontSize:11,color:"#374151",marginRight:12}}>{f.facility}: {f.total_pallets} pallets @ {Math.round(f.avg_utilization)}% util</span>
-            )}
-          </div>
-          {preview.storage.avg_utilization>80&&<span style={{fontSize:10,fontWeight:700,padding:"2px 8px",borderRadius:4,backgroundColor:"#fef2f2",color:"#dc2626"}}>HIGH UTILIZATION</span>}
-        </div>}
-
-        {/* Items list — Material Billable / Cost to Release / Margin */}
-        <div style={{backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb",overflow:"hidden",marginBottom:16}}>
-          <div style={{display:"grid",gridTemplateColumns:"2.2fr 0.7fr 0.9fr 0.9fr 0.7fr 0.5fr 0.6fr",padding:"10px 14px",backgroundColor:"#f9fafb",borderBottom:"1px solid #e5e7eb",fontSize:10,fontWeight:700,color:"#6b7280",textTransform:"uppercase"}}>
-            <div>Job</div><div>Stage</div><div style={{textAlign:"right"}}>Mat. Billable</div><div style={{textAlign:"right"}}>Cost to Release</div><div style={{textAlign:"right"}}>Margin $</div><div style={{textAlign:"right"}}>Margin %</div><div>Source</div>
-          </div>
-          {preview.items.map((item,i)=>{
-            const ms=MAT_STAGES[item.material_status]||{color:"#6b7280",bg:"#f9fafb",label:item.material_status};
-            const d=DIVISIONS[item.division]||{color:"#6b7280",bg:"#f9fafb"};
-            const marginColor=item.margin_pct>=25?"#16a34a":item.margin_pct>=15?"#d97706":"#dc2626";
-            const srcLabel=item.sov_source==='sov'?'SOV':item.sov_source==='est'?'54%':'—';
-            const srcBg=item.sov_source==='sov'?"#dcfce7":item.sov_source==='est'?"#dbeafe":"#fef3c7";
-            const srcColor=item.sov_source==='sov'?"#15803d":item.sov_source==='est'?"#1e40af":"#92400e";
-            return<div key={i} style={{display:"grid",gridTemplateColumns:"2.2fr 0.7fr 0.9fr 0.9fr 0.7fr 0.5fr 0.6fr",padding:"10px 14px",borderBottom:"1px solid #f3f4f6",alignItems:"center",backgroundColor:i%2===0?"white":"#fafbfc"}}>
-              <div>
-                <div style={{fontSize:12,fontWeight:600,color:"#111827"}}>{item.job_name}</div>
-                <div style={{fontSize:10,color:"#9ca3af"}}>{item.job_number?<span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#6b7280",marginRight:4}}>{item.job_number}</span>:null}<span style={{padding:"1px 4px",borderRadius:2,backgroundColor:d.bg,color:d.color,fontSize:8,fontWeight:700}}>{item.division}</span> · {item.pm}{item.contract_value>0?<span style={{marginLeft:4,color:"#9ca3af",fontSize:9}}>({fmtMoney(item.contract_value)} contract)</span>:null}</div>
-                {item._parentName?<div style={{fontSize:9,color:"#ea580c",fontWeight:600}}>↳ {item._parentName}</div>:null}
               </div>
-              <div><span style={{fontSize:10,fontWeight:600,padding:"2px 6px",borderRadius:3,backgroundColor:ms.bg,color:ms.color,border:`1px solid ${ms.color}33`}}>{ms.label}</span></div>
-              <div style={{textAlign:"right",fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#16a34a"}}>{item.material_billable>0?fmtMoney(item.material_billable):'—'}</div>
-              <div style={{textAlign:"right",fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#dc2626"}}>{item.release_cost>0?fmtMoney(item.release_cost):'—'}</div>
-              <div style={{textAlign:"right",fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:marginColor}}>{item.margin_amount>0?fmtMoney(item.margin_amount):'—'}</div>
-              <div style={{textAlign:"right",fontSize:11,fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:marginColor}}>{item.margin_pct>0?item.margin_pct+'%':'—'}</div>
-              <div><span style={{fontSize:9,fontWeight:600,padding:"2px 5px",borderRadius:3,backgroundColor:srcBg,color:srcColor}}>{srcLabel}</span></div>
-            </div>;
-          })}
-          {preview.items.length===0&&<div style={{padding:24,textAlign:"center",fontSize:12,color:"#9ca3af"}}>No billable items at {aggr}% aggressiveness. Advance jobs in the pipeline first.</div>}
-        </div>
-
-        {/* Generate button */}
-        {preview.items.length>0&&<div style={{display:"flex",justifyContent:"flex-end",gap:8}}>
-          <button onClick={generateCycle} disabled={generating} style={{padding:"10px 28px",borderRadius:8,border:"none",background:"#4338ca",color:"white",fontSize:14,fontWeight:700,cursor:"pointer",opacity:generating?.7:1}}>
-            {generating?'Generating...':'Generate '+currentMonthLabel+' Billing Cycle'}
-          </button>
-        </div>}
-      </div>}
-
-      {!preview&&!previewLoading&&<div style={{padding:40,textAlign:"center",backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb"}}>
-        <div style={{fontSize:36,marginBottom:8}}>💰</div>
-        <div style={{fontSize:14,fontWeight:600,color:"#374151",marginBottom:4}}>Set aggressiveness and scan the pipeline</div>
-        <div style={{fontSize:12,color:"#9ca3af"}}>The engine pulls material billable from your Plexxis SOV (or estimates at 54%) and shows cost to release vs. margin for each job.</div>
-      </div>}
-    </div>}
-
-    {/* ═══ CYCLES TAB ═══ */}
-    {tab==='cycles'&&<div>
-      {!activeCycle&&<div>
-        {cycles.length===0&&<div style={{padding:40,textAlign:"center",backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb"}}>
-          <div style={{fontSize:14,color:"#9ca3af"}}>No billing cycles yet. Use the Engine tab to generate your first cycle.</div>
-        </div>}
-        {cycles.map(c=>{
-          const statusColors={draft:{color:"#d97706",bg:"#fffbeb"},generated:{color:"#2563eb",bg:"#eff6ff"},submitted:{color:"#16a34a",bg:"#f0fdf4"}};
-          const sc=statusColors[c.status]||{color:"#6b7280",bg:"#f9fafb"};
-          const monthLabel=new Date(c.cycle_year,c.cycle_month-1).toLocaleDateString('en-US',{month:'long',year:'numeric'});
-          return<div key={c.id} onClick={()=>loadCycleDetail(c.id)} style={{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:"14px 18px",marginBottom:8,cursor:"pointer",display:"flex",alignItems:"center",gap:16,transition:"all 0.15s"}} onMouseEnter={e=>e.currentTarget.style.borderColor='#4338ca'} onMouseLeave={e=>e.currentTarget.style.borderColor='#e5e7eb'}>
-            <div style={{flex:1}}>
-              <div style={{fontSize:14,fontWeight:700,color:"#111827"}}>{monthLabel}</div>
-              <div style={{fontSize:11,color:"#9ca3af"}}>Target: {fmtDF(c.target_date)} · {c.items_count} items · {c.aggressiveness}% aggressiveness</div>
-            </div>
-            <div style={{fontSize:16,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#16a34a"}}>{fmtMoney(c.total_billable)}</div>
-            <span style={{fontSize:10,fontWeight:700,padding:"3px 10px",borderRadius:5,backgroundColor:sc.bg,color:sc.color,textTransform:"uppercase"}}>{c.status}</span>
-          </div>;
-        })}
-      </div>}
-
-      {/* Cycle Detail */}
-      {activeCycle&&!cycleLoading&&<div>
-        <button onClick={()=>setActiveCycle(null)} style={{padding:"5px 12px",borderRadius:5,border:"1px solid #d1d5db",background:"white",fontSize:11,fontWeight:600,cursor:"pointer",color:"#6b7280",marginBottom:12}}>← Back to Cycles</button>
-
-        {/* Cycle header */}
-        <div style={{backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:20,marginBottom:16}}>
-          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
-            <div>
-              <h3 style={{fontSize:16,fontWeight:700}}>{new Date(activeCycle.cycle_year,activeCycle.cycle_month-1).toLocaleDateString('en-US',{month:'long',year:'numeric'})} Billing Cycle</h3>
-              <div style={{fontSize:11,color:"#9ca3af"}}>Target: {fmtDF(activeCycle.target_date)} · {activeCycle.aggressiveness}% aggressiveness</div>
-            </div>
-            <div style={{display:"flex",gap:6,alignItems:"center"}}>
-              {activeCycle.status!=='submitted'&&<button onClick={()=>deleteCycle(activeCycle.id)} style={{padding:"6px 12px",borderRadius:5,border:"1px solid #fecaca",background:"#fef2f2",color:"#dc2626",fontSize:11,fontWeight:600,cursor:"pointer"}}>Delete Draft</button>}
-              {activeCycle.status!=='submitted'&&<button onClick={()=>submitCycle(activeCycle.id)} disabled={submitting} style={{padding:"8px 20px",borderRadius:6,border:"none",background:"#16a34a",color:"white",fontSize:12,fontWeight:700,cursor:"pointer",opacity:submitting?.7:1}}>{submitting?'Submitting...':'Submit Billing Cycle'}</button>}
-              {activeCycle.status==='submitted'&&<span style={{fontSize:12,fontWeight:700,padding:"6px 14px",borderRadius:6,backgroundColor:"#dcfce7",color:"#15803d"}}>✓ SUBMITTED {activeCycle.submitted_at?timeAgo(activeCycle.submitted_at):''}</span>}
-            </div>
-          </div>
-          <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10}}>
-            <div><div style={{fontSize:10,color:"#6b7280"}}>Items</div><div style={{fontSize:18,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>{activeCycle.items_count}</div></div>
-            <div><div style={{fontSize:10,color:"#6b7280"}}>Total Billable</div><div style={{fontSize:18,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#16a34a"}}>{fmtMoney(activeCycle.total_billable)}</div></div>
-            <div><div style={{fontSize:10,color:"#6b7280"}}>Total Cost</div><div style={{fontSize:18,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>{fmtMoney(activeCycle.total_cost)}</div></div>
-            <div><div style={{fontSize:10,color:"#6b7280"}}>Margin</div><div style={{fontSize:18,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:activeCycle.total_margin>0?"#16a34a":"#dc2626"}}>{fmtMoney(activeCycle.total_margin)}</div></div>
-          </div>
-        </div>
-
-        {/* Items table with documentation checklist */}
-        <div style={{backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb",overflow:"hidden"}}>
-          <div style={{display:"grid",gridTemplateColumns:"2fr 0.7fr 0.7fr 0.5fr 0.5fr 0.5fr 0.4fr 0.6fr",padding:"10px 14px",backgroundColor:"#f9fafb",borderBottom:"1px solid #e5e7eb",fontSize:10,fontWeight:700,color:"#6b7280",textTransform:"uppercase"}}>
-            <div>Job</div><div>Billable</div><div>Margin</div><div>Photos</div><div>BoS</div><div>COI</div><div>Doc</div><div>Status</div>
-          </div>
-          {(activeCycle.items||[]).map((item,i)=>{
-            const d=DIVISIONS[item.division]||{color:"#6b7280"};
-            const isSubmitted=activeCycle.status==='submitted';
-            return<div key={item.id} style={{display:"grid",gridTemplateColumns:"2fr 0.7fr 0.7fr 0.5fr 0.5fr 0.5fr 0.4fr 0.6fr",padding:"10px 14px",borderBottom:"1px solid #f3f4f6",alignItems:"center",backgroundColor:i%2===0?"white":"#fafbfc"}}>
-              <div>
-                <div style={{fontSize:12,fontWeight:600}}>{item.job_name}</div>
-                <div style={{fontSize:10,color:"#9ca3af"}}>{item.job_number&&<span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#6b7280",marginRight:4}}>{item.job_number}</span>}{item.pm}</div>
-              </div>
-              <div style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#16a34a"}}>{fmtMoney(item.billable_amount)}</div>
-              <div style={{fontSize:11,fontFamily:"'IBM Plex Mono',monospace",color:item.margin_pct>=25?"#16a34a":"#d97706"}}>{item.margin_pct}%</div>
-              {/* Documentation checkboxes — Sean's workflow */}
-              <div style={{textAlign:"center"}}><input type="checkbox" checked={!!item.has_photos} disabled={isSubmitted} onChange={e=>updateItem(item.id,{has_photos:e.target.checked})} style={{cursor:isSubmitted?"default":"pointer",accentColor:"#4338ca"}}/></div>
-              <div style={{textAlign:"center"}}><input type="checkbox" checked={!!item.has_bill_of_sale} disabled={isSubmitted} onChange={e=>updateItem(item.id,{has_bill_of_sale:e.target.checked})} style={{cursor:isSubmitted?"default":"pointer",accentColor:"#4338ca"}}/></div>
-              <div style={{textAlign:"center"}}><input type="checkbox" checked={!!item.has_coi} disabled={isSubmitted} onChange={e=>updateItem(item.id,{has_coi:e.target.checked})} style={{cursor:isSubmitted?"default":"pointer",accentColor:"#4338ca"}}/></div>
-              <div style={{textAlign:"center"}}>{item.doc_complete?<span style={{fontSize:12,color:"#16a34a"}}>✓</span>:<span style={{fontSize:12,color:"#d1d5db"}}>○</span>}</div>
-              <div><span style={{fontSize:10,fontWeight:600,padding:"2px 6px",borderRadius:3,backgroundColor:item.item_status==='ready'?"#dcfce7":"#f3f4f6",color:item.item_status==='ready'?"#15803d":"#6b7280"}}>{item.item_status}</span></div>
-            </div>;
+            </div>);
           })}
         </div>
+      )
+    )}
 
-        {/* Legend */}
-        <div style={{display:"flex",gap:16,marginTop:10,fontSize:10,color:"#9ca3af"}}>
-          <span>Photos = material staged at warehouse</span>
-          <span>BoS = Bill of Sale from supplier</span>
-          <span>COI = Certificate of Insurance</span>
-          <span>Doc ✓ = all three complete → ready to bill</span>
+    {/* Recent emails */}
+    {emails.length>0&&<div style={{marginTop:24}}>
+      <h3 style={{fontSize:14,fontWeight:700,color:"#6b7280",marginBottom:8}}>Recent Emails</h3>
+      {emails.slice(0,10).map(e=>(
+        <div key={e.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 12px",borderRadius:6,backgroundColor:"white",border:"1px solid #f3f4f6",marginBottom:4,fontSize:12}}>
+          <div>
+            <span style={{fontWeight:600}}>{e.subject}</span>
+            <span style={{color:"#9ca3af",marginLeft:8}}>from {e.sender}</span>
+          </div>
+          <div style={{display:"flex",alignItems:"center",gap:6}}>
+            <span style={{fontSize:10,padding:"2px 6px",borderRadius:3,
+              backgroundColor:e.status==='parsed'?"#dcfce7":e.status==='parse_error'?"#fecaca":e.status==='parsed_empty'?"#fef3c7":"#f3f4f6",
+              color:e.status==='parsed'?"#15803d":e.status==='parse_error'?"#dc2626":e.status==='parsed_empty'?"#92400e":"#6b7280",
+              fontWeight:600}}>{e.status}</span>
+            <span style={{fontSize:10,color:"#9ca3af"}}>{new Date(e.received_at).toLocaleDateString()}</span>
+          </div>
         </div>
-      </div>}
-      {cycleLoading&&<div style={{padding:40,textAlign:"center",color:"#9ca3af"}}>Loading cycle...</div>}
-    </div>}
-
-    {/* ═══ HISTORY TAB ═══ */}
-    {tab==='history'&&<div>
-      <div style={{backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb",overflow:"hidden"}}>
-        <div style={{display:"grid",gridTemplateColumns:"1.5fr 0.8fr 0.8fr 0.8fr 0.8fr 0.6fr",padding:"10px 14px",backgroundColor:"#f9fafb",borderBottom:"1px solid #e5e7eb",fontSize:10,fontWeight:700,color:"#6b7280",textTransform:"uppercase"}}>
-          <div>Cycle</div><div>Items</div><div>Billed</div><div>Cost</div><div>Margin</div><div>Status</div>
-        </div>
-        {cycles.map((c,i)=>{
-          const sc={draft:{color:"#d97706",bg:"#fffbeb"},generated:{color:"#2563eb",bg:"#eff6ff"},submitted:{color:"#16a34a",bg:"#f0fdf4"}}[c.status]||{color:"#6b7280",bg:"#f9fafb"};
-          return<div key={c.id} style={{display:"grid",gridTemplateColumns:"1.5fr 0.8fr 0.8fr 0.8fr 0.8fr 0.6fr",padding:"10px 14px",borderBottom:"1px solid #f3f4f6",alignItems:"center",backgroundColor:i%2===0?"white":"#fafbfc",cursor:"pointer"}} onClick={()=>{loadCycleDetail(c.id);setTab('cycles')}}>
-            <div>
-              <div style={{fontSize:13,fontWeight:600}}>{new Date(c.cycle_year,c.cycle_month-1).toLocaleDateString('en-US',{month:'long',year:'numeric'})}</div>
-              <div style={{fontSize:10,color:"#9ca3af"}}>{c.aggressiveness}% · {c.submitted_at?'Submitted '+timeAgo(c.submitted_at):'Generated '+timeAgo(c.generated_at)}</div>
-            </div>
-            <div style={{fontSize:13,fontWeight:600,fontFamily:"'IBM Plex Mono',monospace"}}>{c.items_count}</div>
-            <div style={{fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#16a34a"}}>{fmtMoney(c.total_billable)}</div>
-            <div style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",color:"#374151"}}>{fmtMoney(c.total_cost)}</div>
-            <div style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",color:c.total_margin>0?"#16a34a":"#dc2626"}}>{fmtMoney(c.total_margin)}</div>
-            <div><span style={{fontSize:10,fontWeight:700,padding:"2px 8px",borderRadius:4,backgroundColor:sc.bg,color:sc.color,textTransform:"uppercase"}}>{c.status}</span></div>
-          </div>;
-        })}
-        {cycles.length===0&&<div style={{padding:40,textAlign:"center",fontSize:12,color:"#9ca3af"}}>No billing cycles yet.</div>}
-      </div>
+      ))}
     </div>}
   </div>);
 }
-
 
 // ═══════════════════════════════════════════
 // MAIN DASHBOARD
@@ -1437,7 +672,7 @@ function Dashboard(){
   const[scopeParent,setScopeParent]=useState(null);
   const[showAdd,setShowAdd]=useState(false);const[loading,setLoading]=useState(true);
 
-  const emptyJob={name:"",location:"",division:"Unit Masonry",crew:"",labor_type:"",pm:user?.display_name||"Gladwell",site_super:"",status:"pending",start_date:"",end_date:"",notes:"",next_milestone:"",job_number:"",material_path:"standard"};
+  const emptyJob={name:"",location:"",division:"Unit Masonry",crew:"",labor_type:"",pm:user?.display_name||"Gladwell",site_super:"",status:"pending",start_date:"",end_date:"",notes:"",next_milestone:"",job_number:""};
   const[nj,setNj]=useState(emptyJob);
 
   useEffect(()=>{Promise.all([apiFetch('/api/jobs'),apiFetch('/api/reference')]).then(([j,r])=>{setJobs(j);setRefData(r);setLoading(false)}).catch(e=>{console.error(e);setLoading(false)})},[apiFetch]);
@@ -1446,8 +681,11 @@ function Dashboard(){
   const crewNames=useMemo(()=>[...new Set(jobs.filter(j=>j.crew).map(j=>j.crew))].sort(),[jobs]);
   const filtered=useMemo(()=>jobs.filter(j=>{
     if(search&&!j.name.toLowerCase().includes(search.toLowerCase())&&!(j.location||'').toLowerCase().includes(search.toLowerCase()))return false;
-    if(fDiv!=="All"&&j.division!==fDiv)return false;if(fPM!=="All"&&j.pm!==fPM)return false;
-    if(fCrew!=="All"&&j.crew!==fCrew)return false;if(fStatus!=="All"&&j.status!==fStatus)return false;return true;
+    if(fDiv!=="All"&&j.division!==fDiv)return false;
+    if(fPM!=="All"&&j.pm!==fPM)return false;
+    if(fCrew!=="All"&&j.crew!==fCrew)return false;
+    if(fStatus!=="All"&&j.status!==fStatus)return false;
+    return true;
   }),[jobs,fDiv,fPM,fCrew,search,fStatus]);
 
   const byStatus=useMemo(()=>{const g={};Object.keys(STATUS_CFG).forEach(s=>g[s]=[]);filtered.forEach(j=>g[j.status]?.push(j));return g},[filtered]);
@@ -1458,22 +696,17 @@ function Dashboard(){
 
   async function handleAdd(){
     if(!nj.name||!nj.start_date||!nj.end_date)return;
-    try{await apiFetch('/api/jobs',{method:'POST',body:JSON.stringify({...nj,crew:nj.crew||null,labor_type:(nj.division==="Unit Masonry"&&nj.crew)?(nj.labor_type||"JRE"):null,site_super:nj.site_super||null,progress:0,job_number:nj.job_number||null,material_status:'not_started',material_path:nj.material_path||'standard'})});setNj(emptyJob);setShowAdd(false);refreshJobs()}catch(e){alert(e.message)}
+    try{await apiFetch('/api/jobs',{method:'POST',body:JSON.stringify({...nj,crew:nj.crew||null,labor_type:(nj.division==="Unit Masonry"&&nj.crew)?(nj.labor_type||"JRE"):null,site_super:nj.site_super||null,progress:0,job_number:nj.job_number||null})});setNj(emptyJob);setShowAdd(false);refreshJobs()}catch(e){alert(e.message)}
   }
   async function handleSaveEdit(data){await apiFetch(`/api/jobs/${editJob.id}`,{method:'PUT',body:JSON.stringify(data)});refreshJobs()}
   async function handleDeleteJob(id){await apiFetch(`/api/jobs/${id}`,{method:'DELETE'});refreshJobs()}
   async function handleAddScope(data){await apiFetch('/api/jobs',{method:'POST',body:JSON.stringify(data)});refreshJobs()}
 
-  const addCrews=refData?.divisions?.[nj.division]||[];const showLT=nj.division==="Unit Masonry"&&nj.crew;
+  const addCrews=refData?.divisions?.[nj.division]||[];
+  const showLT=nj.division==="Unit Masonry"&&nj.crew;
   const S={inp:{padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,width:"100%",boxSizing:"border-box"},lbl:{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:2},fsel:{padding:"5px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,color:"#374151",cursor:"pointer"}};
 
   if(loading)return<div style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",fontSize:14,color:"#6b7280"}}>Loading...</div>;
-
-  // ── NAV VIEWS: added stone and reconcile ──
-  const NAV_VIEWS=[
-    ["board","Status Board"],["crew","By Crew"],["type","By Type"],["calendar","Calendar"],["list","List"],
-    ["pipeline","Pipeline"],["billing","Billing"],["stone","Stone"],["reconcile","Reconcile"],["inbox","Inbox"],["inventory","Inventory"]
-  ];
 
   return(<div style={{minHeight:"100vh"}}>
     {editJob&&<EditModal job={editJob} refData={refData} onSave={handleSaveEdit} onDelete={handleDeleteJob} onClose={()=>setEditJob(null)} isAdmin={user?.role==='admin'}/>}
@@ -1495,7 +728,7 @@ function Dashboard(){
 
     {/* CONTROLS */}
     <div style={{padding:"10px 24px",display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",backgroundColor:"white",borderBottom:"1px solid #e5e7eb"}}>
-      {NAV_VIEWS.map(([v,label])=><button key={v} onClick={()=>setView(v)} style={{padding:"5px 12px",borderRadius:6,border:view===v?"1px solid #2563eb":"1px solid #d1d5db",background:view===v?"#eff6ff":"white",color:view===v?"#2563eb":"#374151",fontSize:12,fontWeight:600,cursor:"pointer"}}>{label}</button>)}
+      {["board","crew","type","calendar","list","inbox","intel"].map(v=><button key={v} onClick={()=>setView(v)} style={{padding:"5px 12px",borderRadius:6,border:view===v?"1px solid #2563eb":"1px solid #d1d5db",background:view===v?(v==="intel"?"#fef2f2":"#eff6ff"):"white",color:view===v?(v==="intel"?"#dc2626":"#2563eb"):"#374151",fontSize:12,fontWeight:600,cursor:"pointer"}}>{({board:"Status Board",crew:"By Crew",type:"By Type",calendar:"Calendar",list:"List",inbox:"Inbox",intel:"Intel"})[v]}</button>)}
       <div style={{width:1,height:24,backgroundColor:"#e5e7eb",margin:"0 4px"}}/>
       <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search jobs..." style={{padding:"5px 10px",borderRadius:6,border:"1px solid #d1d5db",fontSize:12,width:160}}/>
       <select value={fDiv} onChange={e=>{setFDiv(e.target.value);setFCrew("All")}} style={S.fsel}><option value="All">All Types</option>{Object.keys(DIVISIONS).map(d=><option key={d}>{d}</option>)}</select>
@@ -1514,16 +747,15 @@ function Dashboard(){
           <div><div style={S.lbl}>Job Name</div><input value={nj.name} onChange={e=>setNj({...nj,name:e.target.value})} style={S.inp} placeholder="Job name"/></div>
           <div><div style={S.lbl}>Location</div><input value={nj.location} onChange={e=>setNj({...nj,location:e.target.value})} style={S.inp} placeholder="City"/></div>
           <div><div style={S.lbl}>Job #</div><input value={nj.job_number} onChange={e=>setNj({...nj,job_number:e.target.value})} style={{...S.inp,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}} placeholder="e.g. 126-001"/></div>
-          <div><div style={S.lbl}>Job Type</div><select value={nj.division} onChange={e=>{const div=e.target.value;const mp=div==='Stone'?'residential_stone':'standard';setNj({...nj,division:div,crew:"",labor_type:"",material_path:mp})}} style={S.inp}>{Object.keys(DIVISIONS).map(d=><option key={d}>{d}</option>)}</select></div>
+          <div><div style={S.lbl}>Job Type</div><select value={nj.division} onChange={e=>setNj({...nj,division:e.target.value,crew:"",labor_type:""})} style={S.inp}>{Object.keys(DIVISIONS).map(d=><option key={d}>{d}</option>)}</select></div>
           <div><div style={S.lbl}>PM</div><select value={nj.pm} onChange={e=>setNj({...nj,pm:e.target.value})} style={S.inp}>{(refData?.pms||[]).map(p=><option key={p}>{p}</option>)}</select></div>
-          <div><div style={S.lbl}>Site Super</div><input value={nj.site_super} onChange={e=>setNj({...nj,site_super:e.target.value})} style={S.inp}/></div>
+          <div><div style={S.lbl}>Site Super</div><input value={nj.site_super} onChange={e=>setNj({...nj,site_super:e.target.value})} style={S.inp} placeholder="e.g. R. Dawson"/></div>
           <div><div style={S.lbl}>Crew</div><select value={nj.crew} onChange={e=>setNj({...nj,crew:e.target.value,labor_type:(nj.division==="Unit Masonry"&&e.target.value)?"JRE":""})} style={S.inp}><option value="">Unassigned</option>{addCrews.map(c=><option key={c}>{c}</option>)}</select></div>
           {showLT&&<div><div style={S.lbl}>Labor Type</div><select value={nj.labor_type} onChange={e=>setNj({...nj,labor_type:e.target.value})} style={S.inp}><option value="JRE">JRE (In-House)</option><option value="MMA">MMA (Sub)</option></select></div>}
           <div><div style={S.lbl}>Status</div><select value={nj.status} onChange={e=>setNj({...nj,status:e.target.value})} style={S.inp}>{Object.entries(STATUS_CFG).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></div>
           <div><div style={S.lbl}>Start</div><input type="date" value={nj.start_date} onChange={e=>setNj({...nj,start_date:e.target.value})} style={S.inp}/></div>
           <div><div style={S.lbl}>End</div><input type="date" value={nj.end_date} onChange={e=>setNj({...nj,end_date:e.target.value})} style={S.inp}/></div>
-          <div><div style={S.lbl}>Mat Path</div><select value={nj.material_path} onChange={e=>setNj({...nj,material_path:e.target.value})} style={S.inp}>{Object.entries(MAT_PATHS).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></div>
-          <div><div style={S.lbl}>Milestone</div><input value={nj.next_milestone} onChange={e=>setNj({...nj,next_milestone:e.target.value})} style={S.inp}/></div>
+          <div><div style={S.lbl}>Milestone</div><input value={nj.next_milestone} onChange={e=>setNj({...nj,next_milestone:e.target.value})} style={S.inp} placeholder="e.g. Scaffold 3/1"/></div>
           <div style={{display:"flex",alignItems:"end"}}><button onClick={handleAdd} style={{padding:"7px 20px",borderRadius:6,border:"none",background:"#16a34a",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",width:"100%"}}>Add</button></div>
         </div>
       </div>
@@ -1531,52 +763,84 @@ function Dashboard(){
 
     {/* ═══════ VIEWS ═══════ */}
     <div style={{padding:"16px 24px 32px"}}>
+      {/* STATUS BOARD */}
       {view==="board"&&<div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:12,alignItems:"start"}}>
-        {BOARD_COLUMNS.map((statuses,ci)=>{const primary=STATUS_CFG[statuses[0]];const colJobs=statuses.flatMap(s=>byStatus[s]||[]);const colLabel=statuses.length>1?statuses.map(s=>STATUS_CFG[s].label).join(" / "):primary.label;
-          return<div key={ci}><div style={{display:"flex",alignItems:"center",gap:6,marginBottom:10,padding:"8px 10px",backgroundColor:primary.bg,borderRadius:8,border:`1px solid ${primary.border}`}}><span style={{fontSize:14}}>{primary.icon}</span><span style={{fontSize:12,fontWeight:700,color:primary.color}}>{colLabel}</span><span style={{marginLeft:"auto",fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:primary.color}}>{colJobs.length}</span></div>
-            <div style={{display:"flex",flexDirection:"column",gap:8}}>{colJobs.map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user} apiFetch={apiFetch} refreshJobs={refreshJobs}/>)}{!colJobs.length&&<div style={{padding:20,textAlign:"center",fontSize:12,color:"#9ca3af",fontStyle:"italic"}}>No jobs</div>}</div></div>})}
+        {BOARD_COLUMNS.map((statuses,ci)=>{
+          const primary=STATUS_CFG[statuses[0]];
+          const colJobs=statuses.flatMap(s=>byStatus[s]||[]);
+          const colLabel=statuses.length>1?statuses.map(s=>STATUS_CFG[s].label).join(" / "):primary.label;
+          return<div key={ci}>
+            <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:10,padding:"8px 10px",backgroundColor:primary.bg,borderRadius:8,border:`1px solid ${primary.border}`}}>
+              <span style={{fontSize:14}}>{primary.icon}</span><span style={{fontSize:12,fontWeight:700,color:primary.color}}>{colLabel}</span><span style={{marginLeft:"auto",fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:primary.color}}>{colJobs.length}</span>
+            </div>
+            <div style={{display:"flex",flexDirection:"column",gap:8}}>
+              {colJobs.map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user}/>)}
+              {!colJobs.length&&<div style={{padding:20,textAlign:"center",fontSize:12,color:"#9ca3af",fontStyle:"italic"}}>No jobs</div>}
+            </div>
+          </div>;
+        })}
       </div>}
 
+      {/* BY CREW */}
       {view==="crew"&&<div style={{display:"flex",flexDirection:"column",gap:16}}>
         {Object.entries(byCrew).sort(([a],[b])=>a==="Unassigned"?1:b==="Unassigned"?-1:a.localeCompare(b)).map(([cn,cj])=>{
-          const isMasonry=JRE_MASONRY.includes(cn),act=cj.filter(j=>j.status==="active"||j.status==="delayed").length;
-          return<div key={cn}><div style={{display:"flex",alignItems:"center",gap:8,marginBottom:8,padding:"8px 12px",backgroundColor:cn==="Unassigned"?"#fef3c7":"#f0fdf4",borderRadius:8,border:`1px solid ${cn==="Unassigned"?"#fde68a":"#bbf7d0"}`,flexWrap:"wrap"}}>
-            <span style={{fontSize:13,fontWeight:700,color:cn==="Unassigned"?"#92400e":"#166534"}}>{cn}</span>
-            <span style={{fontSize:11,color:"#6b7280"}}>{cj.length} job{cj.length!==1?"s":""}</span>
-            {!isMasonry&&cn!=="Unassigned"&&act>1&&<span style={{fontSize:10,fontWeight:600,padding:"2px 6px",borderRadius:4,backgroundColor:"#fef2f2",color:"#dc2626"}}>{act} active</span>}
-          </div><div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:8}}>{cj.map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user} apiFetch={apiFetch} refreshJobs={refreshJobs}/>)}</div></div>})}
+          const isMasonry=JRE_MASONRY.includes(cn),jre=isMasonry?cj.filter(j=>j.labor_type==="JRE").length:0,mma=isMasonry?cj.filter(j=>j.labor_type==="MMA").length:0,act=cj.filter(j=>j.status==="active"||j.status==="delayed").length;
+          return<div key={cn}>
+            <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:8,padding:"8px 12px",backgroundColor:cn==="Unassigned"?"#fef3c7":"#f0fdf4",borderRadius:8,border:`1px solid ${cn==="Unassigned"?"#fde68a":"#bbf7d0"}`,flexWrap:"wrap"}}>
+              <span style={{fontSize:13,fontWeight:700,color:cn==="Unassigned"?"#92400e":"#166534"}}>{cn}</span>
+              <span style={{fontSize:11,color:"#6b7280"}}>{cj.length} job{cj.length!==1?"s":""}</span>
+              {isMasonry&&<>{jre>0&&<span style={{fontSize:10,fontWeight:600,padding:"2px 6px",borderRadius:4,backgroundColor:"#dcfce7",color:"#15803d"}}>{jre} In-House</span>}{mma>0&&<span style={{fontSize:10,fontWeight:600,padding:"2px 6px",borderRadius:4,backgroundColor:"#fce7f3",color:"#be185d"}}>{mma} MMA</span>}</>}
+              {!isMasonry&&cn!=="Unassigned"&&act>1&&<span style={{fontSize:10,fontWeight:600,padding:"2px 6px",borderRadius:4,backgroundColor:"#fef2f2",color:"#dc2626"}}>{act} active</span>}
+            </div>
+            <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:8}}>
+              {cj.map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user}/>)}
+            </div>
+          </div>;
+        })}
       </div>}
 
+      {/* BY TYPE */}
       {view==="type"&&<div style={{display:"flex",flexDirection:"column",gap:16}}>
-        {Object.entries(DIVISIONS).filter(([k])=>byDiv[k]?.length).map(([dn,dc])=><div key={dn}><div style={{display:"flex",alignItems:"center",gap:8,marginBottom:8,padding:"8px 12px",backgroundColor:dc.bg,borderRadius:8,borderLeft:`4px solid ${dc.color}`,border:`1px solid ${dc.color}22`,flexWrap:"wrap"}}><span style={{fontSize:13,fontWeight:700,color:dc.color}}>{dn}</span><span style={{fontSize:11,color:"#6b7280"}}>{byDiv[dn].length} job{byDiv[dn].length!==1?"s":""}</span></div>
-          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:8}}>{byDiv[dn].map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user} apiFetch={apiFetch} refreshJobs={refreshJobs}/>)}</div></div>)}
+        {Object.entries(DIVISIONS).filter(([k])=>byDiv[k]?.length).map(([dn,dc])=><div key={dn}>
+          <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:8,padding:"8px 12px",backgroundColor:dc.bg,borderRadius:8,borderLeft:`4px solid ${dc.color}`,border:`1px solid ${dc.color}22`,flexWrap:"wrap"}}>
+            <span style={{fontSize:13,fontWeight:700,color:dc.color}}>{dn}</span>
+            <span style={{fontSize:11,color:"#6b7280"}}>{byDiv[dn].length} job{byDiv[dn].length!==1?"s":""}</span>
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:8}}>
+            {byDiv[dn].map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user}/>)}
+          </div>
+        </div>)}
       </div>}
 
+      {/* CALENDAR */}
       {view==="calendar"&&<CalendarView jobs={filtered} calMode={calMode} setCalMode={setCalMode}/>}
 
+      {/* LIST */}
       {view==="list"&&<div style={{backgroundColor:"white",borderRadius:10,overflow:"hidden",border:"1px solid #e5e7eb"}}>
-        <div style={{display:"grid",gridTemplateColumns:"1.8fr 0.7fr 0.9fr 1fr 0.6fr 0.6fr 0.5fr 1fr 1.3fr",padding:"10px 14px",backgroundColor:"#f9fafb",borderBottom:"1px solid #e5e7eb",fontSize:10,fontWeight:700,color:"#6b7280",textTransform:"uppercase",letterSpacing:"0.06em"}}><div>Job</div><div>Job #</div><div>Type</div><div>Crew</div><div>PM</div><div>Status</div><div>%</div><div>Material</div><div>Milestone</div></div>
+        <div style={{display:"grid",gridTemplateColumns:"2fr 0.7fr 0.9fr 1fr 0.6fr 0.7fr 0.6fr 0.5fr 1.3fr",padding:"10px 14px",backgroundColor:"#f9fafb",borderBottom:"1px solid #e5e7eb",fontSize:10,fontWeight:700,color:"#6b7280",textTransform:"uppercase",letterSpacing:"0.06em"}}>
+          <div>Job</div><div>Job #</div><div>Type</div><div>Crew</div><div>PM</div><div>Super</div><div>Status</div><div>%</div><div>Milestone</div>
+        </div>
         {filtered.sort((a,b)=>(STATUS_CFG[a.status]?.order||0)-(STATUS_CFG[b.status]?.order||0)).map((job,i)=>{
           const d=DIVISIONS[job.division]||{color:"#6b7280",bg:"#f9fafb"};const sc=STATUS_CFG[job.status]||{color:"#6b7280"};
-          return<div key={job.id} onClick={()=>{if(canEditJob(job))setEditJob(job)}} style={{display:"grid",gridTemplateColumns:"1.8fr 0.7fr 0.9fr 1fr 0.6fr 0.6fr 0.5fr 1fr 1.3fr",padding:"10px 14px",borderBottom:"1px solid #f3f4f6",cursor:"pointer",alignItems:"center",backgroundColor:i%2===0?"white":"#fafbfc"}} onMouseEnter={e=>e.currentTarget.style.backgroundColor="#f5f7ff"} onMouseLeave={e=>e.currentTarget.style.backgroundColor=i%2===0?"white":"#fafbfc"}>
+          return<div key={job.id} onClick={()=>{if(canEditJob(job))setEditJob(job)}} style={{display:"grid",gridTemplateColumns:"2fr 0.7fr 0.9fr 1fr 0.6fr 0.7fr 0.6fr 0.5fr 1.3fr",padding:"10px 14px",borderBottom:"1px solid #f3f4f6",cursor:"pointer",alignItems:"center",backgroundColor:i%2===0?"white":"#fafbfc",transition:"background 0.15s"}} onMouseEnter={e=>e.currentTarget.style.backgroundColor="#f5f7ff"} onMouseLeave={e=>e.currentTarget.style.backgroundColor=i%2===0?"white":"#fafbfc"}>
             <div><div style={{fontSize:13,fontWeight:600}}>{job.name}</div><div style={{fontSize:11,color:"#9ca3af"}}>{job.location} · {fmtD(job.start_date)} – {fmtD(job.end_date)}</div></div>
             <div style={{fontSize:11,fontWeight:600,fontFamily:"'IBM Plex Mono',monospace",color:"#6b7280"}}>{job.job_number||"—"}</div>
             <div><span style={{fontSize:9,fontWeight:700,padding:"2px 6px",borderRadius:3,backgroundColor:d.bg,color:d.color,textTransform:"uppercase"}}>{job.division}</span></div>
             <div style={{fontSize:12}}><CrewTag crew={job.crew} laborType={job.labor_type} compact/></div>
             <div style={{fontSize:12}}>{job.pm}</div>
+            <div style={{fontSize:12,color:"#6b7280"}}>{job.site_super||"—"}</div>
             <div style={{display:"flex",alignItems:"center",gap:4}}><span style={{width:7,height:7,borderRadius:"50%",backgroundColor:sc.color}}/><span style={{fontSize:11,fontWeight:600,color:sc.color}}>{sc.label?.split(" ")[0]}</span></div>
             <div style={{fontSize:12,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:d.color}}>{job.status==="pending"?"—":`${job.progress}%`}</div>
-            <div>{(()=>{const ms=MAT_STAGES[job.material_status||'not_started'];return job.material_status&&job.material_status!=='not_started'?<span style={{fontSize:9,fontWeight:600,padding:"2px 5px",borderRadius:3,backgroundColor:ms.bg,color:ms.color,border:`1px solid ${ms.color}33`}}>{ms.short}</span>:<span style={{fontSize:10,color:"#d1d5db"}}>—</span>})()}</div>
             <div style={{fontSize:11,color:"#6b7280"}}>{job.next_milestone||"—"}</div>
-          </div>})}
+          </div>;
+        })}
       </div>}
 
-      {view==="stone"&&<StoneTrackerView apiFetch={apiFetch}/>}
-      {view==="reconcile"&&<ReconciliationView apiFetch={apiFetch}/>}
-      {view==="pipeline"&&<PipelineView apiFetch={apiFetch} user={user} jobs={jobs} refreshJobs={refreshJobs}/>}
-      {view==="billing"&&<BillingView apiFetch={apiFetch} user={user}/>}
+      {/* INBOX */}
       {view==="inbox"&&<InboxView apiFetch={apiFetch} user={user} refreshJobs={refreshJobs}/>}
-      {view==="inventory"&&<InventoryView apiFetch={apiFetch} user={user}/>}
+
+      {/* INTEL */}
+      {view==="intel"&&<IntelView apiFetch={apiFetch}/>}
     </div>
 
     {/* LEGEND */}
