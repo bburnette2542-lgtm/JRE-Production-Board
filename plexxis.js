@@ -378,48 +378,54 @@ const getMaterialOverview = cached('matoverview', async function () {
   const jobs = await getActiveJobs();
   const overview = [];
 
-  for (const job of jobs) {
-    if (!job.job_number) continue;
-    try {
-      const bva = await getBudgetVsActual(job.job_number);
-      // Filter to MATERIAL lines only — cost codes ending in .02
-      const matLines = bva.lines.filter(l => l.is_material);
-      if (matLines.length === 0) continue;
+  // Process in parallel batches of 10
+  const validJobs = jobs.filter(j => j.job_number);
+  for (let i = 0; i < validJobs.length; i += 10) {
+    const batch = validJobs.slice(i, i + 10);
+    const results = await Promise.allSettled(
+      batch.map(async (job) => {
+        const bva = await getBudgetVsActual(job.job_number);
+        const matLines = bva.lines.filter(l => l.is_material);
+        if (matLines.length === 0) return null;
 
-      const matBudget = matLines.reduce((s, l) => s + l.budget_revised, 0);
-      const matPosted = matLines.reduce((s, l) => s + l.actual_posted, 0);
-      const matCommitted = matLines.reduce((s, l) => s + l.actual_committed, 0);
-      const matTotal = matPosted + matCommitted;
-      const pctUsed = matBudget > 0 ? Math.round((matPosted / matBudget) * 100) : 0;
-      const pctWithCommitted = matBudget > 0 ? Math.round((matTotal / matBudget) * 100) : 0;
+        const matBudget = matLines.reduce((s, l) => s + l.budget_revised, 0);
+        const matPosted = matLines.reduce((s, l) => s + l.actual_posted, 0);
+        const matCommitted = matLines.reduce((s, l) => s + l.actual_committed, 0);
+        const matTotal = matPosted + matCommitted;
+        const pctUsed = matBudget > 0 ? Math.round((matPosted / matBudget) * 100) : 0;
+        const pctWithCommitted = matBudget > 0 ? Math.round((matTotal / matBudget) * 100) : 0;
 
-      overview.push({
-        job_number: job.job_number,
-        job_name: job.job_name,
-        customer: job.customer,
-        pm: job.pm,
-        division: job.division,
-        contract_value: job.original_contract || 0,
-        material_budget: matBudget,
-        material_posted: matPosted,
-        material_committed: matCommitted,
-        material_total: matTotal,
-        material_variance: matBudget - matPosted,
-        material_variance_with_committed: matBudget - matTotal,
-        material_pct_used: pctUsed,
-        material_pct_with_committed: pctWithCommitted,
-        status: pctWithCommitted > 100 ? 'overrun' : pctWithCommitted > 85 ? 'warning' : 'ok',
-        cost_codes: matLines.map(l => ({
-          cost_code: l.cost_code,
-          division: l.division,
-          budget: l.budget_revised,
-          actual: l.actual_total,
-          committed: l.actual_committed,
-          variance: l.variance,
-        })),
-      });
-    } catch (e) {
-      console.error('Intel error for', job.job_number, e.message);
+        return {
+          job_number: job.job_number,
+          job_name: job.job_name,
+          customer: job.customer,
+          pm: job.pm,
+          division: job.division,
+          contract_value: job.original_contract || 0,
+          material_budget: matBudget,
+          material_posted: matPosted,
+          material_committed: matCommitted,
+          material_total: matTotal,
+          material_variance: matBudget - matPosted,
+          material_variance_with_committed: matBudget - matTotal,
+          material_pct_used: pctUsed,
+          material_pct_with_committed: pctWithCommitted,
+          status: pctWithCommitted > 100 ? 'overrun' : pctWithCommitted > 85 ? 'warning' : 'ok',
+          cost_codes: matLines.map(l => ({
+            cost_code: l.cost_code,
+            division: l.division,
+            budget: l.budget_revised,
+            actual: l.actual_total,
+            committed: l.actual_committed,
+            variance: l.variance,
+          })),
+        };
+      })
+    );
+
+    for (const r of results) {
+      if (r.status === 'fulfilled' && r.value) overview.push(r.value);
+      if (r.status === 'rejected') console.error('Intel batch error:', r.reason?.message);
     }
   }
 
