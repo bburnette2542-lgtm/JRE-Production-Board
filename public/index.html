@@ -693,6 +693,293 @@ function ReconciliationView({apiFetch}){
   </div>);
 }
 
+// ── Billing View (Stored Material Billing Engine) ──
+function BillingView({apiFetch,user}){
+  const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
+  const now=new Date();
+  const[cycles,setCycles]=useState([]);
+  const[activeCycle,setActiveCycle]=useState(null);
+  const[items,setItems]=useState([]);
+  const[loading,setLoading]=useState(true);
+  const[generating,setGenerating]=useState(false);
+  const[showNew,setShowNew]=useState(false);
+  const[newMonth,setNewMonth]=useState(now.getMonth()+1);
+  const[newYear,setNewYear]=useState(now.getFullYear());
+  const[aggressiveness,setAggressiveness]=useState(100);
+  const[saving,setSaving]=useState(false);
+  const[error,setError]=useState(null);
+
+  const fmt=v=>v==null||v===''?'—':'$'+Number(v).toLocaleString('en-US',{minimumFractionDigits:0,maximumFractionDigits:0});
+  const fmtPct=v=>v==null||v===''?'—':Number(v).toFixed(1)+'%';
+
+  async function loadCycles(){
+    setLoading(true);
+    try{
+      const data=await apiFetch('/api/billing/cycles');
+      setCycles(data||[]);
+      if(!activeCycle&&data&&data.length>0){
+        await loadCycle(data[0].id,data);
+      }
+    }catch(e){setError(e.message);}
+    setLoading(false);
+  }
+
+  async function loadCycle(id,allCycles){
+    try{
+      const data=await apiFetch('/api/billing/cycles/'+id);
+      setActiveCycle(data.cycle);
+      setItems(data.items||[]);
+      setAggressiveness(data.cycle.aggressiveness);
+      if(allCycles)setCycles(allCycles);
+    }catch(e){setError(e.message);}
+  }
+
+  useState(()=>{loadCycles();},[]);
+
+  async function handleGenerate(){
+    setGenerating(true);setError(null);
+    try{
+      const data=await apiFetch('/api/billing/cycles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cycle_month:newMonth,cycle_year:newYear,aggressiveness})});
+      setCycles(prev=>[data.cycle,...prev]);
+      setActiveCycle(data.cycle);
+      setItems(data.items||[]);
+      setShowNew(false);
+    }catch(e){setError(e.message);}
+    setGenerating(false);
+  }
+
+  async function handleAggUpdate(){
+    if(!activeCycle)return;
+    setSaving(true);
+    try{
+      const data=await apiFetch('/api/billing/cycles/'+activeCycle.id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({aggressiveness})});
+      setActiveCycle(data.cycle);setItems(data.items||[]);
+    }catch(e){setError(e.message);}
+    setSaving(false);
+  }
+
+  async function handleSubmit(){
+    if(!activeCycle||!window.confirm('Submit this billing cycle? It will be locked.'))return;
+    try{
+      await apiFetch('/api/billing/cycles/'+activeCycle.id+'/submit',{method:'POST'});
+      await loadCycle(activeCycle.id,null);
+    }catch(e){setError(e.message);}
+  }
+
+  async function handleDelete(){
+    if(!activeCycle||!window.confirm('Delete this draft cycle?'))return;
+    try{
+      await apiFetch('/api/billing/cycles/'+activeCycle.id,{method:'DELETE'});
+      setActiveCycle(null);setItems([]);
+      loadCycles();
+    }catch(e){setError(e.message);}
+  }
+
+  async function handleItemDoc(item,field,val){
+    try{
+      const updated=await apiFetch('/api/billing/items/'+item.id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({[field]:val?1:0})});
+      setItems(prev=>prev.map(i=>i.id===item.id?updated.item:i));
+    }catch(e){setError(e.message);}
+  }
+
+  // Group items by division
+  const grouped={};
+  for(const item of items){
+    const d=item.division||'Other';
+    if(!grouped[d])grouped[d]=[];
+    grouped[d].push(item);
+  }
+
+  const totalBillable=activeCycle?activeCycle.total_billable:0;
+  const totalCost=activeCycle?activeCycle.total_cost:0;
+  const totalMargin=activeCycle?activeCycle.total_margin:0;
+  const marginPct=totalBillable>0?(totalMargin/totalBillable)*100:0;
+  const docComplete=items.filter(i=>i.doc_complete).length;
+  const withPlexxis=items.filter(i=>i.contract_value>0).length;
+
+  const statusColor={draft:'#f59e0b',generated:'#3b82f6',submitted:'#10b981'};
+
+  return(
+    <div style={{padding:'0 0 40px 0'}}>
+      {/* Header bar */}
+      <div style={{background:'#0f172a',padding:'14px 20px',display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:16}}>
+        <div>
+          <div style={{fontSize:10,fontWeight:700,letterSpacing:'0.12em',color:'#64748b',textTransform:'uppercase',marginBottom:2}}>Stored Material</div>
+          <div style={{fontSize:18,fontWeight:700,color:'white'}}>Billing Engine</div>
+        </div>
+        <button onClick={()=>setShowNew(true)} style={{padding:'7px 16px',background:'#2563eb',color:'white',border:'none',borderRadius:6,fontSize:12,fontWeight:700,cursor:'pointer'}}>+ New Cycle</button>
+      </div>
+
+      {error&&<div style={{margin:'0 20px 12px',padding:'10px 14px',background:'#fef2f2',border:'1px solid #fca5a5',borderRadius:6,color:'#dc2626',fontSize:12}}>{error}<button onClick={()=>setError(null)} style={{marginLeft:10,background:'none',border:'none',color:'#dc2626',cursor:'pointer',fontWeight:700}}>✕</button></div>}
+
+      {/* New Cycle Modal */}
+      {showNew&&(
+        <div style={{position:'fixed',top:0,left:0,right:0,bottom:0,background:'rgba(0,0,0,0.5)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:1000}}>
+          <div style={{background:'white',borderRadius:10,padding:28,width:380,boxShadow:'0 20px 60px rgba(0,0,0,0.3)'}}>
+            <h3 style={{margin:'0 0 18px',fontSize:16,fontWeight:700}}>Generate New Billing Cycle</h3>
+            <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12,marginBottom:16}}>
+              <div>
+                <label style={{fontSize:11,fontWeight:600,color:'#374151',display:'block',marginBottom:4}}>MONTH</label>
+                <select value={newMonth} onChange={e=>setNewMonth(Number(e.target.value))} style={{width:'100%',padding:'7px 10px',border:'1px solid #d1d5db',borderRadius:6,fontSize:13}}>
+                  {MONTHS.map((m,i)=><option key={i+1} value={i+1}>{m}</option>)}
+                </select>
+              </div>
+              <div>
+                <label style={{fontSize:11,fontWeight:600,color:'#374151',display:'block',marginBottom:4}}>YEAR</label>
+                <select value={newYear} onChange={e=>setNewYear(Number(e.target.value))} style={{width:'100%',padding:'7px 10px',border:'1px solid #d1d5db',borderRadius:6,fontSize:13}}>
+                  {[2025,2026,2027].map(y=><option key={y} value={y}>{y}</option>)}
+                </select>
+              </div>
+            </div>
+            <div style={{marginBottom:20}}>
+              <label style={{fontSize:11,fontWeight:600,color:'#374151',display:'block',marginBottom:6}}>AGGRESSIVENESS — <span style={{color:'#2563eb'}}>{aggressiveness}%</span></label>
+              <input type="range" min={0} max={100} value={aggressiveness} onChange={e=>setAggressiveness(Number(e.target.value))} style={{width:'100%',accentColor:'#2563eb'}}/>
+              <div style={{display:'flex',justifyContent:'space-between',fontSize:10,color:'#9ca3af',marginTop:3}}><span>Conservative</span><span>Aggressive</span></div>
+              <div style={{marginTop:8,padding:'8px 12px',background:'#f8fafc',borderRadius:6,fontSize:11,color:'#64748b'}}>
+                Billing {aggressiveness}% of contract value on all eligible staged jobs. Target date: the 19th.
+              </div>
+            </div>
+            <div style={{display:'flex',gap:10}}>
+              <button onClick={handleGenerate} disabled={generating} style={{flex:1,padding:'9px',background:'#2563eb',color:'white',border:'none',borderRadius:6,fontSize:13,fontWeight:700,cursor:generating?'not-allowed':'pointer',opacity:generating?0.7:1}}>
+                {generating?'Generating…':'Generate Cycle'}
+              </button>
+              <button onClick={()=>setShowNew(false)} style={{padding:'9px 16px',background:'white',border:'1px solid #d1d5db',borderRadius:6,fontSize:13,cursor:'pointer'}}>Cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div style={{display:'grid',gridTemplateColumns:'220px 1fr',gap:16,padding:'0 20px'}}>
+        {/* Cycle history sidebar */}
+        <div>
+          <div style={{fontSize:10,fontWeight:700,color:'#6b7280',letterSpacing:'0.1em',textTransform:'uppercase',marginBottom:8}}>Billing Cycles</div>
+          {loading?<div style={{color:'#9ca3af',fontSize:12}}>Loading…</div>:
+           cycles.length===0?<div style={{color:'#9ca3af',fontSize:12,padding:'20px 0'}}>No cycles yet</div>:
+           cycles.map(c=>(
+            <div key={c.id} onClick={()=>loadCycle(c.id,null)}
+              style={{padding:'10px 12px',borderRadius:7,marginBottom:6,cursor:'pointer',border:activeCycle&&activeCycle.id===c.id?'1.5px solid #2563eb':'1px solid #e5e7eb',background:activeCycle&&activeCycle.id===c.id?'#eff6ff':'white'}}>
+              <div style={{fontSize:12,fontWeight:700,color:'#1e293b'}}>{MONTHS[c.cycle_month-1]} {c.cycle_year}</div>
+              <div style={{fontSize:10,color:statusColor[c.status]||'#6b7280',fontWeight:600,textTransform:'uppercase',marginTop:1}}>{c.status}</div>
+              <div style={{fontSize:11,color:'#6b7280',marginTop:2}}>{c.items_count} jobs · {fmt(c.total_billable)}</div>
+            </div>
+          ))}
+        </div>
+
+        {/* Main content */}
+        <div>
+          {!activeCycle?(
+            <div style={{textAlign:'center',padding:'60px 20px',color:'#9ca3af'}}>
+              <div style={{fontSize:36,marginBottom:12}}>📋</div>
+              <div style={{fontSize:15,fontWeight:600,color:'#374151',marginBottom:6}}>No Billing Cycle Selected</div>
+              <div style={{fontSize:13}}>Generate a new cycle to calculate stored material billing for active jobs.</div>
+            </div>
+          ):(
+            <>
+              {/* Cycle header */}
+              <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',marginBottom:14}}>
+                <div>
+                  <div style={{fontSize:18,fontWeight:700,color:'#0f172a'}}>{MONTHS[activeCycle.cycle_month-1]} {activeCycle.cycle_year} Billing Cycle</div>
+                  <div style={{fontSize:12,color:'#6b7280',marginTop:2}}>Target date: {activeCycle.target_date} · <span style={{color:statusColor[activeCycle.status]||'#6b7280',fontWeight:600,textTransform:'uppercase'}}>{activeCycle.status}</span></div>
+                </div>
+                <div style={{display:'flex',gap:8}}>
+                  {activeCycle.status!=='submitted'&&(
+                    <>
+                      <button onClick={handleDelete} style={{padding:'6px 12px',background:'white',border:'1px solid #fca5a5',color:'#dc2626',borderRadius:6,fontSize:11,fontWeight:600,cursor:'pointer'}}>Delete</button>
+                      <button onClick={handleSubmit} style={{padding:'6px 14px',background:'#10b981',color:'white',border:'none',borderRadius:6,fontSize:11,fontWeight:700,cursor:'pointer'}}>Submit Cycle</button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* Summary cards */}
+              <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:10,marginBottom:16}}>
+                {[
+                  {label:'Mat. Billable',value:fmt(totalBillable),sub:`${activeCycle.items_count} jobs`,color:'#2563eb'},
+                  {label:'Cost to Release',value:fmt(totalCost),sub:'committed + posted',color:'#7c3aed'},
+                  {label:'Margin',value:fmt(totalMargin),sub:fmtPct(marginPct),color:'#059669'},
+                  {label:'Doc Complete',value:`${docComplete}/${items.length}`,sub:`${withPlexxis} with Plexxis SOV`,color:'#f59e0b'},
+                ].map(card=>(
+                  <div key={card.label} style={{background:'white',border:'1px solid #e5e7eb',borderRadius:8,padding:'12px 14px'}}>
+                    <div style={{fontSize:10,fontWeight:700,color:'#6b7280',letterSpacing:'0.08em',textTransform:'uppercase',marginBottom:4}}>{card.label}</div>
+                    <div style={{fontSize:20,fontWeight:700,color:card.color}}>{card.value}</div>
+                    <div style={{fontSize:10,color:'#9ca3af',marginTop:2}}>{card.sub}</div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Aggressiveness dial — only for drafts */}
+              {activeCycle.status!=='submitted'&&(
+                <div style={{background:'white',border:'1px solid #e5e7eb',borderRadius:8,padding:'12px 16px',marginBottom:14,display:'flex',alignItems:'center',gap:16}}>
+                  <div style={{minWidth:140}}>
+                    <div style={{fontSize:10,fontWeight:700,color:'#6b7280',letterSpacing:'0.08em',textTransform:'uppercase',marginBottom:4}}>Aggressiveness</div>
+                    <div style={{fontSize:22,fontWeight:700,color:'#2563eb'}}>{aggressiveness}%</div>
+                  </div>
+                  <input type="range" min={0} max={100} value={aggressiveness} onChange={e=>setAggressiveness(Number(e.target.value))} style={{flex:1,accentColor:'#2563eb'}}/>
+                  <button onClick={handleAggUpdate} disabled={saving} style={{padding:'7px 14px',background:'#2563eb',color:'white',border:'none',borderRadius:6,fontSize:12,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap',opacity:saving?0.7:1}}>
+                    {saving?'Updating…':'Apply'}
+                  </button>
+                </div>
+              )}
+
+              {/* Line items by division */}
+              {Object.entries(grouped).map(([div,divItems])=>(
+                <div key={div} style={{marginBottom:14}}>
+                  <div style={{fontSize:11,fontWeight:700,color:'#374151',letterSpacing:'0.06em',textTransform:'uppercase',padding:'6px 0',borderBottom:'2px solid #e5e7eb',marginBottom:0}}>{div}</div>
+                  <table style={{width:'100%',borderCollapse:'collapse',background:'white',border:'1px solid #e5e7eb',borderTop:'none',borderRadius:'0 0 8px 8px',overflow:'hidden'}}>
+                    <thead>
+                      <tr style={{background:'#f8fafc'}}>
+                        {['Job','PM','Stage','Mat. Billable','Cost to Release','Margin','Photos','BOS','COI','Status'].map(h=>(
+                          <th key={h} style={{padding:'7px 10px',fontSize:10,fontWeight:700,color:'#6b7280',textAlign:'left',letterSpacing:'0.06em',textTransform:'uppercase',whiteSpace:'nowrap'}}>{h}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {divItems.map((item,idx)=>{
+                        const rowBg=idx%2===0?'white':'#f9fafb';
+                        const mPct=item.billable_amount>0?(item.margin_amount/item.billable_amount)*100:0;
+                        const mColor=mPct>=30?'#059669':mPct>=15?'#d97706':'#dc2626';
+                        return(
+                          <tr key={item.id} style={{background:rowBg}}>
+                            <td style={{padding:'8px 10px',fontSize:12}}>
+                              <div style={{fontWeight:600,color:'#1e293b'}}>{item.job_name}</div>
+                              {item.job_number&&<div style={{fontSize:10,color:'#6b7280'}}>{item.job_number}</div>}
+                            </td>
+                            <td style={{padding:'8px 10px',fontSize:11,color:'#6b7280'}}>{item.pm||'—'}</td>
+                            <td style={{padding:'8px 10px'}}>
+                              <span style={{fontSize:10,padding:'2px 7px',borderRadius:10,background:'#eff6ff',color:'#2563eb',fontWeight:600,textTransform:'uppercase'}}>{(item.material_status||'—').replace('_',' ')}</span>
+                            </td>
+                            <td style={{padding:'8px 10px',fontSize:12,fontWeight:600,color:'#1e293b'}}>{item.contract_value>0?fmt(item.billable_amount):'—'}</td>
+                            <td style={{padding:'8px 10px',fontSize:12,color:'#6b7280'}}>{item.material_cost>0?fmt(item.material_cost):'—'}</td>
+                            <td style={{padding:'8px 10px',fontSize:12,fontWeight:600,color:mColor}}>{item.contract_value>0?fmt(item.margin_amount)+' ('+fmtPct(mPct)+')':'—'}</td>
+                            {['has_photos','has_bill_of_sale','has_coi'].map(field=>(
+                              <td key={field} style={{padding:'8px 10px',textAlign:'center'}}>
+                                {activeCycle.status==='submitted'
+                                  ? <span style={{fontSize:14}}>{item[field]?'✅':'⬜'}</span>
+                                  : <input type="checkbox" checked={!!item[field]} onChange={e=>handleItemDoc(item,field,e.target.checked)} style={{width:15,height:15,cursor:'pointer',accentColor:'#2563eb'}}/>
+                                }
+                              </td>
+                            ))}
+                            <td style={{padding:'8px 10px'}}>
+                              <span style={{fontSize:10,padding:'2px 7px',borderRadius:10,fontWeight:600,textTransform:'uppercase',
+                                background:item.item_status==='approved'?'#d1fae5':item.item_status==='excluded'?'#fee2e2':'#fef3c7',
+                                color:item.item_status==='approved'?'#059669':item.item_status==='excluded'?'#dc2626':'#92400e'
+                              }}>{item.item_status||'pending'}</span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ))}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── Inventory View (unchanged from Phase 2A) ──
 // ── Intel View (Material Intelligence) ──
 function IntelView({apiFetch}){
@@ -1241,7 +1528,7 @@ function Dashboard(){
   // ── NAV VIEWS: added stone and reconcile ──
   const NAV_VIEWS=[
     ["board","Status Board"],["crew","By Crew"],["type","By Type"],["calendar","Calendar"],["list","List"],
-    ["pipeline","Pipeline"],["stone","Stone"],["reconcile","Reconcile"],["inbox","Inbox"],["inventory","Inventory"],["intel","Intel"]
+    ["pipeline","Pipeline"],["stone","Stone"],["reconcile","Reconcile"],["inbox","Inbox"],["inventory","Inventory"],["intel","Intel"],["billing","Billing"]
   ];
 
   return(<div style={{minHeight:"100vh"}}>
@@ -1346,6 +1633,7 @@ function Dashboard(){
       {view==="inbox"&&<InboxView apiFetch={apiFetch} user={user} refreshJobs={refreshJobs}/>}
       {view==="inventory"&&<InventoryView apiFetch={apiFetch} user={user}/>}
       {view==="intel"&&<IntelView apiFetch={apiFetch}/>}
+      {view==="billing"&&<BillingView apiFetch={apiFetch} user={user}/>}
     </div>
 
     {/* LEGEND */}
