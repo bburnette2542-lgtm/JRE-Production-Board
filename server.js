@@ -44,6 +44,33 @@ app.post('/api/users', requireAuth, requireAdmin, (req, res) => {
   }
 });
 
+app.put('/api/users/:id', requireAuth, requireAdmin, (req, res) => {
+  const userId = parseInt(req.params.id);
+  if (isNaN(userId)) return res.status(400).json({ error: 'Invalid user id' });
+  const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  if (!existing) return res.status(404).json({ error: 'User not found' });
+  const { role, password, display_name } = req.body;
+  try {
+    if (display_name) db.prepare('UPDATE users SET display_name = ? WHERE id = ?').run(display_name, userId);
+    if (role) db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, userId);
+    if (password) db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(password), userId);
+    res.json(stmts.getUserById.get(userId));
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.delete('/api/users/:id', requireAuth, requireAdmin, (req, res) => {
+  const userId = parseInt(req.params.id);
+  if (userId === req.user.id) return res.status(400).json({ error: 'Cannot delete your own account' });
+  try {
+    db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+    res.json({ success: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // ── JOBS ──
 app.get('/api/jobs', requireAuth, (req, res) => {
   const jobs = stmts.getAllJobs.all();
@@ -1050,6 +1077,47 @@ app.put('/api/billing/items/:id', requireAuth, (req, res) => {
     res.json({ success: true, item: stmts.getBillingItem.get(item.id) });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// ── SKY ORDERING QUEUE ──
+// Jobs at approved → received stages — Erin's daily ordering view
+app.get('/api/sky/queue', requireAuth, (req, res) => {
+  try {
+    const jobs = db.prepare(`
+      SELECT j.*, CAST((julianday(j.start_date) - julianday('now')) AS INTEGER) as days_to_start
+      FROM jobs j
+      WHERE j.material_status IN ('approved','queued','released','ordered','received')
+        AND j.status IN ('active','pending','delayed','demobilizing')
+        AND j.division != 'Comm/Res Repairs'
+        AND j.parent_id IS NULL
+      ORDER BY j.start_date ASC, j.division
+    `).all();
+
+    const scopes = db.prepare(`
+      SELECT j.*, CAST((julianday(j.start_date) - julianday('now')) AS INTEGER) as days_to_start,
+        p.name as parent_name, p.job_number as parent_job_number
+      FROM jobs j JOIN jobs p ON j.parent_id = p.id
+      WHERE j.material_status IN ('approved','queued','released','ordered','received')
+        AND j.status IN ('active','pending','delayed','demobilizing')
+        AND j.division != 'Comm/Res Repairs'
+        AND j.parent_id IS NOT NULL
+      ORDER BY j.start_date ASC
+    `).all();
+
+    const allItems = [...jobs, ...scopes];
+    res.json({
+      jobs: allItems,
+      summary: {
+        needs_order: allItems.filter(j => ['approved','queued'].includes(j.material_status)).length,
+        in_progress: allItems.filter(j => j.material_status === 'released').length,
+        ordered: allItems.filter(j => j.material_status === 'ordered').length,
+        received: allItems.filter(j => j.material_status === 'received').length,
+        urgent: allItems.filter(j => j.days_to_start !== null && j.days_to_start >= 0 && j.days_to_start < 12).length,
+      }
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
   }
 });
 
