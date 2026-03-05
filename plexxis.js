@@ -339,7 +339,8 @@ const getBudgetVsActual = cached('bva', async function (jobNumber) {
 
   for (const d of data) {
     // Skip burden lines (overhead markup duplicates) and null cost code lines (overhead allocations)
-    if (d.is_burden === 1) continue;
+    // Truthy check is intentional: Oracle ORDS can return is_burden as 1, true, or "1"
+    if (d.is_burden) continue;
     if (!d.cost_code) continue;
 
     const budgetRev = (d.cost_budget_revised || 0);
