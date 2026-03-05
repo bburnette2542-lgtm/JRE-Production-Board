@@ -150,7 +150,6 @@ app.put('/api/jobs/:id/material', requireAuth, (req, res) => {
   const { material_status, material_path } = req.body;
   const now = new Date().toISOString().split('T')[0];
 
-  // Build date fields based on status advancement
   const dates = {
     submittal_sent_date: job.submittal_sent_date,
     submittal_approved_date: job.submittal_approved_date,
@@ -164,7 +163,6 @@ app.put('/api/jobs/:id/material', requireAuth, (req, res) => {
   if (material_status === 'released' && !dates.released_date) dates.released_date = now;
 
   try {
-    // Log changes
     if (material_status && material_status !== job.material_status) {
       stmts.logChange.run(job.id, req.user.id, 'material_status', job.material_status || 'not_started', material_status);
     }
@@ -181,7 +179,6 @@ app.put('/api/jobs/:id/material', requireAuth, (req, res) => {
       released_date: dates.released_date || null,
     });
 
-    // If material_path changed, update that too via a separate exec
     if (material_path && material_path !== job.material_path) {
       db.prepare('UPDATE jobs SET material_path = ? WHERE id = ?').run(material_path, job.id);
     }
@@ -196,7 +193,6 @@ app.put('/api/jobs/:id/material', requireAuth, (req, res) => {
 app.get('/api/pipeline', requireAuth, (req, res) => {
   try {
     const allJobs = stmts.getAllJobs.all();
-    // Include scopes for package projects
     const jobs = allJobs.map(j => {
       if (j.division === 'Package Project') {
         const scopes = stmts.getJobScopes.all(j.id);
@@ -205,9 +201,7 @@ app.get('/api/pipeline', requireAuth, (req, res) => {
       return { ...j, scopes: [] };
     });
 
-    // Filter to non-done jobs only
     const activeJobs = jobs.filter(j => j.status !== 'done');
-
     const summary = stmts.getPipelineSummary.all();
     res.json({ jobs: activeJobs, summary });
   } catch (err) {
@@ -484,7 +478,6 @@ app.get('/api/plexxis/reconciliation', requireAuth, async (req, res) => {
     const plexxisJobs = await plexxis.getActiveJobs();
     const boardJobs = stmts.getAllJobsFlat.all();
 
-    // Build lookup maps
     const boardByNumber = {};
     const boardWithoutNumber = [];
     boardJobs.forEach(j => {
@@ -500,10 +493,8 @@ app.get('/api/plexxis/reconciliation', requireAuth, async (req, res) => {
       plexxisByNumber[j.job_number] = j;
     });
 
-    // Jobs in Plexxis WIP but NOT on the board
     const missingFromBoard = plexxisJobs.filter(pj => !boardByNumber[pj.job_number]);
 
-    // Jobs on the board with a Plexxis number — check for matches
     const matched = [];
     Object.entries(boardByNumber).forEach(([num, bj]) => {
       const pj = plexxisByNumber[num];
@@ -522,7 +513,6 @@ app.get('/api/plexxis/reconciliation', requireAuth, async (req, res) => {
       }
     });
 
-    // Board jobs with numbers not found in active Plexxis (might be closed in Plexxis)
     const notInPlexxis = Object.entries(boardByNumber)
       .filter(([num, bj]) => !plexxisByNumber[num] && bj.status !== 'done')
       .map(([num, bj]) => ({ job_number: num, name: bj.name, status: bj.status, pm: bj.pm, division: bj.division }));
@@ -815,7 +805,26 @@ app.get('/api/billing/cycles', requireAuth, (req, res) => {
   }
 });
 
-// Create new billing cycle — scans billable jobs, applies aggressiveness, pulls SOV from Plexxis
+// Create new billing cycle
+// ─────────────────────────────────────────────────────────────
+// BILLING MATH EXPLAINED:
+//
+// contractValue (stored per item) = unordered material cost
+//   scaled to sell price using the job's overall cost/revenue ratio.
+//   This is the amount JRE will bill for that material.
+//
+// materialCost = raw unordered material cost (what Sky pays).
+//   = matBudget - matSpent - matCommitted  (floored at 0)
+//
+// billableAmount = contractValue * aggPct
+//   The portion of billable material to pull into this cycle.
+//
+// costAmount = materialCost * aggPct
+//   Sky's cash outlay for this cycle's share of material.
+//
+// marginAmount = billableAmount - costAmount
+//   Cash captured before crew sets foot on site.
+// ─────────────────────────────────────────────────────────────
 app.post('/api/billing/cycles', requireAuth, async (req, res) => {
   try {
     const { cycle_month, cycle_year, aggressiveness = 100, notes } = req.body;
@@ -827,10 +836,8 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
     const target_date = `${cycle_year}-${String(cycle_month).padStart(2,'0')}-19`;
     const aggPct = Math.min(100, Math.max(0, Number(aggressiveness))) / 100;
 
-    // Scan jobs eligible for billing
     const eligibleJobs = stmts.getBillableJobs.all();
 
-    // Create the cycle record
     const cycleResult = stmts.createBillingCycle.run({
       cycle_month, cycle_year, target_date,
       aggressiveness: Math.round(aggPct * 100),
@@ -839,7 +846,6 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
     });
     const cycleId = cycleResult.lastInsertRowid;
 
-    // Pull Plexxis SOV/financials for each job in parallel batches
     const BATCH = 8;
     let totalBillable = 0, totalCost = 0, totalMargin = 0;
     const items = [];
@@ -848,29 +854,51 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
       const batch = eligibleJobs.slice(i, i + BATCH);
       await Promise.all(batch.map(async (job) => {
         let contractValue = 0, materialCost = 0;
-        if (job.job_number) {
+
+        if (job.job_number && plexxis) {
           try {
             const fin = await plexxis.getJobFinancials(job.job_number);
-            contractValue = fin.contract_value || 0;
-            // Pull material cost from BVA — getBudgetVsActual returns { lines, totals }
-            // lines already has is_material flagged and burden rows filtered out
             const bva = await plexxis.getBudgetVsActual(job.job_number);
-            const matLines = (bva.lines || []).filter(l => l.is_material);
-            materialCost = matLines.reduce((s, l) => s + l.actual_total, 0);
-          } catch (e) { /* skip Plexxis errors */ }
-        }
-        const billableAmount = contractValue * aggPct;
-        const marginAmount = billableAmount - materialCost;
-        const marginPct = billableAmount > 0 ? (marginAmount / billableAmount) * 100 : 0;
 
-        items.push({ job, contractValue, materialCost, billableAmount, marginAmount, marginPct });
+            const totalContract   = fin.contract_value || 0;
+            const totalBudgetCost = fin.budget_cost    || 0;
+
+            // Isolate material lines (cost codes ending .02)
+            const matLines  = (bva.lines || []).filter(l => l.is_material);
+            const matBudget = matLines.reduce((s, l) => s + (l.budget_revised   || 0), 0);
+            const matSpent  = matLines.reduce((s, l) => s + (l.actual_total     || 0), 0);
+            const matCommit = matLines.reduce((s, l) => s + (l.actual_committed || 0), 0);
+
+            // What Sky still needs to buy for this job
+            const matUnspent = Math.max(0, matBudget - matSpent - matCommit);
+
+            // Scale unspent material cost to sell price using job-level margin ratio
+            contractValue = totalBudgetCost > 0
+              ? (matUnspent / totalBudgetCost) * totalContract
+              : matUnspent;
+
+            materialCost = matUnspent; // Sky's cash outlay
+          } catch (e) {
+            console.warn(`Billing cycle: skipped Plexxis data for ${job.job_number}: ${e.message}`);
+          }
+        }
+
+        // Apply aggressiveness to both sides so margin % stays constant
+        const billableAmount = contractValue * aggPct;
+        const costAmount     = materialCost  * aggPct;
+        const marginAmount   = billableAmount - costAmount;
+        const marginPct      = billableAmount > 0 ? (marginAmount / billableAmount) * 100 : 0;
+
+        items.push({ job, contractValue, materialCost, billableAmount, costAmount, marginAmount, marginPct });
         totalBillable += billableAmount;
-        totalCost += materialCost;
-        totalMargin += marginAmount;
+        totalCost     += costAmount;
+        totalMargin   += marginAmount;
       }));
     }
 
     // Insert line items
+    // Note: contract_value and material_cost store the FULL (100%) amounts so
+    // aggressiveness changes can recalculate without re-fetching Plexxis.
     for (const { job, contractValue, materialCost, billableAmount, marginAmount, marginPct } of items) {
       stmts.createBillingItem.run({
         cycle_id: cycleId,
@@ -880,9 +908,9 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
         division: job.division,
         pm: job.pm,
         material_status: job.material_status,
-        contract_value: contractValue,
-        material_cost: materialCost,
-        billable_amount: billableAmount,
+        contract_value: contractValue,   // full sell-price of unordered material
+        material_cost: materialCost,     // full cost basis (Sky's spend)
+        billable_amount: billableAmount, // contract_value * aggPct
         margin_amount: marginAmount,
         margin_pct: marginPct,
         item_status: 'pending',
@@ -923,7 +951,7 @@ app.get('/api/billing/cycles/:id', requireAuth, (req, res) => {
   }
 });
 
-// Update cycle aggressiveness / notes — regenerates billable amounts
+// Update cycle aggressiveness / notes — recalculates billable amounts from stored base values
 app.put('/api/billing/cycles/:id', requireAuth, (req, res) => {
   try {
     const cycle = stmts.getBillingCycle.get(Number(req.params.id));
@@ -933,13 +961,16 @@ app.put('/api/billing/cycles/:id', requireAuth, (req, res) => {
     const { aggressiveness, notes, status } = req.body;
     const aggPct = Math.min(100, Math.max(0, Number(aggressiveness ?? cycle.aggressiveness))) / 100;
 
-    // Recalculate billable amounts for all items
+    // Recalculate from stored full-value base — no Plexxis call needed
     const items = stmts.getBillingItemsByCycle.all(cycle.id);
     let totalBillable = 0, totalCost = 0, totalMargin = 0;
+
     for (const item of items) {
       const billableAmount = item.contract_value * aggPct;
-      const marginAmount = billableAmount - item.material_cost;
-      const marginPct = billableAmount > 0 ? (marginAmount / billableAmount) * 100 : 0;
+      const costAmount     = item.material_cost  * aggPct;
+      const marginAmount   = billableAmount - costAmount;
+      const marginPct      = billableAmount > 0 ? (marginAmount / billableAmount) * 100 : 0;
+
       stmts.updateBillingItem.run({
         id: item.id,
         has_photos: item.has_photos,
@@ -950,9 +981,10 @@ app.put('/api/billing/cycles/:id', requireAuth, (req, res) => {
         notes: item.notes,
         billable_amount: billableAmount
       });
+
       totalBillable += billableAmount;
-      totalCost += item.material_cost;
-      totalMargin += marginAmount;
+      totalCost     += costAmount;
+      totalMargin   += marginAmount;
     }
 
     stmts.updateBillingCycle.run({
