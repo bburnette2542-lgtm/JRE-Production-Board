@@ -196,7 +196,7 @@ db.exec(`
     updated_at TEXT DEFAULT (datetime('now'))
   );
 
-  -- Sync log — tracks when data was last pulled from Fishbowl
+  -- Sync log -- tracks when data was last pulled from Fishbowl
   CREATE TABLE IF NOT EXISTS fb_sync_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     sync_type TEXT NOT NULL,
@@ -355,9 +355,11 @@ const stmts = {
   getBillingItem: db.prepare('SELECT * FROM billing_items WHERE id = ?'),
   deleteBillingItemsByCycle: db.prepare('DELETE FROM billing_items WHERE cycle_id = ?'),
 
-  // Get staged jobs for billing engine (material at staged or received, not already billed this cycle)
+  // Jobs eligible for the billing engine.
+  // IMPORTANT: explicit allowlist — only stages where material is approved or further along.
+  // Submittals Pending and Submittals Sent are excluded until the GC approves the submittal.
   getStagedJobs: db.prepare(`SELECT * FROM jobs WHERE material_status IN ('staged','received','ordered') AND status IN ('active','pending','delayed','demobilizing') ORDER BY division, name`),
-  getBillableJobs: db.prepare(`SELECT * FROM jobs WHERE material_status IS NOT NULL AND material_status != 'not_started' AND material_status != 'billed' AND status IN ('active','pending','delayed','demobilizing') ORDER BY division, name`),
+  getBillableJobs: db.prepare(`SELECT * FROM jobs WHERE material_status IN ('approved','queued','released','ordered','received','staged') AND status IN ('active','pending','delayed','demobilizing') ORDER BY division, name`),
 
 };
 
