@@ -852,10 +852,11 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
           try {
             const fin = await plexxis.getJobFinancials(job.job_number);
             contractValue = fin.contract_value || 0;
-            // Pull material cost from BVA
-            const bva = await plexxis.getJobBudgetVsActual(job.job_number);
-            const matLines = (bva || []).filter(l => l.is_burden === 0 && l.cost_code && l.cost_code.endsWith('.02'));
-            materialCost = matLines.reduce((s, l) => s + (l.cost_actual_committed || 0) + (l.cost_actual_posted || 0), 0);
+            // Pull material cost from BVA — getBudgetVsActual returns { lines, totals }
+            // lines already has is_material flagged and burden rows filtered out
+            const bva = await plexxis.getBudgetVsActual(job.job_number);
+            const matLines = (bva.lines || []).filter(l => l.is_material);
+            materialCost = matLines.reduce((s, l) => s + l.actual_total, 0);
           } catch (e) { /* skip Plexxis errors */ }
         }
         const billableAmount = contractValue * aggPct;
