@@ -1303,6 +1303,376 @@ app.post('/api/plexxis/create-job', requireAuth, async (req, res) => {
 
 
 
+// ═══════════════════════════════════════════════════════════
+// PHASE 3A: BID CALENDAR (M365 Graph + local metadata layer)
+// ═══════════════════════════════════════════════════════════
+
+const MS_GRAPH_ENABLED = !!(
+  process.env.MS_TENANT_ID && process.env.MS_CLIENT_ID && process.env.MS_CLIENT_SECRET
+);
+if (MS_GRAPH_ENABLED) {
+  console.log('  M365 Graph integration enabled (Bid Calendar)');
+} else {
+  console.log('  M365 Graph integration disabled — set MS_TENANT_ID, MS_CLIENT_ID, MS_CLIENT_SECRET');
+}
+
+const BIDS_MAILBOX = 'bids@jamesriverexteriors.com';
+const BIDS_CALENDAR_NAME = 'JRE Bids';
+
+let _graphToken = null;
+let _graphTokenExpiry = 0;
+let _bidCalendarId = null;
+
+async function getGraphToken() {
+  if (_graphToken && Date.now() < _graphTokenExpiry) return _graphToken;
+  const resp = await fetch(
+    `https://login.microsoftonline.com/${process.env.MS_TENANT_ID}/oauth2/v2.0/token`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'client_credentials',
+        client_id: process.env.MS_CLIENT_ID,
+        client_secret: process.env.MS_CLIENT_SECRET,
+        scope: 'https://graph.microsoft.com/.default',
+      }).toString(),
+    }
+  );
+  if (!resp.ok) throw new Error('Graph auth failed: ' + resp.status);
+  const data = await resp.json();
+  _graphToken = data.access_token;
+  _graphTokenExpiry = Date.now() + ((data.expires_in || 3600) - 60) * 1000;
+  return _graphToken;
+}
+
+async function graphGet(path, params = {}) {
+  const token = await getGraphToken();
+  const qs = new URLSearchParams(params).toString();
+  const url = `https://graph.microsoft.com/v1.0${path}${qs ? '?' + qs : ''}`;
+  const resp = await fetch(url, { headers: { Authorization: 'Bearer ' + token } });
+  if (!resp.ok) throw new Error(`Graph GET ${path} failed: ${resp.status}`);
+  return resp.json();
+}
+
+async function getBidCalendarId() {
+  if (_bidCalendarId) return _bidCalendarId;
+  const result = await graphGet(`/users/${BIDS_MAILBOX}/calendars`);
+  const cal = (result.value || []).find(c => c.name === BIDS_CALENDAR_NAME);
+  if (!cal) throw new Error(`"${BIDS_CALENDAR_NAME}" calendar not found in ${BIDS_MAILBOX}`);
+  _bidCalendarId = cal.id;
+  return _bidCalendarId;
+}
+
+function stripHtml(html = '') {
+  return html
+    .replace(/<style[^>]*>.*?<\/style>/gis, '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/?(p|div|tr|li|td|th|h[1-6])[^>]*>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/[ \t]+/g, ' ')
+    .split('\n').map(l => l.trim()).filter(Boolean).join('\n');
+}
+
+// Extract key fields from the intake form HTML body written by bid-automation
+function parseBidBody(html = '') {
+  const text = stripHtml(html);
+  const extract = (label) => {
+    const re = new RegExp(label + '[:\\s]+([^\\n]+)', 'i');
+    const m = text.match(re);
+    return m ? m[1].trim() : '';
+  };
+  return {
+    gc_name:          extract('GC Name'),
+    project_location: extract('Project Location') || extract('Location'),
+    estimated_value:  extract('Estimated Value'),
+    jre_scope:        extract('JRE Scope'),
+    bond_required:    extract('Bond Required'),
+    prevailing_wage:  extract('Prevailing Wage'),
+    gc_notes:         extract('GC NOTES') || extract('GC Notes'),
+    forwarded_by:     extract('Forwarded By'),
+  };
+}
+
+// Suggest a board division from the parsed JRE scope text
+function scopeToDivision(scope = '') {
+  const s = scope.toLowerCase();
+  if (s.includes('stone'))                                   return 'Stone';
+  if (s.includes('eifs') || s.includes('stucco'))           return 'EIFS/Stucco';
+  if (s.includes('cmu') || s.includes('masonry') || s.includes('brick')) return 'Unit Masonry';
+  if (s.includes('siding') || s.includes('fiber cement') || s.includes('metal panel')) return 'Siding & Trim';
+  if (s.includes('sealant') || s.includes('caulk'))         return 'Joint Sealants';
+  if (s.includes('waterproof') || s.includes('air barrier')) return 'Air & Water Barrier';
+  return null;
+}
+
+// GET /api/bids — Merge M365 calendar events with local bid metadata
+app.get('/api/bids', requireAuth, async (req, res) => {
+  try {
+    const localBids = stmts.getAllBids.all();
+    const localByEventId = {};
+    localBids.forEach(b => { localByEventId[b.event_id] = b; });
+
+    let graphEvents = [];
+    if (MS_GRAPH_ENABLED) {
+      try {
+        // Date range: 90 days past → 120 days future
+        const startFilter = new Date();
+        startFilter.setDate(startFilter.getDate() - 90);
+        const endFilter = new Date();
+        endFilter.setDate(endFilter.getDate() + 120);
+
+        const calId = await getBidCalendarId();
+        const eventsResp = await graphGet(
+          `/users/${BIDS_MAILBOX}/calendars/${calId}/events`,
+          {
+            '$select': 'id,subject,start,end,location,body,createdDateTime',
+            '$filter': `start/dateTime ge '${startFilter.toISOString()}' and start/dateTime le '${endFilter.toISOString()}'`,
+            '$orderby': 'start/dateTime asc',
+            '$top': '200',
+          }
+        );
+        graphEvents = eventsResp.value || [];
+      } catch (graphErr) {
+        console.warn('Graph calendar fetch failed:', graphErr.message);
+        // Fall through — return local-only bids
+      }
+    }
+
+    // Build merged list from Graph events
+    const seenEventIds = new Set();
+    const merged = graphEvents.map(evt => {
+      seenEventIds.add(evt.id);
+      const local = localByEventId[evt.id] || {};
+      const parsed = parseBidBody(evt.body?.content || '');
+      const suggestedDiv = scopeToDivision(parsed.jre_scope);
+      return {
+        event_id:         evt.id,
+        project_name:     evt.subject || '(No title)',
+        bid_due:          evt.start?.dateTime || null,
+        bid_due_tz:       evt.start?.timeZone || null,
+        project_location: evt.location?.displayName || parsed.project_location || '',
+        gc_name:          parsed.gc_name || '',
+        estimated_value:  parsed.estimated_value || '',
+        jre_scope:        parsed.jre_scope || '',
+        gc_notes:         parsed.gc_notes || '',
+        forwarded_by:     parsed.forwarded_by || '',
+        bond_required:    parsed.bond_required || '',
+        created_at:       evt.createdDateTime || null,
+        // Local board metadata (editable)
+        local_id:          local.id || null,
+        result:            local.result || 'Pending',
+        estimator:         local.estimator || null,
+        division:          local.division || suggestedDiv || null,
+        estimated_amount:  local.estimated_amount || null,
+        board_notes:       local.board_notes || null,
+        linked_job_id:     local.linked_job_id || null,
+      };
+    });
+
+    // Append local-only bid records (no matching Graph event — Graph was down, or event deleted)
+    localBids
+      .filter(b => !seenEventIds.has(b.event_id))
+      .forEach(b => {
+        merged.push({
+          event_id:         b.event_id,
+          project_name:     '(M365 event unavailable)',
+          bid_due:          null,
+          project_location: '',
+          gc_name:          '',
+          local_id:         b.id,
+          result:           b.result || 'Pending',
+          estimator:        b.estimator || null,
+          division:         b.division || null,
+          estimated_amount: b.estimated_amount || null,
+          board_notes:      b.board_notes || null,
+          linked_job_id:    b.linked_job_id || null,
+          _local_only: true,
+        });
+      });
+
+    res.json({ bids: merged, graph_connected: MS_GRAPH_ENABLED, count: merged.length });
+  } catch (err) {
+    console.error('Bids fetch error:', err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// PUT /api/bids/:eventId — Update local metadata for a bid (result, estimator, division, notes, amount)
+app.put('/api/bids/:eventId', requireAuth, (req, res) => {
+  const { eventId } = req.params;
+  const { result, estimator, division, estimated_amount, board_notes } = req.body;
+  try {
+    stmts.upsertBid.run({
+      event_id: eventId,
+      result: result || null,
+      estimator: estimator || null,
+      division: division || null,
+      estimated_amount: estimated_amount || null,
+      board_notes: board_notes || null,
+    });
+    res.json(stmts.getBid.get(eventId));
+  } catch (err) {
+    console.error('Bid update error:', err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/bids/:eventId/promote — Win → create job card + initialize Genesis checklist
+app.post('/api/bids/:eventId/promote', requireAuth, (req, res) => {
+  const { eventId } = req.params;
+  const {
+    project_name, gc_name, location, division, pm, estimator,
+    start_date, end_date, notes, estimated_amount,
+  } = req.body;
+
+  if (!project_name || !division || !pm || !start_date || !end_date) {
+    return res.status(400).json({ error: 'project_name, division, pm, start_date, end_date required' });
+  }
+
+  try {
+    const autoNotes = [
+      gc_name ? `GC: ${gc_name}` : null,
+      estimated_amount ? `Est. bid: $${Number(estimated_amount).toLocaleString()}` : null,
+      notes || null,
+    ].filter(Boolean).join(' | ') || null;
+
+    const jobResult = stmts.createJob.run({
+      name:             project_name,
+      location:         location || null,
+      division,
+      crew:             null,
+      labor_type:       null,
+      pm,
+      site_super:       null,
+      status:           'pending',
+      start_date,
+      end_date,
+      progress:         0,
+      notes:            autoNotes,
+      next_milestone:   'Subcontract execution',
+      parent_id:        null,
+      created_by:       req.user.id,
+      job_number:       null,
+      material_status:  'not_started',
+      material_path:    null,
+    });
+    const newJobId = jobResult.lastInsertRowid;
+
+    // Initialize the 10-step Genesis checklist
+    _initGenesisSteps(newJobId);
+
+    // Record Win + link bid to the new job
+    stmts.upsertBid.run({
+      event_id:         eventId,
+      result:           'Win',
+      estimator:        estimator || null,
+      division:         division || null,
+      estimated_amount: estimated_amount || null,
+      board_notes:      null,
+    });
+    stmts.linkBidToJob.run(newJobId, eventId);
+
+    const job   = stmts.getJobById.get(newJobId);
+    const steps = stmts.getGenesisSteps.all(newJobId);
+    res.json({ success: true, job, genesis_steps: steps });
+  } catch (err) {
+    console.error('Promote bid error:', err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Force-clear the cached calendar ID (useful if calendar was recreated)
+app.post('/api/bids/refresh-calendar', requireAuth, (req, res) => {
+  _bidCalendarId = null;
+  _graphToken = null;
+  _graphTokenExpiry = 0;
+  res.json({ success: true, message: 'Graph calendar cache cleared' });
+});
+
+
+// ═══════════════════════════════════════════════════════════
+// PHASE 3A: JOB GENESIS / ONBOARDING CHECKLIST
+// ═══════════════════════════════════════════════════════════
+
+const GENESIS_STEPS = [
+  { num: 1,  name: 'Subcontract received from GC',            owner: 'PM' },
+  { num: 2,  name: 'Legal review (if needed)',                owner: 'Michelle / Erin / Mike / Brian' },
+  { num: 3,  name: 'Addendum drafted & sent to GC',           owner: 'Michelle' },
+  { num: 4,  name: 'Subcontract executed (signed)',           owner: 'Mike / Brian' },
+  { num: 5,  name: 'COI issued',                              owner: 'Michelle' },
+  { num: 6,  name: 'W-9 / GC paperwork submitted',           owner: 'Michelle' },
+  { num: 7,  name: 'Job set up in Plexxis',                   owner: 'Michelle / Brian' },
+  { num: 8,  name: 'Submittal log started & submittals sent', owner: 'PM' },
+  { num: 9,  name: 'Material orders placed',                  owner: 'PM' },
+  { num: 10, name: 'Crew assigned',                           owner: 'PM' },
+];
+
+function _initGenesisSteps(jobId) {
+  for (const step of GENESIS_STEPS) {
+    stmts.initGenesisStep.run({
+      job_id:     jobId,
+      step_num:   step.num,
+      step_name:  step.name,
+      step_owner: step.owner,
+    });
+  }
+}
+
+// GET /api/genesis/:jobId — Fetch Genesis checklist for a job (auto-inits if missing)
+app.get('/api/genesis/:jobId', requireAuth, (req, res) => {
+  const jobId = parseInt(req.params.jobId);
+  const job = stmts.getJobById.get(jobId);
+  if (!job) return res.status(404).json({ error: 'Job not found' });
+
+  let steps = stmts.getGenesisSteps.all(jobId);
+  if (!steps.length) {
+    _initGenesisSteps(jobId);
+    steps = stmts.getGenesisSteps.all(jobId);
+  }
+
+  const completed = steps.filter(s => s.completed).length;
+  res.json({ job_id: jobId, steps, completed, total: steps.length, pct: Math.round((completed / steps.length) * 100) });
+});
+
+// PUT /api/genesis/:jobId/steps/:stepNum — Toggle a step complete / incomplete
+app.put('/api/genesis/:jobId/steps/:stepNum', requireAuth, (req, res) => {
+  const jobId   = parseInt(req.params.jobId);
+  const stepNum = parseInt(req.params.stepNum);
+  const { completed, notes } = req.body;
+
+  const step = stmts.getGenesisStep.get(jobId, stepNum);
+  if (!step) return res.status(404).json({ error: 'Step not found' });
+
+  stmts.updateGenesisStep.run({
+    job_id:       jobId,
+    step_num:     stepNum,
+    completed:    completed ? 1 : 0,
+    completed_by: completed ? req.user.display_name : null,
+    completed_at: completed ? new Date().toISOString() : null,
+    notes:        notes !== undefined ? notes : step.notes,
+  });
+
+  const updated = stmts.getGenesisStep.get(jobId, stepNum);
+  const all     = stmts.getGenesisSteps.all(jobId);
+  const done    = all.filter(s => s.completed).length;
+  res.json({ step: updated, completed: done, total: all.length, pct: Math.round((done / all.length) * 100) });
+});
+
+// POST /api/genesis/:jobId/init — Manually initialize Genesis for an existing job
+app.post('/api/genesis/:jobId/init', requireAuth, (req, res) => {
+  const jobId = parseInt(req.params.jobId);
+  const job   = stmts.getJobById.get(jobId);
+  if (!job) return res.status(404).json({ error: 'Job not found' });
+
+  const existing = stmts.getGenesisSteps.all(jobId);
+  if (existing.length) return res.json({ steps: existing, already_initialized: true });
+
+  _initGenesisSteps(jobId);
+  res.json({ steps: stmts.getGenesisSteps.all(jobId), initialized: true });
+});
+
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
 app.listen(PORT, () => console.log(`\n  JRE Production Board running at http://localhost:${PORT}\n`));
