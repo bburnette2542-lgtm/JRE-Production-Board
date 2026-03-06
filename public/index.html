@@ -29,6 +29,17 @@ const BOARD_COLUMNS=[["active"],["pending"],["demobilizing"],["delayed","done"]]
 const JRE_MASONRY=["K. Harper","M. Hennig","D. Johnson","J. Thomas","B. Zhe"];
 const CAT_COLORS={Stone:{color:"#78716c",bg:"#f5f5f4"},"EIFS/Stucco":{color:"#2563eb",bg:"#eff6ff"},Coatings:{color:"#7c3aed",bg:"#f5f3ff"},"Beads/Accessories":{color:"#0891b2",bg:"#ecfeff"},"Siding/Misc":{color:"#ca8a04",bg:"#fefce8"},Fasteners:{color:"#dc2626",bg:"#fef2f2"},"JRE Items":{color:"#ea580c",bg:"#fff7ed"},Other:{color:"#6b7280",bg:"#f9fafb"}};
 const ESTIMATORS=["Rafferty","Hobson","Guard","Blazer","Burnette","Chaney","Hunter","Butner","Gladwell"];
+const ESTIMATOR_COLORS={
+  Rafferty: {color:"#2563eb",bg:"#eff6ff",border:"#bfdbfe"},
+  Hobson:   {color:"#7c3aed",bg:"#f5f3ff",border:"#ddd6fe"},
+  Guard:    {color:"#0891b2",bg:"#ecfeff",border:"#a5f3fc"},
+  Blazer:   {color:"#ea580c",bg:"#fff7ed",border:"#fed7aa"},
+  Burnette: {color:"#0d9488",bg:"#f0fdfa",border:"#99f6e4"},
+  Chaney:   {color:"#c026d3",bg:"#fdf4ff",border:"#f0abfc"},
+  Hunter:   {color:"#65a30d",bg:"#f7fee7",border:"#bef264"},
+  Butner:   {color:"#db2777",bg:"#fdf2f8",border:"#fbcfe8"},
+  Gladwell: {color:"#b45309",bg:"#fffbeb",border:"#fcd34d"},
+};
 const RESULT_CFG={Win:{color:"#16a34a",bg:"#f0fdf4",border:"#bbf7d0"},Loss:{color:"#dc2626",bg:"#fef2f2",border:"#fecaca"},Pending:{color:"#d97706",bg:"#fffbeb",border:"#fde68a"},"No-Bid":{color:"#6b7280",bg:"#f9fafb",border:"#e5e7eb"}};
 
 const MAT_STAGES={
@@ -2135,18 +2146,23 @@ function BidCalendarView({apiFetch,user,refData}){
     return c;
   },[bids]);
 
+  function bidColor(bid){
+    if(bid.estimator&&ESTIMATOR_COLORS[bid.estimator])return ESTIMATOR_COLORS[bid.estimator];
+    return RESULT_CFG[bid.result]||RESULT_CFG.Pending;
+  }
+
   function BidDot({bid,size=8}){
-    const rc=RESULT_CFG[bid.result]||RESULT_CFG.Pending;
-    return<div title={bid.project_name+' — '+bid.result} style={{width:size,height:size,borderRadius:"50%",backgroundColor:rc.color,flexShrink:0}}/>;
+    const rc=bidColor(bid);
+    return<div title={bid.project_name+' — '+(bid.estimator||bid.result)} style={{width:size,height:size,borderRadius:"50%",backgroundColor:rc.color,flexShrink:0}}/>;
   }
 
   function BidChip({bid,onClick}){
-    const rc=RESULT_CFG[bid.result]||RESULT_CFG.Pending;
+    const rc=bidColor(bid);
     const due=bid.bid_due?new Date(bid.bid_due).toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"}):'';
     return(
       <div onClick={e=>{e.stopPropagation();onClick(bid);}}
         style={{fontSize:9,padding:"2px 5px",borderRadius:3,backgroundColor:rc.bg,color:rc.color,border:"1px solid "+rc.border,fontWeight:600,cursor:"pointer",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",marginBottom:1}}
-        title={bid.project_name}>
+        title={bid.project_name+(bid.estimator?' — '+bid.estimator:'')}>
         {due&&<span style={{opacity:0.7,marginRight:3}}>{due}</span>}{bid.project_name.length>18?bid.project_name.slice(0,16)+'…':bid.project_name}
       </div>
     );
@@ -2170,6 +2186,9 @@ function BidCalendarView({apiFetch,user,refData}){
         <div style={{display:"flex",alignItems:"center",gap:10}}>
           {/* Result summary pills */}
           {Object.entries(RESULT_CFG).map(([k,v])=><div key={k} style={{display:"flex",alignItems:"center",gap:4}}><div style={{width:8,height:8,borderRadius:"50%",backgroundColor:v.color}}/><span style={{fontSize:11,color:"#6b7280"}}>{k}</span><span style={{fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:v.color}}>{resultCounts[k]||0}</span></div>)}
+          <div style={{width:1,height:16,backgroundColor:"#e5e7eb"}}/>
+          {ESTIMATORS.map(e=>{const ec=ESTIMATOR_COLORS[e];const count=bids.filter(b=>b.estimator===e).length;if(!count)return null;return<div key={e} style={{display:"flex",alignItems:"center",gap:3}}><div style={{width:8,height:8,borderRadius:"50%",backgroundColor:ec.color}}/><span style={{fontSize:10,color:"#6b7280"}}>{e}</span><span style={{fontSize:11,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:ec.color}}>{count}</span></div>;})}
+
           {!graphOk&&<span style={{fontSize:10,padding:"2px 8px",borderRadius:4,backgroundColor:"#fef9c3",color:"#854d0e",border:"1px solid #fde68a",fontWeight:600}}>M365 Offline</span>}
           <button onClick={load} style={{padding:"4px 10px",borderRadius:5,border:"1px solid #d1d5db",background:"white",fontSize:11,fontWeight:600,cursor:"pointer",color:"#374151"}}>↻ Refresh</button>
         </div>
@@ -2208,7 +2227,7 @@ function BidCalendarView({apiFetch,user,refData}){
         <div style={{backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb",overflow:"hidden"}}>
           {sortedBids.length===0&&<div style={{padding:40,textAlign:"center",color:"#9ca3af",fontSize:13,fontStyle:"italic"}}>{graphOk?"No bids found in calendar range.":"M365 calendar offline — no bids to display."}</div>}
           {sortedBids.map((bid,i)=>{
-            const rc=RESULT_CFG[bid.result]||RESULT_CFG.Pending;
+            const rc=bid.estimator&&ESTIMATOR_COLORS[bid.estimator]?ESTIMATOR_COLORS[bid.estimator]:RESULT_CFG[bid.result]||RESULT_CFG.Pending;
             const due=bid.bid_due?new Date(bid.bid_due).toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):'—';
             const isPast=bid.bid_due&&bid.bid_due.slice(0,10)<nowStr;
             return(
