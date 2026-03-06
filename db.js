@@ -196,6 +196,38 @@ db.exec(`
     updated_at TEXT DEFAULT (datetime('now'))
   );
 
+  -- ═══════════════════════════════════════════
+  -- PHASE 3A: BID CALENDAR & JOB GENESIS
+  -- ═══════════════════════════════════════════
+
+  -- Local metadata layer on top of M365 "JRE Bids" calendar events
+  CREATE TABLE IF NOT EXISTS bids (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id TEXT UNIQUE NOT NULL,        -- M365 calendar event ID
+    result TEXT DEFAULT 'Pending',        -- Win / Loss / Pending / No-Bid
+    estimator TEXT,                        -- Assigned estimator
+    division TEXT,                         -- JRE division suggestion
+    estimated_amount REAL,                 -- Submitted bid amount
+    board_notes TEXT,                      -- Board-only notes
+    linked_job_id INTEGER REFERENCES jobs(id),  -- Populated on promote to job
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+
+  -- Job Genesis onboarding checklist (10 steps per job)
+  CREATE TABLE IF NOT EXISTS genesis_steps (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    step_num INTEGER NOT NULL,
+    step_name TEXT NOT NULL,
+    step_owner TEXT,
+    completed INTEGER DEFAULT 0,
+    completed_by TEXT,
+    completed_at TEXT,
+    notes TEXT,
+    UNIQUE(job_id, step_num)
+  );
+
   -- Sync log -- tracks when data was last pulled from Fishbowl
   CREATE TABLE IF NOT EXISTS fb_sync_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -354,6 +386,29 @@ const stmts = {
   updateBillingItem: db.prepare(`UPDATE billing_items SET has_photos=@has_photos, has_bill_of_sale=@has_bill_of_sale, has_coi=@has_coi, doc_complete=@doc_complete, item_status=@item_status, notes=@notes, billable_amount=@billable_amount, updated_at=datetime('now') WHERE id=@id`),
   getBillingItem: db.prepare('SELECT * FROM billing_items WHERE id = ?'),
   deleteBillingItemsByCycle: db.prepare('DELETE FROM billing_items WHERE cycle_id = ?'),
+
+  // ═══ BIDS ═══
+  getBid: db.prepare('SELECT * FROM bids WHERE event_id = ?'),
+  getAllBids: db.prepare('SELECT * FROM bids ORDER BY created_at DESC'),
+  upsertBid: db.prepare(`INSERT INTO bids (event_id, result, estimator, division, estimated_amount, board_notes, updated_at)
+    VALUES (@event_id, @result, @estimator, @division, @estimated_amount, @board_notes, datetime('now'))
+    ON CONFLICT(event_id) DO UPDATE SET
+      result = COALESCE(@result, result),
+      estimator = COALESCE(@estimator, estimator),
+      division = COALESCE(@division, division),
+      estimated_amount = COALESCE(@estimated_amount, estimated_amount),
+      board_notes = COALESCE(@board_notes, board_notes),
+      updated_at = datetime('now')`),
+  linkBidToJob: db.prepare(`UPDATE bids SET linked_job_id=?, updated_at=datetime('now') WHERE event_id=?`),
+
+  // ═══ JOB GENESIS ═══
+  initGenesisStep: db.prepare(`INSERT OR IGNORE INTO genesis_steps (job_id, step_num, step_name, step_owner)
+    VALUES (@job_id, @step_num, @step_name, @step_owner)`),
+  getGenesisSteps: db.prepare('SELECT * FROM genesis_steps WHERE job_id = ? ORDER BY step_num'),
+  getGenesisStep: db.prepare('SELECT * FROM genesis_steps WHERE job_id = ? AND step_num = ?'),
+  updateGenesisStep: db.prepare(`UPDATE genesis_steps
+    SET completed=@completed, completed_by=@completed_by, completed_at=@completed_at, notes=@notes
+    WHERE job_id=@job_id AND step_num=@step_num`),
 
   // Jobs eligible for the billing engine.
   // IMPORTANT: explicit allowlist — only stages where material is approved or further along.
