@@ -28,6 +28,8 @@ const STATUS_CFG={active:{label:"Active",color:"#16a34a",bg:"#f0fdf4",border:"#b
 const BOARD_COLUMNS=[["active"],["pending"],["demobilizing"],["delayed","done"]];
 const JRE_MASONRY=["K. Harper","M. Hennig","D. Johnson","J. Thomas","B. Zhe"];
 const CAT_COLORS={Stone:{color:"#78716c",bg:"#f5f5f4"},"EIFS/Stucco":{color:"#2563eb",bg:"#eff6ff"},Coatings:{color:"#7c3aed",bg:"#f5f3ff"},"Beads/Accessories":{color:"#0891b2",bg:"#ecfeff"},"Siding/Misc":{color:"#ca8a04",bg:"#fefce8"},Fasteners:{color:"#dc2626",bg:"#fef2f2"},"JRE Items":{color:"#ea580c",bg:"#fff7ed"},Other:{color:"#6b7280",bg:"#f9fafb"}};
+const ESTIMATORS=["Rafferty","Hobson","Guard","Blazer","Burnette","Chaney","Hunter","Butner","Gladwell"];
+const RESULT_CFG={Win:{color:"#16a34a",bg:"#f0fdf4",border:"#bbf7d0"},Loss:{color:"#dc2626",bg:"#fef2f2",border:"#fecaca"},Pending:{color:"#d97706",bg:"#fffbeb",border:"#fde68a"},"No-Bid":{color:"#6b7280",bg:"#f9fafb",border:"#e5e7eb"}};
 
 const MAT_STAGES={
   not_started:{label:"Not Started",color:"#9ca3af",bg:"#f9fafb",short:"—",order:0},
@@ -354,6 +356,8 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user,a
                 </div>}
               </div>
             </div>})()}
+          {/* Genesis Onboarding Checklist */}
+          {job.status!=='done'&&!isPkg&&<GenesisPanel jobId={job.id} apiFetch={apiFetch}/>}
           <div style={{display:"flex",gap:6}}>
             {canEdit&&<button onClick={e=>{e.stopPropagation();onEdit(job)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #2563eb",background:"#eff6ff",color:"#2563eb",fontSize:11,fontWeight:600,cursor:"pointer"}}>Edit Job</button>}
             {canEdit&&isPkg&&<button onClick={e=>{e.stopPropagation();onAddScope(job)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #ea580c",background:"#fff7ed",color:"#ea580c",fontSize:11,fontWeight:600,cursor:"pointer"}}>+ Add Scope</button>}
@@ -430,6 +434,78 @@ function CalendarView({jobs,calMode,setCalMode}){
     </div>)}
     {calMode==="week"&&(<div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:8}}>{weekDays.map((date,i)=>{const isToday=dateStr(date)===nowStr;const active=jobsOnDate(date);const dayLabel=date.toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric"});return(<div key={i} style={{backgroundColor:isToday?"#eff6ff":"white",borderRadius:8,border:`1px solid ${isToday?"#bfdbfe":"#e5e7eb"}`,overflow:"hidden"}}><div style={{padding:"8px 8px 6px",borderBottom:"1px solid #f3f4f6",backgroundColor:isToday?"#dbeafe":"#f9fafb"}}><div style={{fontSize:11,fontWeight:700,color:isToday?"#2563eb":"#374151"}}>{dayLabel}</div><div style={{fontSize:10,color:"#9ca3af"}}>{active.length} job{active.length!==1?"s":""}</div></div><div style={{padding:6,display:"flex",flexDirection:"column",gap:4,maxHeight:400,overflowY:"auto"}}>{active.map(j=>{const d=DIVISIONS[j.division]||{color:"#6b7280",bg:"#f9fafb"};const sc=STATUS_CFG[j.status]||{color:"#6b7280"};return(<div key={j.id} style={{padding:"6px 8px",borderRadius:5,borderLeft:`3px solid ${d.color}`,backgroundColor:d.bg,fontSize:10}}><div style={{fontWeight:700,color:"#111827",marginBottom:2}}>{j.name}</div><div style={{color:"#6b7280"}}><CrewTag crew={j.crew} laborType={j.labor_type} compact/></div><div style={{display:"flex",justifyContent:"space-between",marginTop:2}}><span style={{color:sc.color,fontWeight:600}}>{STATUS_CFG[j.status]?.label}</span>{j.status!=="pending"&&<span style={{fontWeight:700,color:d.color}}>{j.progress}%</span>}</div></div>)})}{!active.length&&<div style={{padding:12,textAlign:"center",fontSize:11,color:"#d1d5db",fontStyle:"italic"}}>No jobs</div>}</div></div>)})}</div>)}
   </div>);
+}
+
+// ── Genesis Panel (collapsible onboarding checklist on job card) ──
+function GenesisPanel({jobId,apiFetch}){
+  const[open,setOpen]=useState(false);
+  const[data,setData]=useState(null);
+  const[loading,setLoading]=useState(false);
+  const[toggling,setToggling]=useState(null);
+
+  async function load(){
+    if(data)return;
+    setLoading(true);
+    try{const r=await apiFetch('/api/genesis/'+jobId);setData(r);}
+    catch(e){console.error(e);}
+    setLoading(false);
+  }
+
+  function handleOpen(){
+    if(!open)load();
+    setOpen(o=>!o);
+  }
+
+  async function toggleStep(stepNum,currentDone){
+    if(toggling)return;
+    setToggling(stepNum);
+    try{
+      const r=await apiFetch('/api/genesis/'+jobId+'/steps/'+stepNum,{method:'PUT',body:JSON.stringify({completed:!currentDone})});
+      setData(d=>({...d,steps:d.steps.map(s=>s.step_num===stepNum?r.step:s),completed:r.completed,pct:r.pct}));
+    }catch(e){alert(e.message);}
+    setToggling(null);
+  }
+
+  const pct=data?data.pct:0;
+  const done=data?data.completed:0;
+  const total=data?data.total:10;
+
+  return(
+    <div style={{marginBottom:8,borderRadius:7,border:"1px solid #e0e7ff",overflow:"hidden"}}>
+      <div onClick={handleOpen} style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"8px 12px",backgroundColor:"#f8f9ff",cursor:"pointer",userSelect:"none"}}>
+        <div style={{display:"flex",alignItems:"center",gap:8}}>
+          <span style={{fontSize:11,fontWeight:700,color:"#4338ca",textTransform:"uppercase",letterSpacing:"0.05em"}}>Onboarding</span>
+          {data&&<span style={{fontSize:10,color:"#6b7280"}}>{done}/{total}</span>}
+          {data&&pct===100&&<span style={{fontSize:9,padding:"1px 6px",borderRadius:10,backgroundColor:"#dcfce7",color:"#16a34a",fontWeight:700}}>✓ COMPLETE</span>}
+        </div>
+        <div style={{display:"flex",alignItems:"center",gap:8}}>
+          {data&&<div style={{width:80,height:5,borderRadius:3,backgroundColor:"#e0e7ff",overflow:"hidden"}}><div style={{height:"100%",width:pct+"%",backgroundColor:pct===100?"#16a34a":"#4338ca",borderRadius:3,transition:"width 0.3s"}}/></div>}
+          <span style={{fontSize:12,color:"#94a3b8",transform:open?"rotate(180deg)":"none",display:"inline-block",transition:"transform 0.2s"}}>▾</span>
+        </div>
+      </div>
+      {open&&(
+        <div style={{backgroundColor:"white"}}>
+          {loading&&<div style={{padding:"12px",textAlign:"center",fontSize:11,color:"#9ca3af"}}>Loading...</div>}
+          {data&&data.steps.map(step=>{
+            const isDone=!!step.completed;
+            return(
+              <div key={step.step_num} onClick={e=>{e.stopPropagation();toggleStep(step.step_num,isDone)}}
+                style={{display:"flex",alignItems:"flex-start",gap:10,padding:"7px 12px",borderTop:"1px solid #f3f4f6",cursor:"pointer",backgroundColor:isDone?"#f0fdf4":"white",opacity:toggling===step.step_num?0.6:1,transition:"background 0.15s"}}>
+                <div style={{flexShrink:0,marginTop:1,width:16,height:16,borderRadius:"50%",border:`2px solid ${isDone?"#16a34a":"#d1d5db"}`,backgroundColor:isDone?"#16a34a":"white",display:"flex",alignItems:"center",justifyContent:"center"}}>
+                  {isDone&&<span style={{color:"white",fontSize:9,fontWeight:700,lineHeight:1}}>✓</span>}
+                </div>
+                <div style={{flex:1,minWidth:0}}>
+                  <div style={{fontSize:11,fontWeight:isDone?500:600,color:isDone?"#6b7280":"#111827",textDecoration:isDone?"line-through":"none"}}>{step.step_name}</div>
+                  <div style={{fontSize:10,color:"#9ca3af"}}>{step.step_owner}{isDone&&step.completed_by&&" · "+step.completed_by}</div>
+                </div>
+                <div style={{flexShrink:0,fontSize:9,fontWeight:700,color:"#94a3b8"}}>{step.step_num}</div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
 }
 
 // ── Inbox View ──
@@ -1781,8 +1857,8 @@ function Dashboard(){
   const NAV_VIEWS=[
     ["board","Status Board"],["crew","By Crew"],["type","By Type"],["calendar","Calendar"],["list","List"],
     ["pipeline","Pipeline"],["stone","Stone"],["reconcile","Reconcile"],["inbox","Inbox"],["inventory","Inventory"],["intel","Intel"],["billing","Billing"],
-    ["sky","📦 Sky Queue"],
-    ...(user?.role==='admin'?[["users","👤 Users"]]:[]),
+    ["sky","📦 Sky Queue"],["bids","🏷 Bids"],
+    ...(user&&user.role==='admin'?[["users","👤 Users"]]:[]),
   ];
 
   return(<div style={{minHeight:"100vh"}}>
@@ -1899,7 +1975,8 @@ function Dashboard(){
       {view==="intel"&&<IntelView apiFetch={apiFetch}/>}
       {view==="billing"&&<BillingView apiFetch={apiFetch} user={user}/>}
       {view==="sky"&&<SkyQueueView apiFetch={apiFetch} user={user} refreshJobs={refreshJobs}/>}
-      {view==="users"&&user?.role==='admin'&&<UserManagementView apiFetch={apiFetch} user={user}/>}
+      {view==="bids"&&<BidCalendarView apiFetch={apiFetch} user={user} refData={refData}/>}
+      {view==="users"&&user&&user.role==='admin'&&<UserManagementView apiFetch={apiFetch} user={user}/>}
     </div>
 
     {/* LEGEND */}
@@ -1907,6 +1984,343 @@ function Dashboard(){
       {Object.entries(DIVISIONS).map(([k,d])=><div key={k} style={{display:"flex",alignItems:"center",gap:4}}><div style={{width:10,height:10,borderRadius:2,backgroundColor:d.bg,borderLeft:`3px solid ${d.color}`}}/><span style={{fontSize:10,color:"#6b7280"}}>{k}</span></div>)}
     </div>
   </div>);
+}
+
+// ── Promote Bid to Job Modal ──
+function PromoteBidModal({bid,refData,apiFetch,onSuccess,onClose}){
+  const[form,setForm]=useState({
+    project_name:bid.project_name||'',
+    gc_name:bid.gc_name||'',
+    location:bid.project_location||'',
+    division:bid.division||Object.keys(DIVISIONS)[0],
+    pm:'',
+    estimator:bid.estimator||'',
+    start_date:'',
+    end_date:'',
+    notes:'',
+    estimated_amount:bid.estimated_amount||bid.estimated_value||'',
+  });
+  const[saving,setSaving]=useState(false);
+  const S={inp:{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12},lbl:{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2,display:"block"}};
+  async function go(){
+    if(!form.project_name||!form.division||!form.pm||!form.start_date||!form.end_date)return alert('Fill required fields');
+    setSaving(true);
+    try{
+      const r=await apiFetch('/api/bids/'+encodeURIComponent(bid.event_id)+'/promote',{method:'POST',body:JSON.stringify(form)});
+      onSuccess(r);
+    }catch(e){alert(e.message);}
+    setSaving(false);
+  }
+  return(
+    <div style={{position:"fixed",inset:0,zIndex:2000,display:"flex",alignItems:"center",justifyContent:"center"}} onClick={onClose}>
+      <div style={{position:"fixed",inset:0,backgroundColor:"rgba(0,0,0,0.55)"}}/>
+      <div onClick={e=>e.stopPropagation()} style={{position:"relative",backgroundColor:"white",borderRadius:12,padding:24,width:520,maxHeight:"90vh",overflowY:"auto",boxShadow:"0 20px 60px rgba(0,0,0,0.3)"}}>
+        <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:4}}>
+          <span style={{fontSize:18}}>🎉</span>
+          <h2 style={{fontSize:16,fontWeight:700}}>Promote to Job</h2>
+        </div>
+        <p style={{fontSize:12,color:"#6b7280",marginBottom:16}}>Creates a job card and initializes the 10-step onboarding checklist.</p>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+          <div style={{gridColumn:"1/3"}}><label style={S.lbl}>Project Name *</label><input value={form.project_name} onChange={e=>setForm({...form,project_name:e.target.value})} style={S.inp}/></div>
+          <div><label style={S.lbl}>GC / Owner</label><input value={form.gc_name} onChange={e=>setForm({...form,gc_name:e.target.value})} style={S.inp}/></div>
+          <div><label style={S.lbl}>Location</label><input value={form.location} onChange={e=>setForm({...form,location:e.target.value})} style={S.inp}/></div>
+          <div><label style={S.lbl}>Division *</label>
+            <select value={form.division} onChange={e=>setForm({...form,division:e.target.value})} style={S.inp}>
+              {Object.keys(DIVISIONS).map(d=><option key={d}>{d}</option>)}
+            </select>
+          </div>
+          <div><label style={S.lbl}>PM *</label>
+            <select value={form.pm} onChange={e=>setForm({...form,pm:e.target.value})} style={S.inp}>
+              <option value="">— Select PM —</option>
+              {(refData&&refData.pms||[]).map(p=><option key={p}>{p}</option>)}
+            </select>
+          </div>
+          <div><label style={S.lbl}>Estimator</label>
+            <select value={form.estimator} onChange={e=>setForm({...form,estimator:e.target.value})} style={S.inp}>
+              <option value="">—</option>
+              {ESTIMATORS.map(e=><option key={e}>{e}</option>)}
+            </select>
+          </div>
+          <div><label style={S.lbl}>Est. Bid Amount</label><input type="number" value={form.estimated_amount} onChange={e=>setForm({...form,estimated_amount:e.target.value})} style={S.inp} placeholder="$"/></div>
+          <div><label style={S.lbl}>Start Date *</label><input type="date" value={form.start_date} onChange={e=>setForm({...form,start_date:e.target.value})} style={S.inp}/></div>
+          <div><label style={S.lbl}>End Date *</label><input type="date" value={form.end_date} onChange={e=>setForm({...form,end_date:e.target.value})} style={S.inp}/></div>
+          <div style={{gridColumn:"1/3"}}><label style={S.lbl}>Notes</label><textarea value={form.notes} onChange={e=>setForm({...form,notes:e.target.value})} style={{...S.inp,height:60,resize:"vertical"}}/></div>
+        </div>
+        <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:16}}>
+          <button onClick={onClose} style={{padding:"8px 16px",borderRadius:6,border:"1px solid #d1d5db",background:"white",fontSize:12,fontWeight:600,cursor:"pointer"}}>Cancel</button>
+          <button onClick={go} disabled={saving} style={{padding:"8px 20px",borderRadius:6,border:"none",background:"#16a34a",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",opacity:saving?0.7:1}}>{saving?"Creating...":"Create Job + Checklist"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Bid Calendar View ──
+function BidCalendarView({apiFetch,user,refData}){
+  const[bids,setBids]=useState([]);
+  const[loading,setLoading]=useState(true);
+  const[graphOk,setGraphOk]=useState(false);
+  const[viewMode,setViewMode]=useState('calendar'); // 'calendar' | 'list'
+  const[monthDate,setMonthDate]=useState(()=>{const n=new Date();return new Date(n.getFullYear(),n.getMonth(),1);});
+  const[selected,setSelected]=useState(null);   // bid being edited
+  const[promoting,setPromoting]=useState(null); // bid being promoted
+  const[saving,setSaving]=useState(false);
+  const[editForm,setEditForm]=useState({});
+
+  async function load(){
+    setLoading(true);
+    try{
+      const r=await apiFetch('/api/bids');
+      setBids(r.bids||[]);
+      setGraphOk(r.graph_connected);
+    }catch(e){console.error(e);}
+    setLoading(false);
+  }
+
+  useEffect(()=>{load();},[]);
+
+  async function saveMeta(bid,patch){
+    setSaving(true);
+    try{
+      await apiFetch('/api/bids/'+encodeURIComponent(bid.event_id),{method:'PUT',body:JSON.stringify(patch)});
+      await load();
+      setSelected(null);
+    }catch(e){alert(e.message);}
+    setSaving(false);
+  }
+
+  function openEdit(bid){
+    setSelected(bid);
+    setEditForm({result:bid.result||'Pending',estimator:bid.estimator||'',division:bid.division||'',estimated_amount:bid.estimated_amount||'',board_notes:bid.board_notes||''});
+  }
+
+  // Bids by calendar date (use bid_due field)
+  const bidsByDate=useMemo(()=>{
+    const map={};
+    bids.forEach(b=>{
+      if(!b.bid_due)return;
+      const d=b.bid_due.slice(0,10);
+      if(!map[d])map[d]=[];
+      map[d].push(b);
+    });
+    return map;
+  },[bids]);
+
+  const monthDays=useMemo(()=>{
+    const y=monthDate.getFullYear(),m=monthDate.getMonth();
+    const first=new Date(y,m,1);
+    const last=new Date(y,m+1,0);
+    const startDay=first.getDay()||7;
+    const days=[];
+    for(let i=1-startDay+1;i<=last.getDate()+(7-(last.getDay()||7));i++){
+      days.push(new Date(y,m,i));
+    }
+    return days;
+  },[monthDate]);
+
+  const monthLabel=monthDate.toLocaleDateString("en-US",{month:"long",year:"numeric"});
+  const nowStr=new Date().toISOString().slice(0,10);
+
+  // Sort bids by due date for list view
+  const sortedBids=useMemo(()=>[...bids].sort((a,b)=>{
+    if(!a.bid_due&&!b.bid_due)return 0;
+    if(!a.bid_due)return 1;
+    if(!b.bid_due)return -1;
+    return a.bid_due.localeCompare(b.bid_due);
+  }),[bids]);
+
+  const resultCounts=useMemo(()=>{
+    const c={Win:0,Loss:0,Pending:0,'No-Bid':0};
+    bids.forEach(b=>{if(c[b.result]!==undefined)c[b.result]++;});
+    return c;
+  },[bids]);
+
+  function BidDot({bid,size=8}){
+    const rc=RESULT_CFG[bid.result]||RESULT_CFG.Pending;
+    return<div title={bid.project_name+' — '+bid.result} style={{width:size,height:size,borderRadius:"50%",backgroundColor:rc.color,flexShrink:0}}/>;
+  }
+
+  function BidChip({bid,onClick}){
+    const rc=RESULT_CFG[bid.result]||RESULT_CFG.Pending;
+    const due=bid.bid_due?new Date(bid.bid_due).toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"}):'';
+    return(
+      <div onClick={e=>{e.stopPropagation();onClick(bid);}}
+        style={{fontSize:9,padding:"2px 5px",borderRadius:3,backgroundColor:rc.bg,color:rc.color,border:"1px solid "+rc.border,fontWeight:600,cursor:"pointer",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",marginBottom:1}}
+        title={bid.project_name}>
+        {due&&<span style={{opacity:0.7,marginRight:3}}>{due}</span>}{bid.project_name.length>18?bid.project_name.slice(0,16)+'…':bid.project_name}
+      </div>
+    );
+  }
+
+  return(
+    <div>
+      {/* Header row */}
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:12,flexWrap:"wrap",gap:8}}>
+        <div style={{display:"flex",alignItems:"center",gap:8}}>
+          <button onClick={()=>setViewMode('calendar')} style={{padding:"4px 10px",borderRadius:5,border:viewMode==='calendar'?"1px solid #2563eb":"1px solid #d1d5db",background:viewMode==='calendar'?"#eff6ff":"white",color:viewMode==='calendar'?"#2563eb":"#374151",fontSize:11,fontWeight:600,cursor:"pointer"}}>Calendar</button>
+          <button onClick={()=>setViewMode('list')} style={{padding:"4px 10px",borderRadius:5,border:viewMode==='list'?"1px solid #2563eb":"1px solid #d1d5db",background:viewMode==='list'?"#eff6ff":"white",color:viewMode==='list'?"#2563eb":"#374151",fontSize:11,fontWeight:600,cursor:"pointer"}}>List</button>
+          {viewMode==='calendar'&&<>
+            <div style={{width:1,height:20,backgroundColor:"#e5e7eb"}}/>
+            <button onClick={()=>setMonthDate(new Date(monthDate.getFullYear(),monthDate.getMonth()-1,1))} style={{padding:"4px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",cursor:"pointer",fontSize:12}}>←</button>
+            <span style={{fontSize:14,fontWeight:700,minWidth:160,textAlign:"center"}}>{monthLabel}</span>
+            <button onClick={()=>setMonthDate(new Date(monthDate.getFullYear(),monthDate.getMonth()+1,1))} style={{padding:"4px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",cursor:"pointer",fontSize:12}}>→</button>
+            <button onClick={()=>{const n=new Date();setMonthDate(new Date(n.getFullYear(),n.getMonth(),1));}} style={{padding:"4px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",cursor:"pointer",fontSize:11,fontWeight:600,color:"#6b7280"}}>Today</button>
+          </>}
+        </div>
+        <div style={{display:"flex",alignItems:"center",gap:10}}>
+          {/* Result summary pills */}
+          {Object.entries(RESULT_CFG).map(([k,v])=><div key={k} style={{display:"flex",alignItems:"center",gap:4}}><div style={{width:8,height:8,borderRadius:"50%",backgroundColor:v.color}}/><span style={{fontSize:11,color:"#6b7280"}}>{k}</span><span style={{fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:v.color}}>{resultCounts[k]||0}</span></div>)}
+          {!graphOk&&<span style={{fontSize:10,padding:"2px 8px",borderRadius:4,backgroundColor:"#fef9c3",color:"#854d0e",border:"1px solid #fde68a",fontWeight:600}}>M365 Offline</span>}
+          <button onClick={load} style={{padding:"4px 10px",borderRadius:5,border:"1px solid #d1d5db",background:"white",fontSize:11,fontWeight:600,cursor:"pointer",color:"#374151"}}>↻ Refresh</button>
+        </div>
+      </div>
+
+      {loading&&<div style={{textAlign:"center",padding:40,color:"#9ca3af",fontSize:13}}>Loading bids...</div>}
+
+      {/* CALENDAR VIEW */}
+      {!loading&&viewMode==='calendar'&&(
+        <div style={{backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb",overflow:"hidden"}}>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)"}}>
+            {["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(d=>(
+              <div key={d} style={{padding:"8px 4px",textAlign:"center",fontSize:10,fontWeight:700,color:"#6b7280",textTransform:"uppercase",borderBottom:"1px solid #e5e7eb",backgroundColor:"#f9fafb"}}>{d}</div>
+            ))}
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)"}}>
+            {monthDays.map((date,i)=>{
+              const isCurrentMonth=date.getMonth()===monthDate.getMonth();
+              const dStr=date.toISOString().slice(0,10);
+              const isToday=dStr===nowStr;
+              const dayBids=bidsByDate[dStr]||[];
+              return(
+                <div key={i} style={{minHeight:90,padding:4,borderRight:i%7<6?"1px solid #f3f4f6":"none",borderBottom:"1px solid #f3f4f6",backgroundColor:isToday?"#eff6ff":isCurrentMonth?"white":"#fafbfc",opacity:isCurrentMonth?1:0.35}}>
+                  <div style={{fontSize:11,fontWeight:isToday?700:500,color:isToday?"#2563eb":"#374151",marginBottom:3}}>{date.getDate()}</div>
+                  {dayBids.slice(0,4).map(b=><BidChip key={b.event_id} bid={b} onClick={openEdit}/>)}
+                  {dayBids.length>4&&<div style={{fontSize:8,color:"#9ca3af",fontWeight:600}}>+{dayBids.length-4} more</div>}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* LIST VIEW */}
+      {!loading&&viewMode==='list'&&(
+        <div style={{backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb",overflow:"hidden"}}>
+          {sortedBids.length===0&&<div style={{padding:40,textAlign:"center",color:"#9ca3af",fontSize:13,fontStyle:"italic"}}>{graphOk?"No bids found in calendar range.":"M365 calendar offline — no bids to display."}</div>}
+          {sortedBids.map((bid,i)=>{
+            const rc=RESULT_CFG[bid.result]||RESULT_CFG.Pending;
+            const due=bid.bid_due?new Date(bid.bid_due).toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):'—';
+            const isPast=bid.bid_due&&bid.bid_due.slice(0,10)<nowStr;
+            return(
+              <div key={bid.event_id} style={{display:"flex",alignItems:"center",gap:12,padding:"10px 16px",borderBottom:i<sortedBids.length-1?"1px solid #f3f4f6":"none",cursor:"pointer",backgroundColor:"white"}}
+                onClick={()=>openEdit(bid)}>
+                <div style={{width:4,alignSelf:"stretch",borderRadius:2,backgroundColor:rc.color,flexShrink:0}}/>
+                <div style={{flex:1,minWidth:0}}>
+                  <div style={{fontSize:13,fontWeight:700,color:"#111827",marginBottom:2}}>{bid.project_name}</div>
+                  <div style={{fontSize:11,color:"#6b7280"}}>{bid.gc_name&&<span style={{marginRight:8,fontWeight:600}}>{bid.gc_name}</span>}{bid.project_location}</div>
+                  {bid.jre_scope&&<div style={{fontSize:10,color:"#9ca3af",marginTop:2}}>{bid.jre_scope}</div>}
+                </div>
+                <div style={{textAlign:"right",flexShrink:0}}>
+                  <div style={{fontSize:11,fontWeight:700,color:isPast&&bid.result==='Pending'?"#dc2626":"#374151"}}>{due}</div>
+                  <div style={{display:"flex",alignItems:"center",gap:6,justifyContent:"flex-end",marginTop:3}}>
+                    {bid.estimator&&<span style={{fontSize:10,color:"#6b7280"}}>{bid.estimator}</span>}
+                    {bid.division&&(()=>{const dv=DIVISIONS[bid.division]||{color:"#6b7280",bg:"#f9fafb"};return<span style={{fontSize:9,padding:"1px 6px",borderRadius:3,backgroundColor:dv.bg,color:dv.color,fontWeight:700}}>{bid.division}</span>})()}
+                    <span style={{fontSize:10,padding:"2px 8px",borderRadius:10,backgroundColor:rc.bg,color:rc.color,border:"1px solid "+rc.border,fontWeight:700}}>{bid.result}</span>
+                  </div>
+                  {bid.estimated_amount&&<div style={{fontSize:10,color:"#9ca3af",marginTop:2}}>${Number(bid.estimated_amount).toLocaleString()}</div>}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* EDIT DRAWER / PANEL */}
+      {selected&&(
+        <div style={{position:"fixed",inset:0,zIndex:1500,display:"flex",alignItems:"flex-start",justifyContent:"flex-end"}} onClick={()=>setSelected(null)}>
+          <div style={{position:"fixed",inset:0,backgroundColor:"rgba(0,0,0,0.4)"}}/>
+          <div onClick={e=>e.stopPropagation()} style={{position:"relative",width:380,height:"100%",backgroundColor:"white",boxShadow:"-4px 0 24px rgba(0,0,0,0.15)",overflowY:"auto",padding:20,display:"flex",flexDirection:"column",gap:14}}>
+            {/* Header */}
+            <div>
+              <div style={{fontSize:10,color:"#9ca3af",marginBottom:2}}>BID DETAILS</div>
+              <div style={{fontSize:15,fontWeight:700,color:"#111827",lineHeight:1.3,marginBottom:6}}>{selected.project_name}</div>
+              <div style={{fontSize:12,color:"#6b7280"}}>{selected.gc_name&&<span style={{fontWeight:600,marginRight:8}}>{selected.gc_name}</span>}{selected.project_location}</div>
+              {selected.bid_due&&<div style={{fontSize:12,fontWeight:600,color:"#374151",marginTop:4}}>Due: {new Date(selected.bid_due).toLocaleDateString("en-US",{weekday:"long",month:"long",day:"numeric",hour:"numeric",minute:"2-digit"})}</div>}
+            </div>
+            {/* Read-only info from M365 */}
+            {(selected.jre_scope||selected.gc_notes||selected.bond_required)&&(
+              <div style={{padding:"10px 12px",borderRadius:7,backgroundColor:"#f9fafb",border:"1px solid #e5e7eb",fontSize:11,display:"flex",flexDirection:"column",gap:4}}>
+                {selected.jre_scope&&<div><span style={{color:"#9ca3af",fontWeight:600}}>JRE SCOPE  </span>{selected.jre_scope}</div>}
+                {selected.bond_required&&selected.bond_required.toLowerCase()!=='no'&&selected.bond_required!==''&&<div><span style={{color:"#dc2626",fontWeight:600}}>BOND  </span>{selected.bond_required}</div>}
+                {selected.forwarded_by&&<div><span style={{color:"#9ca3af",fontWeight:600}}>FWD BY  </span>{selected.forwarded_by}</div>}
+                {selected.gc_notes&&<div style={{color:"#854d0e",fontStyle:"italic",marginTop:2}}>{selected.gc_notes.slice(0,200)}{selected.gc_notes.length>200?'…':''}</div>}
+              </div>
+            )}
+            {/* Editable fields */}
+            <div style={{display:"flex",flexDirection:"column",gap:10}}>
+              <div>
+                <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Result</div>
+                <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+                  {Object.keys(RESULT_CFG).map(r=>{const rc=RESULT_CFG[r];return(
+                    <button key={r} onClick={()=>setEditForm({...editForm,result:r})}
+                      style={{padding:"4px 12px",borderRadius:16,border:"1px solid "+(editForm.result===r?rc.color:rc.border),background:editForm.result===r?rc.bg:"white",color:rc.color,fontSize:11,fontWeight:700,cursor:"pointer"}}>
+                      {r}
+                    </button>
+                  );})}
+                </div>
+              </div>
+              <div>
+                <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Estimator</div>
+                <select value={editForm.estimator} onChange={e=>setEditForm({...editForm,estimator:e.target.value})} style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}>
+                  <option value="">—</option>
+                  {ESTIMATORS.map(e=><option key={e}>{e}</option>)}
+                </select>
+              </div>
+              <div>
+                <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Division</div>
+                <select value={editForm.division} onChange={e=>setEditForm({...editForm,division:e.target.value})} style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}>
+                  <option value="">—</option>
+                  {Object.keys(DIVISIONS).map(d=><option key={d}>{d}</option>)}
+                </select>
+              </div>
+              <div>
+                <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Bid Amount</div>
+                <input type="number" value={editForm.estimated_amount} onChange={e=>setEditForm({...editForm,estimated_amount:e.target.value})} placeholder="$" style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}/>
+              </div>
+              <div>
+                <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Board Notes</div>
+                <textarea value={editForm.board_notes} onChange={e=>setEditForm({...editForm,board_notes:e.target.value})} style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,height:70,resize:"vertical"}}/>
+              </div>
+            </div>
+            {selected.linked_job_id&&(
+              <div style={{padding:"8px 12px",borderRadius:6,backgroundColor:"#f0fdf4",border:"1px solid #bbf7d0",fontSize:11,color:"#16a34a",fontWeight:600}}>
+                ✓ Job #{selected.linked_job_id} created
+              </div>
+            )}
+            <div style={{display:"flex",flexDirection:"column",gap:8,marginTop:"auto"}}>
+              {!selected.linked_job_id&&editForm.result==='Win'&&(
+                <button onClick={()=>{setSelected(null);setPromoting(selected);}} style={{padding:"10px",borderRadius:6,border:"none",background:"#16a34a",color:"white",fontSize:12,fontWeight:700,cursor:"pointer",width:"100%"}}>
+                  🚀 Promote to Job + Genesis
+                </button>
+              )}
+              {!selected.linked_job_id&&editForm.result!=='Win'&&(
+                <button onClick={()=>{setEditForm({...editForm,result:'Win'});}} style={{padding:"8px",borderRadius:6,border:"1px solid #16a34a",background:"white",color:"#16a34a",fontSize:11,fontWeight:600,cursor:"pointer",width:"100%"}}>
+                  Mark Win &amp; Promote →
+                </button>
+              )}
+              <div style={{display:"flex",gap:8}}>
+                <button onClick={()=>setSelected(null)} style={{flex:1,padding:"8px",borderRadius:6,border:"1px solid #d1d5db",background:"white",fontSize:12,fontWeight:600,cursor:"pointer"}}>Cancel</button>
+                <button onClick={()=>saveMeta(selected,editForm)} disabled={saving} style={{flex:2,padding:"8px",borderRadius:6,border:"none",background:"#2563eb",color:"white",fontSize:12,fontWeight:700,cursor:"pointer",opacity:saving?0.7:1}}>{saving?"Saving...":"Save"}</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PROMOTE MODAL */}
+      {promoting&&<PromoteBidModal bid={promoting} refData={refData} apiFetch={apiFetch} onSuccess={()=>{setPromoting(null);load();}} onClose={()=>setPromoting(null)}/>}
+    </div>
+  );
 }
 
 function App(){return<AuthProvider><AuthSwitch/></AuthProvider>}
