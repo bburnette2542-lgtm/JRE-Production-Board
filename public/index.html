@@ -1710,12 +1710,24 @@ function Dashboard(){
   const[expId,setExpId]=useState(null);const[editJob,setEditJob]=useState(null);
   const[scopeParent,setScopeParent]=useState(null);
   const[showAdd,setShowAdd]=useState(false);const[loading,setLoading]=useState(true);
+  const[addMode,setAddMode]=useState('plexxis'); // 'plexxis' | 'board-only'
+  const[generating,setGenerating]=useState(false);
+  const[addError,setAddError]=useState('');
+  const[customers,setCustomers]=useState([]);
+  const[custFilter,setCustFilter]=useState('');
 
-  const emptyJob={name:"",location:"",division:"Unit Masonry",crew:"",labor_type:"",pm:user?.display_name||"Gladwell",site_super:"",status:"pending",start_date:"",end_date:"",notes:"",next_milestone:"",job_number:"",material_path:"standard"};
+  const emptyJob={name:"",location:"",division:"Unit Masonry",crew:"",labor_type:"",pm:user?.display_name||"Gladwell",site_super:"",status:"pending",start_date:"",end_date:"",notes:"",next_milestone:"",job_number:"",material_path:"standard",customer:"",job_type:"Commercial",contract_value:"",budget_range:"",budget_value:""};
   const[nj,setNj]=useState(emptyJob);
 
   useEffect(()=>{Promise.all([apiFetch('/api/jobs'),apiFetch('/api/reference')]).then(([j,r])=>{setJobs(j);setRefData(r);setLoading(false)}).catch(e=>{console.error(e);setLoading(false)})},[apiFetch]);
   const refreshJobs=useCallback(async()=>{setJobs(await apiFetch('/api/jobs'))},[apiFetch]);
+
+  // Load customer list when Plexxis mode opens
+  useEffect(()=>{
+    if(showAdd&&addMode==='plexxis'&&customers.length===0){
+      apiFetch('/api/plexxis/customers').then(c=>{setCustomers(Array.isArray(c)?c:[])}).catch(()=>{});
+    }
+  },[showAdd,addMode]);
 
   const crewNames=useMemo(()=>[...new Set(jobs.filter(j=>j.crew).map(j=>j.crew))].sort(),[jobs]);
   const filtered=useMemo(()=>jobs.filter(j=>{
@@ -1731,14 +1743,36 @@ function Dashboard(){
   function canEditJob(j){return user?.role==='admin'||j.pm===user?.display_name}
 
   async function handleAdd(){
-    if(!nj.name||!nj.start_date||!nj.end_date)return;
-    try{await apiFetch('/api/jobs',{method:'POST',body:JSON.stringify({...nj,crew:nj.crew||null,labor_type:(nj.division==="Unit Masonry"&&nj.crew)?(nj.labor_type||"JRE"):null,site_super:nj.site_super||null,progress:0,job_number:nj.job_number||null,material_status:'not_started',material_path:nj.material_path||'standard'})});setNj(emptyJob);setShowAdd(false);refreshJobs()}catch(e){alert(e.message)}
+    setAddError('');
+    if(!nj.name||!nj.start_date||!nj.end_date){setAddError('Name, start date, and end date required');return;}
+    if(addMode==='plexxis'){
+      if(!nj.customer){setAddError('Customer/GC name required to create in Plexxis');return;}
+      setGenerating(true);
+      try{
+        await apiFetch('/api/plexxis/create-job',{method:'POST',body:JSON.stringify({
+          name:nj.name,location:nj.location||null,division:nj.division,
+          crew:nj.crew||null,labor_type:(nj.division==="Unit Masonry"&&nj.crew)?(nj.labor_type||"JRE"):null,
+          pm:nj.pm,site_super:nj.site_super||null,status:nj.status||'pending',
+          start_date:nj.start_date,end_date:nj.end_date,
+          notes:nj.notes||null,next_milestone:nj.next_milestone||null,
+          customer:nj.customer,job_type:nj.job_type||'Commercial',
+          contract_value:nj.contract_value?Number(nj.contract_value):null,
+          budget_range:nj.budget_range||null,
+          budget_value:nj.budget_value?Number(nj.budget_value):null,
+        })});
+        setNj(emptyJob);setShowAdd(false);refreshJobs();
+      }catch(e){setAddError(e.message);}
+      setGenerating(false);
+    } else {
+      try{await apiFetch('/api/jobs',{method:'POST',body:JSON.stringify({...nj,crew:nj.crew||null,labor_type:(nj.division==="Unit Masonry"&&nj.crew)?(nj.labor_type||"JRE"):null,site_super:nj.site_super||null,progress:0,job_number:nj.job_number||null,material_status:'not_started',material_path:nj.material_path||'standard'})});setNj(emptyJob);setShowAdd(false);refreshJobs()}catch(e){setAddError(e.message);}
+    }
   }
   async function handleSaveEdit(data){await apiFetch(`/api/jobs/${editJob.id}`,{method:'PUT',body:JSON.stringify(data)});refreshJobs()}
   async function handleDeleteJob(id){await apiFetch(`/api/jobs/${id}`,{method:'DELETE'});refreshJobs()}
   async function handleAddScope(data){await apiFetch('/api/jobs',{method:'POST',body:JSON.stringify(data)});refreshJobs()}
 
   const addCrews=refData?.divisions?.[nj.division]||[];const showLT=nj.division==="Unit Masonry"&&nj.crew;
+  const filteredCusts=custFilter?customers.filter(c=>c.toLowerCase().includes(custFilter.toLowerCase())):customers;
   const S={inp:{padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,width:"100%",boxSizing:"border-box"},lbl:{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:2},fsel:{padding:"5px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,color:"#374151",cursor:"pointer"}};
 
   if(loading)return<div style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",fontSize:14,color:"#6b7280"}}>Loading...</div>;
@@ -1786,11 +1820,20 @@ function Dashboard(){
     {/* ADD FORM */}
     {showAdd&&(
       <div style={{padding:"14px 24px",backgroundColor:"#f0f9ff",borderBottom:"1px solid #bae6fd"}}>
+        <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:10}}>
+          <button onClick={()=>{setAddMode('plexxis');setAddError('');}} style={{padding:"3px 12px",borderRadius:4,border:addMode==='plexxis'?"1px solid #2563eb":"1px solid #d1d5db",background:addMode==='plexxis'?"#2563eb":"white",color:addMode==='plexxis'?"white":"#6b7280",fontSize:11,fontWeight:600,cursor:"pointer"}}>✦ Create in Plexxis + Board</button>
+          <button onClick={()=>{setAddMode('board-only');setAddError('');}} style={{padding:"3px 12px",borderRadius:4,border:addMode==='board-only'?"1px solid #6b7280":"1px solid #d1d5db",background:addMode==='board-only'?"#6b7280":"white",color:addMode==='board-only'?"white":"#6b7280",fontSize:11,fontWeight:600,cursor:"pointer"}}>Board Only</button>
+          {addMode==='plexxis'&&<span style={{fontSize:10,color:"#16a34a",fontWeight:600}}>✓ Auto-generates job number · Syncs to Plexxis</span>}
+          {addMode==='board-only'&&<span style={{fontSize:10,color:"#9ca3af"}}>Manual job number · No Plexxis sync</span>}
+        </div>
+        {addError&&<div style={{color:"#dc2626",fontSize:11,marginBottom:8,padding:"4px 8px",background:"#fef2f2",borderRadius:4,border:"1px solid #fecaca"}}>{addError}</div>}
         <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(140px,1fr))",gap:8,alignItems:"end"}}>
           <div><div style={S.lbl}>Job Name</div><input value={nj.name} onChange={e=>setNj({...nj,name:e.target.value})} style={S.inp} placeholder="Job name"/></div>
           <div><div style={S.lbl}>Location</div><input value={nj.location} onChange={e=>setNj({...nj,location:e.target.value})} style={S.inp} placeholder="City"/></div>
-          <div><div style={S.lbl}>Job #</div><input value={nj.job_number} onChange={e=>setNj({...nj,job_number:e.target.value})} style={{...S.inp,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}} placeholder="e.g. 126-001"/></div>
-          <div><div style={S.lbl}>Job Type</div><select value={nj.division} onChange={e=>{const div=e.target.value;const mp=div==='Stone'?'residential_stone':'standard';setNj({...nj,division:div,crew:"",labor_type:"",material_path:mp})}} style={S.inp}>{Object.keys(DIVISIONS).map(d=><option key={d}>{d}</option>)}</select></div>
+          {addMode==='plexxis'&&<div style={{position:"relative"}}><div style={S.lbl}>Customer / GC *<span style={{fontSize:9,color:"#9ca3af",fontWeight:400,textTransform:"none"}}> (Plexxis)</span></div><input value={nj.customer} onChange={e=>{setNj({...nj,customer:e.target.value});setCustFilter(e.target.value);}} style={S.inp} placeholder="Type GC name..." autoComplete="off"/>{custFilter&&filteredCusts.length>0&&<div style={{position:"absolute",top:"100%",left:0,right:0,background:"white",border:"1px solid #d1d5db",borderRadius:4,zIndex:100,maxHeight:140,overflowY:"auto",boxShadow:"0 4px 12px rgba(0,0,0,0.1)"}}>{filteredCusts.slice(0,8).map(c=><div key={c} onClick={()=>{setNj({...nj,customer:c});setCustFilter('');}} style={{padding:"5px 8px",fontSize:11,cursor:"pointer",borderBottom:"1px solid #f3f4f6"}}>{c}</div>)}</div>}</div>}
+          <div><div style={S.lbl}>Division</div><select value={nj.division} onChange={e=>{const div=e.target.value;const mp=div==='Stone'?'residential_stone':'standard';setNj({...nj,division:div,crew:"",labor_type:"",material_path:mp})}} style={S.inp}>{Object.keys(DIVISIONS).map(d=><option key={d}>{d}</option>)}</select></div>
+          {addMode==='plexxis'&&<div><div style={S.lbl}>Plexxis Type</div><select value={nj.job_type} onChange={e=>setNj({...nj,job_type:e.target.value})} style={S.inp}><option>Commercial</option><option>Residential</option></select></div>}
+          {addMode==='board-only'&&<div><div style={S.lbl}>Job #</div><input value={nj.job_number} onChange={e=>setNj({...nj,job_number:e.target.value})} style={{...S.inp,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}} placeholder="e.g. 126-001"/></div>}
           <div><div style={S.lbl}>PM</div><select value={nj.pm} onChange={e=>setNj({...nj,pm:e.target.value})} style={S.inp}>{(refData?.pms||[]).map(p=><option key={p}>{p}</option>)}</select></div>
           <div><div style={S.lbl}>Site Super</div><input value={nj.site_super} onChange={e=>setNj({...nj,site_super:e.target.value})} style={S.inp}/></div>
           <div><div style={S.lbl}>Crew</div><select value={nj.crew} onChange={e=>setNj({...nj,crew:e.target.value,labor_type:(nj.division==="Unit Masonry"&&e.target.value)?"JRE":""})} style={S.inp}><option value="">Unassigned</option>{addCrews.map(c=><option key={c}>{c}</option>)}</select></div>
@@ -1800,7 +1843,8 @@ function Dashboard(){
           <div><div style={S.lbl}>End</div><input type="date" value={nj.end_date} onChange={e=>setNj({...nj,end_date:e.target.value})} style={S.inp}/></div>
           <div><div style={S.lbl}>Mat Path</div><select value={nj.material_path} onChange={e=>setNj({...nj,material_path:e.target.value})} style={S.inp}>{Object.entries(MAT_PATHS).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></div>
           <div><div style={S.lbl}>Milestone</div><input value={nj.next_milestone} onChange={e=>setNj({...nj,next_milestone:e.target.value})} style={S.inp}/></div>
-          <div style={{display:"flex",alignItems:"end"}}><button onClick={handleAdd} style={{padding:"7px 20px",borderRadius:6,border:"none",background:"#16a34a",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",width:"100%"}}>Add</button></div>
+          {addMode==='plexxis'&&<div style={{gridColumn:"span 2"}}><div style={S.lbl}>Contract Value / Budget</div><div style={{display:"flex",gap:6}}><select value={nj.budget_range} onChange={e=>setNj({...nj,budget_range:e.target.value,contract_value:'',budget_value:''})} style={{...S.inp,flex:1}}><option value="">Known Value →</option><option value="small">$0 – $5,000</option><option value="medium">$5,001 – $20,000</option><option value="large">&gt; $20,000</option></select>{!nj.budget_range&&<input type="number" value={nj.contract_value} onChange={e=>setNj({...nj,contract_value:e.target.value})} style={{...S.inp,flex:1}} placeholder="$ value"/>}{nj.budget_range==='large'&&<input type="number" value={nj.budget_value} onChange={e=>setNj({...nj,budget_value:e.target.value})} style={{...S.inp,flex:1}} placeholder="Est. $"/>}</div></div>}
+          <div style={{display:"flex",alignItems:"end"}}><button onClick={handleAdd} disabled={generating} style={{padding:"7px 20px",borderRadius:6,border:"none",background:generating?"#9ca3af":addMode==='plexxis'?"#16a34a":"#6b7280",color:"white",fontSize:12,fontWeight:600,cursor:generating?"default":"pointer",width:"100%",opacity:generating?0.7:1}}>{generating?"Creating...":(addMode==='plexxis'?"Create Job":"Add to Board")}</button></div>
         </div>
       </div>
     )}
