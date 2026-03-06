@@ -1192,20 +1192,22 @@ app.get('/api/plexxis/customers', requireAuth, async (req, res) => {
 
 // POST /api/plexxis/create-job — generate number, create in Plexxis + board
 app.post('/api/plexxis/create-job', requireAuth, async (req, res) => {
-  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
-
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });\n
   const {
     name, location, division, sub_trade, crew, labor_type,
     pm, site_super, status, start_date, end_date,
-    notes, next_milestone, customer, job_type,
+    notes, next_milestone, customer, customer_code, job_type,
     contract_value,   // known lump-sum value (or null)
     budget_range,     // 'small' | 'medium' | 'large' — for T&M / unknown
     budget_value,     // PM-entered value when budget_range === 'large'
   } = req.body;
 
   if (!name)     return res.status(400).json({ error: 'Job name required' });
-  if (!customer) return res.status(400).json({ error: 'Customer/GC name required for Plexxis' });
+  if (!customer && !customer_code) return res.status(400).json({ error: 'Customer/GC required for Plexxis' });
   if (!division) return res.status(400).json({ error: 'Division required' });
+
+  // Use customer_code if provided (more reliable than name for Plexxis validation)
+  const plexxisCustomer = customer_code || customer;
 
   const prefix = DIVISION_PREFIX[division] || '5';
   const today  = new Date().toISOString().split('T')[0];
@@ -1220,7 +1222,7 @@ app.post('/api/plexxis/create-job', requireAuth, async (req, res) => {
       job_name:             name,
       job_type:             job_type || 'Commercial',
       branch:               'GENERAL',
-      customer,
+      customer:             plexxisCustomer,
       project_manager:      pm   || null,
       address1:             location || null,
       start_date:           start_date || null,
