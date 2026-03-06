@@ -497,34 +497,22 @@ async function getNextJobNumber(prefix) {
   return prefix + year + '-' + nextSeq;
 }
 
-// Pull unique customer names from all Plexxis jobs (for autocomplete)
+// Pull unique customers from Plexxis jobs for autocomplete
+// Returns [{name, code}] — we pass the CODE to jobs_upsert (more reliable than name matching)
 const getCustomers = cached('customers', async function () {
-  // Fetch from the /customers master table — these are the exact names/codes
-  // that jobs_upsert validates against. Fetching from /jobs gives denormalized
-  // strings that won't pass Plexxis validation.
-  const token = await getToken();
-  let allCustomers = [];
-  let offset = 0;
-  const limit = 500;
-
-  while (true) {
-    const url = `${PLEXXIS_BASE}/customers?limit=${limit}&offset=${offset}`;
-    const resp = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}` }
-    });
-    if (!resp.ok) break;
-    const data = await resp.json();
-    const items = data.items || [];
-    allCustomers = allCustomers.concat(items);
-    if (!data.hasMore) break;
-    offset += limit;
+  const jobs = await plexxisFetch('/jobs', {});
+  const seen = new Set();
+  const customers = [];
+  for (const j of jobs) {
+    const name = (j.customer_name || '').trim();
+    const code = (j.customer_code || '').trim();
+    const key = code || name;
+    if (name && key && !seen.has(key)) {
+      seen.add(key);
+      customers.push({ name, code: code || name });
+    }
   }
-
-  const names = allCustomers
-    .map(c => (c.name || '').trim())
-    .filter(Boolean);
-
-  return [...new Set(names)].sort((a, b) => a.localeCompare(b));
+  return customers.sort((a, b) => a.name.localeCompare(b.name));
 });
 
 
