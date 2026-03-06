@@ -1417,23 +1417,26 @@ app.get('/api/bids', requireAuth, async (req, res) => {
     let graphEvents = [];
     if (MS_GRAPH_ENABLED) {
       try {
-        // Date range: 90 days past → 120 days future
-        const startFilter = new Date();
-        startFilter.setDate(startFilter.getDate() - 90);
-        const endFilter = new Date();
-        endFilter.setDate(endFilter.getDate() + 120);
+        // calendarView is the correct Graph endpoint for date-range queries.
+        // /events + $filter on start/dateTime is unreliable and often returns nothing.
+        const startDT = new Date();
+        startDT.setDate(startDT.getDate() - 90);
+        const endDT = new Date();
+        endDT.setDate(endDT.getDate() + 120);
 
         const calId = await getBidCalendarId();
         const eventsResp = await graphGet(
-          `/users/${BIDS_MAILBOX}/calendars/${calId}/events`,
+          `/users/${BIDS_MAILBOX}/calendars/${calId}/calendarView`,
           {
+            'startDateTime': startDT.toISOString(),
+            'endDateTime':   endDT.toISOString(),
             '$select': 'id,subject,start,end,location,body,createdDateTime',
-            '$filter': `start/dateTime ge '${startFilter.toISOString()}' and start/dateTime le '${endFilter.toISOString()}'`,
             '$orderby': 'start/dateTime asc',
             '$top': '200',
           }
         );
         graphEvents = eventsResp.value || [];
+        console.log(`  Bid calendar: ${graphEvents.length} events from Graph`);
       } catch (graphErr) {
         console.warn('Graph calendar fetch failed:', graphErr.message);
         // Fall through — return local-only bids
