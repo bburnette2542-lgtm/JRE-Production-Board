@@ -1192,7 +1192,8 @@ app.get('/api/plexxis/customers', requireAuth, async (req, res) => {
 
 // POST /api/plexxis/create-job — generate number, create in Plexxis + board
 app.post('/api/plexxis/create-job', requireAuth, async (req, res) => {
-  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });\n
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+
   const {
     name, location, division, sub_trade, crew, labor_type,
     pm, site_super, status, start_date, end_date,
