@@ -1594,6 +1594,54 @@ app.post('/api/bids/refresh-calendar', requireAuth, (req, res) => {
   res.json({ success: true, message: 'Graph calendar cache cleared' });
 });
 
+// DEBUG: Inspect raw Graph responses to diagnose empty calendar
+app.get('/api/bids/debug', requireAuth, async (req, res) => {
+  if (!MS_GRAPH_ENABLED) return res.json({ error: 'Graph not configured' });
+  try {
+    const token = await getGraphToken();
+    const out = { token_ok: true, steps: [] };
+
+    // Step 1: list all calendars on the mailbox
+    const calList = await graphGet(`/users/${BIDS_MAILBOX}/calendars`, { '$top': '20' });
+    out.calendars = (calList.value || []).map(c => ({ id: c.id, name: c.name }));
+    out.steps.push(`Found ${out.calendars.length} calendars`);
+
+    // Step 2: try to find JRE Bids calendar
+    const jreCal = out.calendars.find(c => c.name === BIDS_CALENDAR_NAME);
+    out.jre_bids_found = !!jreCal;
+    out.jre_bids_calendar_name_searched = BIDS_CALENDAR_NAME;
+    if (!jreCal) {
+      out.steps.push(`"${BIDS_CALENDAR_NAME}" NOT found — check calendar name spelling`);
+      return res.json(out);
+    }
+    out.steps.push(`Found calendar: ${jreCal.name} (${jreCal.id.slice(0,20)}...)`);
+
+    // Step 3: try calendarView
+    const startDT = new Date(); startDT.setDate(startDT.getDate() - 180);
+    const endDT = new Date(); endDT.setDate(endDT.getDate() + 180);
+    const cvResp = await graphGet(
+      `/users/${BIDS_MAILBOX}/calendars/${jreCal.id}/calendarView`,
+      { startDateTime: startDT.toISOString(), endDateTime: endDT.toISOString(), '$top': '10', '$select': 'id,subject,start,end' }
+    );
+    out.calendarView_count = (cvResp.value || []).length;
+    out.calendarView_events = (cvResp.value || []).map(e => ({ id: e.id.slice(0,20), subject: e.subject, start: e.start }));
+    out.steps.push(`calendarView returned ${out.calendarView_count} events`);
+
+    // Step 4: also try the DEFAULT calendar calendarView (no calendar ID)
+    const defResp = await graphGet(
+      `/users/${BIDS_MAILBOX}/calendarView`,
+      { startDateTime: startDT.toISOString(), endDateTime: endDT.toISOString(), '$top': '10', '$select': 'id,subject,start,end,calendar' }
+    );
+    out.default_calview_count = (defResp.value || []).length;
+    out.default_calview_events = (defResp.value || []).map(e => ({ subject: e.subject, start: e.start }));
+    out.steps.push(`Default calendarView returned ${out.default_calview_count} events`);
+
+    res.json(out);
+  } catch (err) {
+    res.json({ error: err.message, stack: err.stack });
+  }
+});
+
 
 // ═══════════════════════════════════════════════════════════
 // PHASE 3A: JOB GENESIS / ONBOARDING CHECKLIST
