@@ -453,6 +453,60 @@ function clearCache() {
   Object.keys(_cache).forEach(k => delete _cache[k]);
 }
 
+
+// ══════════════════════════════════════════════════════════
+// JOB CREATION — POST helpers
+// ══════════════════════════════════════════════════════════
+
+async function plexxisPost(endpoint, body) {
+  const token = await getToken();
+  const resp = await fetch(PLEXXIS_BASE + endpoint, {
+    method: 'POST',
+    headers: {
+      'Authorization': 'Bearer ' + token,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+  if (!resp.ok) {
+    const text = await resp.text();
+    throw new Error('Plexxis POST ' + endpoint + ' failed (' + resp.status + '): ' + text.substring(0, 300));
+  }
+  return resp.json();
+}
+
+// Generate next available job number for a given single-digit prefix
+// Pattern: P + YY + '-' + SSS  e.g. "426-004"
+async function getNextJobNumber(prefix) {
+  const year = new Date().getFullYear().toString().slice(-2); // "26"
+  const pattern = prefix + year + '%';
+  const jobs = await plexxisFetch('/jobs', { job_number: { $like: pattern } });
+
+  let maxSeq = 0;
+  for (const job of jobs) {
+    const num = (job.job_number || '').trim();
+    // Matches format like "426-004" — prefix digit + 2-digit year + dash + 3-digit seq
+    const m = num.match(/^(\d)(\d{2})-(\d{3})$/);
+    if (m && m[1] === prefix && m[2] === year) {
+      const seq = parseInt(m[3], 10);
+      if (seq > maxSeq) maxSeq = seq;
+    }
+  }
+
+  const nextSeq = (maxSeq + 1).toString().padStart(3, '0');
+  return prefix + year + '-' + nextSeq;
+}
+
+// Pull unique customer names from all Plexxis jobs (for autocomplete)
+const getCustomers = cached('customers', async function () {
+  const jobs = await plexxisFetch('/jobs', {});
+  const names = jobs
+    .map(j => (j.customer_name || j.customer || '').trim())
+    .filter(Boolean);
+  return [...new Set(names)].sort((a, b) => a.localeCompare(b));
+});
+
+
 module.exports = {
   getUnbilledLots,
   getStoneSummary,
@@ -461,4 +515,7 @@ module.exports = {
   getBudgetVsActual,
   getMaterialOverview,
   clearCache,
+  plexxisPost,
+  getNextJobNumber,
+  getCustomers,
 };
