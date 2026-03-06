@@ -499,10 +499,31 @@ async function getNextJobNumber(prefix) {
 
 // Pull unique customer names from all Plexxis jobs (for autocomplete)
 const getCustomers = cached('customers', async function () {
-  const jobs = await plexxisFetch('/jobs', {});
-  const names = jobs
-    .map(j => (j.customer_name || j.customer || '').trim())
+  // Fetch from the /customers master table — these are the exact names/codes
+  // that jobs_upsert validates against. Fetching from /jobs gives denormalized
+  // strings that won't pass Plexxis validation.
+  const token = await getToken();
+  let allCustomers = [];
+  let offset = 0;
+  const limit = 500;
+
+  while (true) {
+    const url = `${PLEXXIS_BASE}/customers?limit=${limit}&offset=${offset}`;
+    const resp = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    if (!resp.ok) break;
+    const data = await resp.json();
+    const items = data.items || [];
+    allCustomers = allCustomers.concat(items);
+    if (!data.hasMore) break;
+    offset += limit;
+  }
+
+  const names = allCustomers
+    .map(c => (c.name || '').trim())
     .filter(Boolean);
+
   return [...new Set(names)].sort((a, b) => a.localeCompare(b));
 });
 
