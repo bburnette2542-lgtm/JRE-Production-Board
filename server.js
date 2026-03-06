@@ -1142,7 +1142,7 @@ app.get('/api/reference', requireAuth, (req, res) => {
   });
 });
 
-app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+
 
 
 // ═══════════════════════════════════════════════════════════
@@ -1301,5 +1301,8 @@ app.post('/api/plexxis/create-job', requireAuth, async (req, res) => {
   }
 });
 
+
+
+app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
 app.listen(PORT, () => console.log(`\n  JRE Production Board running at http://localhost:${PORT}\n`));
