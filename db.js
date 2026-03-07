@@ -383,7 +383,7 @@ const stmts = {
   createBillingItem: db.prepare(`INSERT INTO billing_items (cycle_id, job_id, job_name, job_number, division, pm, material_status, contract_value, material_cost, billable_amount, margin_amount, margin_pct, item_status, notes)
     VALUES (@cycle_id, @job_id, @job_name, @job_number, @division, @pm, @material_status, @contract_value, @material_cost, @billable_amount, @margin_amount, @margin_pct, @item_status, @notes)`),
   getBillingItemsByCycle: db.prepare('SELECT * FROM billing_items WHERE cycle_id = ? ORDER BY division, job_name'),
-  updateBillingItem: db.prepare(`UPDATE billing_items SET has_photos=@has_photos, has_bill_of_sale=@has_bill_of_sale, has_coi=@has_coi, doc_complete=@doc_complete, item_status=@item_status, notes=@notes, billable_amount=@billable_amount, updated_at=datetime('now') WHERE id=@id`),
+  updateBillingItem: db.prepare(`UPDATE billing_items SET has_photos=@has_photos, has_bill_of_sale=@has_bill_of_sale, has_coi=@has_coi, doc_complete=@doc_complete, item_status=@item_status, notes=@notes, billable_amount=@billable_amount, margin_amount=@margin_amount, margin_pct=@margin_pct, updated_at=datetime('now') WHERE id=@id`),
   getBillingItem: db.prepare('SELECT * FROM billing_items WHERE id = ?'),
   deleteBillingItemsByCycle: db.prepare('DELETE FROM billing_items WHERE cycle_id = ?'),
 
