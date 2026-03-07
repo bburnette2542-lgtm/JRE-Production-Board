@@ -399,21 +399,31 @@ const getUnderperformers = cached('underperformers', async function (thresholdPc
 });
 
 // Full job financial summary — uses cost_projections as primary source
+// progress_billings fields: status, invoice_number, invoice_date, thru_date,
+//   revision_number, lock_flag, customer_name, main_contract_ref
 const getJobFinancialSummary = cached('job-financial', async function (jobNumber) {
-  const [projections, bva, progressBillings] = await Promise.all([
+  const [projections, bva, progressBillings, billingDetails] = await Promise.all([
     getJobCostProjections(jobNumber),
     getJobBudgetVsActual(jobNumber),
-    getJobProgressBillings(jobNumber)
+    getJobProgressBillings(jobNumber),
+    getJobProgressBillingDetails(jobNumber)
   ]);
 
   const proj    = projections[0] || {};
-  const billing = progressBillings[0] || {};
+  // Latest progress billing = highest revision_number
+  const billing = progressBillings.sort((a, b) => (b.revision_number || 0) - (a.revision_number || 0))[0] || {};
 
   const totalBudget = bva.reduce((s, r) => s + (r.cost_budget_revised || r.cost_budget_original || 0), 0);
   const totalActual = bva.reduce((s, r) => s + (r.cost_actual_total || 0), 0);
   const totalCommit = bva.reduce((s, r) => s + (r.cost_actual_committed || 0), 0);
 
-  // Breakdown by expense_type
+  // Billing totals from details
+  const totalInvoiced     = billingDetails.reduce((s, b) => s + (b.invoice_amount       || 0), 0);
+  const totalOutstanding  = billingDetails.reduce((s, b) => s + (b.outstanding_amount   || 0), 0);
+  const totalStoredMat    = billingDetails.reduce((s, b) => s + (b.stored_materials     || 0), 0);
+  const totalHoldback     = billingDetails.reduce((s, b) => s + (b.hold_back_outstanding|| 0), 0);
+
+  // Breakdown by expense_type from BVA
   const byExpenseType = {};
   for (const row of bva) {
     const et = row.expense_type || 'Other';
@@ -424,50 +434,83 @@ const getJobFinancialSummary = cached('job-financial', async function (jobNumber
   }
 
   return {
-    job_number:        jobNumber,
-    job_name:          proj.job_name             || '',
-    job_status:        proj.job_status           || '',
-    customer_name:     proj.customer_name        || '',
-    percent_complete:  proj.percent_complete      || 0,
-    original_contract: proj.original_contract    || 0,
-    approved_changes:  proj.approved_change_orders || 0,
-    pending_changes:   proj.pending_change_orders  || 0,
-    budget_cost:       proj.budget_cost          || totalBudget,
-    cost_to_complete:  proj.cost_to_complete     || 0,
-    total_budget:      totalBudget,
-    total_actual:      totalActual,
-    total_committed:   totalCommit,
-    billed_to_date:    billing.total_billed      || 0,
-    balance_to_bill:   billing.balance_to_bill   || 0,
-    by_expense_type:   byExpenseType
+    job_number:           jobNumber,
+    job_name:             proj.job_name              || '',
+    job_status:           proj.job_status            || '',
+    customer_name:        proj.customer_name         || '',
+    percent_complete:     proj.percent_complete       || 0,
+    original_contract:    proj.original_contract     || 0,
+    approved_changes:     proj.approved_change_orders || 0,
+    pending_changes:      proj.pending_change_orders  || 0,
+    budget_cost:          proj.budget_cost           || totalBudget,
+    cost_to_complete:     proj.cost_to_complete      || 0,
+    total_budget:         totalBudget,
+    total_actual:         totalActual,
+    total_committed:      totalCommit,
+    // Billing from progress_billing_details (more accurate than header)
+    billed_to_date:       totalInvoiced,
+    balance_to_bill:      totalOutstanding,
+    stored_materials:     totalStoredMat,
+    holdback_outstanding: totalHoldback,
+    // Latest billing header info
+    billing_status:       billing.status         || '',
+    billing_invoice_num:  billing.invoice_number || '',
+    billing_thru_date:    billing.thru_date      || '',
+    by_expense_type:      byExpenseType
   };
 });
 
 // Stone lot unbilled summary (existing functionality — preserved)
+// progress_billing_details fields used:
+//   code           — lot/subsection identifier for matching
+//   invoice_amount — amount billed on this detail line
+//   outstanding_amount — remaining balance (provided directly, no calculation needed)
+//   invoice_percent    — % complete
+//   stored_materials   — stored material amount (Sky billing relevance)
+//   total_approved     — total approved contract value for this line
+//   hold_back_amount, hold_back_outstanding — retainage tracking
 const getUnbilledLots = cached('unbilled-lots', async function (jobNumber) {
   const [subsections, billingDetails] = await Promise.all([
     getJobSubsections(jobNumber),
     getJobProgressBillingDetails(jobNumber)
   ]);
 
+  // Build billing detail lookup by code (lot identifier)
+  const billingByCode = {};
+  for (const b of billingDetails) {
+    const c = b.code || b.contract_ref;
+    if (!c) continue;
+    if (!billingByCode[c]) billingByCode[c] = [];
+    billingByCode[c].push(b);
+  }
+
   const lots = [];
   for (const sub of subsections) {
     if (!sub.is_contract) continue;
     const ref = sub.subsection_code;
-    const contractAmt = sub.contract_amount || 0;
-    const lotBillings = billingDetails.filter(b => b.subsection_code === ref);
-    const invoiced = lotBillings.reduce((s, b) => s + (b.billed_amount || b.amount_billed || 0), 0);
-    const pctComplete = contractAmt > 0 ? (invoiced / contractAmt) * 100 : 0;
+    const details = billingByCode[ref] || [];
 
-    if (pctComplete < 100) {
+    if (details.length === 0) continue;
+
+    // outstanding_amount is provided directly — sum across all detail lines for this lot
+    const outstanding = details.reduce((s, b) => s + (b.outstanding_amount || 0), 0);
+    const invoiced    = details.reduce((s, b) => s + (b.invoice_amount    || 0), 0);
+    const approved    = details.reduce((s, b) => s + (b.total_approved    || 0), 0);
+    const stored      = details.reduce((s, b) => s + (b.stored_materials  || 0), 0);
+    const holdback    = details.reduce((s, b) => s + (b.hold_back_outstanding || 0), 0);
+    const pctComplete = approved > 0 ? Math.round((invoiced / approved) * 100) : 0;
+
+    if (outstanding > 0 || pctComplete < 100) {
       lots.push({
         ref,
-        description:     sub.subsection_name || ref,
-        contract_amount: contractAmt,
+        description:      sub.subsection_name || ref,
+        total_approved:   approved,
         invoiced,
-        outstanding:     contractAmt - invoiced,
-        pct_complete:    Math.round(pctComplete),
-        is_extra:        sub.is_extra || false
+        outstanding,
+        stored_materials: stored,
+        holdback_outstanding: holdback,
+        pct_complete:     pctComplete,
+        is_extra:         sub.is_extra || false
       });
     }
   }
