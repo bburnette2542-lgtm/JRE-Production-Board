@@ -796,6 +796,10 @@ function BillingView({apiFetch,user}){
   const[aggressiveness,setAggressiveness]=useState(100);
   const[saving,setSaving]=useState(false);
   const[error,setError]=useState(null);
+  const[editingNoteId,setEditingNoteId]=useState(null);
+  const[noteDraft,setNoteDraft]=useState('');
+  const[editingAmtId,setEditingAmtId]=useState(null);
+  const[amtDraft,setAmtDraft]=useState('');
 
   const fmt=v=>v==null||v===''?'—':'$'+Number(v).toLocaleString('en-US',{minimumFractionDigits:0,maximumFractionDigits:0});
   const fmtPct=v=>v==null||v===''?'—':Number(v).toFixed(1)+'%';
@@ -847,10 +851,11 @@ function BillingView({apiFetch,user}){
   }
 
   async function handleSubmit(){
-    if(!activeCycle||!window.confirm('Submit this billing cycle? It will be locked.'))return;
+    if(!activeCycle||!window.confirm('Submit this billing cycle? It will be locked and all doc-complete jobs will advance to "billed".'))return;
     try{
-      await apiFetch('/api/billing/cycles/'+activeCycle.id+'/submit',{method:'POST'});
+      const result=await apiFetch('/api/billing/cycles/'+activeCycle.id+'/submit',{method:'POST'});
       await loadCycle(activeCycle.id,null);
+      if(result.advanced_count>0)setError(null);
     }catch(e){setError(e.message);}
   }
 
@@ -870,6 +875,113 @@ function BillingView({apiFetch,user}){
     }catch(e){setError(e.message);}
   }
 
+  async function handleItemStatus(item,status){
+    try{
+      const updated=await apiFetch('/api/billing/items/'+item.id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({item_status:status})});
+      setItems(prev=>prev.map(i=>i.id===item.id?updated.item:i));
+    }catch(e){setError(e.message);}
+  }
+
+  async function handleSaveNotes(item){
+    try{
+      const updated=await apiFetch('/api/billing/items/'+item.id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({notes:noteDraft})});
+      setItems(prev=>prev.map(i=>i.id===item.id?updated.item:i));
+      setEditingNoteId(null);
+    }catch(e){setError(e.message);}
+  }
+
+  async function handleAmountSave(item){
+    const val=parseFloat(amtDraft.replace(/[^0-9.]/g,''));
+    if(isNaN(val)||val<0)return;
+    try{
+      const updated=await apiFetch('/api/billing/items/'+item.id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({billable_amount:val})});
+      setItems(prev=>prev.map(i=>i.id===item.id?updated.item:i));
+      setEditingAmtId(null);
+      // refresh cycle totals
+      const data=await apiFetch('/api/billing/cycles/'+activeCycle.id);
+      setActiveCycle(data.cycle);
+    }catch(e){setError(e.message);}
+  }
+
+  function handlePrint(){
+    if(!activeCycle)return;
+    const fmtP=v=>v==null?'—':'$'+Number(v).toLocaleString('en-US',{minimumFractionDigits:0,maximumFractionDigits:0});
+    const grp={};
+    for(const item of items){const d=item.division||'Other';if(!grp[d])grp[d]=[];grp[d].push(item);}
+    const mPct=activeCycle.total_billable>0?((activeCycle.total_margin/activeCycle.total_billable)*100).toFixed(1)+'%':'—';
+
+    const divSections=Object.entries(grp).map(([div,divItems])=>`
+      <h3 style="margin:20px 0 6px;font-size:11px;text-transform:uppercase;letter-spacing:0.08em;color:#374151;border-bottom:1.5px solid #e5e7eb;padding-bottom:4px">${div}</h3>
+      <table style="width:100%;border-collapse:collapse;font-size:10.5px">
+        <thead><tr style="background:#f8fafc">
+          <th style="padding:5px 8px;text-align:left;font-weight:700;color:#6b7280;border-bottom:1px solid #e5e7eb">Job</th>
+          <th style="padding:5px 8px;text-align:left;font-weight:700;color:#6b7280;border-bottom:1px solid #e5e7eb">PM</th>
+          <th style="padding:5px 8px;text-align:left;font-weight:700;color:#6b7280;border-bottom:1px solid #e5e7eb">Stage</th>
+          <th style="padding:5px 8px;text-align:right;font-weight:700;color:#6b7280;border-bottom:1px solid #e5e7eb">Mat. Billable</th>
+          <th style="padding:5px 8px;text-align:right;font-weight:700;color:#6b7280;border-bottom:1px solid #e5e7eb">Cost to Release</th>
+          <th style="padding:5px 8px;text-align:center;font-weight:700;color:#6b7280;border-bottom:1px solid #e5e7eb">📷</th>
+          <th style="padding:5px 8px;text-align:center;font-weight:700;color:#6b7280;border-bottom:1px solid #e5e7eb">BOS</th>
+          <th style="padding:5px 8px;text-align:center;font-weight:700;color:#6b7280;border-bottom:1px solid #e5e7eb">COI</th>
+          <th style="padding:5px 8px;text-align:left;font-weight:700;color:#6b7280;border-bottom:1px solid #e5e7eb">Status</th>
+          <th style="padding:5px 8px;text-align:left;font-weight:700;color:#6b7280;border-bottom:1px solid #e5e7eb">Notes</th>
+        </tr></thead>
+        <tbody>${divItems.map((it,i)=>`
+          <tr style="background:${i%2===0?'white':'#f9fafb'}">
+            <td style="padding:5px 8px;font-weight:600;border-bottom:1px solid #f3f4f6">${it.job_name}${it.job_number?'<div style="font-size:9px;color:#6b7280">'+it.job_number+'</div>':''}</td>
+            <td style="padding:5px 8px;color:#6b7280;border-bottom:1px solid #f3f4f6">${it.pm||'—'}</td>
+            <td style="padding:5px 8px;color:#374151;border-bottom:1px solid #f3f4f6">${(it.material_status||'—').replace(/_/g,' ')}</td>
+            <td style="padding:5px 8px;text-align:right;font-weight:600;border-bottom:1px solid #f3f4f6">${fmtP(it.billable_amount)}</td>
+            <td style="padding:5px 8px;text-align:right;color:#6b7280;border-bottom:1px solid #f3f4f6">${fmtP(it.material_cost)}</td>
+            <td style="padding:5px 8px;text-align:center;border-bottom:1px solid #f3f4f6">${it.has_photos?'✅':'⬜'}</td>
+            <td style="padding:5px 8px;text-align:center;border-bottom:1px solid #f3f4f6">${it.has_bill_of_sale?'✅':'⬜'}</td>
+            <td style="padding:5px 8px;text-align:center;border-bottom:1px solid #f3f4f6">${it.has_coi?'✅':'⬜'}</td>
+            <td style="padding:5px 8px;font-weight:600;border-bottom:1px solid #f3f4f6;color:${it.item_status==='approved'?'#059669':it.item_status==='excluded'?'#dc2626':'#92400e'}">${it.item_status||'pending'}</td>
+            <td style="padding:5px 8px;color:#6b7280;font-size:9.5px;border-bottom:1px solid #f3f4f6">${it.notes||''}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table>`).join('');
+
+    const html=`<!DOCTYPE html><html><head><title>JRE Stored Material Billing — ${MONTHS[activeCycle.cycle_month-1]} ${activeCycle.cycle_year}</title>
+    <style>*{box-sizing:border-box}body{font-family:system-ui,-apple-system,sans-serif;color:#1e293b;margin:0;padding:0}@media print{.no-print{display:none!important}body{padding:0}}</style></head>
+    <body style="max-width:1050px;margin:0 auto;padding:28px 32px">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:20px;padding-bottom:14px;border-bottom:2.5px solid #0f172a">
+        <div>
+          <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.12em;color:#64748b">James River Exteriors</div>
+          <div style="font-size:24px;font-weight:700;margin-top:3px;color:#0f172a">Stored Material Billing</div>
+          <div style="font-size:13px;color:#64748b;margin-top:5px">${MONTHS[activeCycle.cycle_month-1]} ${activeCycle.cycle_year} &nbsp;·&nbsp; Target ${activeCycle.target_date} &nbsp;·&nbsp; ${activeCycle.aggressiveness}% aggressiveness</div>
+        </div>
+        <div style="text-align:right">
+          <div style="font-size:11px;color:#64748b">Printed ${new Date().toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})}</div>
+          <div style="margin-top:8px;padding:4px 14px;border-radius:12px;font-size:10px;font-weight:700;text-transform:uppercase;display:inline-block;background:${activeCycle.status==='submitted'?'#d1fae5':'#fef3c7'};color:${activeCycle.status==='submitted'?'#059669':'#92400e'}">${activeCycle.status}</div>
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:22px">
+        <div style="border:1px solid #e5e7eb;border-radius:8px;padding:13px 16px">
+          <div style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#6b7280">Mat. Billable</div>
+          <div style="font-size:22px;font-weight:700;color:#2563eb;margin-top:4px">${fmtP(activeCycle.total_billable)}</div>
+          <div style="font-size:10px;color:#9ca3af;margin-top:2px">${activeCycle.items_count} jobs in cycle</div>
+        </div>
+        <div style="border:1px solid #e5e7eb;border-radius:8px;padding:13px 16px">
+          <div style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#6b7280">Cost to Release (PO Total)</div>
+          <div style="font-size:22px;font-weight:700;color:#7c3aed;margin-top:4px">${fmtP(activeCycle.total_cost)}</div>
+          <div style="font-size:10px;color:#9ca3af;margin-top:2px">actual committed POs</div>
+        </div>
+        <div style="border:1px solid #e5e7eb;border-radius:8px;padding:13px 16px">
+          <div style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#6b7280">Margin</div>
+          <div style="font-size:22px;font-weight:700;color:#059669;margin-top:4px">${fmtP(activeCycle.total_margin)}</div>
+          <div style="font-size:10px;color:#9ca3af;margin-top:2px">${mPct}</div>
+        </div>
+      </div>
+      ${divSections}
+      <div class="no-print" style="margin-top:28px;padding-top:20px;border-top:1px solid #e5e7eb;text-align:center">
+        <button onclick="window.print()" style="padding:10px 28px;background:#0f172a;color:white;border:none;border-radius:6px;font-size:13px;font-weight:700;cursor:pointer;margin-right:10px">🖨 Print / Save as PDF</button>
+        <button onclick="window.close()" style="padding:10px 20px;background:white;color:#374151;border:1px solid #d1d5db;border-radius:6px;font-size:13px;cursor:pointer">Close</button>
+      </div>
+    </body></html>`;
+    const w=window.open('','_blank');
+    if(w){w.document.write(html);w.document.close();}
+  }
+
   // Group items by division
   const grouped={};
   for(const item of items){
@@ -883,7 +995,7 @@ function BillingView({apiFetch,user}){
   const totalMargin=activeCycle?activeCycle.total_margin:0;
   const marginPct=totalBillable>0?(totalMargin/totalBillable)*100:0;
   const docComplete=items.filter(i=>i.doc_complete).length;
-  const withPlexxis=items.filter(i=>i.contract_value>0).length;
+  const approved=items.filter(i=>i.item_status==='approved').length;
 
   const statusColor={draft:'#f59e0b',generated:'#3b82f6',submitted:'#10b981'};
 
@@ -924,7 +1036,7 @@ function BillingView({apiFetch,user}){
               <input type="range" min={0} max={100} value={aggressiveness} onChange={e=>setAggressiveness(Number(e.target.value))} style={{width:'100%',accentColor:'#2563eb'}}/>
               <div style={{display:'flex',justifyContent:'space-between',fontSize:10,color:'#9ca3af',marginTop:3}}><span>Conservative</span><span>Aggressive</span></div>
               <div style={{marginTop:8,padding:'8px 12px',background:'#f8fafc',borderRadius:6,fontSize:11,color:'#64748b'}}>
-                Billing {aggressiveness}% of contract value on all eligible staged jobs. Target date: the 19th.
+                Billing {aggressiveness}% of stored material contract value. Target date: the 19th.
               </div>
             </div>
             <div style={{display:'flex',gap:10}}>
@@ -970,6 +1082,7 @@ function BillingView({apiFetch,user}){
                   <div style={{fontSize:12,color:'#6b7280',marginTop:2}}>Target date: {activeCycle.target_date} · <span style={{color:statusColor[activeCycle.status]||'#6b7280',fontWeight:600,textTransform:'uppercase'}}>{activeCycle.status}</span></div>
                 </div>
                 <div style={{display:'flex',gap:8}}>
+                  <button onClick={handlePrint} style={{padding:'6px 12px',background:'white',border:'1px solid #d1d5db',color:'#374151',borderRadius:6,fontSize:11,fontWeight:600,cursor:'pointer'}}>🖨 Print</button>
                   {activeCycle.status!=='submitted'&&(
                     <>
                       <button onClick={handleDelete} style={{padding:'6px 12px',background:'white',border:'1px solid #fca5a5',color:'#dc2626',borderRadius:6,fontSize:11,fontWeight:600,cursor:'pointer'}}>Delete</button>
@@ -983,9 +1096,9 @@ function BillingView({apiFetch,user}){
               <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:10,marginBottom:16}}>
                 {[
                   {label:'Mat. Billable',value:fmt(totalBillable),sub:`${activeCycle.items_count} jobs`,color:'#2563eb'},
-                  {label:'Cost to Release',value:fmt(totalCost),sub:'committed + posted',color:'#7c3aed'},
+                  {label:'Cost to Release',value:fmt(totalCost),sub:'actual PO total',color:'#7c3aed'},
                   {label:'Margin',value:fmt(totalMargin),sub:fmtPct(marginPct),color:'#059669'},
-                  {label:'Doc Complete',value:`${docComplete}/${items.length}`,sub:`${withPlexxis} with Plexxis SOV`,color:'#f59e0b'},
+                  {label:'Doc Complete',value:`${docComplete}/${items.length}`,sub:`${approved} approved`,color:'#f59e0b'},
                 ].map(card=>(
                   <div key={card.label} style={{background:'white',border:'1px solid #e5e7eb',borderRadius:8,padding:'12px 14px'}}>
                     <div style={{fontSize:10,fontWeight:700,color:'#6b7280',letterSpacing:'0.08em',textTransform:'uppercase',marginBottom:4}}>{card.label}</div>
@@ -1013,51 +1126,117 @@ function BillingView({apiFetch,user}){
               {Object.entries(grouped).map(([div,divItems])=>(
                 <div key={div} style={{marginBottom:14}}>
                   <div style={{fontSize:11,fontWeight:700,color:'#374151',letterSpacing:'0.06em',textTransform:'uppercase',padding:'6px 0',borderBottom:'2px solid #e5e7eb',marginBottom:0}}>{div}</div>
-                  <table style={{width:'100%',borderCollapse:'collapse',background:'white',border:'1px solid #e5e7eb',borderTop:'none',borderRadius:'0 0 8px 8px',overflow:'hidden'}}>
+                  <div style={{overflowX:'auto'}}>
+                  <table style={{width:'100%',borderCollapse:'collapse',background:'white',border:'1px solid #e5e7eb',borderTop:'none',borderRadius:'0 0 8px 8px',overflow:'hidden',minWidth:900}}>
                     <thead>
                       <tr style={{background:'#f8fafc'}}>
-                        {['Job','PM','Stage','Mat. Billable','Cost to Release','Margin','Photos','BOS','COI','Status'].map(h=>(
-                          <th key={h} style={{padding:'7px 10px',fontSize:10,fontWeight:700,color:'#6b7280',textAlign:'left',letterSpacing:'0.06em',textTransform:'uppercase',whiteSpace:'nowrap'}}>{h}</th>
+                        {['Job','PM','Stage','Mat. Billable','Cost to Release','Margin','📷','BOS','COI','Status','Notes'].map(h=>(
+                          <th key={h} style={{padding:'7px 8px',fontSize:10,fontWeight:700,color:'#6b7280',textAlign:'left',letterSpacing:'0.06em',textTransform:'uppercase',whiteSpace:'nowrap'}}>{h}</th>
                         ))}
                       </tr>
                     </thead>
                     <tbody>
                       {divItems.map((item,idx)=>{
                         const rowBg=idx%2===0?'white':'#f9fafb';
-                        const mPct=item.billable_amount>0?(item.margin_amount/item.billable_amount)*100:0;
-                        const mColor=mPct>=30?'#059669':mPct>=15?'#d97706':'#dc2626';
+                        const mColor=item.margin_pct>=30?'#059669':item.margin_pct>=15?'#d97706':'#dc2626';
+                        const isSubmitted=activeCycle.status==='submitted';
                         return(
                           <tr key={item.id} style={{background:rowBg}}>
-                            <td style={{padding:'8px 10px',fontSize:12}}>
+                            {/* Job */}
+                            <td style={{padding:'8px 8px',fontSize:12}}>
                               <div style={{fontWeight:600,color:'#1e293b'}}>{item.job_name}</div>
                               {item.job_number&&<div style={{fontSize:10,color:'#6b7280'}}>{item.job_number}</div>}
                             </td>
-                            <td style={{padding:'8px 10px',fontSize:11,color:'#6b7280'}}>{item.pm||'—'}</td>
-                            <td style={{padding:'8px 10px'}}>
-                              <span style={{fontSize:10,padding:'2px 7px',borderRadius:10,background:'#eff6ff',color:'#2563eb',fontWeight:600,textTransform:'uppercase'}}>{(item.material_status||'—').replace('_',' ')}</span>
+                            {/* PM */}
+                            <td style={{padding:'8px 8px',fontSize:11,color:'#6b7280',whiteSpace:'nowrap'}}>{item.pm||'—'}</td>
+                            {/* Stage */}
+                            <td style={{padding:'8px 8px'}}>
+                              <span style={{fontSize:10,padding:'2px 6px',borderRadius:10,background:'#eff6ff',color:'#2563eb',fontWeight:600,textTransform:'uppercase',whiteSpace:'nowrap'}}>{(item.material_status||'—').replace(/_/g,' ')}</span>
                             </td>
-                            <td style={{padding:'8px 10px',fontSize:12,fontWeight:600,color:'#1e293b'}}>{item.contract_value>0?fmt(item.billable_amount):'—'}</td>
-                            <td style={{padding:'8px 10px',fontSize:12,color:'#6b7280'}}>{item.material_cost>0?fmt(item.material_cost):'—'}</td>
-                            <td style={{padding:'8px 10px',fontSize:12,fontWeight:600,color:mColor}}>{item.contract_value>0?fmt(item.margin_amount)+' ('+fmtPct(mPct)+')':'—'}</td>
+                            {/* Mat. Billable — editable when draft */}
+                            <td style={{padding:'8px 8px',fontSize:12,fontWeight:600,color:'#1e293b'}}>
+                              {item.contract_value>0?(
+                                !isSubmitted&&editingAmtId===item.id?(
+                                  <div style={{display:'flex',gap:3,alignItems:'center'}}>
+                                    <input value={amtDraft} onChange={e=>setAmtDraft(e.target.value)}
+                                      style={{width:76,padding:'3px 6px',border:'1px solid #93c5fd',borderRadius:4,fontSize:11}}
+                                      onKeyDown={e=>{if(e.key==='Enter')handleAmountSave(item);if(e.key==='Escape')setEditingAmtId(null);}}
+                                      autoFocus/>
+                                    <button onClick={()=>handleAmountSave(item)} style={{padding:'2px 5px',background:'#2563eb',color:'white',border:'none',borderRadius:3,fontSize:10,cursor:'pointer'}}>✓</button>
+                                    <button onClick={()=>setEditingAmtId(null)} style={{padding:'2px 5px',background:'white',border:'1px solid #d1d5db',borderRadius:3,fontSize:10,cursor:'pointer'}}>✕</button>
+                                  </div>
+                                ):(
+                                  <span
+                                    onClick={!isSubmitted?()=>{setEditingAmtId(item.id);setAmtDraft(String(Math.round(item.billable_amount)));}:undefined}
+                                    style={{cursor:!isSubmitted?'pointer':'default',borderBottom:!isSubmitted?'1px dashed #93c5fd':'none'}}>
+                                    {fmt(item.billable_amount)}
+                                  </span>
+                                )
+                              ):'—'}
+                            </td>
+                            {/* Cost to Release — always full PO total */}
+                            <td style={{padding:'8px 8px',fontSize:12,color:'#6b7280'}}>{item.material_cost>0?fmt(item.material_cost):'—'}</td>
+                            {/* Margin */}
+                            <td style={{padding:'8px 8px',fontSize:12,fontWeight:600,color:mColor,whiteSpace:'nowrap'}}>
+                              {item.contract_value>0?fmt(item.margin_amount)+' ('+fmtPct(item.margin_pct)+')':'—'}
+                            </td>
+                            {/* Doc checkboxes */}
                             {['has_photos','has_bill_of_sale','has_coi'].map(field=>(
-                              <td key={field} style={{padding:'8px 10px',textAlign:'center'}}>
-                                {activeCycle.status==='submitted'
+                              <td key={field} style={{padding:'8px 8px',textAlign:'center'}}>
+                                {isSubmitted
                                   ? <span style={{fontSize:14}}>{item[field]?'✅':'⬜'}</span>
                                   : <input type="checkbox" checked={!!item[field]} onChange={e=>handleItemDoc(item,field,e.target.checked)} style={{width:15,height:15,cursor:'pointer',accentColor:'#2563eb'}}/>
                                 }
                               </td>
                             ))}
-                            <td style={{padding:'8px 10px'}}>
-                              <span style={{fontSize:10,padding:'2px 7px',borderRadius:10,fontWeight:600,textTransform:'uppercase',
-                                background:item.item_status==='approved'?'#d1fae5':item.item_status==='excluded'?'#fee2e2':'#fef3c7',
-                                color:item.item_status==='approved'?'#059669':item.item_status==='excluded'?'#dc2626':'#92400e'
-                              }}>{item.item_status||'pending'}</span>
+                            {/* Status — 3-button toggle when draft */}
+                            <td style={{padding:'8px 8px'}}>
+                              {isSubmitted?(
+                                <span style={{fontSize:10,padding:'2px 7px',borderRadius:10,fontWeight:600,textTransform:'uppercase',
+                                  background:item.item_status==='approved'?'#d1fae5':item.item_status==='excluded'?'#fee2e2':'#fef3c7',
+                                  color:item.item_status==='approved'?'#059669':item.item_status==='excluded'?'#dc2626':'#92400e'
+                                }}>{item.item_status||'pending'}</span>
+                              ):(
+                                <div style={{display:'flex',gap:2}}>
+                                  {[['pending','⏳','#92400e','#fef3c7'],['approved','✓','#059669','#d1fae5'],['excluded','✕','#dc2626','#fee2e2']].map(([s,icon,clr,bg])=>(
+                                    <button key={s} onClick={()=>handleItemStatus(item,s)}
+                                      style={{padding:'2px 5px',fontSize:9,fontWeight:700,borderRadius:6,border:'none',cursor:'pointer',
+                                        background:item.item_status===s?bg:'#f3f4f6',
+                                        color:item.item_status===s?clr:'#9ca3af',
+                                        outline:item.item_status===s?'1.5px solid '+clr:'none'
+                                      }}>{icon}</button>
+                                  ))}
+                                </div>
+                              )}
+                            </td>
+                            {/* Notes — inline edit */}
+                            <td style={{padding:'8px 8px',maxWidth:160}}>
+                              {isSubmitted?(
+                                <span style={{fontSize:10,color:'#6b7280'}}>{item.notes||''}</span>
+                              ):editingNoteId===item.id?(
+                                <div style={{display:'flex',flexDirection:'column',gap:3}}>
+                                  <input value={noteDraft} onChange={e=>setNoteDraft(e.target.value)}
+                                    style={{width:'100%',padding:'3px 6px',border:'1px solid #d1d5db',borderRadius:4,fontSize:10}}
+                                    onKeyDown={e=>{if(e.key==='Enter')handleSaveNotes(item);if(e.key==='Escape')setEditingNoteId(null);}}
+                                    autoFocus/>
+                                  <div style={{display:'flex',gap:3}}>
+                                    <button onClick={()=>handleSaveNotes(item)} style={{flex:1,padding:'2px',background:'#2563eb',color:'white',border:'none',borderRadius:3,fontSize:9,cursor:'pointer'}}>Save</button>
+                                    <button onClick={()=>setEditingNoteId(null)} style={{flex:1,padding:'2px',background:'white',border:'1px solid #d1d5db',borderRadius:3,fontSize:9,cursor:'pointer'}}>Cancel</button>
+                                  </div>
+                                </div>
+                              ):(
+                                <span onClick={()=>{setEditingNoteId(item.id);setNoteDraft(item.notes||'');}}
+                                  style={{fontSize:10,color:item.notes?'#374151':'#d1d5db',cursor:'pointer',display:'block',minHeight:18}}>
+                                  {item.notes||'+ note'}
+                                </span>
+                              )}
                             </td>
                           </tr>
                         );
                       })}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               ))}
             </>
