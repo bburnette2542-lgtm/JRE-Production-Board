@@ -1,27 +1,10 @@
-// plexxis.js — Plexxis DataVerse API client for JRE Production Board
-// All endpoint paths and field names verified against DataVerse API docs (03/2026)
-// Base URL: https://jre.plexxis.software/ords/db1/dataverse
+// plexxis.js — Plexxis API client for JRE Production Board
+// Handles OAuth2, contract/invoice queries, and response caching
 
 const PLEXXIS_BASE = 'https://jre.plexxis.software/ords/db1/dataverse';
 
-// ── Token cache ──
 let _token = null;
 let _tokenExpiry = 0;
-
-// ── Response cache (5 min TTL) ──
-const _cache = {};
-const CACHE_TTL = 5 * 60 * 1000;
-
-function cached(key, fn) {
-  return async function (...args) {
-    const cacheKey = key + ':' + JSON.stringify(args);
-    const hit = _cache[cacheKey];
-    if (hit && Date.now() < hit.expiry) return hit.data;
-    const data = await fn(...args);
-    _cache[cacheKey] = { data, expiry: Date.now() + CACHE_TTL };
-    return data;
-  };
-}
 
 // ── OAuth2 Authentication ──
 async function getToken() {
@@ -29,7 +12,7 @@ async function getToken() {
 
   const clientId = process.env.PLEXXIS_CLIENT_ID;
   const clientSecret = process.env.PLEXXIS_CLIENT_SECRET;
-  if (!clientId || !clientSecret) throw new Error('PLEXXIS_CLIENT_ID and PLEXXIS_CLIENT_SECRET env vars required');
+  if (!clientId || !clientSecret) throw new Error('PLEXXIS_CLIENT_ID and PLEXXIS_CLIENT_SECRET required');
 
   const encoded = Buffer.from(clientId + ':' + clientSecret).toString('base64');
   const resp = await fetch(PLEXXIS_BASE + '/oauth/token', {
@@ -48,550 +31,500 @@ async function getToken() {
   return _token;
 }
 
-// ── Generic paginated fetch ──
-async function plexxisFetch(endpoint, params = {}) {
+// ── Generic API call ──
+async function plexxisFetch(endpoint, query = {}) {
   const token = await getToken();
-  const queryParts = ['limit=500'];
-  if (Object.keys(params).length) {
-    queryParts.push('q=' + encodeURIComponent(JSON.stringify(params)));
-  }
+  const q = Object.keys(query).length ? '&q=' + encodeURIComponent(JSON.stringify(query)) : '';
+  const url = PLEXXIS_BASE + endpoint + '?limit=500' + q;
+  const resp = await fetch(url, { headers: { 'Authorization': 'Bearer ' + token } });
+  if (!resp.ok) throw new Error('Plexxis API error: ' + resp.status + ' on ' + endpoint);
+  const data = await resp.json();
 
-  let url = PLEXXIS_BASE + endpoint + '?' + queryParts.join('&');
-  let items = [];
-
-  while (url) {
-    const resp = await fetch(url, { headers: { 'Authorization': 'Bearer ' + token } });
-    if (!resp.ok) throw new Error(`Plexxis API error ${resp.status} on ${endpoint}`);
-    const data = await resp.json();
-    items = items.concat(data.items || []);
-    url = (data.hasMore && data.next) ? (data.next.$ref || data.next) : null;
+  let items = data.items || [];
+  let next = data.hasMore ? data.next : null;
+  while (next) {
+    const nextResp = await fetch(next.$ref || next, { headers: { 'Authorization': 'Bearer ' + token } });
+    if (!nextResp.ok) break;
+    const nextData = await nextResp.json();
+    items = items.concat(nextData.items || []);
+    next = nextData.hasMore ? nextData.next : null;
   }
 
   return items;
 }
 
-// ═══════════════════════════════════════════════════════
-// PROJECT MANAGEMENT
-// ═══════════════════════════════════════════════════════
+// ── Simple cache ──
+const _cache = {};
+const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
-// GET /jobs
-// Fields: active_flag, address1, address2, ar_status, branch_code, branch_name,
-//   city, completion_date, control_job_number, job_id, job_name, job_number,
-//   job_status, job_type, project_manager, customer_name, customer_code, division,
-//   billings_contact_email, bonding_company, bond_lien_deadline, county
-const getJobs = cached('jobs', async function (filters = {}) {
-  return plexxisFetch('/jobs', filters);
-});
+function cached(key, fn) {
+  return async function (...args) {
+    const cacheKey = key + ':' + JSON.stringify(args);
+    const entry = _cache[cacheKey];
+    if (entry && Date.now() - entry.ts < CACHE_TTL) return entry.data;
+    const data = await fn(...args);
+    _cache[cacheKey] = { data, ts: Date.now() };
+    return data;
+  };
+}
 
-const getActiveJobs = cached('active-jobs', async function () {
-  const statusValues = [
-    'Work in Progress - Green',
-    'Work in Progress - Yellow',
-    'Work in Progress - Red',
-    'Monthly Billing'
-  ];
-  let all = [];
-  for (const status of statusValues) {
-    const jobs = await plexxisFetch('/jobs', { job_status: { $eq: status } });
-    all = all.concat(jobs);
-  }
-  return all;
-});
+// ══════════════════════════════════════════════════════════
+// FEATURE 1A: Job Financials — Budget vs. Actual for any job
+// ══════════════════════════════════════════════════════════
 
-// GET /job_statuses — Fields: code, job_status_id, name
-const getJobStatuses = cached('job-statuses', async function () {
-  return plexxisFetch('/job_statuses');
-});
+const getJobFinancials = cached('financials', async function (jobNumber) {
+  // Pull ALL contracts for this job (lots, base, extras, everything)
+  const allContracts = await plexxisFetch('/contracts', {
+    job_number: { $eq: jobNumber }
+  });
 
-// GET /job_budget_vs_actual
-// Fields: cost_actual_committed, cost_actual_posted, cost_actual_total,
-//   cost_budget_extras, cost_budget_original, cost_budget_pending, cost_budget_revised,
-//   cost_code, division, expense_type, hours_actual_committed, hours_actual_posted,
-//   hours_actual_total, hours_budget_extras, hours_budget_original, hours_budget_pending,
-//   hours_budget_revised, is_burden, job_id, job_number, subsection_code, uuid
-const getJobBudgetVsActual = cached('budget-vs-actual', async function (jobNumber) {
-  return plexxisFetch('/job_budget_vs_actual', { job_number: { $eq: jobNumber } });
-});
+  // Pull all invoice details for this job
+  const invoiceDetails = await plexxisFetch('/ar_invoice_details', {
+    job_number: { $eq: jobNumber }
+  });
 
-const getAllBudgetVsActual = cached('all-budget-vs-actual', async function () {
-  return plexxisFetch('/job_budget_vs_actual');
-});
+  // Sum invoiced amounts by contract reference
+  const invoicedByRef = {};
+  let totalBilled = 0;
+  invoiceDetails.forEach(d => {
+    const amt = d.line_amount || 0;
+    invoicedByRef[d.contract_ref] = (invoicedByRef[d.contract_ref] || 0) + amt;
+    totalBilled += amt;
+  });
 
-// GET /job_budgeted_hours
-const getJobBudgetedHours = cached('budgeted-hours', async function (jobNumber) {
-  return plexxisFetch('/job_budgeted_hours', { job_number: { $eq: jobNumber } });
-});
+  // Calculate contract totals
+  let contractValue = 0;
+  let budgetCost = 0;
+  let baseContractValue = 0;
+  let extrasValue = 0;
+  let extrasCount = 0;
 
-// GET /budgets
-// Fields: branch_code, branch_id, branch_name, budget_cost, budget_dsp, budget_eqp,
-//   budget_id, budget_lab, budget_mat, budget_msc, budget_ovr, budget_status,
-//   budget_sub, budget_subtotal, budget_type, budget_reference,
-//   contract_id, contract_reference, create_date, description,
-//   job_id, job_number, modified_date, reference
-const getJobBudgets = cached('budgets', async function (jobNumber) {
-  return plexxisFetch('/budgets', { job_number: { $eq: jobNumber } });
-});
+  const contractLines = [];
 
-const getAllBudgets = cached('all-budgets', async function () {
-  return plexxisFetch('/budgets');
-});
+  for (const c of allContracts) {
+    const approved = c.approved_amount || 0;
+    const budget = c.budget_cost || 0;
+    const billed = invoicedByRef[c.reference] || 0;
+    const isExtra = (c.contract_type || '').toLowerCase().includes('extra');
 
-// GET /budget_details
-// Fields: activity_code, branch_code, branch_id, branch_name, budget_detail_id,
-//   budget_id, budget_reference, burden_tax_percent, contract_id, contract_reference,
-//   cost_code, create_date, description, detail_section, dimension_code, dimension_id,
-//   dimension_uom, expense_type, ext_quantity, hours_per_day, item_code, item_id, job_id
-const getJobBudgetDetails = cached('budget-details', async function (jobNumber) {
-  return plexxisFetch('/budget_details', { job_number: { $eq: jobNumber } });
-});
+    contractValue += approved;
+    budgetCost += budget;
 
-// GET /cost_projections  ← RICHEST SINGLE ENDPOINT FOR JOB STATUS
-// Fields: approved_change_orders, approved_date, branch_code, branch_name,
-//   budget_cost, cost_as_of_date, cost_projection_id, cost_projection_reference,
-//   cost_to_complete, create_date, customer_code, customer_name, description,
-//   estimator, job_active_status, job_group, job_name, job_number, job_status,
-//   modified_date, original_contract, pending_change_orders, percent_complete
-const getJobCostProjections = cached('cost-projections', async function (jobNumber) {
-  return plexxisFetch('/cost_projections', { job_number: { $eq: jobNumber } });
-});
-
-const getAllCostProjections = cached('all-cost-projections', async function () {
-  return plexxisFetch('/cost_projections');
-});
-
-// GET /cost_projection_details
-const getJobCostProjectionDetails = cached('cost-projection-details', async function (jobNumber) {
-  return plexxisFetch('/cost_projection_details', { job_number: { $eq: jobNumber } });
-});
-
-// GET /job_budget_transactions
-const getJobBudgetTransactions = cached('budget-transactions', async function (jobNumber) {
-  return plexxisFetch('/job_budget_transactions', { job_number: { $eq: jobNumber } });
-});
-
-// GET /job_cost_balances
-const getJobCostBalances = cached('cost-balances', async function (jobNumber) {
-  return plexxisFetch('/job_cost_balances', { job_number: { $eq: jobNumber } });
-});
-
-const getAllCostBalances = cached('all-cost-balances', async function () {
-  return plexxisFetch('/job_cost_balances');
-});
-
-// GET /contracts
-const getJobContracts = cached('contracts', async function (jobNumber) {
-  return plexxisFetch('/contracts', { job_number: { $eq: jobNumber } });
-});
-
-// GET /contract_details
-// Fields: activity_code, branch_code, branch_id, branch_name, burden_tax_percent,
-//   charge_qty, charge_qty_uom, contract_detail_id, contract_id, cost_code,
-//   create_date, description, detail_section, dimension, dimension_id,
-//   dimension_uom, expense_type, item_code, item_id, job_id, job_name, job_number
-const getJobContractDetails = cached('contract-details', async function (jobNumber) {
-  return plexxisFetch('/contract_details', { job_number: { $eq: jobNumber } });
-});
-
-// GET /progress_billings
-const getJobProgressBillings = cached('progress-billings', async function (jobNumber) {
-  return plexxisFetch('/progress_billings', { job_number: { $eq: jobNumber } });
-});
-
-// GET /progress_billing_details
-const getJobProgressBillingDetails = cached('progress-billing-details', async function (jobNumber) {
-  return plexxisFetch('/progress_billing_details', { job_number: { $eq: jobNumber } });
-});
-
-// GET /job_subsections
-// Fields: contract_type, create_date, is_contract, is_extra, job_active_flag,
-//   job_id, job_number, job_type, modified_date, sequence,
-//   subsection_code, subsection_id, subsection_name
-const getJobSubsections = cached('job-subsections', async function (jobNumber) {
-  return plexxisFetch('/job_subsections', { job_number: { $eq: jobNumber } });
-});
-
-// GET /job_codes
-// Fields: cost_code, cost_code_name, is_active, is_budgeted, job_active_flag,
-//   job_code_id, job_id, job_number, subsection_code, subsection_name
-const getJobCodes = cached('job-codes', async function (jobNumber) {
-  return plexxisFetch('/job_codes', { job_number: { $eq: jobNumber } });
-});
-
-// GET /job_pm_docs
-// Fields: action_requested, contract_ref, customer_code, doc_type,
-//   doc_type_description, doc_type_direction, gc_rfi_reference, header_text,
-//   internal_revision_number, job_active_flag, job_id, job_number, lock_status,
-//   pm_doc_id, probable_cost_effect, probable_time_effect, recommendation,
-//   ref_1_name, ref_1_value, ref_2_name, ref_2_value, reference, request_date
-const getJobPMDocs = cached('job-pm-docs', async function (jobNumber) {
-  return plexxisFetch('/job_pm_docs', { job_number: { $eq: jobNumber } });
-});
-
-// GET /job_document_requirements
-// Fields: completed_on, create_date, description, due_by, frequency,
-//   job_active_flag, job_doc_id, job_id, job_name, job_number,
-//   modified_date, seq, status
-const getJobDocumentRequirements = cached('job-doc-requirements', async function (jobNumber) {
-  return plexxisFetch('/job_document_requirements', { job_number: { $eq: jobNumber } });
-});
-
-// GET /divisions — Fields: code, division_id, name
-const getDivisions = cached('divisions', async function () {
-  return plexxisFetch('/divisions');
-});
-
-// GET /cost_codes
-// Fields: code, cost_code_id, create_date, default_expense_account,
-//   default_expense_type, description, division, is_active,
-//   is_control_code, modified_date, parent_cost_code, sequence
-const getCostCodes = cached('cost-codes', async function () {
-  return plexxisFetch('/cost_codes');
-});
-
-// GET /contacts
-// Fields: address_line1, address_line2, city, company, contact_id, contact_type,
-//   create_date, email, fax, first_name, is_active, job_title, keywords,
-//   last_name, modified_date, notes, phone1, phone2, postal_code, province, website
-const getContacts = cached('contacts', async function () {
-  return plexxisFetch('/contacts');
-});
-
-// ═══════════════════════════════════════════════════════
-// ACCOUNTS RECEIVABLE
-// ═══════════════════════════════════════════════════════
-
-const getARInvoices = cached('ar-invoices', async function (jobNumber = null) {
-  const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
-  return plexxisFetch('/ar_invoices', params);
-});
-
-const getARInvoiceDetails = cached('ar-invoice-details', async function (jobNumber = null) {
-  const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
-  return plexxisFetch('/ar_invoice_details', params);
-});
-
-const getARPayments = cached('ar-payments', async function (jobNumber = null) {
-  const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
-  return plexxisFetch('/ar_payments', params);
-});
-
-const getARPaymentDetails = cached('ar-payment-details', async function (jobNumber = null) {
-  const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
-  return plexxisFetch('/ar_payment_details', params);
-});
-
-const getCustomers = cached('customers', async function () {
-  return plexxisFetch('/customers');
-});
-
-const getARProgressBillings = cached('ar-progress-billings', async function (jobNumber = null) {
-  const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
-  return plexxisFetch('/ar_progress_billings', params);
-});
-
-// ═══════════════════════════════════════════════════════
-// ACCOUNTS PAYABLE
-// ═══════════════════════════════════════════════════════
-
-const getAPInvoices = cached('ap-invoices', async function (jobNumber = null) {
-  const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
-  return plexxisFetch('/ap_invoices', params);
-});
-
-const getAPPayments = cached('ap-payments', async function () {
-  return plexxisFetch('/ap_payments');
-});
-
-const getVendors = cached('vendors', async function () {
-  return plexxisFetch('/vendors');
-});
-
-// ═══════════════════════════════════════════════════════
-// PAYROLL
-// ═══════════════════════════════════════════════════════
-
-const getEmployees = cached('employees', async function () {
-  return plexxisFetch('/employees');
-});
-
-const getTimecards = cached('timecards', async function (jobNumber = null) {
-  const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
-  return plexxisFetch('/timecards', params);
-});
-
-// ═══════════════════════════════════════════════════════
-// INVENTORY
-// ═══════════════════════════════════════════════════════
-
-const getInventoryItems = cached('inventory-items', async function () {
-  return plexxisFetch('/inventory_items');
-});
-
-const getPurchaseOrders = cached('purchase-orders', async function (jobNumber = null) {
-  const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
-  return plexxisFetch('/purchase_orders', params);
-});
-
-// ═══════════════════════════════════════════════════════
-// COMPOSITE / BUSINESS LOGIC
-// ═══════════════════════════════════════════════════════
-
-// Underperformer Report
-// Groups /job_budget_vs_actual by job_number, flags where actual > budget by threshold%
-// Enriches with job_name, job_status, customer_name from /cost_projections
-const getUnderperformers = cached('underperformers', async function (thresholdPct = 5) {
-  const [bva, projections] = await Promise.all([
-    getAllBudgetVsActual(),
-    getAllCostProjections()
-  ]);
-
-  const projMap = {};
-  for (const p of projections) projMap[p.job_number] = p;
-
-  const byJob = {};
-  for (const row of bva) {
-    const jn = row.job_number;
-    if (!byJob[jn]) {
-      byJob[jn] = {
-        job_number: jn,
-        job_id: row.job_id,
-        division: row.division,
-        cost_budget_revised: 0,
-        cost_budget_original: 0,
-        cost_actual_total: 0,
-        cost_actual_committed: 0,
-        cost_actual_posted: 0
-      };
+    if (isExtra) {
+      extrasValue += approved;
+      extrasCount++;
+    } else {
+      baseContractValue += approved;
     }
-    byJob[jn].cost_budget_revised   += row.cost_budget_revised   || 0;
-    byJob[jn].cost_budget_original  += row.cost_budget_original  || 0;
-    byJob[jn].cost_actual_total     += row.cost_actual_total     || 0;
-    byJob[jn].cost_actual_committed += row.cost_actual_committed || 0;
-    byJob[jn].cost_actual_posted    += row.cost_actual_posted    || 0;
-  }
 
-  return Object.values(byJob)
-    .filter(j => {
-      const budget = j.cost_budget_revised || j.cost_budget_original;
-      if (budget <= 0) return false;
-      return ((j.cost_actual_total - budget) / budget * 100) >= thresholdPct;
-    })
-    .map(j => {
-      const budget  = j.cost_budget_revised || j.cost_budget_original;
-      const actual  = j.cost_actual_total;
-      const overPct = ((actual - budget) / budget) * 100;
-      const proj    = projMap[j.job_number] || {};
-      return {
-        job_number:       j.job_number,
-        job_name:         proj.job_name      || j.job_number,
-        job_status:       proj.job_status    || '',
-        customer_name:    proj.customer_name || '',
-        division:         j.division,
-        percent_complete: proj.percent_complete || null,
+    if (approved > 0) {
+      contractLines.push({
+        ref: c.reference,
+        description: c.description || '',
+        type: c.contract_type || 'Base',
+        approved,
         budget,
-        actual,
-        committed:        j.cost_actual_committed,
-        over_amount:      actual - budget,
-        over_pct:         Math.round(overPct * 10) / 10
-      };
-    })
-    .sort((a, b) => b.over_pct - a.over_pct);
-});
-
-// Full job financial summary — uses cost_projections as primary source
-// progress_billings fields: status, invoice_number, invoice_date, thru_date,
-//   revision_number, lock_flag, customer_name, main_contract_ref
-const getJobFinancialSummary = cached('job-financial', async function (jobNumber) {
-  const [projections, bva, progressBillings, billingDetails] = await Promise.all([
-    getJobCostProjections(jobNumber),
-    getJobBudgetVsActual(jobNumber),
-    getJobProgressBillings(jobNumber),
-    getJobProgressBillingDetails(jobNumber)
-  ]);
-
-  const proj    = projections[0] || {};
-  // Latest progress billing = highest revision_number
-  const billing = progressBillings.sort((a, b) => (b.revision_number || 0) - (a.revision_number || 0))[0] || {};
-
-  const totalBudget = bva.reduce((s, r) => s + (r.cost_budget_revised || r.cost_budget_original || 0), 0);
-  const totalActual = bva.reduce((s, r) => s + (r.cost_actual_total || 0), 0);
-  const totalCommit = bva.reduce((s, r) => s + (r.cost_actual_committed || 0), 0);
-
-  // Billing totals from details
-  const totalInvoiced     = billingDetails.reduce((s, b) => s + (b.invoice_amount       || 0), 0);
-  const totalOutstanding  = billingDetails.reduce((s, b) => s + (b.outstanding_amount   || 0), 0);
-  const totalStoredMat    = billingDetails.reduce((s, b) => s + (b.stored_materials     || 0), 0);
-  const totalHoldback     = billingDetails.reduce((s, b) => s + (b.hold_back_outstanding|| 0), 0);
-
-  // Breakdown by expense_type from BVA
-  const byExpenseType = {};
-  for (const row of bva) {
-    const et = row.expense_type || 'Other';
-    if (!byExpenseType[et]) byExpenseType[et] = { budget: 0, actual: 0, committed: 0 };
-    byExpenseType[et].budget    += row.cost_budget_revised || row.cost_budget_original || 0;
-    byExpenseType[et].actual    += row.cost_actual_total || 0;
-    byExpenseType[et].committed += row.cost_actual_committed || 0;
+        billed,
+        outstanding: approved - billed,
+        billed_pct: approved > 0 ? Math.round((billed / approved) * 100) : 0,
+        margin_pct: approved > 0 ? Math.round((1 - budget / approved) * 100) : 0,
+      });
+    }
   }
+
+  const outstanding = contractValue - totalBilled;
+  const projectedMargin = contractValue > 0 ? Math.round((1 - budgetCost / contractValue) * 100) : 0;
+  const billedPct = contractValue > 0 ? Math.round((totalBilled / contractValue) * 100) : 0;
 
   return {
-    job_number:           jobNumber,
-    job_name:             proj.job_name              || '',
-    job_status:           proj.job_status            || '',
-    customer_name:        proj.customer_name         || '',
-    percent_complete:     proj.percent_complete       || 0,
-    original_contract:    proj.original_contract     || 0,
-    approved_changes:     proj.approved_change_orders || 0,
-    pending_changes:      proj.pending_change_orders  || 0,
-    budget_cost:          proj.budget_cost           || totalBudget,
-    cost_to_complete:     proj.cost_to_complete      || 0,
-    total_budget:         totalBudget,
-    total_actual:         totalActual,
-    total_committed:      totalCommit,
-    // Billing from progress_billing_details (more accurate than header)
-    billed_to_date:       totalInvoiced,
-    balance_to_bill:      totalOutstanding,
-    stored_materials:     totalStoredMat,
-    holdback_outstanding: totalHoldback,
-    // Latest billing header info
-    billing_status:       billing.status         || '',
-    billing_invoice_num:  billing.invoice_number || '',
-    billing_thru_date:    billing.thru_date      || '',
-    by_expense_type:      byExpenseType
+    job_number: jobNumber,
+    contract_value: contractValue,
+    base_contract: baseContractValue,
+    extras_value: extrasValue,
+    extras_count: extrasCount,
+    budget_cost: budgetCost,
+    projected_margin_pct: projectedMargin,
+    projected_margin_dollars: contractValue - budgetCost,
+    total_billed: totalBilled,
+    outstanding,
+    billed_pct: billedPct,
+    contract_lines: contractLines.sort((a, b) => a.ref.localeCompare(b.ref)),
   };
 });
 
-// Stone lot unbilled summary (existing functionality — preserved)
-// progress_billing_details fields used:
-//   code           — lot/subsection identifier for matching
-//   invoice_amount — amount billed on this detail line
-//   outstanding_amount — remaining balance (provided directly, no calculation needed)
-//   invoice_percent    — % complete
-//   stored_materials   — stored material amount (Sky billing relevance)
-//   total_approved     — total approved contract value for this line
-//   hold_back_amount, hold_back_outstanding — retainage tracking
-const getUnbilledLots = cached('unbilled-lots', async function (jobNumber) {
-  const [subsections, billingDetails] = await Promise.all([
-    getJobSubsections(jobNumber),
-    getJobProgressBillingDetails(jobNumber)
-  ]);
 
-  // Build billing detail lookup by code (lot identifier)
-  const billingByCode = {};
-  for (const b of billingDetails) {
-    const c = b.code || b.contract_ref;
-    if (!c) continue;
-    if (!billingByCode[c]) billingByCode[c] = [];
-    billingByCode[c].push(b);
-  }
+// ══════════════════════════════════════════════════════════
+// FEATURE 1B: Stone Lot Panel — unbilled lots for a job
+// ══════════════════════════════════════════════════════════
+
+const getUnbilledLots = cached('lots', async function (jobNumber) {
+  const contracts = await plexxisFetch('/contracts', {
+    job_number: { $eq: jobNumber },
+    contract_type: { $eq: 'Lot' }
+  });
+
+  const invoiceDetails = await plexxisFetch('/ar_invoice_details', {
+    job_number: { $eq: jobNumber }
+  });
+
+  const invoiced = {};
+  invoiceDetails.forEach(d => {
+    invoiced[d.contract_ref] = (invoiced[d.contract_ref] || 0) + (d.line_amount || 0);
+  });
+
+  const extras = await plexxisFetch('/contracts', {
+    job_number: { $eq: jobNumber },
+    contract_type: { $like: '%Extra%' }
+  });
+
+  const extrasByLot = {};
+  extras.forEach(e => {
+    const parentRef = 'L-' + e.reference.split('-')[1];
+    if (!extrasByLot[parentRef]) extrasByLot[parentRef] = [];
+    const inv = invoiced[e.reference] || 0;
+    extrasByLot[parentRef].push({
+      ref: e.reference,
+      description: e.description,
+      approved: e.approved_amount || 0,
+      invoiced: inv,
+      outstanding: (e.approved_amount || 0) - inv,
+    });
+  });
 
   const lots = [];
-  for (const sub of subsections) {
-    if (!sub.is_contract) continue;
-    const ref = sub.subsection_code;
-    const details = billingByCode[ref] || [];
+  for (const c of contracts) {
+    const inv = invoiced[c.reference] || 0;
+    const approved = c.approved_amount || 0;
+    if (approved <= 0) continue;
+    const pct = Math.round((inv / approved) * 100);
+    if (pct >= 100) continue;
 
-    if (details.length === 0) continue;
+    const lotExtras = extrasByLot[c.reference] || [];
+    const extrasTotal = lotExtras.reduce((s, e) => s + e.approved, 0);
+    const extrasInvoiced = lotExtras.reduce((s, e) => s + e.invoiced, 0);
 
-    // outstanding_amount is provided directly — sum across all detail lines for this lot
-    const outstanding = details.reduce((s, b) => s + (b.outstanding_amount || 0), 0);
-    const invoiced    = details.reduce((s, b) => s + (b.invoice_amount    || 0), 0);
-    const approved    = details.reduce((s, b) => s + (b.total_approved    || 0), 0);
-    const stored      = details.reduce((s, b) => s + (b.stored_materials  || 0), 0);
-    const holdback    = details.reduce((s, b) => s + (b.hold_back_outstanding || 0), 0);
-    const pctComplete = approved > 0 ? Math.round((invoiced / approved) * 100) : 0;
-
-    if (outstanding > 0 || pctComplete < 100) {
-      lots.push({
-        ref,
-        description:      sub.subsection_name || ref,
-        total_approved:   approved,
-        invoiced,
-        outstanding,
-        stored_materials: stored,
-        holdback_outstanding: holdback,
-        pct_complete:     pctComplete,
-        is_extra:         sub.is_extra || false
-      });
-    }
+    lots.push({
+      ref: c.reference,
+      contract_id: c.contract_id,
+      description: c.description,
+      approved: approved,
+      invoiced: inv,
+      outstanding: approved - inv,
+      invoiced_pct: pct,
+      budget_cost: c.budget_cost || 0,
+      margin_pct: approved > 0 ? Math.round((1 - (c.budget_cost || 0) / approved) * 100) : 0,
+      extras_count: lotExtras.length,
+      extras_value: extrasTotal,
+      extras_invoiced: extrasInvoiced,
+      ref_date: c.reference_date,
+    });
   }
 
   lots.sort((a, b) => a.ref.localeCompare(b.ref));
   return lots;
 });
 
-// Stone neighborhood summary
-const getStoneSummary = cached('stone-summary', async function () {
-  const jobs = await plexxisFetch('/jobs', { job_type: { $eq: 'Residential' } });
-  const results = [];
 
-  for (const job of jobs) {
+// ══════════════════════════════════════════════════════════
+// FEATURE 1B: Stone Summary — all neighborhoods w/ unbilled lots
+// ══════════════════════════════════════════════════════════
+
+const getStoneSummary = cached('summary', async function () {
+  const statusValues = ['Work in Progress - Green', 'Work in Progress - Yellow', 'Work in Progress - Red'];
+  let allJobs = [];
+
+  for (const status of statusValues) {
+    const jobs = await plexxisFetch('/jobs', {
+      job_status: { $eq: status },
+      job_type: { $eq: 'Residential' }
+    });
+    allJobs = allJobs.concat(jobs);
+  }
+
+  const results = [];
+  for (const job of allJobs) {
     try {
       const lots = await getUnbilledLots(job.job_number);
-      if (lots.length === 0) continue;
       const totalOutstanding = lots.reduce((s, l) => s + l.outstanding, 0);
+
       results.push({
-        job_number:        job.job_number,
-        job_name:          job.job_name,
-        customer_name:     job.customer_name,
-        project_manager:   job.project_manager,
-        unbilled_lots:     lots.length,
+        job_number: job.job_number,
+        job_name: job.job_name,
+        customer: job.customer_name,
+        pm: job.project_manager,
+        city: job.city,
+        total_unbilled_lots: lots.length,
         total_outstanding: totalOutstanding,
-        lots
+        lots: lots,
       });
     } catch (e) {
-      console.error('getStoneSummary error for', job.job_number, e.message);
+      console.error('Error fetching lots for', job.job_number, e.message);
     }
   }
 
-  results.sort((a, b) => b.total_outstanding - a.total_outstanding);
+  const active = results.filter(r => r.total_unbilled_lots > 0);
+  active.sort((a, b) => b.total_outstanding - a.total_outstanding);
+
   return {
-    total_neighborhoods: jobs.length,
-    active_count:        results.length,
-    total_unbilled:      results.reduce((s, r) => s + r.unbilled_lots, 0),
-    total_outstanding:   results.reduce((s, r) => s + r.total_outstanding, 0),
-    neighborhoods:       results
+    total_neighborhoods: allJobs.length,
+    active_neighborhoods: active.length,
+    total_unbilled_lots: active.reduce((s, r) => s + r.total_unbilled_lots, 0),
+    total_outstanding: active.reduce((s, r) => s + r.total_outstanding, 0),
+    neighborhoods: active,
   };
 });
 
-// Clear all cache and force re-auth
-function clearCache() {
-  Object.keys(_cache).forEach(k => delete _cache[k]);
-  _token = null;
-  _tokenExpiry = 0;
-  console.log('[Plexxis] Cache cleared');
+
+// ══════════════════════════════════════════════════════════
+// FEATURE 1C: Reconciliation — Plexxis vs Board comparison
+// ══════════════════════════════════════════════════════════
+
+const getActiveJobs = cached('activeJobs', async function () {
+  const statusValues = [
+    'Work in Progress - Green',
+    'Work in Progress - Yellow',
+    'Work in Progress - Red',
+    'Monthly Billing'
+  ];
+  let allJobs = [];
+
+  for (const status of statusValues) {
+    const jobs = await plexxisFetch('/jobs', {
+      job_status: { $eq: status }
+    });
+    allJobs = allJobs.concat(jobs);
+  }
+
+  return allJobs.map(j => ({
+    job_number: j.job_number,
+    job_name: j.job_name,
+    customer: j.customer_name,
+    pm: j.project_manager,
+    status: j.job_status,
+    job_type: j.job_type,
+    division: j.division,
+    city: j.city,
+    start_date: j.start_date,
+    est_completion: j.est_completion_date,
+    original_contract: j.original_contract || 0,
+  }));
+});
+
+
+// ══════════════════════════════════════════════════════════
+// FEATURE: Material Intelligence — Budget vs Actual overview
+// ══════════════════════════════════════════════════════════
+
+// Material cost codes in JRE always end in .02 (Rosetta Stone convention)
+function isMaterialCode(costCode) {
+  if (!costCode) return false;
+  return /\.02$/.test(costCode.trim());
 }
 
-// ═══════════════════════════════════════════════════════
-// EXPORTS
-// ═══════════════════════════════════════════════════════
+const getBudgetVsActual = cached('bva', async function (jobNumber) {
+  const data = await plexxisFetch('/job_budget_vs_actual', {
+    job_number: { $eq: jobNumber }
+  });
+
+  const result = {
+    job_number: jobNumber,
+    job_name: data.length > 0 ? data[0].job_name : jobNumber,
+    lines: [],
+    totals: {
+      budget_original: 0, budget_revised: 0,
+      actual_posted: 0, actual_committed: 0, actual_total: 0,
+      variance: 0
+    }
+  };
+
+  for (const d of data) {
+    // Skip burden lines (overhead markup duplicates) and null cost code lines (overhead allocations)
+    // Truthy check is intentional: Oracle ORDS can return is_burden as 1, true, or "1"
+    if (d.is_burden) continue;
+    if (!d.cost_code) continue;
+
+    const budgetRev = (d.cost_budget_revised || 0);
+    const posted = (d.cost_actual_posted || 0);
+    const committed = (d.cost_actual_committed || 0);
+
+    result.totals.budget_original += (d.cost_budget_original || 0);
+    result.totals.budget_revised += budgetRev;
+    result.totals.actual_posted += posted;
+    result.totals.actual_committed += committed;
+    result.totals.actual_total += posted + committed;
+
+    const cc = (d.cost_code || '').trim();
+    result.lines.push({
+      expense_type: d.expense_type || '',
+      cost_code: cc,
+      division: d.division || '',
+      is_material: isMaterialCode(cc),
+      budget_original: d.cost_budget_original || 0,
+      budget_extras: d.cost_budget_extras || 0,
+      budget_revised: budgetRev,
+      actual_posted: posted,
+      actual_committed: committed,
+      actual_total: posted + committed,
+      variance: budgetRev - (posted + committed),
+      hours_budget: d.hours_budget_revised || 0,
+      hours_actual: d.hours_actual_total || 0,
+    });
+  }
+
+  result.totals.variance = result.totals.budget_revised - result.totals.actual_total;
+  return result;
+});
+
+const getMaterialOverview = cached('matoverview', async function () {
+  const jobs = await getActiveJobs();
+  const overview = [];
+
+  // Process in parallel batches of 10
+  const validJobs = jobs.filter(j => j.job_number);
+  for (let i = 0; i < validJobs.length; i += 10) {
+    const batch = validJobs.slice(i, i + 10);
+    const results = await Promise.allSettled(
+      batch.map(async (job) => {
+        const bva = await getBudgetVsActual(job.job_number);
+        const matLines = bva.lines.filter(l => l.is_material);
+        if (matLines.length === 0) return null;
+
+        const matBudget = matLines.reduce((s, l) => s + l.budget_revised, 0);
+        const matPosted = matLines.reduce((s, l) => s + l.actual_posted, 0);
+        const matCommitted = matLines.reduce((s, l) => s + l.actual_committed, 0);
+        const matTotal = matPosted + matCommitted;
+        const pctUsed = matBudget > 0 ? Math.round((matPosted / matBudget) * 100) : 0;
+        const pctWithCommitted = matBudget > 0 ? Math.round((matTotal / matBudget) * 100) : 0;
+
+        return {
+          job_number: job.job_number,
+          job_name: job.job_name,
+          customer: job.customer,
+          pm: job.pm,
+          division: job.division,
+          contract_value: job.original_contract || 0,
+          material_budget: matBudget,
+          material_posted: matPosted,
+          material_committed: matCommitted,
+          material_total: matTotal,
+          material_variance: matBudget - matPosted,
+          material_variance_with_committed: matBudget - matTotal,
+          material_pct_used: pctUsed,
+          material_pct_with_committed: pctWithCommitted,
+          status: pctWithCommitted > 100 ? 'overrun' : pctWithCommitted > 85 ? 'warning' : 'ok',
+          cost_codes: matLines.map(l => ({
+            cost_code: l.cost_code,
+            division: l.division,
+            budget: l.budget_revised,
+            actual: l.actual_total,
+            committed: l.actual_committed,
+            variance: l.variance,
+          })),
+        };
+      })
+    );
+
+    for (const r of results) {
+      if (r.status === 'fulfilled' && r.value) overview.push(r.value);
+      if (r.status === 'rejected') console.error('Intel batch error:', r.reason?.message);
+    }
+  }
+
+  overview.sort((a, b) => {
+    const order = { overrun: 0, warning: 1, ok: 2 };
+    if (order[a.status] !== order[b.status]) return order[a.status] - order[b.status];
+    return b.material_pct_used - a.material_pct_used;
+  });
+
+  return {
+    total_jobs: overview.length,
+    overruns: overview.filter(j => j.status === 'overrun').length,
+    warnings: overview.filter(j => j.status === 'warning').length,
+    total_material_budget: overview.reduce((s, j) => s + j.material_budget, 0),
+    total_material_posted: overview.reduce((s, j) => s + j.material_posted, 0),
+    total_material_committed: overview.reduce((s, j) => s + j.material_committed, 0),
+    jobs: overview,
+  };
+});
+
+
+// ── Clear cache ──
+function clearCache() {
+  Object.keys(_cache).forEach(k => delete _cache[k]);
+}
+
+
+// ══════════════════════════════════════════════════════════
+// JOB CREATION — POST helpers
+// ══════════════════════════════════════════════════════════
+
+async function plexxisPost(endpoint, body) {
+  const token = await getToken();
+  const resp = await fetch(PLEXXIS_BASE + endpoint, {
+    method: 'POST',
+    headers: {
+      'Authorization': 'Bearer ' + token,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+  if (!resp.ok) {
+    const text = await resp.text();
+    throw new Error('Plexxis POST ' + endpoint + ' failed (' + resp.status + '): ' + text.substring(0, 300));
+  }
+  return resp.json();
+}
+
+// Generate next available job number for a given single-digit prefix
+// Pattern: P + YY + '-' + SSS  e.g. "426-004"
+async function getNextJobNumber(prefix) {
+  const year = new Date().getFullYear().toString().slice(-2); // "26"
+  const pattern = prefix + year + '%';
+  const jobs = await plexxisFetch('/jobs', { job_number: { $like: pattern } });
+
+  let maxSeq = 0;
+  for (const job of jobs) {
+    const num = (job.job_number || '').trim();
+    // Matches format like "426-004" — prefix digit + 2-digit year + dash + 3-digit seq
+    const m = num.match(/^(\d)(\d{2})-(\d{3})$/);
+    if (m && m[1] === prefix && m[2] === year) {
+      const seq = parseInt(m[3], 10);
+      if (seq > maxSeq) maxSeq = seq;
+    }
+  }
+
+  const nextSeq = (maxSeq + 1).toString().padStart(3, '0');
+  return prefix + year + '-' + nextSeq;
+}
+
+// Pull unique customers from Plexxis jobs for autocomplete
+// Returns [{name, code}] — we pass the CODE to jobs_upsert (more reliable than name matching)
+const getCustomers = cached('customers', async function () {
+  const jobs = await plexxisFetch('/jobs', {});
+  const seen = new Set();
+  const customers = [];
+  for (const j of jobs) {
+    const name = (j.customer_name || '').trim();
+    const code = (j.customer_code || '').trim();
+    const key = code || name;
+    if (name && key && !seen.has(key)) {
+      seen.add(key);
+      customers.push({ name, code: code || name });
+    }
+  }
+  return customers.sort((a, b) => a.name.localeCompare(b.name));
+});
+
+
 module.exports = {
-  getToken,
-  // Project Management
-  getJobs, getActiveJobs, getJobStatuses,
-  getJobBudgetVsActual, getAllBudgetVsActual,
-  getJobBudgetedHours,
-  getJobBudgets, getAllBudgets, getJobBudgetDetails,
-  getJobCostProjections, getAllCostProjections, getJobCostProjectionDetails,
-  getJobBudgetTransactions,
-  getJobCostBalances, getAllCostBalances,
-  getJobContracts, getJobContractDetails,
-  getJobProgressBillings, getJobProgressBillingDetails,
-  getJobSubsections, getJobCodes,
-  getJobPMDocs, getJobDocumentRequirements,
-  getDivisions, getCostCodes, getContacts,
-  // Accounts Receivable
-  getARInvoices, getARInvoiceDetails,
-  getARPayments, getARPaymentDetails,
-  getCustomers, getARProgressBillings,
-  // Accounts Payable
-  getAPInvoices, getAPPayments, getVendors,
-  // Payroll
-  getEmployees, getTimecards,
-  // Inventory
-  getInventoryItems, getPurchaseOrders,
-  // Composite
-  getUnderperformers, getJobFinancialSummary,
-  getUnbilledLots, getStoneSummary,
-  // Utility
-  clearCache
+  getUnbilledLots,
+  getStoneSummary,
+  getJobFinancials,
+  getActiveJobs,
+  getBudgetVsActual,
+  getMaterialOverview,
+  clearCache,
+  plexxisPost,
+  getNextJobNumber,
+  getCustomers,
 };
