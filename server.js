@@ -836,12 +836,13 @@ app.get('/api/billing/cycles', requireAuth, (req, res) => {
 // ─────────────────────────────────────────────────────────────
 // BILLING MATH EXPLAINED:
 //
-// contractValue (stored per item) = unordered material cost
-//   scaled to sell price using the job's overall cost/revenue ratio.
-//   This is the amount JRE will bill for that material.
+// contractValue (stored per item) = actual committed material cost
+//   (matSpent + matCommitted from Plexxis) scaled to sell price
+//   using the job's overall cost/revenue ratio.
+//   This is the amount JRE will bill for that stored material.
 //
-// materialCost = raw unordered material cost (what Sky pays).
-//   = matBudget - matSpent - matCommitted  (floored at 0)
+// materialCost = Sky's actual PO total (matSpent + matCommitted).
+//   This is the "Cost to Release" — what's already been ordered.
 //
 // billableAmount = contractValue * aggPct
 //   The portion of billable material to pull into this cycle.
@@ -896,15 +897,15 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
             const matSpent  = matLines.reduce((s, l) => s + (l.actual_total     || 0), 0);
             const matCommit = matLines.reduce((s, l) => s + (l.actual_committed || 0), 0);
 
-            // What Sky still needs to buy for this job
-            const matUnspent = Math.max(0, matBudget - matSpent - matCommit);
+            // What Sky has actually ordered / committed for this job (PO totals)
+            const matActual = matSpent + matCommit;
 
-            // Scale unspent material cost to sell price using job-level margin ratio
+            // Scale committed material cost to sell price using job-level margin ratio
             contractValue = totalBudgetCost > 0
-              ? (matUnspent / totalBudgetCost) * totalContract
-              : matUnspent;
+              ? (matActual / totalBudgetCost) * totalContract
+              : matActual;
 
-            materialCost = matUnspent; // Sky's cash outlay
+            materialCost = matActual; // Sky's actual PO total
           } catch (e) {
             console.warn(`Billing cycle: skipped Plexxis data for ${job.job_number}: ${e.message}`);
           }
@@ -1006,7 +1007,9 @@ app.put('/api/billing/cycles/:id', requireAuth, (req, res) => {
         doc_complete: item.doc_complete,
         item_status: item.item_status,
         notes: item.notes,
-        billable_amount: billableAmount
+        billable_amount: billableAmount,
+        margin_amount: marginAmount,
+        margin_pct: marginPct
       });
 
       totalBillable += billableAmount;
@@ -1039,7 +1042,19 @@ app.post('/api/billing/cycles/:id/submit', requireAuth, (req, res) => {
     const cycle = stmts.getBillingCycle.get(Number(req.params.id));
     if (!cycle) return res.status(404).json({ error: 'Cycle not found' });
     stmts.submitBillingCycle.run(req.user.id, cycle.id);
-    res.json({ success: true, cycle: stmts.getBillingCycle.get(cycle.id) });
+
+    // Auto-advance jobs to 'billed' if all 3 docs are complete and item is not excluded
+    const items = stmts.getBillingItemsByCycle.all(cycle.id);
+    const advanceStmt = db.prepare(`UPDATE jobs SET material_status='billed', updated_at=datetime('now') WHERE id=?`);
+    let advancedCount = 0;
+    for (const item of items) {
+      if (item.doc_complete && item.item_status !== 'excluded') {
+        advanceStmt.run(item.job_id);
+        advancedCount++;
+      }
+    }
+    console.log(`Billing cycle ${cycle.id} submitted — ${advancedCount} jobs advanced to 'billed'`);
+    res.json({ success: true, cycle: stmts.getBillingCycle.get(cycle.id), advanced_count: advancedCount });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1058,21 +1073,40 @@ app.delete('/api/billing/cycles/:id', requireAuth, (req, res) => {
   }
 });
 
-// Update individual billing line item (docs, override amount, status)
+// Update individual billing line item (docs, override amount, status, notes)
 app.put('/api/billing/items/:id', requireAuth, (req, res) => {
   try {
     const item = stmts.getBillingItem.get(Number(req.params.id));
     if (!item) return res.status(404).json({ error: 'Item not found' });
-    const { has_photos, has_bill_of_sale, has_coi, doc_complete, item_status, notes, billable_amount } = req.body;
+    const { has_photos, has_bill_of_sale, has_coi, item_status, notes, billable_amount } = req.body;
+
+    const newPhotos  = has_photos       !== undefined ? has_photos       : item.has_photos;
+    const newBos     = has_bill_of_sale !== undefined ? has_bill_of_sale : item.has_bill_of_sale;
+    const newCoi     = has_coi          !== undefined ? has_coi          : item.has_coi;
+    const autoDocComplete = (newPhotos && newBos && newCoi) ? 1 : 0;
+
+    // Recalculate margin when billable_amount is overridden
+    let newBillable = billable_amount !== undefined ? billable_amount : item.billable_amount;
+    let newMargin = item.margin_amount;
+    let newMarginPct = item.margin_pct;
+    if (billable_amount !== undefined) {
+      const cycle = stmts.getBillingCycle.get(item.cycle_id);
+      const aggPct = cycle ? (cycle.aggressiveness / 100) : 1;
+      newMargin = newBillable - (item.material_cost * aggPct);
+      newMarginPct = newBillable > 0 ? (newMargin / newBillable) * 100 : 0;
+    }
+
     stmts.updateBillingItem.run({
       id: item.id,
-      has_photos: has_photos !== undefined ? has_photos : item.has_photos,
-      has_bill_of_sale: has_bill_of_sale !== undefined ? has_bill_of_sale : item.has_bill_of_sale,
-      has_coi: has_coi !== undefined ? has_coi : item.has_coi,
-      doc_complete: doc_complete !== undefined ? doc_complete : item.doc_complete,
-      item_status: item_status || item.item_status,
+      has_photos: newPhotos,
+      has_bill_of_sale: newBos,
+      has_coi: newCoi,
+      doc_complete: autoDocComplete,
+      item_status: item_status !== undefined ? item_status : item.item_status,
       notes: notes !== undefined ? notes : item.notes,
-      billable_amount: billable_amount !== undefined ? billable_amount : item.billable_amount
+      billable_amount: newBillable,
+      margin_amount: newMargin,
+      margin_pct: newMarginPct
     });
     res.json({ success: true, item: stmts.getBillingItem.get(item.id) });
   } catch (err) {
