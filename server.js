@@ -499,11 +499,78 @@ app.get('/api/plexxis/stone-lots/:jobNumber', requireAuth, async (req, res) => {
 app.get('/api/plexxis/stone-summary', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   try {
-    const summary = await plexxis.getStoneSummary();
-    res.json(summary);
+    // Get all Residential jobs from Plexxis
+    const allJobs = await plexxis.getActiveJobs();
+    const jobs = allJobs.filter(j => (j.job_type || '').toLowerCase() === 'residential');
+    const results = [];
+
+    for (const job of jobs) {
+      try {
+        const contracts = await plexxis.getJobContracts(job.job_number);
+        const approvedContracts = contracts.filter(c => (c.contract_status || '').toLowerCase() === 'approved');
+        if (approvedContracts.length === 0) continue;
+
+        // Load local billing status for this job
+        const localLots = stmts.getStoneLots.all(job.job_number);
+        const billedRefs = new Set(localLots.filter(l => l.billed).map(l => l.contract_reference));
+
+        // Upsert any new contracts from Plexxis into local tracking
+        for (const c of approvedContracts) {
+          const ref = c.reference || c.contract_ref || String(c.contract_id);
+          stmts.upsertStoneLot.run({
+            job_number: job.job_number,
+            contract_reference: ref,
+            description: c.description || ref,
+            committed_amount: c.committed_amount || 0,
+            billed: billedRefs.has(ref) ? 1 : 0,
+            billed_date: null,
+            billed_by: null,
+            notes: null
+          });
+        }
+
+        // Reload after upsert
+        const allLots = stmts.getStoneLots.all(job.job_number);
+        const unbilledLots = allLots.filter(l => !l.billed);
+        const totalOutstanding = unbilledLots.reduce((s, l) => s + (l.committed_amount || 0), 0);
+        const totalContract = allLots.reduce((s, l) => s + (l.committed_amount || 0), 0);
+
+        results.push({
+          job_number:        job.job_number,
+          job_name:          job.job_name,
+          customer_name:     job.customer_name,
+          project_manager:   job.project_manager,
+          total_lots:        allLots.length,
+          unbilled_lots:     unbilledLots.length,
+          total_contract:    totalContract,
+          total_outstanding: totalOutstanding,
+          lots: allLots.map(l => ({
+            ref:              l.contract_reference,
+            description:      l.description,
+            committed_amount: l.committed_amount,
+            billed:           !!l.billed,
+            billed_date:      l.billed_date
+          }))
+        });
+      } catch (e) {
+        console.error('stone-summary error for', job.job_number, e.message);
+      }
+    }
+
+    results.sort((a, b) => b.total_outstanding - a.total_outstanding);
+    // Only return neighborhoods with unbilled lots
+    const active = results.filter(r => r.unbilled_lots > 0);
+
+    res.json({
+      total_neighborhoods: results.length,
+      active_count:        active.length,
+      total_unbilled:      active.reduce((s, r) => s + r.unbilled_lots, 0),
+      total_outstanding:   active.reduce((s, r) => s + r.total_outstanding, 0),
+      neighborhoods:       active
+    });
   } catch (err) {
-    console.error('Plexxis summary error:', err.message);
-    res.status(500).json({ error: 'Failed to fetch Plexxis data' });
+    console.error('Plexxis stone-summary error:', err.message);
+    res.status(500).json({ error: 'Failed to fetch stone data' });
   }
 });
 
@@ -548,6 +615,26 @@ app.get('/api/plexxis/raw-stone-debug/:jobNumber', requireAuth, async (req, res)
   }
 });
 
+// ── Stone: Mark lot billed / unbilled ──
+app.post('/api/stone/lots/:jobNumber/:contractRef/billed', requireAuth, (req, res) => {
+  try {
+    const user = req.user?.display_name || req.user?.username || 'Unknown';
+    stmts.markStoneLotBilled.run(user, req.params.jobNumber, decodeURIComponent(req.params.contractRef));
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/stone/lots/:jobNumber/:contractRef/unbilled', requireAuth, (req, res) => {
+  try {
+    stmts.markStoneLotUnbilled.run(req.params.jobNumber, decodeURIComponent(req.params.contractRef));
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // DEBUG: raw contracts for a job — verify field names (status, outstanding_amount, etc.)
 app.get('/api/plexxis/raw-contracts/:jobNumber', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
@@ -559,16 +646,28 @@ app.get('/api/plexxis/raw-contracts/:jobNumber', requireAuth, async (req, res) =
   }
 });
 
-// DEBUG: progress_billings for a job — find invoice billing records for stone lots
-app.get('/api/plexxis/raw-progress-billings/:jobNumber', requireAuth, async (req, res) => {
+// DEBUG: probe invoice_billings endpoint — stone lots use invoice billing not progress billing
+app.get('/api/plexxis/raw-invoice-billings/:jobNumber', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
   try {
-    const data = await plexxis.getJobProgressBillings(req.params.jobNumber);
-    res.json({ count: data.length, all_keys: data[0] ? Object.keys(data[0]) : [], items: data });
+    const { plexxisFetch } = require('./plexxis');
+    // Try several possible endpoint names
+    const endpoints = ['/invoice_billings', '/invoice_billing_details', '/lot_billings', '/lot_billing_details'];
+    const results = {};
+    for (const ep of endpoints) {
+      try {
+        const data = await plexxisFetch(ep, { job_number: { $eq: jobNumber } });
+        results[ep] = { count: data.length, sample: data[0] || null };
+      } catch (e) {
+        results[ep] = { error: e.message };
+      }
+    }
+    res.json(results);
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
+
 
 // DEBUG: raw cost_projections payload — verify field names from Plexxis
 app.get('/api/plexxis/raw-projections/:jobNumber', requireAuth, async (req, res) => {
