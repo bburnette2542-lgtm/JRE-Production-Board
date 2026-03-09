@@ -1138,7 +1138,7 @@ function BillingView({apiFetch,user}){
                     <tbody>
                       {divItems.map((item,idx)=>{
                         const rowBg=idx%2===0?'white':'#f9fafb';
-                        const mColor=item.margin_pct>=30?'#059669':item.margin_pct>=15?'#d97706':'#dc2626';
+                        const mColor=item.margin_pct>30?'#059669':item.margin_pct>15?'#d97706':item.margin_pct>=0?'#dc2626':'#7c2d12';
                         const isSubmitted=activeCycle.status==='submitted';
                         return(
                           <tr key={item.id} style={{background:rowBg}}>
@@ -1178,7 +1178,9 @@ function BillingView({apiFetch,user}){
                             <td style={{padding:'8px 8px',fontSize:12,color:'#6b7280'}}>{item.material_cost>0?fmt(item.material_cost):'—'}</td>
                             {/* Margin */}
                             <td style={{padding:'8px 8px',fontSize:12,fontWeight:600,color:mColor,whiteSpace:'nowrap'}}>
-                              {item.contract_value>0?fmt(item.margin_amount)+' ('+fmtPct(item.margin_pct)+')':'—'}
+                              {item.billable_amount>0
+                                ? fmt(item.margin_amount)+' ('+fmtPct(item.margin_pct)+'%)'
+                                : '—'}
                             </td>
                             {/* Doc checkboxes */}
                             {['has_photos','has_bill_of_sale','has_coi'].map(field=>(
