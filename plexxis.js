@@ -502,8 +502,8 @@ const getUnbilledLots = cached('unbilled-lots', async function (jobNumber) {
 
   const lots = [];
   for (const c of contracts) {
-    // Only Approved contracts with outstanding balance
-    if ((c.status || '').toLowerCase() !== 'approved') continue;
+    // Only Approved contracts — field is contract_status (not status)
+    if ((c.contract_status || '').toLowerCase() !== 'approved') continue;
     const outstanding = c.outstanding_amount || 0;
     const committed   = c.committed_amount   || c.approved_amount || 0;
     const invoiced    = committed - outstanding;
