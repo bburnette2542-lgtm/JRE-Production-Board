@@ -1010,8 +1010,19 @@ app.get('/api/plexxis/intel/overview', requireAuth, async (req, res) => {
       }
     }
 
-  const jobs = [];
+ const ACTIVE_STATUSES = new Set([
+  'Work in Progress - Green',
+  'Monthly Billing'
+]);
+const activeJobNumbers = new Set(
+  projections
+    .filter(p => ACTIVE_STATUSES.has(p.job_status))
+    .map(p => p.job_number)
+);
+
+const jobs = [];
 for (const [jn, j] of Object.entries(byJob)) {
+  if (!activeJobNumbers.has(jn)) continue;
   if (j.material_budget <= 0) continue;
 
       const proj = projMap[jn] || {};
