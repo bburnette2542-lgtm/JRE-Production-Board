@@ -508,6 +508,17 @@ app.get('/api/plexxis/stone-summary', requireAuth, async (req, res) => {
 });
 
 // ── FEATURE 1A: Job Financials — Budget vs. Actual (legacy route, now proxies getJobFinancialSummary) ──
+// DEBUG: raw progress_billing_details — verify field names
+app.get('/api/plexxis/raw-billing-details/:jobNumber', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+  try {
+    const data = await plexxis.getJobProgressBillingDetails(req.params.jobNumber);
+    res.json({ count: data.length, first: data[0] || null, all_keys: data[0] ? Object.keys(data[0]) : [] });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // DEBUG: raw cost_projections payload — verify field names from Plexxis
 app.get('/api/plexxis/raw-projections/:jobNumber', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
