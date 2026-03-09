@@ -431,11 +431,16 @@ const getJobFinancialSummary = cached('job-financial', async function (jobNumber
   const totalActual = bva.reduce((s, r) => s + (r.cost_actual_total || 0), 0);
   const totalCommit = bva.reduce((s, r) => s + (r.cost_actual_committed || 0), 0);
 
-  // Billing totals from details
-  const totalInvoiced     = billingDetails.reduce((s, b) => s + (b.invoice_amount       || 0), 0);
-  const totalOutstanding  = billingDetails.reduce((s, b) => s + (b.outstanding_amount   || 0), 0);
-  const totalStoredMat    = billingDetails.reduce((s, b) => s + (b.stored_materials     || 0), 0);
-  const totalHoldback     = billingDetails.reduce((s, b) => s + (b.hold_back_outstanding|| 0), 0);
+  // Deduplicate to latest revision per SOV line
+  // pb_detail_id === latest_rev_pb_detail_id identifies the current revision of each line
+  const latestDetails = billingDetails.filter(b => b.pb_detail_id === b.latest_rev_pb_detail_id);
+
+  // Contract value = sum of total_subcontract (SOV scheduled value) on latest revisions
+  const sovContract     = latestDetails.reduce((s, b) => s + (b.total_subcontract    || 0), 0);
+  const totalInvoiced   = latestDetails.reduce((s, b) => s + (b.invoice_amount       || 0), 0);
+  const totalOutstanding= latestDetails.reduce((s, b) => s + (b.outstanding_amount   || 0), 0);
+  const totalStoredMat  = latestDetails.reduce((s, b) => s + (b.stored_materials     || 0), 0);
+  const totalHoldback   = latestDetails.reduce((s, b) => s + (b.hold_back_outstanding|| 0), 0);
 
   // Breakdown by expense_type from BVA
   const byExpenseType = {};
@@ -446,10 +451,6 @@ const getJobFinancialSummary = cached('job-financial', async function (jobNumber
     byExpenseType[et].actual    += row.cost_actual_total || 0;
     byExpenseType[et].committed += row.cost_actual_committed || 0;
   }
-
-  // Derive contract value from SOV lines (total_approved) — more reliable than
-  // original_contract on the job record which is frequently null in Plexxis
-  const sovContract  = billingDetails.reduce((s, b) => s + (b.total_approved || 0), 0);
 
   return {
     job_number:           jobNumber,
