@@ -207,6 +207,11 @@ const getJobProgressBillingDetails = cached('progress-billing-details', async fu
   return plexxisFetch('/progress_billing_details', { job_number: { $eq: jobNumber } });
 });
 
+// GET /contracts — approved contract value per job (committed_amount = Customer Approved/Committed)
+const getJobContracts = cached('job-contracts', async function (jobNumber) {
+  return plexxisFetch('/contracts', { job_number: { $eq: jobNumber } });
+});
+
 // GET /job_subsections
 // Fields: contract_type, create_date, is_contract, is_extra, job_active_flag,
 //   job_id, job_number, job_type, modified_date, sequence,
@@ -416,11 +421,12 @@ const getUnderperformers = cached('underperformers', async function (thresholdPc
 // progress_billings fields: status, invoice_number, invoice_date, thru_date,
 //   revision_number, lock_flag, customer_name, main_contract_ref
 const getJobFinancialSummary = cached('job-financial', async function (jobNumber) {
-  const [projections, bva, progressBillings, billingDetails] = await Promise.all([
+  const [projections, bva, progressBillings, billingDetails, contracts] = await Promise.all([
     getJobCostProjections(jobNumber),
     getJobBudgetVsActual(jobNumber),
     getJobProgressBillings(jobNumber),
-    getJobProgressBillingDetails(jobNumber)
+    getJobProgressBillingDetails(jobNumber),
+    getJobContracts(jobNumber)
   ]);
 
   const proj    = projections[0] || {};
@@ -430,6 +436,11 @@ const getJobFinancialSummary = cached('job-financial', async function (jobNumber
   const totalBudget = bva.reduce((s, r) => s + (r.cost_budget_revised || r.cost_budget_original || 0), 0);
   const totalActual = bva.reduce((s, r) => s + (r.cost_actual_total || 0), 0);
   const totalCommit = bva.reduce((s, r) => s + (r.cost_actual_committed || 0), 0);
+
+  // Contract value from /contracts — committed_amount = Customer Approved/Committed
+  // This matches the "Customer Approved Committed" column in Plexxis Job Center > Contracts
+  // Excludes Pending COs, includes approved change orders
+  const contractValue = contracts.reduce((s, c) => s + (c.committed_amount || 0), 0);
 
   // Deduplicate to latest revision per SOV line
   // pb_detail_id === latest_rev_pb_detail_id identifies the current revision of each line
@@ -459,7 +470,7 @@ const getJobFinancialSummary = cached('job-financial', async function (jobNumber
     job_status:           proj.job_status            || '',
     customer_name:        proj.customer_name         || '',
     percent_complete:     proj.percent_complete       || 0,
-    original_contract:    sovContract || proj.original_contract || 0,
+    original_contract:    contractValue || sovContract || proj.original_contract || 0,
     approved_changes:     proj.approved_change_orders || 0,
     pending_changes:      proj.pending_change_orders  || 0,
     budget_cost:          proj.budget_cost           || totalBudget,
@@ -660,7 +671,7 @@ module.exports = {
   getJobBudgetTransactions,
   getJobCostBalances, getAllCostBalances,
   getJobContracts, getJobContractDetails,
-  getJobProgressBillings, getJobProgressBillingDetails,
+  getJobProgressBillings, getJobProgressBillingDetails, getJobContracts,
   getJobSubsections, getJobCodes,
   getJobPMDocs, getJobDocumentRequirements,
   getDivisions, getCostCodes, getContacts,
