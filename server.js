@@ -967,17 +967,20 @@ app.delete('/api/inventory/storage/:id', requireAuth, requireAdmin, (req, res) =
 app.get('/api/plexxis/intel/overview', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   try {
-    const [allBVA, projections] = await Promise.all([
+    const [allBVA, activeJobs, projections] = await Promise.all([
       plexxis.getAllBudgetVsActual(),
+      plexxis.getActiveJobs(),
       plexxis.getAllCostProjections()
     ]);
 
-    // Build projection lookup by job_number for job_name / pm / status
+    // Active job filter — getActiveJobs() already uses correct Plexxis status strings
+    const activeJobNumbers = new Set(activeJobs.map(j => j.job_number));
+
+    // Projection lookup for enrichment (job_name, estimator, job_group)
     const projMap = {};
     for (const p of projections) projMap[p.job_number] = p;
 
-    // Group BVA by job — material lines only
-    // Material = expense_type contains 'material' (case-insensitive) OR cost_code ends in '.02'
+    // Material line identification
     function isMaterial(row) {
       const et = (row.expense_type || '').toLowerCase();
       const cc = (row.cost_code || '');
@@ -990,19 +993,12 @@ app.get('/api/plexxis/intel/overview', requireAuth, async (req, res) => {
       if (!jn) continue;
       if (!byJob[jn]) {
         byJob[jn] = {
-          job_number:          jn,
-          material_budget:     0,
-          material_posted:     0,
-          material_committed:  0,
-          total_budget:        0,
-          total_posted:        0,
-          total_committed:     0,
+          job_number:         jn,
+          material_budget:    0,
+          material_posted:    0,
+          material_committed: 0,
         };
       }
-      byJob[jn].total_budget    += row.cost_budget_revised || row.cost_budget_original || 0;
-      byJob[jn].total_posted    += row.cost_actual_posted  || 0;
-      byJob[jn].total_committed += row.cost_actual_committed || 0;
-
       if (isMaterial(row)) {
         byJob[jn].material_budget    += row.cost_budget_revised || row.cost_budget_original || 0;
         byJob[jn].material_posted    += row.cost_actual_posted  || 0;
@@ -1010,20 +1006,10 @@ app.get('/api/plexxis/intel/overview', requireAuth, async (req, res) => {
       }
     }
 
- const ACTIVE_STATUSES = new Set([
-  'Work in Progress - Green',
-  'Monthly Billing'
-]);
-const activeJobNumbers = new Set(
-  projections
-    .filter(p => ACTIVE_STATUSES.has(p.job_status))
-    .map(p => p.job_number)
-);
-
-const jobs = [];
-for (const [jn, j] of Object.entries(byJob)) {
-  if (!activeJobNumbers.has(jn)) continue;
-  if (j.material_budget <= 0) continue;
+    const jobs = [];
+    for (const [jn, j] of Object.entries(byJob)) {
+      if (!activeJobNumbers.has(jn)) continue;
+      if (j.material_budget <= 0) continue;
 
       const proj = projMap[jn] || {};
       const pct_used          = j.material_budget > 0 ? Math.round((j.material_posted / j.material_budget) * 100) : 0;
