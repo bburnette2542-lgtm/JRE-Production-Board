@@ -519,6 +519,35 @@ app.get('/api/plexxis/raw-billing-details/:jobNumber', requireAuth, async (req, 
   }
 });
 
+// DEBUG: stone job subsections + billing details — diagnose lot matching
+app.get('/api/plexxis/raw-stone-debug/:jobNumber', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+  try {
+    const [subs, details] = await Promise.all([
+      plexxis.getJobSubsections(req.params.jobNumber),
+      plexxis.getJobProgressBillingDetails(req.params.jobNumber)
+    ]);
+    const latestDetails = details.filter(b => b.pb_detail_id === b.latest_rev_pb_detail_id);
+    res.json({
+      subsections_count: subs.length,
+      subsections_sample: subs.slice(0, 3),
+      billing_details_total: details.length,
+      billing_details_latest: latestDetails.length,
+      billing_sample: latestDetails.slice(0, 3).map(b => ({
+        pb_detail_id: b.pb_detail_id,
+        code: b.code,
+        contract_ref: b.contract_ref,
+        description: b.description,
+        total_subcontract: b.total_subcontract,
+        outstanding_amount: b.outstanding_amount,
+        invoice_amount: b.invoice_amount
+      }))
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // DEBUG: raw cost_projections payload — verify field names from Plexxis
 app.get('/api/plexxis/raw-projections/:jobNumber', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
