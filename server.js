@@ -152,20 +152,14 @@ app.delete('/api/jobs/:id', requireAuth, requireAdmin, (req, res) => {
   const job = stmts.getJobById.get(req.params.id);
   if (!job) return res.status(404).json({ error: 'Job not found' });
   db.transaction(() => {
-    // For Package Projects: delete all child scope data before deleting children
     const children = db.prepare('SELECT id FROM jobs WHERE parent_id = ?').all(req.params.id);
     for (const child of children) {
-      db.prepare('DELETE FROM billing_items WHERE job_id = ?').run(child.id);
       db.prepare('DELETE FROM job_history WHERE job_id = ?').run(child.id);
       db.prepare('DELETE FROM inbox_suggestions WHERE job_id = ?').run(child.id);
-      db.prepare('UPDATE bids SET linked_job_id = NULL WHERE linked_job_id = ?').run(child.id);
     }
     db.prepare('DELETE FROM jobs WHERE parent_id = ?').run(req.params.id);
-    // Now clean up the parent job's own references
-    db.prepare('DELETE FROM billing_items WHERE job_id = ?').run(req.params.id);
     db.prepare('DELETE FROM job_history WHERE job_id = ?').run(req.params.id);
     db.prepare('DELETE FROM inbox_suggestions WHERE job_id = ?').run(req.params.id);
-    db.prepare('UPDATE bids SET linked_job_id = NULL WHERE linked_job_id = ?').run(req.params.id);
     stmts.deleteJob.run(req.params.id);
   })();
   res.json({ success: true });
@@ -1119,27 +1113,37 @@ app.get('/api/plexxis/intel/job/:jobNumber', requireAuth, async (req, res) => {
   }
 });
 
+// ─────────────────────────────────────────────────────────────
+// BILLING ENGINE — SOV LINE MODEL
+//
+// Source of truth: Plexxis /progress_billing_details
+// Each SOV line has:
+//   total_subcontract  — Scheduled Value (G703 Col C)
+//   total_approved     — Billed to Date cumulative (G703 Col G)
+//   outstanding_amount — Balance remaining (Col C minus Col G), pre-calculated by Plexxis
+//
+// Formula:  billable = outstanding_amount × aggressiveness%
+//
+// Material line filter (isMaterialSovLine):
+//   INCLUDE: description contains "material" (case-insensitive)
+//   INCLUDE: contract_type === "Change Order" (scope additions)
+//   EXCLUDE: description contains "labor", "mobilization", "preconstruction"
+//
+// No cost-code rollups. No ratio math. One field: outstanding_amount.
+// ─────────────────────────────────────────────────────────────
+
+function isMaterialSovLine(line) {
+  const desc = (line.description || '').toLowerCase();
+  const type = (line.contract_type || '').toLowerCase();
+  if (desc.includes('labor'))           return false;
+  if (desc.includes('mobilization'))    return false;
+  if (desc.includes('preconstruction')) return false;
+  if (desc.includes('material'))        return true;
+  if (type === 'change order')          return true;
+  return false;
+}
+
 // Create new billing cycle
-// ─────────────────────────────────────────────────────────────
-// BILLING MATH EXPLAINED:
-//
-// contractValue (stored per item) = actual committed material cost
-//   (matSpent + matCommitted from Plexxis) scaled to sell price
-//   using the job's overall cost/revenue ratio.
-//   This is the amount JRE will bill for that stored material.
-//
-// materialCost = Sky's actual PO total (matSpent + matCommitted).
-//   This is the "Cost to Release" — what's already been ordered.
-//
-// billableAmount = contractValue * aggPct
-//   The portion of billable material to pull into this cycle.
-//
-// costAmount = materialCost * aggPct
-//   Sky's cash outlay for this cycle's share of material.
-//
-// marginAmount = billableAmount - costAmount
-//   Cash captured before crew sets foot on site.
-// ─────────────────────────────────────────────────────────────
 app.post('/api/billing/cycles', requireAuth, async (req, res) => {
   try {
     const { cycle_month, cycle_year, aggressiveness = 100, notes } = req.body;
@@ -1162,94 +1166,102 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
     const cycleId = cycleResult.lastInsertRowid;
 
     const BATCH = 8;
-    let totalBillable = 0, totalCost = 0, totalMargin = 0;
+    let totalBillable = 0;
     const items = [];
 
     for (let i = 0; i < eligibleJobs.length; i += BATCH) {
       const batch = eligibleJobs.slice(i, i + BATCH);
       await Promise.all(batch.map(async (job) => {
-        let contractValue = 0, materialCost = 0;
+        let materialLines = [];
+        let totalOutstanding = 0;
+        let totalScheduled = 0;
 
         if (job.job_number && plexxis) {
           try {
-            const fin = await plexxis.getJobFinancialSummary(job.job_number);
-            const bva = await plexxis.getJobBudgetVsActual(job.job_number);
-
-            const totalContract   = fin.original_contract || 0;
-            const totalBudgetCost = fin.total_budget       || 0;
-
-            // Isolate material lines by expense_type === 'Material'
-            const matLines  = bva.filter(l => (l.expense_type || '').toLowerCase().includes('material'));
-            const matBudget = matLines.reduce((s, l) => s + (l.cost_budget_revised   || l.cost_budget_original || 0), 0);
-            const matSpent  = matLines.reduce((s, l) => s + (l.cost_actual_posted    || 0), 0);
-            const matCommit = matLines.reduce((s, l) => s + (l.cost_actual_committed || 0), 0);
-
-            // What Sky has actually ordered / committed for this job (PO totals)
-            const matActual = matSpent + matCommit;
-
-            // Scale committed material cost to sell price using job-level margin ratio
-            contractValue = totalBudgetCost > 0
-              ? (matActual / totalBudgetCost) * totalContract
-              : matActual;
-
-            materialCost = matActual; // Sky's actual PO total
+            const details = await plexxis.getJobProgressBillingDetails(job.job_number);
+            materialLines = details.filter(isMaterialSovLine);
+            totalOutstanding = materialLines.reduce((s, l) => s + (l.outstanding_amount || 0), 0);
+            totalScheduled  = materialLines.reduce((s, l) => s + (l.total_subcontract  || 0), 0);
           } catch (e) {
-            console.warn(`Billing cycle: skipped Plexxis data for ${job.job_number}: ${e.message}`);
+            console.warn(`Billing cycle: skipped SOV fetch for ${job.job_number}: ${e.message}`);
           }
         }
 
-        // Apply aggressiveness to both sides so margin % stays constant
-        const billableAmount = contractValue * aggPct;
-        const costAmount     = materialCost  * aggPct;
-        const marginAmount   = billableAmount - costAmount;
-        const marginPct      = billableAmount > 0 ? (marginAmount / billableAmount) * 100 : 0;
+        // Skip jobs with nothing billable outstanding
+        if (totalOutstanding <= 0) return;
 
-        items.push({ job, contractValue, materialCost, billableAmount, costAmount, marginAmount, marginPct });
+        const billableAmount = totalOutstanding * aggPct;
+        items.push({ job, materialLines, totalOutstanding, totalScheduled, billableAmount });
         totalBillable += billableAmount;
-        totalCost     += costAmount;
-        totalMargin   += marginAmount;
       }));
     }
 
-    // Insert line items
-    // Note: contract_value and material_cost store the FULL (100%) amounts so
-    // aggressiveness changes can recalculate without re-fetching Plexxis.
-    for (const { job, contractValue, materialCost, billableAmount, marginAmount, marginPct } of items) {
-      stmts.createBillingItem.run({
-        cycle_id: cycleId,
-        job_id: job.id,
-        job_name: job.name,
-        job_number: job.job_number || null,
-        division: job.division,
-        pm: job.pm,
+    // Insert job-level items and their SOV lines
+    for (const { job, materialLines, totalOutstanding, totalScheduled, billableAmount } of items) {
+      const itemResult = stmts.createBillingItem.run({
+        cycle_id:        cycleId,
+        job_id:          job.id,
+        job_name:        job.name,
+        job_number:      job.job_number || null,
+        division:        job.division,
+        pm:              job.pm,
         material_status: job.material_status,
-        contract_value: contractValue,   // full sell-price of unordered material
-        material_cost: materialCost,     // full cost basis (Sky's spend)
-        billable_amount: billableAmount, // contract_value * aggPct
-        margin_amount: marginAmount,
-        margin_pct: marginPct,
-        item_status: 'pending',
-        notes: null
+        contract_value:  totalOutstanding,   // sum of outstanding_amount — the billable base
+        material_cost:   totalScheduled,     // sum of total_subcontract — scheduled value reference
+        billable_amount: billableAmount,
+        margin_amount:   0,
+        margin_pct:      0,
+        item_status:     'pending',
+        notes:           null
       });
+      const itemId = itemResult.lastInsertRowid;
+
+      for (const line of materialLines) {
+        stmts.createBillingSovLine.run({
+          cycle_id:          cycleId,
+          item_id:           itemId,
+          job_id:            job.id,
+          job_number:        job.job_number || null,
+          pb_detail_id:      line.pb_detail_id      || null,
+          seq:               line.seq                || null,
+          group_name:        line.group_name         || null,
+          description:       line.description        || null,
+          contract_ref:      line.contract_ref       || null,
+          contract_type:     line.contract_type      || null,
+          total_subcontract: line.total_subcontract  || 0,
+          total_approved:    line.total_approved     || 0,
+          outstanding_amount:line.outstanding_amount || 0,
+          billable_amount:   (line.outstanding_amount || 0) * aggPct,
+        });
+      }
     }
 
-    // Update cycle totals
     stmts.updateBillingCycle.run({
-      id: cycleId,
-      status: 'draft',
+      id:             cycleId,
+      status:         'draft',
       total_billable: totalBillable,
-      total_cost: totalCost,
-      total_margin: totalMargin,
-      items_count: items.length,
+      total_cost:     0,
+      total_margin:   0,
+      items_count:    items.length,
       aggressiveness: Math.round(aggPct * 100),
-      notes: notes || null
+      notes:          notes || null
     });
 
-    const cycle = stmts.getBillingCycle.get(cycleId);
+    const cycle     = stmts.getBillingCycle.get(cycleId);
     const lineItems = stmts.getBillingItemsByCycle.all(cycleId);
     res.json({ cycle, items: lineItems });
   } catch (err) {
     console.error('Create billing cycle error:', err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// List all billing cycles
+app.get('/api/billing/cycles', requireAuth, (req, res) => {
+  try {
+    const cycles = stmts.getAllBillingCycles.all();
+    res.json(cycles);
+  } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
@@ -1266,7 +1278,7 @@ app.get('/api/billing/cycles/:id', requireAuth, (req, res) => {
   }
 });
 
-// Update cycle aggressiveness / notes — recalculates billable amounts from stored base values
+// Update cycle aggressiveness / notes — recalculates billable amounts from stored SOV outstanding_amount
 app.put('/api/billing/cycles/:id', requireAuth, (req, res) => {
   try {
     const cycle = stmts.getBillingCycle.get(Number(req.params.id));
@@ -1276,46 +1288,53 @@ app.put('/api/billing/cycles/:id', requireAuth, (req, res) => {
     const { aggressiveness, notes, status } = req.body;
     const aggPct = Math.min(100, Math.max(0, Number(aggressiveness ?? cycle.aggressiveness))) / 100;
 
-    // Recalculate from stored full-value base — no Plexxis call needed
     const items = stmts.getBillingItemsByCycle.all(cycle.id);
-    let totalBillable = 0, totalCost = 0, totalMargin = 0;
+    let totalBillable = 0;
 
     for (const item of items) {
-      const billableAmount = item.contract_value * aggPct;
-      const costAmount     = item.material_cost  * aggPct;
-      const marginAmount   = billableAmount - costAmount;
-      const marginPct      = billableAmount > 0 ? (marginAmount / billableAmount) * 100 : 0;
+      const sovLines = stmts.getBillingSovLinesByItem.all(item.id);
+      let itemBillable = 0;
+
+      if (sovLines.length > 0) {
+        // SOV-based recalc: outstanding_amount is the immutable snapshot from cycle creation
+        for (const line of sovLines) {
+          const lineBillable = (line.outstanding_amount || 0) * aggPct;
+          stmts.updateBillingSovLine.run({ id: line.id, billable_amount: lineBillable });
+          itemBillable += lineBillable;
+        }
+      } else {
+        // Fallback for pre-rebuild cycles: contract_value stored the full outstanding base
+        itemBillable = item.contract_value * aggPct;
+      }
 
       stmts.updateBillingItem.run({
-        id: item.id,
-        has_photos: item.has_photos,
+        id:               item.id,
+        has_photos:       item.has_photos,
         has_bill_of_sale: item.has_bill_of_sale,
-        has_coi: item.has_coi,
-        doc_complete: item.doc_complete,
-        item_status: item.item_status,
-        notes: item.notes,
-        billable_amount: billableAmount,
-        margin_amount: marginAmount,
-        margin_pct: marginPct
+        has_coi:          item.has_coi,
+        doc_complete:     item.doc_complete,
+        item_status:      item.item_status,
+        notes:            item.notes,
+        billable_amount:  itemBillable,
+        margin_amount:    0,
+        margin_pct:       0
       });
 
-      totalBillable += billableAmount;
-      totalCost     += costAmount;
-      totalMargin   += marginAmount;
+      totalBillable += itemBillable;
     }
 
     stmts.updateBillingCycle.run({
-      id: cycle.id,
-      status: status || cycle.status,
+      id:             cycle.id,
+      status:         status || cycle.status,
       total_billable: totalBillable,
-      total_cost: totalCost,
-      total_margin: totalMargin,
-      items_count: items.length,
+      total_cost:     0,
+      total_margin:   0,
+      items_count:    items.length,
       aggressiveness: Math.round(aggPct * 100),
-      notes: notes !== undefined ? notes : cycle.notes
+      notes:          notes !== undefined ? notes : cycle.notes
     });
 
-    const updated = stmts.getBillingCycle.get(cycle.id);
+    const updated      = stmts.getBillingCycle.get(cycle.id);
     const updatedItems = stmts.getBillingItemsByCycle.all(cycle.id);
     res.json({ cycle: updated, items: updatedItems });
   } catch (err) {
@@ -1367,35 +1386,38 @@ app.put('/api/billing/items/:id', requireAuth, (req, res) => {
     if (!item) return res.status(404).json({ error: 'Item not found' });
     const { has_photos, has_bill_of_sale, has_coi, item_status, notes, billable_amount } = req.body;
 
-    const newPhotos  = has_photos       !== undefined ? has_photos       : item.has_photos;
-    const newBos     = has_bill_of_sale !== undefined ? has_bill_of_sale : item.has_bill_of_sale;
-    const newCoi     = has_coi          !== undefined ? has_coi          : item.has_coi;
+    const newPhotos = has_photos       !== undefined ? has_photos       : item.has_photos;
+    const newBos    = has_bill_of_sale !== undefined ? has_bill_of_sale : item.has_bill_of_sale;
+    const newCoi    = has_coi          !== undefined ? has_coi          : item.has_coi;
     const autoDocComplete = (newPhotos && newBos && newCoi) ? 1 : 0;
 
-    // Recalculate margin when billable_amount is overridden
-    let newBillable = billable_amount !== undefined ? billable_amount : item.billable_amount;
-    let newMargin = item.margin_amount;
-    let newMarginPct = item.margin_pct;
-    if (billable_amount !== undefined) {
-      const cycle = stmts.getBillingCycle.get(item.cycle_id);
-      const aggPct = cycle ? (cycle.aggressiveness / 100) : 1;
-      newMargin = newBillable - (item.material_cost * aggPct);
-      newMarginPct = newBillable > 0 ? (newMargin / newBillable) * 100 : 0;
-    }
+    const newBillable = billable_amount !== undefined ? billable_amount : item.billable_amount;
 
     stmts.updateBillingItem.run({
-      id: item.id,
-      has_photos: newPhotos,
+      id:               item.id,
+      has_photos:       newPhotos,
       has_bill_of_sale: newBos,
-      has_coi: newCoi,
-      doc_complete: autoDocComplete,
-      item_status: item_status !== undefined ? item_status : item.item_status,
-      notes: notes !== undefined ? notes : item.notes,
-      billable_amount: newBillable,
-      margin_amount: newMargin,
-      margin_pct: newMarginPct
+      has_coi:          newCoi,
+      doc_complete:     autoDocComplete,
+      item_status:      item_status !== undefined ? item_status : item.item_status,
+      notes:            notes       !== undefined ? notes       : item.notes,
+      billable_amount:  newBillable,
+      margin_amount:    0,
+      margin_pct:       0
     });
     res.json({ success: true, item: stmts.getBillingItem.get(item.id) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Get SOV line detail for a billing item (drill-down view)
+app.get('/api/billing/items/:id/sov-lines', requireAuth, (req, res) => {
+  try {
+    const item = stmts.getBillingItem.get(Number(req.params.id));
+    if (!item) return res.status(404).json({ error: 'Item not found' });
+    const lines = stmts.getBillingSovLinesByItem.all(item.id);
+    res.json({ item_id: item.id, job_name: item.job_name, job_number: item.job_number, lines });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
