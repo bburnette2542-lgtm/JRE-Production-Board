@@ -255,6 +255,22 @@ addCol('jobs','submittal_approved_date','TEXT');
 addCol('jobs','queued_date','TEXT');
 addCol('jobs','released_date','TEXT');
 
+// Stone lot billing tracking (invoice billing not exposed via Plexxis DataVerse API)
+db.exec(`CREATE TABLE IF NOT EXISTS stone_lot_billing (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_number TEXT NOT NULL,
+  contract_reference TEXT NOT NULL,
+  description TEXT,
+  committed_amount REAL DEFAULT 0,
+  billed INTEGER DEFAULT 0,
+  billed_date TEXT,
+  billed_by TEXT,
+  notes TEXT,
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now')),
+  UNIQUE(job_number, contract_reference)
+);`);
+
 const stmts = {
   getUserByUsername: db.prepare('SELECT * FROM users WHERE username = ?'),
   getUserById: db.prepare('SELECT id, username, display_name, role FROM users WHERE id = ?'),
@@ -414,6 +430,18 @@ const stmts = {
   // Jobs eligible for the billing engine.
   // IMPORTANT: explicit allowlist — only stages where material is approved or further along.
   // Submittals Pending and Submittals Sent are excluded until the GC approves the submittal.
+  // Stone lot billing
+  upsertStoneLot: db.prepare(`INSERT INTO stone_lot_billing (job_number, contract_reference, description, committed_amount, billed, billed_date, billed_by, notes)
+    VALUES (@job_number, @contract_reference, @description, @committed_amount, @billed, @billed_date, @billed_by, @notes)
+    ON CONFLICT(job_number, contract_reference) DO UPDATE SET
+      description=excluded.description, committed_amount=excluded.committed_amount,
+      billed=excluded.billed, billed_date=excluded.billed_date, billed_by=excluded.billed_by,
+      notes=excluded.notes, updated_at=datetime('now')`),
+  getStoneLots: db.prepare('SELECT * FROM stone_lot_billing WHERE job_number = ? ORDER BY contract_reference'),
+  markStoneLotBilled: db.prepare(`UPDATE stone_lot_billing SET billed=1, billed_date=datetime('now'), billed_by=?, updated_at=datetime('now') WHERE job_number=? AND contract_reference=?`),
+  markStoneLotUnbilled: db.prepare(`UPDATE stone_lot_billing SET billed=0, billed_date=NULL, billed_by=NULL, updated_at=datetime('now') WHERE job_number=? AND contract_reference=?`),
+  getAllUnbilledStoneLots: db.prepare(`SELECT * FROM stone_lot_billing WHERE billed=0 ORDER BY job_number, contract_reference`),
+
   getStagedJobs: db.prepare(`SELECT * FROM jobs WHERE material_status IN ('staged','received','ordered') AND status IN ('active','pending','delayed','demobilizing') ORDER BY division, name`),
   // Billing engine gate: only jobs where material is physically ordered, received, or staged at Sky.
   // APPROVED/QUEUED/RELEASED are excluded — material hasn't been ordered yet at those stages.
