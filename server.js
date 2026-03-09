@@ -559,6 +559,17 @@ app.get('/api/plexxis/raw-contracts/:jobNumber', requireAuth, async (req, res) =
   }
 });
 
+// DEBUG: progress_billings for a job — find invoice billing records for stone lots
+app.get('/api/plexxis/raw-progress-billings/:jobNumber', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+  try {
+    const data = await plexxis.getJobProgressBillings(req.params.jobNumber);
+    res.json({ count: data.length, all_keys: data[0] ? Object.keys(data[0]) : [], items: data });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // DEBUG: raw cost_projections payload — verify field names from Plexxis
 app.get('/api/plexxis/raw-projections/:jobNumber', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
