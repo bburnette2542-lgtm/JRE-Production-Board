@@ -1010,13 +1010,9 @@ app.get('/api/plexxis/intel/overview', requireAuth, async (req, res) => {
       }
     }
 
-    // Only include jobs that exist in active cost projections AND have a material budget
-    const activeJobNumbers = new Set(projections.map(p => p.job_number));
-
-    const jobs = [];
-    for (const [jn, j] of Object.entries(byJob)) {
-      if (!activeJobNumbers.has(jn)) continue;
-      if (j.material_budget <= 0) continue;
+  const jobs = [];
+for (const [jn, j] of Object.entries(byJob)) {
+  if (j.material_budget <= 0) continue;
 
       const proj = projMap[jn] || {};
       const pct_used          = j.material_budget > 0 ? Math.round((j.material_posted / j.material_budget) * 100) : 0;
