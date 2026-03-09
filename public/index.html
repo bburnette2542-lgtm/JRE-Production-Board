@@ -369,7 +369,7 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user,a
               </div>
             </div>})()}
           {/* Genesis Onboarding Checklist */}
-          {job.status!=='done'&&!isPkg&&<GenesisPanel jobId={job.id} apiFetch={apiFetch}/>}
+          {job.status!=='done'&&<GenesisPanel jobId={job.id} apiFetch={apiFetch}/>}
           <div style={{display:"flex",gap:6}}>
             {canEdit&&<button onClick={e=>{e.stopPropagation();onEdit(job)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #2563eb",background:"#eff6ff",color:"#2563eb",fontSize:11,fontWeight:600,cursor:"pointer"}}>Edit Job</button>}
             {canEdit&&isPkg&&<button onClick={e=>{e.stopPropagation();onAddScope(job)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #ea580c",background:"#fff7ed",color:"#ea580c",fontSize:11,fontWeight:600,cursor:"pointer"}}>+ Add Scope</button>}
