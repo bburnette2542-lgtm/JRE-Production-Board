@@ -219,7 +219,7 @@ function StoneLotPanel({jobNumber}){
           <span style={{fontSize:10,fontWeight:600,fontFamily:"'IBM Plex Mono',monospace",color:"#78716c"}}>{lot.ref}</span>
         </div>
         <div style={{display:"flex",gap:12,fontSize:10,color:"#6b7280",flexWrap:"wrap"}}>
-          <span>Value: <strong style={{color:"#374151"}}>{fmtMoney(lot.approved)}</strong></span>
+          <span>Value: <strong style={{color:"#374151"}}>{fmtMoney(lot.approved||lot.total_approved||0)}</strong></span>
           <span>Outstanding: <strong style={{color:"#dc2626"}}>{fmtMoney(lot.outstanding)}</strong></span>
           <span>Margin: <strong style={{color:marginColor}}>{margin}%</strong></span>
         </div>
@@ -627,7 +627,7 @@ function StoneTrackerView({apiFetch}){
       </div>
       <div style={{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:16}}>
         <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Unbilled Lots</div>
-        <div style={{fontSize:28,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#dc2626"}}>{data.total_unbilled_lots}</div>
+        <div style={{fontSize:28,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#dc2626"}}>{data.total_unbilled}</div>
       </div>
       <div style={{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:16}}>
         <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Active Neighborhoods</div>
@@ -644,7 +644,7 @@ function StoneTrackerView({apiFetch}){
           <div onClick={()=>setExpanded(isExp?null:n.job_number)} style={{padding:"14px 16px",cursor:"pointer",display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8}}>
             <div>
               <div style={{fontSize:14,fontWeight:700,color:"#111827",marginBottom:2}}>{n.job_name}</div>
-              <div style={{fontSize:11,color:"#9ca3af"}}><span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#6b7280",marginRight:6}}>{n.job_number}</span>{n.customer} · {n.city} · PM: {n.pm}</div>
+              <div style={{fontSize:11,color:"#9ca3af"}}><span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#6b7280",marginRight:6}}>{n.job_number}</span>{n.customer_name} · PM: {n.project_manager}</div>
             </div>
             <div style={{display:"flex",gap:16,alignItems:"center"}}>
               <div style={{textAlign:"right"}}>
@@ -653,7 +653,7 @@ function StoneTrackerView({apiFetch}){
               </div>
               <div style={{textAlign:"right"}}>
                 <div style={{fontSize:10,color:"#6b7280",textTransform:"uppercase"}}>Lots</div>
-                <div style={{fontSize:16,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>{n.total_unbilled_lots}</div>
+                <div style={{fontSize:16,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>{n.unbilled_lots}</div>
               </div>
               <span style={{fontSize:16,color:"#9ca3af"}}>{isExp?'▼':'▶'}</span>
             </div>
@@ -668,8 +668,8 @@ function StoneTrackerView({apiFetch}){
                     <span style={{fontSize:10,fontWeight:600,fontFamily:"'IBM Plex Mono',monospace",color:"#78716c"}}>{lot.ref}</span>
                   </div>
                   <div style={{display:"flex",gap:16,fontSize:11,color:"#6b7280",flexWrap:"wrap"}}>
-                    <span>Value: <strong style={{color:"#374151"}}>{fmtMoney(lot.approved)}</strong></span>
-                    <span>Billed: <strong>{fmtMoney(lot.invoiced)}</strong> ({lot.invoiced_pct}%)</span>
+                    <span>Value: <strong style={{color:"#374151"}}>{fmtMoney(lot.approved||lot.total_approved||0)}</strong></span>
+                    <span>Billed: <strong>{fmtMoney(lot.invoiced)}</strong> ({lot.pct_complete}%)</span>
                     <span>Outstanding: <strong style={{color:"#dc2626"}}>{fmtMoney(lot.outstanding)}</strong></span>
                     <span>Margin: <strong style={{color:marginColor}}>{lot.margin_pct}%</strong></span>
                     {lot.extras_count>0&&<span>Extras: <strong style={{color:"#d97706"}}>{lot.extras_count} ({fmtMoney(lot.extras_value)})</strong></span>}
