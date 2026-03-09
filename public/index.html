@@ -627,7 +627,7 @@ function StoneTrackerView({apiFetch}){
       </div>
       <div style={{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:16}}>
         <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Unbilled Lots</div>
-        <div style={{fontSize:28,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#dc2626"}}>{data.total_unbilled}</div>
+        <div style={{fontSize:28,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#dc2626"}}>{data.total_unbilled_lots}</div>
       </div>
       <div style={{backgroundColor:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:16}}>
         <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Active Neighborhoods</div>
@@ -644,7 +644,7 @@ function StoneTrackerView({apiFetch}){
           <div onClick={()=>setExpanded(isExp?null:n.job_number)} style={{padding:"14px 16px",cursor:"pointer",display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8}}>
             <div>
               <div style={{fontSize:14,fontWeight:700,color:"#111827",marginBottom:2}}>{n.job_name}</div>
-              <div style={{fontSize:11,color:"#9ca3af"}}><span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#6b7280",marginRight:6}}>{n.job_number}</span>{n.customer_name} · PM: {n.project_manager}</div>
+              <div style={{fontSize:11,color:"#9ca3af"}}><span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#6b7280",marginRight:6}}>{n.job_number}</span>{n.customer} · {n.city} · PM: {n.pm}</div>
             </div>
             <div style={{display:"flex",gap:16,alignItems:"center"}}>
               <div style={{textAlign:"right"}}>
@@ -653,7 +653,7 @@ function StoneTrackerView({apiFetch}){
               </div>
               <div style={{textAlign:"right"}}>
                 <div style={{fontSize:10,color:"#6b7280",textTransform:"uppercase"}}>Lots</div>
-                <div style={{fontSize:16,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>{n.unbilled_lots}</div>
+                <div style={{fontSize:16,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>{n.total_unbilled_lots}</div>
               </div>
               <span style={{fontSize:16,color:"#9ca3af"}}>{isExp?'▼':'▶'}</span>
             </div>
@@ -661,22 +661,19 @@ function StoneTrackerView({apiFetch}){
           {isExp&&<div style={{padding:"0 16px 14px",borderTop:"1px solid #f3f4f6"}}>
             <div style={{paddingTop:10}}>
               {n.lots.map(lot=>{
-                const isBilled=lot.billed;
-                return<div key={lot.ref} style={{padding:"8px 12px",borderRadius:6,border:"1px solid #e7e5e4",borderLeft:`3px solid ${isBilled?'#16a34a':'#78716c'}`,backgroundColor:isBilled?"#f0fdf4":"#fafaf9",marginBottom:4,opacity:isBilled?0.7:1}}>
-                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-                    <div>
-                      <span style={{fontSize:12,fontWeight:700,color:"#44403c"}}>{lot.description}</span>
-                      <span style={{fontSize:10,fontWeight:600,fontFamily:"'IBM Plex Mono',monospace",color:"#6b7280",marginLeft:8}}>{lot.ref}</span>
-                    </div>
-                    <div style={{display:"flex",alignItems:"center",gap:10}}>
-                      <span style={{fontSize:12,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:isBilled?"#16a34a":"#dc2626"}}>{fmtMoney(lot.committed_amount)}</span>
-                      {isBilled
-                        ?<button onClick={async(e)=>{e.stopPropagation();await apiFetch(`/api/stone/lots/${n.job_number}/${encodeURIComponent(lot.ref)}/unbilled`,{method:'POST'});loadData();}} style={{padding:"3px 8px",borderRadius:4,border:"1px solid #16a34a",background:"#dcfce7",fontSize:10,fontWeight:600,cursor:"pointer",color:"#16a34a"}}>✓ Billed</button>
-                        :<button onClick={async(e)=>{e.stopPropagation();await apiFetch(`/api/stone/lots/${n.job_number}/${encodeURIComponent(lot.ref)}/billed`,{method:'POST'});loadData();}} style={{padding:"3px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",fontSize:10,fontWeight:600,cursor:"pointer",color:"#374151"}}>Mark Billed</button>
-                      }
-                    </div>
+                const marginColor=lot.margin_pct>=25?"#16a34a":lot.margin_pct>=15?"#d97706":"#dc2626";
+                return<div key={lot.ref} style={{padding:"8px 12px",borderRadius:6,border:"1px solid #e7e5e4",borderLeft:"3px solid #78716c",backgroundColor:"#fafaf9",marginBottom:4}}>
+                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:3}}>
+                    <span style={{fontSize:12,fontWeight:700,color:"#44403c"}}>{lot.description}</span>
+                    <span style={{fontSize:10,fontWeight:600,fontFamily:"'IBM Plex Mono',monospace",color:"#78716c"}}>{lot.ref}</span>
                   </div>
-                  {isBilled&&lot.billed_date&&<div style={{fontSize:10,color:"#6b7280",marginTop:2}}>Billed {new Date(lot.billed_date).toLocaleDateString()}</div>}
+                  <div style={{display:"flex",gap:16,fontSize:11,color:"#6b7280",flexWrap:"wrap"}}>
+                    <span>Value: <strong style={{color:"#374151"}}>{fmtMoney(lot.approved)}</strong></span>
+                    <span>Billed: <strong>{fmtMoney(lot.invoiced)}</strong> ({lot.invoiced_pct}%)</span>
+                    <span>Outstanding: <strong style={{color:"#dc2626"}}>{fmtMoney(lot.outstanding)}</strong></span>
+                    <span>Margin: <strong style={{color:marginColor}}>{lot.margin_pct}%</strong></span>
+                    {lot.extras_count>0&&<span>Extras: <strong style={{color:"#d97706"}}>{lot.extras_count} ({fmtMoney(lot.extras_value)})</strong></span>}
+                  </div>
                 </div>;
               })}
             </div>
