@@ -171,12 +171,16 @@ app.delete('/api/jobs/:id', requireAuth, requireAdmin, (req, res) => {
   db.transaction(() => {
     const children = db.prepare('SELECT id FROM jobs WHERE parent_id = ?').all(req.params.id);
     for (const child of children) {
+      db.prepare('DELETE FROM billing_items WHERE job_id = ?').run(child.id);
       db.prepare('DELETE FROM job_history WHERE job_id = ?').run(child.id);
       db.prepare('DELETE FROM inbox_suggestions WHERE job_id = ?').run(child.id);
+      db.prepare('UPDATE bids SET linked_job_id = NULL WHERE linked_job_id = ?').run(child.id);
     }
     db.prepare('DELETE FROM jobs WHERE parent_id = ?').run(req.params.id);
+    db.prepare('DELETE FROM billing_items WHERE job_id = ?').run(req.params.id);
     db.prepare('DELETE FROM job_history WHERE job_id = ?').run(req.params.id);
     db.prepare('DELETE FROM inbox_suggestions WHERE job_id = ?').run(req.params.id);
+    db.prepare('UPDATE bids SET linked_job_id = NULL WHERE linked_job_id = ?').run(req.params.id);
     stmts.deleteJob.run(req.params.id);
   })();
   res.json({ success: true });
@@ -1921,25 +1925,92 @@ app.put('/api/bids/:eventId', requireAuth, (req, res) => {
   }
 });
 
-// POST /api/bids/:eventId/promote — Win → create job card + initialize Genesis checklist
-app.post('/api/bids/:eventId/promote', requireAuth, (req, res) => {
+// POST /api/bids/:eventId/promote — Win → create job in Plexxis + board + Genesis checklist
+// Flow:
+//   1. Attempt to auto-match gc_name against Plexxis customer list (fuzzy)
+//   2. If match found → create job in Plexxis, generate job number, create board job
+//   3. If no match → create board job only (job_number null), flag needs_customer_match
+//      Frontend shows banner: "Plexxis setup needed — customer not found"
+app.post('/api/bids/:eventId/promote', requireAuth, async (req, res) => {
   const { eventId } = req.params;
   const {
     project_name, gc_name, location, division, pm, estimator,
     start_date, end_date, notes, estimated_amount,
+    customer_code,  // optional override — sent if user manually selects from dropdown
   } = req.body;
 
   if (!project_name || !division || !pm || !start_date || !end_date) {
     return res.status(400).json({ error: 'project_name, division, pm, start_date, end_date required' });
   }
 
-  try {
-    const autoNotes = [
-      gc_name ? `GC: ${gc_name}` : null,
-      estimated_amount ? `Est. bid: $${Number(estimated_amount).toLocaleString()}` : null,
-      notes || null,
-    ].filter(Boolean).join(' | ') || null;
+  const autoNotes = [
+    gc_name ? `GC: ${gc_name}` : null,
+    estimated_amount ? `Est. bid: $${Number(estimated_amount).toLocaleString()}` : null,
+    notes || null,
+  ].filter(Boolean).join(' | ') || null;
 
+  // ── Step 1: Try to match GC name → Plexxis customer code ──
+  let resolvedCustomerCode = customer_code || null;
+  let plexxisJobNumber      = null;
+  let plexxisCreated        = false;
+  let needsCustomerMatch    = false;
+
+  if (plexxis && gc_name && !resolvedCustomerCode) {
+    try {
+      const customers = await plexxis.getCustomers();
+      const gcLower   = gc_name.toLowerCase().trim();
+
+      // Try exact match first, then starts-with, then includes
+      const exact     = customers.find(c => (c.name||'').toLowerCase() === gcLower);
+      const startsWith= customers.find(c => (c.name||'').toLowerCase().startsWith(gcLower) || gcLower.startsWith((c.name||'').toLowerCase()));
+      const includes  = customers.find(c => (c.name||'').toLowerCase().includes(gcLower) || gcLower.includes((c.name||'').toLowerCase()));
+      const match     = exact || startsWith || includes;
+
+      if (match) {
+        resolvedCustomerCode = match.code || match.customer_code || match.name;
+        console.log(`Promote: matched "${gc_name}" → "${resolvedCustomerCode}"`);
+      } else {
+        needsCustomerMatch = true;
+        console.log(`Promote: no Plexxis customer match for "${gc_name}"`);
+      }
+    } catch (e) {
+      console.warn(`Promote: customer lookup failed (non-fatal): ${e.message}`);
+      needsCustomerMatch = true;
+    }
+  }
+
+  // ── Step 2: Create in Plexxis if we have a customer code ──
+  if (plexxis && resolvedCustomerCode) {
+    try {
+      const prefix = DIVISION_PREFIX[division] || '5';
+      plexxisJobNumber = await plexxis.getNextJobNumber(prefix, false);
+
+      await plexxis.plexxisPost('/jobs_upsert', {
+        job_number:           plexxisJobNumber,
+        job_name:             project_name,
+        job_type:             'Commercial',
+        branch:               'GENERAL',
+        customer:             resolvedCustomerCode,
+        project_manager:      pm || null,
+        address1:             location || null,
+        start_date:           start_date || null,
+        est_completion_date:  end_date   || null,
+        original_contract:    Number(estimated_amount) || 0,
+        original_estimate:    Number(estimated_amount) || 0,
+      });
+
+      plexxisCreated = true;
+      console.log(`Promote: created Plexxis job ${plexxisJobNumber} for "${project_name}"`);
+    } catch (e) {
+      console.warn(`Promote: Plexxis job creation failed (non-fatal): ${e.message}`);
+      plexxisJobNumber   = null;
+      plexxisCreated     = false;
+      needsCustomerMatch = true;
+    }
+  }
+
+  // ── Step 3: Create board job ──
+  try {
     const jobResult = stmts.createJob.run({
       name:             project_name,
       location:         location || null,
@@ -1956,17 +2027,15 @@ app.post('/api/bids/:eventId/promote', requireAuth, (req, res) => {
       next_milestone:   'Subcontract execution',
       parent_id:        null,
       created_by:       req.user.id,
-      job_number:       null,
+      job_number:       plexxisJobNumber || null,
       material_status:  'not_started',
       material_path:    null,
-      job_track:        'A',   // default; updated to B or C when job_number is entered and Plexxis is queried
+      job_track:        'A',
     });
     const newJobId = jobResult.lastInsertRowid;
 
-    // Initialize the 10-step Genesis checklist
     _initGenesisSteps(newJobId);
 
-    // Record Win + link bid to the new job
     stmts.upsertBid.run({
       event_id:         eventId,
       result:           'Win',
@@ -1979,7 +2048,15 @@ app.post('/api/bids/:eventId/promote', requireAuth, (req, res) => {
 
     const job   = stmts.getJobById.get(newJobId);
     const steps = stmts.getGenesisSteps.all(newJobId);
-    res.json({ success: true, job, genesis_steps: steps });
+
+    res.json({
+      success:            true,
+      job,
+      genesis_steps:      steps,
+      plexxis_created:    plexxisCreated,
+      plexxis_job_number: plexxisJobNumber,
+      needs_customer_match: needsCustomerMatch,
+    });
   } catch (err) {
     console.error('Promote bid error:', err.message);
     res.status(500).json({ error: err.message });
