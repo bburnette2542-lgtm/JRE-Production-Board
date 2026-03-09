@@ -2204,17 +2204,42 @@ function PromoteBidModal({bid,refData,apiFetch,onSuccess,onClose}){
     end_date:'',
     notes:'',
     estimated_amount:bid.estimated_amount||bid.estimated_value||'',
+    customer_code:'',
   });
   const[saving,setSaving]=useState(false);
+  const[result,setResult]=useState(null); // {plexxis_created, plexxis_job_number, needs_customer_match}
+  const[customers,setCustomers]=useState([]);
+  const[custFilter,setCustFilter]=useState('');
   const S={inp:{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12},lbl:{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2,display:"block"}};
+
+  // Load customers for manual override dropdown if needed
+  React.useEffect(()=>{
+    apiFetch('/api/plexxis/customers').then(c=>setCustomers(Array.isArray(c)?c:[])).catch(()=>{});
+  },[]);
+
+  const filteredCusts=custFilter?customers.filter(c=>(c.name||'').toLowerCase().includes(custFilter.toLowerCase())):[];
+
   async function go(){
     if(!form.project_name||!form.division||!form.pm||!form.start_date||!form.end_date)return alert('Fill required fields');
     setSaving(true);
     try{
       const r=await apiFetch('/api/bids/'+encodeURIComponent(bid.event_id)+'/promote',{method:'POST',body:JSON.stringify(form)});
+      if(r.needs_customer_match){
+        setResult(r); // Stay open — show warning + customer picker
+        setSaving(false);
+      } else {
+        onSuccess(r);
+      }
+    }catch(e){alert(e.message);setSaving(false);}
+  }
+
+  async function retryWithCustomer(){
+    if(!form.customer_code)return alert('Select a customer from the list');
+    setSaving(true);
+    try{
+      const r=await apiFetch('/api/bids/'+encodeURIComponent(bid.event_id)+'/promote',{method:'POST',body:JSON.stringify({...form})});
       onSuccess(r);
-    }catch(e){alert(e.message);}
-    setSaving(false);
+    }catch(e){alert(e.message);setSaving(false);}
   }
   return(
     <div style={{position:"fixed",inset:0,zIndex:2000,display:"flex",alignItems:"center",justifyContent:"center"}} onClick={onClose}>
@@ -2224,7 +2249,28 @@ function PromoteBidModal({bid,refData,apiFetch,onSuccess,onClose}){
           <span style={{fontSize:18}}>🎉</span>
           <h2 style={{fontSize:16,fontWeight:700}}>Promote to Job</h2>
         </div>
-        <p style={{fontSize:12,color:"#6b7280",marginBottom:16}}>Creates a job card and initializes the 10-step onboarding checklist.</p>
+        <p style={{fontSize:12,color:"#6b7280",marginBottom:12}}>Creates a job in Plexxis, generates a job number, and initializes the 10-step onboarding checklist.</p>
+        {result&&result.needs_customer_match&&(
+          <div style={{marginBottom:12,padding:"10px 12px",borderRadius:6,background:"#fffbeb",border:"1px solid #fde68a"}}>
+            <div style={{fontSize:12,fontWeight:700,color:"#d97706",marginBottom:4}}>⚠ Customer not found in Plexxis</div>
+            <div style={{fontSize:11,color:"#92400e",marginBottom:8}}>"{form.gc_name}" didn't match any Plexxis customer. Job was created on the board without a Plexxis job number. Select the correct customer below to complete setup, or skip and add the job number manually later.</div>
+            <div style={{position:"relative",marginBottom:6}}>
+              <input value={custFilter||form.customer_code} onChange={e=>{setCustFilter(e.target.value);setForm({...form,customer_code:''});}} placeholder="Search Plexxis customers..." style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #fde68a",fontSize:12,boxSizing:"border-box"}}/>
+              {filteredCusts.length>0&&<div style={{position:"absolute",top:"100%",left:0,right:0,background:"white",border:"1px solid #d1d5db",borderRadius:4,zIndex:100,maxHeight:120,overflowY:"auto",boxShadow:"0 4px 12px rgba(0,0,0,0.1)"}}>
+                {filteredCusts.slice(0,6).map(c=><div key={c.code||c.name} onClick={()=>{setForm({...form,customer_code:c.code||c.name,gc_name:c.name});setCustFilter('');}} style={{padding:"5px 8px",fontSize:11,cursor:"pointer",borderBottom:"1px solid #f3f4f6"}}>{c.name}</div>)}
+              </div>}
+            </div>
+            <div style={{display:"flex",gap:6}}>
+              <button onClick={retryWithCustomer} disabled={saving||!form.customer_code} style={{padding:"6px 14px",borderRadius:5,border:"none",background:form.customer_code?"#d97706":"#d1d5db",color:"white",fontSize:11,fontWeight:700,cursor:form.customer_code?"pointer":"default"}}>{saving?"Creating...":"Create in Plexxis"}</button>
+              <button onClick={()=>onSuccess(result)} style={{padding:"6px 12px",borderRadius:5,border:"1px solid #d1d5db",background:"white",fontSize:11,fontWeight:600,cursor:"pointer",color:"#6b7280"}}>Skip for now</button>
+            </div>
+          </div>
+        )}
+        {result&&result.plexxis_created&&(
+          <div style={{marginBottom:12,padding:"10px 12px",borderRadius:6,background:"#f0fdf4",border:"1px solid #bbf7d0"}}>
+            <div style={{fontSize:12,fontWeight:700,color:"#16a34a"}}>✓ Created in Plexxis — {result.plexxis_job_number}</div>
+          </div>
+        )}
         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
           <div style={{gridColumn:"1/3"}}><label style={S.lbl}>Project Name *</label><input value={form.project_name} onChange={e=>setForm({...form,project_name:e.target.value})} style={S.inp}/></div>
           <div><label style={S.lbl}>GC / Owner</label><input value={form.gc_name} onChange={e=>setForm({...form,gc_name:e.target.value})} style={S.inp}/></div>
@@ -2253,7 +2299,7 @@ function PromoteBidModal({bid,refData,apiFetch,onSuccess,onClose}){
         </div>
         <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:16}}>
           <button onClick={onClose} style={{padding:"8px 16px",borderRadius:6,border:"1px solid #d1d5db",background:"white",fontSize:12,fontWeight:600,cursor:"pointer"}}>Cancel</button>
-          <button onClick={go} disabled={saving} style={{padding:"8px 20px",borderRadius:6,border:"none",background:"#16a34a",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",opacity:saving?0.7:1}}>{saving?"Creating...":"Create Job + Checklist"}</button>
+          {!result&&<button onClick={go} disabled={saving} style={{padding:"8px 20px",borderRadius:6,border:"none",background:"#16a34a",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",opacity:saving?0.7:1}}>{saving?"Creating...":"🚀 Create in Plexxis + Board"}</button>}
         </div>
       </div>
     </div>
