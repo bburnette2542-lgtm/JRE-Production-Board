@@ -286,7 +286,16 @@ const getARPaymentDetails = cached('ar-payment-details', async function (jobNumb
 });
 
 const getCustomers = cached('customers', async function () {
-  return plexxisFetch('/customers');
+  // /customers requires AR module permissions not in standard OAuth scope.
+  // Extract unique customers from /jobs instead — same data, always accessible.
+  const jobs = await plexxisFetch('/jobs', {});
+  const seen = new Map();
+  for (const j of jobs) {
+    const name = j.customer_name || j.customer;
+    const code = j.customer_code || name;
+    if (name && !seen.has(code)) seen.set(code, { name, code });
+  }
+  return Array.from(seen.values()).sort((a, b) => a.name.localeCompare(b.name));
 });
 
 const getARProgressBillings = cached('ar-progress-billings', async function (jobNumber = null) {
@@ -438,13 +447,17 @@ const getJobFinancialSummary = cached('job-financial', async function (jobNumber
     byExpenseType[et].committed += row.cost_actual_committed || 0;
   }
 
+  // Derive contract value from SOV lines (total_approved) — more reliable than
+  // original_contract on the job record which is frequently null in Plexxis
+  const sovContract  = billingDetails.reduce((s, b) => s + (b.total_approved || 0), 0);
+
   return {
     job_number:           jobNumber,
     job_name:             proj.job_name              || '',
     job_status:           proj.job_status            || '',
     customer_name:        proj.customer_name         || '',
     percent_complete:     proj.percent_complete       || 0,
-    original_contract:    proj.original_contract     || 0,
+    original_contract:    sovContract || proj.original_contract || 0,
     approved_changes:     proj.approved_change_orders || 0,
     pending_changes:      proj.pending_change_orders  || 0,
     budget_cost:          proj.budget_cost           || totalBudget,
