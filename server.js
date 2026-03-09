@@ -964,8 +964,6 @@ app.delete('/api/inventory/storage/:id', requireAuth, requireAdmin, (req, res) =
 // ── MATERIAL INTELLIGENCE ──
 // Overview: all active cost projections — job_name, job_status, customer_name,
 //   percent_complete, original_contract, budget_cost, cost_to_complete, approved_change_orders
-// ── REPLACE lines 967–988 in server.js with this ──
-
 app.get('/api/plexxis/intel/overview', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   try {
@@ -1118,18 +1116,6 @@ app.get('/api/plexxis/intel/job/:jobNumber', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('Intel job error:', err.message);
     res.status(500).json({ error: 'Failed to fetch job intel' });
-  }
-});
-
-// ── BILLING ENGINE ──
-
-// List all billing cycles
-app.get('/api/billing/cycles', requireAuth, (req, res) => {
-  try {
-    const cycles = stmts.getAllBillingCycles.all();
-    res.json(cycles);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
   }
 });
 
