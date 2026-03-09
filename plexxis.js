@@ -534,12 +534,21 @@ const getUnbilledLots = cached('lots', async function (jobNumber) {
     const inv = invoiced[c.reference] || 0;
     const approved = c.approved_amount || 0;
     if (approved <= 0) continue;
-    const pct = Math.round((inv / approved) * 100);
-    if (pct >= 100) continue;
 
+    // Compute extras BEFORE skip check — a fully-billed lot may still have unbilled COs
     const lotExtras = extrasByLot[c.reference] || [];
     const extrasTotal = lotExtras.reduce((s, e) => s + e.approved, 0);
     const extrasInvoiced = lotExtras.reduce((s, e) => s + e.invoiced, 0);
+
+    // Combined totals: lot base + approved COs
+    const totalValue = approved + extrasTotal;
+    const totalInvoiced = inv + extrasInvoiced;
+    const totalOutstanding = totalValue - totalInvoiced;
+
+    // Skip only when everything (lot + all extras) is fully billed
+    if (totalOutstanding <= 0) continue;
+
+    const pct = totalValue > 0 ? Math.round((totalInvoiced / totalValue) * 100) : 0;
 
     lots.push({
       ref: c.reference,
@@ -547,10 +556,10 @@ const getUnbilledLots = cached('lots', async function (jobNumber) {
       description: c.description,
       approved: approved,
       invoiced: inv,
-      outstanding: approved - inv,
+      outstanding: totalOutstanding,
       invoiced_pct: pct,
       budget_cost: c.budget_cost || 0,
-      margin_pct: approved > 0 ? Math.round((1 - (c.budget_cost || 0) / approved) * 100) : 0,
+      margin_pct: totalValue > 0 ? Math.round((1 - (c.budget_cost || 0) / totalValue) * 100) : 0,
       extras_count: lotExtras.length,
       extras_value: extrasTotal,
       extras_invoiced: extrasInvoiced,
