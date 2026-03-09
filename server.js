@@ -967,14 +967,15 @@ app.delete('/api/inventory/storage/:id', requireAuth, requireAdmin, (req, res) =
 app.get('/api/plexxis/intel/overview', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   try {
-    const [allBVA, activeJobs, projections] = await Promise.all([
-      plexxis.getAllBudgetVsActual(),
-      plexxis.getActiveJobs(),
-      plexxis.getAllCostProjections()
-    ]);
+    const [allBVA, projections] = await Promise.all([
+  plexxis.getAllBudgetVsActual(),
+  plexxis.getAllCostProjections()
+]);
 
-    // Active job filter — getActiveJobs() already uses correct Plexxis status strings
-    const activeJobNumbers = new Set(activeJobs.map(j => j.job_number));
+// Use board's active jobs as the filter — Plexxis status is unreliable for commercial jobs
+const boardActiveJobs = stmts.getAllJobsFlat.all()
+  .filter(j => j.status !== 'done' && j.job_number);
+const activeJobNumbers = new Set(boardActiveJobs.map(j => j.job_number));
 
     // Projection lookup for enrichment (job_name, estimator, job_group)
     const projMap = {};
