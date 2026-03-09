@@ -569,6 +569,27 @@ app.post('/api/stone/lots/:jobNumber/:contractRef/unbilled', requireAuth, (req, 
   }
 });
 
+// DEBUG: raw ar_invoice_details — check invoiced amounts per lot reference
+app.get('/api/plexxis/raw-invoice-details/:jobNumber', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+  try {
+    const data = await plexxis.getARInvoiceDetails(req.params.jobNumber);
+    const byRef = {};
+    data.forEach(d => {
+      const ref = d.contract_ref || d.contract_reference || d.ref || '__no_ref__';
+      byRef[ref] = (byRef[ref] || 0) + (d.line_amount || 0);
+    });
+    res.json({
+      count: data.length,
+      all_keys: data[0] ? Object.keys(data[0]) : [],
+      sample: data.slice(0, 5),
+      totals_by_ref: byRef
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // DEBUG: raw contracts for a job — verify field names (status, outstanding_amount, etc.)
 app.get('/api/plexxis/raw-contracts/:jobNumber', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
