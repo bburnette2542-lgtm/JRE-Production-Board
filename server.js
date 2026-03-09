@@ -1331,8 +1331,12 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
         if (job.job_number && plexxis) {
           try {
             // SOV lines → billable amount
+            // CRITICAL: filter to latest revision only. /progress_billing_details returns one row
+            // per billing application per SOV line. Jobs billed multiple times (e.g. Seminole) will
+            // have duplicate lines — summing all of them inflates outstanding amounts by Nx.
             const details = await plexxis.getJobProgressBillingDetails(job.job_number);
-            materialLines = details.filter(isMaterialSovLine);
+            const latestDetails = details.filter(d => d.pb_detail_id === d.latest_rev_pb_detail_id);
+            materialLines = latestDetails.filter(isMaterialSovLine);
             totalOutstanding = materialLines.reduce((s, l) => s + (l.outstanding_amount || 0), 0);
           } catch (e) {
             console.warn(`Billing: skipped SOV fetch for ${job.job_number}: ${e.message}`);
