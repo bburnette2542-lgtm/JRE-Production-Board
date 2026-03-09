@@ -499,80 +499,14 @@ app.get('/api/plexxis/stone-lots/:jobNumber', requireAuth, async (req, res) => {
 app.get('/api/plexxis/stone-summary', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   try {
-    // Get all Residential jobs from Plexxis
-    const allJobs = await plexxis.getActiveJobs();
-    const jobs = allJobs.filter(j => (j.job_type || '').toLowerCase() === 'residential');
-    const results = [];
-
-    for (const job of jobs) {
-      try {
-        const contracts = await plexxis.getJobContracts(job.job_number);
-        const approvedContracts = contracts.filter(c => (c.contract_status || '').toLowerCase() === 'approved');
-        if (approvedContracts.length === 0) continue;
-
-        // Load local billing status for this job
-        const localLots = stmts.getStoneLots.all(job.job_number);
-        const billedRefs = new Set(localLots.filter(l => l.billed).map(l => l.contract_reference));
-
-        // Upsert any new contracts from Plexxis into local tracking
-        for (const c of approvedContracts) {
-          const ref = c.reference || c.contract_ref || String(c.contract_id);
-          stmts.upsertStoneLot.run({
-            job_number: job.job_number,
-            contract_reference: ref,
-            description: c.description || ref,
-            committed_amount: c.committed_amount || 0,
-            billed: billedRefs.has(ref) ? 1 : 0,
-            billed_date: null,
-            billed_by: null,
-            notes: null
-          });
-        }
-
-        // Reload after upsert
-        const allLots = stmts.getStoneLots.all(job.job_number);
-        const unbilledLots = allLots.filter(l => !l.billed);
-        const totalOutstanding = unbilledLots.reduce((s, l) => s + (l.committed_amount || 0), 0);
-        const totalContract = allLots.reduce((s, l) => s + (l.committed_amount || 0), 0);
-
-        results.push({
-          job_number:        job.job_number,
-          job_name:          job.job_name,
-          customer_name:     job.customer_name,
-          project_manager:   job.project_manager,
-          total_lots:        allLots.length,
-          unbilled_lots:     unbilledLots.length,
-          total_contract:    totalContract,
-          total_outstanding: totalOutstanding,
-          lots: allLots.map(l => ({
-            ref:              l.contract_reference,
-            description:      l.description,
-            committed_amount: l.committed_amount,
-            billed:           !!l.billed,
-            billed_date:      l.billed_date
-          }))
-        });
-      } catch (e) {
-        console.error('stone-summary error for', job.job_number, e.message);
-      }
-    }
-
-    results.sort((a, b) => b.total_outstanding - a.total_outstanding);
-    // Only return neighborhoods with unbilled lots
-    const active = results.filter(r => r.unbilled_lots > 0);
-
-    res.json({
-      total_neighborhoods: results.length,
-      active_count:        active.length,
-      total_unbilled:      active.reduce((s, r) => s + r.unbilled_lots, 0),
-      total_outstanding:   active.reduce((s, r) => s + r.total_outstanding, 0),
-      neighborhoods:       active
-    });
+    const summary = await plexxis.getStoneSummary();
+    res.json(summary);
   } catch (err) {
-    console.error('Plexxis stone-summary error:', err.message);
-    res.status(500).json({ error: 'Failed to fetch stone data' });
+    console.error('Plexxis summary error:', err.message);
+    res.status(500).json({ error: 'Failed to fetch Plexxis data' });
   }
 });
+
 
 // ── FEATURE 1A: Job Financials — Budget vs. Actual (legacy route, now proxies getJobFinancialSummary) ──
 // DEBUG: raw progress_billing_details — verify field names
