@@ -249,6 +249,7 @@ addCol('jobs','job_number','TEXT');
 // Phase 2D: Material Pipeline Tracker
 addCol('jobs','material_status','TEXT');       // not_started, submittals_pending, submittals_sent, approved, queued, released, ordered, received, staged, billed
 addCol('jobs','material_path','TEXT');          // standard, residential_stone, no_submittals
+addCol('jobs','job_track','TEXT');              // A = Lump Sum/GMP, B = T&M, C = Builder PO (Stone)
 addCol('jobs','submittal_sent_date','TEXT');
 addCol('jobs','submittal_approved_date','TEXT');
 addCol('jobs','queued_date','TEXT');
@@ -269,10 +270,10 @@ const stmts = {
   getJobById: db.prepare('SELECT * FROM jobs WHERE id = ?'),
   getJobScopes: db.prepare(`SELECT * FROM jobs WHERE parent_id = ? ORDER BY division`),
 
-  createJob: db.prepare(`INSERT INTO jobs (name,location,division,crew,labor_type,pm,site_super,status,start_date,end_date,progress,notes,next_milestone,parent_id,created_by,job_number,material_status,material_path)
-    VALUES (@name,@location,@division,@crew,@labor_type,@pm,@site_super,@status,@start_date,@end_date,@progress,@notes,@next_milestone,@parent_id,@created_by,@job_number,@material_status,@material_path)`),
+  createJob: db.prepare(`INSERT INTO jobs (name,location,division,crew,labor_type,pm,site_super,status,start_date,end_date,progress,notes,next_milestone,parent_id,created_by,job_number,material_status,material_path,job_track)
+    VALUES (@name,@location,@division,@crew,@labor_type,@pm,@site_super,@status,@start_date,@end_date,@progress,@notes,@next_milestone,@parent_id,@created_by,@job_number,@material_status,@material_path,@job_track)`),
 
-  updateJob: db.prepare(`UPDATE jobs SET name=@name,location=@location,division=@division,crew=@crew,labor_type=@labor_type,pm=@pm,site_super=@site_super,status=@status,start_date=@start_date,end_date=@end_date,progress=@progress,notes=@notes,next_milestone=@next_milestone,job_number=@job_number,material_status=@material_status,material_path=@material_path,updated_at=datetime('now') WHERE id=@id`),
+  updateJob: db.prepare(`UPDATE jobs SET name=@name,location=@location,division=@division,crew=@crew,labor_type=@labor_type,pm=@pm,site_super=@site_super,status=@status,start_date=@start_date,end_date=@end_date,progress=@progress,notes=@notes,next_milestone=@next_milestone,job_number=@job_number,material_status=@material_status,material_path=@material_path,job_track=@job_track,updated_at=datetime('now') WHERE id=@id`),
 
   deleteJob: db.prepare('DELETE FROM jobs WHERE id = ?'),
 
@@ -416,7 +417,7 @@ const stmts = {
   getStagedJobs: db.prepare(`SELECT * FROM jobs WHERE material_status IN ('staged','received','ordered') AND status IN ('active','pending','delayed','demobilizing') ORDER BY division, name`),
   // Billing engine gate: only jobs where material is physically ordered, received, or staged at Sky.
   // APPROVED/QUEUED/RELEASED are excluded — material hasn't been ordered yet at those stages.
-  getBillableJobs: db.prepare(`SELECT * FROM jobs WHERE material_status IN ('ordered','received','staged') AND status IN ('active','pending','delayed','demobilizing') ORDER BY division, name`),
+  getBillableJobs: db.prepare(`SELECT * FROM jobs WHERE material_status IN ('ordered','received','staged') AND status IN ('active','pending','delayed','demobilizing') AND (job_track IS NULL OR job_track = 'A') ORDER BY division, name`),
 
 };
 
