@@ -1577,10 +1577,20 @@ function buildBudgetLines(budget_id, baseCode, label, totalValue) {
 }
 
 // GET /api/plexxis/customers — autocomplete list
+// Derived from /jobs (customer_name + customer_code) — /customers requires AR permissions
 app.get('/api/plexxis/customers', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
   try {
-    const customers = await plexxis.getCustomers();
+    const jobs = await plexxis.getJobs();
+    const custMap = {};
+    for (const j of jobs) {
+      if (j.customer_name && j.customer_code) {
+        custMap[j.customer_code] = j.customer_name;
+      }
+    }
+    const customers = Object.entries(custMap)
+      .map(([code, name]) => ({ code, name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
     res.json(customers);
   } catch (e) {
     console.error('Customers fetch error:', e.message);
@@ -1957,18 +1967,28 @@ app.post('/api/bids/:eventId/promote', requireAuth, async (req, res) => {
 
   if (plexxis && gc_name && !resolvedCustomerCode) {
     try {
-      const customers = await plexxis.getCustomers();
-      const gcLower   = gc_name.toLowerCase().trim();
+      // /customers requires AR permissions — use /jobs to extract customer name+code pairs instead
+      const jobs    = await plexxis.getJobs();
+      const gcLower = gc_name.toLowerCase().trim();
+
+      // Build deduplicated customer list from jobs
+      const custMap = {};
+      for (const j of jobs) {
+        if (j.customer_name && j.customer_code) {
+          custMap[j.customer_code] = j.customer_name;
+        }
+      }
+      const customers = Object.entries(custMap).map(([code, name]) => ({ code, name }));
 
       // Try exact match first, then starts-with, then includes
-      const exact     = customers.find(c => (c.name||'').toLowerCase() === gcLower);
-      const startsWith= customers.find(c => (c.name||'').toLowerCase().startsWith(gcLower) || gcLower.startsWith((c.name||'').toLowerCase()));
-      const includes  = customers.find(c => (c.name||'').toLowerCase().includes(gcLower) || gcLower.includes((c.name||'').toLowerCase()));
-      const match     = exact || startsWith || includes;
+      const exact      = customers.find(c => c.name.toLowerCase() === gcLower);
+      const startsWith = customers.find(c => c.name.toLowerCase().startsWith(gcLower) || gcLower.startsWith(c.name.toLowerCase()));
+      const includes   = customers.find(c => c.name.toLowerCase().includes(gcLower) || gcLower.includes(c.name.toLowerCase()));
+      const match      = exact || startsWith || includes;
 
       if (match) {
-        resolvedCustomerCode = match.code || match.customer_code || match.name;
-        console.log(`Promote: matched "${gc_name}" → "${resolvedCustomerCode}"`);
+        resolvedCustomerCode = match.code;
+        console.log(`Promote: matched "${gc_name}" → "${resolvedCustomerCode}" (${match.name})`);
       } else {
         needsCustomerMatch = true;
         console.log(`Promote: no Plexxis customer match for "${gc_name}"`);
