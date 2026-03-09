@@ -495,31 +495,66 @@ const getJobFinancialSummary = cached('job-financial', async function (jobNumber
 //   stored_materials   — stored material amount (Sky billing relevance)
 //   total_approved     — total approved contract value for this line
 //   hold_back_amount, hold_back_outstanding — retainage tracking
-const getUnbilledLots = cached('unbilled-lots', async function (jobNumber) {
-  // Stone/Residential jobs bill through contracts (L-XXXXXX lines), not progress billing
-  // Each contract line = one lot. Use /contracts filtered by job_number.
-  const contracts = await getJobContracts(jobNumber);
+const getUnbilledLots = cached('lots', async function (jobNumber) {
+  const contracts = await plexxisFetch('/contracts', {
+    job_number: { $eq: jobNumber },
+    contract_type: { $eq: 'Lot' }
+  });
+
+  const invoiceDetails = await plexxisFetch('/ar_invoice_details', {
+    job_number: { $eq: jobNumber }
+  });
+
+  const invoiced = {};
+  invoiceDetails.forEach(d => {
+    invoiced[d.contract_ref] = (invoiced[d.contract_ref] || 0) + (d.line_amount || 0);
+  });
+
+  const extras = await plexxisFetch('/contracts', {
+    job_number: { $eq: jobNumber },
+    contract_type: { $like: '%Extra%' }
+  });
+
+  const extrasByLot = {};
+  extras.forEach(e => {
+    const parentRef = 'L-' + e.reference.split('-')[1];
+    if (!extrasByLot[parentRef]) extrasByLot[parentRef] = [];
+    const inv = invoiced[e.reference] || 0;
+    extrasByLot[parentRef].push({
+      ref: e.reference,
+      description: e.description,
+      approved: e.approved_amount || 0,
+      invoiced: inv,
+      outstanding: (e.approved_amount || 0) - inv,
+    });
+  });
 
   const lots = [];
   for (const c of contracts) {
-    // Only Approved contracts — field is contract_status (not status)
-    if ((c.contract_status || '').toLowerCase() !== 'approved') continue;
-    const outstanding = c.outstanding_amount || 0;
-    const committed   = c.committed_amount   || c.approved_amount || 0;
-    const invoiced    = committed - outstanding;
-    const pctComplete = committed > 0 ? Math.round((invoiced / committed) * 100) : 0;
+    const inv = invoiced[c.reference] || 0;
+    const approved = c.approved_amount || 0;
+    if (approved <= 0) continue;
+    const pct = Math.round((inv / approved) * 100);
+    if (pct >= 100) continue;
+
+    const lotExtras = extrasByLot[c.reference] || [];
+    const extrasTotal = lotExtras.reduce((s, e) => s + e.approved, 0);
+    const extrasInvoiced = lotExtras.reduce((s, e) => s + e.invoiced, 0);
 
     lots.push({
-      ref:              c.reference || c.contract_ref || c.ref_number || '',
-      description:      c.description || c.ref_number || '',
-      total_subcontract: committed,
-      approved:         committed,
-      invoiced,
-      outstanding,
-      stored_materials: 0,
-      holdback_outstanding: c.hold_back_outstanding || 0,
-      pct_complete:     pctComplete,
-      is_extra:         false
+      ref: c.reference,
+      contract_id: c.contract_id,
+      description: c.description,
+      approved: approved,
+      invoiced: inv,
+      outstanding: approved - inv,
+      invoiced_pct: pct,
+      budget_cost: c.budget_cost || 0,
+      margin_pct: approved > 0 ? Math.round((1 - (c.budget_cost || 0) / approved) * 100) : 0,
+      extras_count: lotExtras.length,
+      extras_value: extrasTotal,
+      extras_invoiced: extrasInvoiced,
+      ref_date: c.reference_date,
     });
   }
 
@@ -527,38 +562,49 @@ const getUnbilledLots = cached('unbilled-lots', async function (jobNumber) {
   return lots;
 });
 
-// Stone neighborhood summary
-const getStoneSummary = cached('stone-summary', async function () {
-  const jobs = await plexxisFetch('/jobs', { job_type: { $eq: 'Residential' } });
-  const results = [];
+// Stone neighborhood summary — all Residential WIP jobs with unbilled lots
+const getStoneSummary = cached('summary', async function () {
+  const statusValues = ['Work in Progress - Green', 'Work in Progress - Yellow', 'Work in Progress - Red'];
+  let allJobs = [];
 
-  for (const job of jobs) {
+  for (const status of statusValues) {
+    const jobs = await plexxisFetch('/jobs', {
+      job_status: { $eq: status },
+      job_type:   { $eq: 'Residential' }
+    });
+    allJobs = allJobs.concat(jobs);
+  }
+
+  const results = [];
+  for (const job of allJobs) {
     try {
       const lots = await getUnbilledLots(job.job_number);
-      const unbilledLots = lots.filter(l => l.outstanding > 0);
-      if (unbilledLots.length === 0) continue;
-      const totalOutstanding = unbilledLots.reduce((s, l) => s + l.outstanding, 0);
+      const totalOutstanding = lots.reduce((s, l) => s + l.outstanding, 0);
+
       results.push({
-        job_number:        job.job_number,
-        job_name:          job.job_name,
-        customer_name:     job.customer_name,
-        project_manager:   job.project_manager,
-        unbilled_lots:     unbilledLots.length,
-        total_outstanding: totalOutstanding,
-        lots:              unbilledLots
+        job_number:          job.job_number,
+        job_name:            job.job_name,
+        customer:            job.customer_name,
+        pm:                  job.project_manager,
+        city:                job.city,
+        total_unbilled_lots: lots.length,
+        total_outstanding:   totalOutstanding,
+        lots:                lots,
       });
     } catch (e) {
-      console.error('getStoneSummary error for', job.job_number, e.message);
+      console.error('Error fetching lots for', job.job_number, e.message);
     }
   }
 
-  results.sort((a, b) => b.total_outstanding - a.total_outstanding);
+  const active = results.filter(r => r.total_unbilled_lots > 0);
+  active.sort((a, b) => b.total_outstanding - a.total_outstanding);
+
   return {
-    total_neighborhoods: jobs.length,
-    active_count:        results.length,
-    total_unbilled:      results.reduce((s, r) => s + r.unbilled_lots, 0),
-    total_outstanding:   results.reduce((s, r) => s + r.total_outstanding, 0),
-    neighborhoods:       results
+    total_neighborhoods:  allJobs.length,
+    active_neighborhoods: active.length,
+    total_unbilled_lots:  active.reduce((s, r) => s + r.total_unbilled_lots, 0),
+    total_outstanding:    active.reduce((s, r) => s + r.total_outstanding, 0),
+    neighborhoods:        active,
   };
 });
 
