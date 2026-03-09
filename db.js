@@ -196,28 +196,6 @@ db.exec(`
     updated_at TEXT DEFAULT (datetime('now'))
   );
 
-  -- SOV detail lines per billing item (one row per Plexxis progress_billing_details line)
-  -- outstanding_amount is read directly from Plexxis — no local calculation needed.
-  -- billable_amount = outstanding_amount * aggressiveness%
-  CREATE TABLE IF NOT EXISTS billing_sov_lines (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    cycle_id INTEGER NOT NULL REFERENCES billing_cycles(id) ON DELETE CASCADE,
-    item_id INTEGER NOT NULL REFERENCES billing_items(id) ON DELETE CASCADE,
-    job_id INTEGER NOT NULL REFERENCES jobs(id),
-    job_number TEXT,
-    pb_detail_id INTEGER,
-    seq INTEGER,
-    group_name TEXT,
-    description TEXT,
-    contract_ref TEXT,
-    contract_type TEXT,
-    total_subcontract REAL DEFAULT 0,
-    total_approved REAL DEFAULT 0,
-    outstanding_amount REAL DEFAULT 0,
-    billable_amount REAL DEFAULT 0,
-    created_at TEXT DEFAULT (datetime('now'))
-  );
-
   -- ═══════════════════════════════════════════
   -- PHASE 3A: BID CALENDAR & JOB GENESIS
   -- ═══════════════════════════════════════════
@@ -409,14 +387,6 @@ const stmts = {
   getBillingItem: db.prepare('SELECT * FROM billing_items WHERE id = ?'),
   deleteBillingItemsByCycle: db.prepare('DELETE FROM billing_items WHERE cycle_id = ?'),
 
-  // Billing SOV Lines (one per Plexxis SOV line per job per cycle)
-  createBillingSovLine: db.prepare(`INSERT INTO billing_sov_lines (cycle_id, item_id, job_id, job_number, pb_detail_id, seq, group_name, description, contract_ref, contract_type, total_subcontract, total_approved, outstanding_amount, billable_amount)
-    VALUES (@cycle_id, @item_id, @job_id, @job_number, @pb_detail_id, @seq, @group_name, @description, @contract_ref, @contract_type, @total_subcontract, @total_approved, @outstanding_amount, @billable_amount)`),
-  getBillingSovLinesByItem: db.prepare('SELECT * FROM billing_sov_lines WHERE item_id = ? ORDER BY contract_type DESC, seq'),
-  getBillingSovLinesByCycle: db.prepare('SELECT * FROM billing_sov_lines WHERE cycle_id = ? ORDER BY job_number, seq'),
-  updateBillingSovLine: db.prepare(`UPDATE billing_sov_lines SET billable_amount=@billable_amount WHERE id=@id`),
-  deleteBillingSovLinesByItem: db.prepare('DELETE FROM billing_sov_lines WHERE item_id = ?'),
-
   // ═══ BIDS ═══
   getBid: db.prepare('SELECT * FROM bids WHERE event_id = ?'),
   getAllBids: db.prepare('SELECT * FROM bids ORDER BY created_at DESC'),
@@ -444,7 +414,9 @@ const stmts = {
   // IMPORTANT: explicit allowlist — only stages where material is approved or further along.
   // Submittals Pending and Submittals Sent are excluded until the GC approves the submittal.
   getStagedJobs: db.prepare(`SELECT * FROM jobs WHERE material_status IN ('staged','received','ordered') AND status IN ('active','pending','delayed','demobilizing') ORDER BY division, name`),
-  getBillableJobs: db.prepare(`SELECT * FROM jobs WHERE material_status IN ('approved','queued','released','ordered','received','staged') AND status IN ('active','pending','delayed','demobilizing') ORDER BY division, name`),
+  // Billing engine gate: only jobs where material is physically ordered, received, or staged at Sky.
+  // APPROVED/QUEUED/RELEASED are excluded — material hasn't been ordered yet at those stages.
+  getBillableJobs: db.prepare(`SELECT * FROM jobs WHERE material_status IN ('ordered','received','staged') AND status IN ('active','pending','delayed','demobilizing') ORDER BY division, name`),
 
 };
 
