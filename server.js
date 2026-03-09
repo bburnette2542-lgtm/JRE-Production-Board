@@ -486,11 +486,11 @@ app.get('/api/plexxis/stone-summary', requireAuth, async (req, res) => {
   }
 });
 
-// ── FEATURE 1A: Job Financials — Budget vs. Actual ──
+// ── FEATURE 1A: Job Financials — Budget vs. Actual (legacy route, now proxies getJobFinancialSummary) ──
 app.get('/api/plexxis/job-financials/:jobNumber', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   try {
-    const financials = await plexxis.getJobFinancials(req.params.jobNumber);
+    const financials = await plexxis.getJobFinancialSummary(req.params.jobNumber);
     res.json(financials);
   } catch (err) {
     console.error('Plexxis financials error:', err.message);
@@ -569,6 +569,170 @@ app.post('/api/plexxis/refresh', requireAuth, (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   plexxis.clearCache();
   res.json({ success: true, message: 'Plexxis cache cleared' });
+});
+
+// ── Job Statuses — lookup table (code, job_status_id, name) ──
+app.get('/api/plexxis/job-statuses', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+  try {
+    const statuses = await plexxis.getJobStatuses();
+    res.json(statuses);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ── All jobs from Plexxis ──
+app.get('/api/plexxis/jobs', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+  try {
+    const jobs = await plexxis.getJobs();
+    res.json(jobs);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ── All cost projections (richest financial overview endpoint) ──
+// Returns: job_name, job_number, job_status, customer_name, percent_complete,
+//   original_contract, approved_change_orders, pending_change_orders,
+//   budget_cost, cost_to_complete, cost_as_of_date
+app.get('/api/plexxis/cost-projections', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+  try {
+    const projections = await plexxis.getAllCostProjections();
+    res.json(projections);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ── Cost projections for a single job ──
+app.get('/api/plexxis/cost-projections/:jobNumber', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+  try {
+    const projections = await plexxis.getJobCostProjections(req.params.jobNumber);
+    res.json(projections);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ── Budget vs Actual — all jobs (used for underperformer report) ──
+app.get('/api/plexxis/budget-vs-actual', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+  try {
+    const bva = await plexxis.getAllBudgetVsActual();
+    res.json(bva);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ── Budget vs Actual — single job ──
+app.get('/api/plexxis/budget-vs-actual/:jobNumber', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+  try {
+    const bva = await plexxis.getJobBudgetVsActual(req.params.jobNumber);
+    res.json(bva);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ── Full financial summary for a single job ──
+// Returns: contract, changes, budget, actual, committed, billed, outstanding,
+//   by_expense_type breakdown, latest billing header info
+app.get('/api/plexxis/job-financial/:jobNumber', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+  try {
+    const summary = await plexxis.getJobFinancialSummary(req.params.jobNumber);
+    res.json(summary);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ── Underperformer report ──
+// Groups all BVA data by job, flags where actual > budget by threshold %
+// Query param: ?threshold=5  (default 5%)
+app.get('/api/plexxis/underperformers', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+  try {
+    const threshold = parseFloat(req.query.threshold) || 5;
+    const jobs = await plexxis.getUnderperformers(threshold);
+    res.json({ threshold_pct: threshold, count: jobs.length, jobs });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ── Progress billings for a job ──
+app.get('/api/plexxis/progress-billings/:jobNumber', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+  try {
+    const billings = await plexxis.getJobProgressBillings(req.params.jobNumber);
+    res.json(billings);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ── Progress billing details for a job ──
+// Fields: code, invoice_amount, outstanding_amount, total_approved,
+//   stored_materials, hold_back_amount, hold_back_outstanding
+app.get('/api/plexxis/progress-billing-details/:jobNumber', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+  try {
+    const details = await plexxis.getJobProgressBillingDetails(req.params.jobNumber);
+    res.json(details);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ── Job subsections (lots, contract sections) ──
+app.get('/api/plexxis/job-subsections/:jobNumber', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+  try {
+    const subsections = await plexxis.getJobSubsections(req.params.jobNumber);
+    res.json(subsections);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ── Job PM docs (RFIs, submittals, COs) ──
+app.get('/api/plexxis/pm-docs/:jobNumber', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+  try {
+    const docs = await plexxis.getJobPMDocs(req.params.jobNumber);
+    res.json(docs);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ── AR Invoices ──
+app.get('/api/plexxis/ar-invoices', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+  try {
+    const invoices = await plexxis.getARInvoices(req.query.jobNumber || null);
+    res.json(invoices);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ── Divisions lookup ──
+app.get('/api/plexxis/divisions', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+  try {
+    const divisions = await plexxis.getDivisions();
+    res.json(divisions);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
 
@@ -798,22 +962,25 @@ app.delete('/api/inventory/storage/:id', requireAuth, requireAdmin, (req, res) =
 });
 
 // ── MATERIAL INTELLIGENCE ──
+// Overview: all active cost projections — job_name, job_status, customer_name,
+//   percent_complete, original_contract, budget_cost, cost_to_complete, approved_change_orders
 app.get('/api/plexxis/intel/overview', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   try {
-    const overview = await plexxis.getMaterialOverview();
-    res.json(overview);
+    const projections = await plexxis.getAllCostProjections();
+    res.json({ projections, count: projections.length });
   } catch (err) {
     console.error('Intel overview error:', err.message);
     res.status(500).json({ error: 'Failed to fetch material intelligence data' });
   }
 });
 
+// Per-job: budget vs actual by expense type (Labor, Material, Sub, Equipment, etc.)
 app.get('/api/plexxis/intel/job/:jobNumber', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   try {
-    const bva = await plexxis.getBudgetVsActual(req.params.jobNumber);
-    res.json({ bva });
+    const bva = await plexxis.getJobBudgetVsActual(req.params.jobNumber);
+    res.json({ job_number: req.params.jobNumber, bva });
   } catch (err) {
     console.error('Intel job error:', err.message);
     res.status(500).json({ error: 'Failed to fetch job intel' });
@@ -885,17 +1052,17 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
 
         if (job.job_number && plexxis) {
           try {
-            const fin = await plexxis.getJobFinancials(job.job_number);
-            const bva = await plexxis.getBudgetVsActual(job.job_number);
+            const fin = await plexxis.getJobFinancialSummary(job.job_number);
+            const bva = await plexxis.getJobBudgetVsActual(job.job_number);
 
-            const totalContract   = fin.contract_value || 0;
-            const totalBudgetCost = fin.budget_cost    || 0;
+            const totalContract   = fin.original_contract || 0;
+            const totalBudgetCost = fin.total_budget       || 0;
 
-            // Isolate material lines (cost codes ending .02)
-            const matLines  = (bva.lines || []).filter(l => l.is_material);
-            const matBudget = matLines.reduce((s, l) => s + (l.budget_revised   || 0), 0);
-            const matSpent  = matLines.reduce((s, l) => s + (l.actual_total     || 0), 0);
-            const matCommit = matLines.reduce((s, l) => s + (l.actual_committed || 0), 0);
+            // Isolate material lines by expense_type === 'Material'
+            const matLines  = bva.filter(l => (l.expense_type || '').toLowerCase().includes('material'));
+            const matBudget = matLines.reduce((s, l) => s + (l.cost_budget_revised   || l.cost_budget_original || 0), 0);
+            const matSpent  = matLines.reduce((s, l) => s + (l.cost_actual_posted    || 0), 0);
+            const matCommit = matLines.reduce((s, l) => s + (l.cost_actual_committed || 0), 0);
 
             // What Sky has actually ordered / committed for this job (PO totals)
             const matActual = matSpent + matCommit;
