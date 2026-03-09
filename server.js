@@ -98,7 +98,7 @@ app.get('/api/jobs/:id', requireAuth, (req, res) => {
 });
 
 app.post('/api/jobs', requireAuth, (req, res) => {
-  const { name, location, division, crew, labor_type, pm, site_super, status, start_date, end_date, progress, notes, next_milestone, parent_id, job_number, material_status, material_path } = req.body;
+  const { name, location, division, crew, labor_type, pm, site_super, status, start_date, end_date, progress, notes, next_milestone, parent_id, job_number, material_status, material_path, job_track } = req.body;
   if (!name || !division || !pm || !start_date || !end_date) return res.status(400).json({ error: 'Name, division, PM, start and end date required' });
   try {
     const result = stmts.createJob.run({
@@ -107,6 +107,7 @@ app.post('/api/jobs', requireAuth, (req, res) => {
       progress: progress||0, notes: notes||null, next_milestone: next_milestone||null,
       parent_id: parent_id||null, created_by: req.user.id, job_number: job_number||null,
       material_status: material_status||'not_started', material_path: material_path||null,
+      job_track: job_track||'A',
     });
     const job = stmts.getJobById.get(result.lastInsertRowid);
     res.json(job);
@@ -116,7 +117,7 @@ app.post('/api/jobs', requireAuth, (req, res) => {
   }
 });
 
-app.put('/api/jobs/:id', requireAuth, (req, res) => {
+app.put('/api/jobs/:id', requireAuth, async (req, res) => {
   const existing = stmts.getJobById.get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Job not found' });
   if (req.user.role !== 'admin' && existing.pm !== req.user.display_name)
@@ -134,12 +135,28 @@ app.put('/api/jobs/:id', requireAuth, (req, res) => {
     }
   })();
 
+  // Auto-detect track from Plexxis when job_number is newly set or changed
+  let job_track = existing.job_track || 'A';
+  const jobNumberChanged = job_number && job_number !== existing.job_number;
+  if (jobNumberChanged && plexxis) {
+    try {
+      const plexxisJob = await plexxis.getJobByNumber(job_number);
+      if (plexxisJob) {
+        job_track = plexxis.detectTrackFromJobType(plexxisJob.job_type);
+        console.log(`Track auto-detected for ${job_number}: ${plexxisJob.job_type} → Track ${job_track}`);
+      }
+    } catch (e) {
+      console.warn(`Track detection failed for ${job_number}: ${e.message}`);
+    }
+  }
+
   try {
     stmts.updateJob.run({
       id: parseInt(req.params.id), name, location: location||null, division, crew: crew||null,
       labor_type: labor_type||null, pm, site_super: site_super||null, status, start_date, end_date,
       progress: progress||0, notes: notes||null, next_milestone: next_milestone||null, job_number: job_number||null,
       material_status: material_status||existing.material_status||'not_started', material_path: material_path||existing.material_path||null,
+      job_track,
     });
     res.json(stmts.getJobById.get(req.params.id));
   } catch (err) {
@@ -1589,10 +1606,14 @@ app.post('/api/plexxis/create-job', requireAuth, async (req, res) => {
 
   const prefix = DIVISION_PREFIX[division] || '5';
   const today  = new Date().toISOString().split('T')[0];
+  const isTM   = (job_type === 'Time & Material');
+
+  // Determine track from job_type
+  const job_track = plexxis.detectTrackFromJobType(job_type || 'Commercial');
 
   try {
-    // 1 ── Generate job number
-    const job_number = await plexxis.getNextJobNumber(prefix);
+    // 1 ── Generate job number (T&M gets 526T-XXX format)
+    const job_number = await plexxis.getNextJobNumber(prefix, isTM);
 
     // 2 ── Create job in Plexxis
     await plexxis.plexxisPost('/jobs_upsert', {
@@ -1667,7 +1688,8 @@ app.post('/api/plexxis/create-job', requireAuth, async (req, res) => {
       created_by:      req.user.id,
       job_number,
       material_status: 'not_started',
-      material_path:   null,
+      material_path:   isTM ? null : (job_type === 'Residential' ? 'residential_stone' : 'standard'),
+      job_track,
     });
 
     const job = stmts.getJobById.get(result.lastInsertRowid);
@@ -1937,6 +1959,7 @@ app.post('/api/bids/:eventId/promote', requireAuth, (req, res) => {
       job_number:       null,
       material_status:  'not_started',
       material_path:    null,
+      job_track:        'A',   // default; updated to B or C when job_number is entered and Plexxis is queried
     });
     const newJobId = jobResult.lastInsertRowid;
 
