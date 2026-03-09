@@ -496,49 +496,31 @@ const getJobFinancialSummary = cached('job-financial', async function (jobNumber
 //   total_approved     — total approved contract value for this line
 //   hold_back_amount, hold_back_outstanding — retainage tracking
 const getUnbilledLots = cached('unbilled-lots', async function (jobNumber) {
-  const [subsections, billingDetails] = await Promise.all([
-    getJobSubsections(jobNumber),
-    getJobProgressBillingDetails(jobNumber)
-  ]);
-
-  // Build billing detail lookup by code (lot identifier)
-  const billingByCode = {};
-  for (const b of billingDetails) {
-    const c = b.code || b.contract_ref;
-    if (!c) continue;
-    if (!billingByCode[c]) billingByCode[c] = [];
-    billingByCode[c].push(b);
-  }
+  // Stone/Residential jobs bill through contracts (L-XXXXXX lines), not progress billing
+  // Each contract line = one lot. Use /contracts filtered by job_number.
+  const contracts = await getJobContracts(jobNumber);
 
   const lots = [];
-  for (const sub of subsections) {
-    if (!sub.is_contract) continue;
-    const ref = sub.subsection_code;
-    const details = billingByCode[ref] || [];
+  for (const c of contracts) {
+    // Only Approved contracts with outstanding balance
+    if ((c.status || '').toLowerCase() !== 'approved') continue;
+    const outstanding = c.outstanding_amount || 0;
+    const committed   = c.committed_amount   || c.approved_amount || 0;
+    const invoiced    = committed - outstanding;
+    const pctComplete = committed > 0 ? Math.round((invoiced / committed) * 100) : 0;
 
-    if (details.length === 0) continue;
-
-    // outstanding_amount is provided directly — sum across all detail lines for this lot
-    const outstanding = details.reduce((s, b) => s + (b.outstanding_amount || 0), 0);
-    const invoiced    = details.reduce((s, b) => s + (b.invoice_amount    || 0), 0);
-    const approved    = details.reduce((s, b) => s + (b.total_approved    || 0), 0);
-    const stored      = details.reduce((s, b) => s + (b.stored_materials  || 0), 0);
-    const holdback    = details.reduce((s, b) => s + (b.hold_back_outstanding || 0), 0);
-    const pctComplete = approved > 0 ? Math.round((invoiced / approved) * 100) : 0;
-
-    if (outstanding > 0 || pctComplete < 100) {
-      lots.push({
-        ref,
-        description:      sub.subsection_name || ref,
-        total_approved:   approved,
-        invoiced,
-        outstanding,
-        stored_materials: stored,
-        holdback_outstanding: holdback,
-        pct_complete:     pctComplete,
-        is_extra:         sub.is_extra || false
-      });
-    }
+    lots.push({
+      ref:              c.reference || c.contract_ref || c.ref_number || '',
+      description:      c.description || c.ref_number || '',
+      total_subcontract: committed,
+      approved:         committed,
+      invoiced,
+      outstanding,
+      stored_materials: 0,
+      holdback_outstanding: c.hold_back_outstanding || 0,
+      pct_complete:     pctComplete,
+      is_extra:         false
+    });
   }
 
   lots.sort((a, b) => a.ref.localeCompare(b.ref));
@@ -553,16 +535,17 @@ const getStoneSummary = cached('stone-summary', async function () {
   for (const job of jobs) {
     try {
       const lots = await getUnbilledLots(job.job_number);
-      if (lots.length === 0) continue;
-      const totalOutstanding = lots.reduce((s, l) => s + l.outstanding, 0);
+      const unbilledLots = lots.filter(l => l.outstanding > 0);
+      if (unbilledLots.length === 0) continue;
+      const totalOutstanding = unbilledLots.reduce((s, l) => s + l.outstanding, 0);
       results.push({
         job_number:        job.job_number,
         job_name:          job.job_name,
         customer_name:     job.customer_name,
         project_manager:   job.project_manager,
-        unbilled_lots:     lots.length,
+        unbilled_lots:     unbilledLots.length,
         total_outstanding: totalOutstanding,
-        lots
+        lots:              unbilledLots
       });
     } catch (e) {
       console.error('getStoneSummary error for', job.job_number, e.message);
