@@ -436,11 +436,12 @@ const getJobFinancialSummary = cached('job-financial', async function (jobNumber
   const latestDetails = billingDetails.filter(b => b.pb_detail_id === b.latest_rev_pb_detail_id);
 
   // Contract value = sum of total_subcontract (SOV scheduled value) on latest revisions
-  const sovContract     = latestDetails.reduce((s, b) => s + (b.total_subcontract    || 0), 0);
-  const totalInvoiced   = latestDetails.reduce((s, b) => s + (b.invoice_amount       || 0), 0);
-  const totalOutstanding= latestDetails.reduce((s, b) => s + (b.outstanding_amount   || 0), 0);
-  const totalStoredMat  = latestDetails.reduce((s, b) => s + (b.stored_materials     || 0), 0);
-  const totalHoldback   = latestDetails.reduce((s, b) => s + (b.hold_back_outstanding|| 0), 0);
+  const sovContract      = latestDetails.reduce((s, b) => s + (b.total_subcontract     || 0), 0);
+  // Cumulative billed = total_subcontract - outstanding (NOT invoice_amount which is current app only)
+  const totalInvoiced    = latestDetails.reduce((s, b) => s + ((b.total_subcontract || 0) - (b.outstanding_amount || 0)), 0);
+  const totalOutstanding = latestDetails.reduce((s, b) => s + (b.outstanding_amount    || 0), 0);
+  const totalStoredMat   = latestDetails.reduce((s, b) => s + (b.stored_materials      || 0), 0);
+  const totalHoldback    = latestDetails.reduce((s, b) => s + (b.hold_back_outstanding || 0), 0);
 
   // Breakdown by expense_type from BVA
   const byExpenseType = {};
