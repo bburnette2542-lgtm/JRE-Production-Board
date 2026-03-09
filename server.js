@@ -152,14 +152,20 @@ app.delete('/api/jobs/:id', requireAuth, requireAdmin, (req, res) => {
   const job = stmts.getJobById.get(req.params.id);
   if (!job) return res.status(404).json({ error: 'Job not found' });
   db.transaction(() => {
+    // For Package Projects: delete all child scope data before deleting children
     const children = db.prepare('SELECT id FROM jobs WHERE parent_id = ?').all(req.params.id);
     for (const child of children) {
+      db.prepare('DELETE FROM billing_items WHERE job_id = ?').run(child.id);
       db.prepare('DELETE FROM job_history WHERE job_id = ?').run(child.id);
       db.prepare('DELETE FROM inbox_suggestions WHERE job_id = ?').run(child.id);
+      db.prepare('UPDATE bids SET linked_job_id = NULL WHERE linked_job_id = ?').run(child.id);
     }
     db.prepare('DELETE FROM jobs WHERE parent_id = ?').run(req.params.id);
+    // Now clean up the parent job's own references
+    db.prepare('DELETE FROM billing_items WHERE job_id = ?').run(req.params.id);
     db.prepare('DELETE FROM job_history WHERE job_id = ?').run(req.params.id);
     db.prepare('DELETE FROM inbox_suggestions WHERE job_id = ?').run(req.params.id);
+    db.prepare('UPDATE bids SET linked_job_id = NULL WHERE linked_job_id = ?').run(req.params.id);
     stmts.deleteJob.run(req.params.id);
   })();
   res.json({ success: true });
