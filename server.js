@@ -964,23 +964,157 @@ app.delete('/api/inventory/storage/:id', requireAuth, requireAdmin, (req, res) =
 // ── MATERIAL INTELLIGENCE ──
 // Overview: all active cost projections — job_name, job_status, customer_name,
 //   percent_complete, original_contract, budget_cost, cost_to_complete, approved_change_orders
+// ── REPLACE lines 967–988 in server.js with this ──
+
 app.get('/api/plexxis/intel/overview', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   try {
-    const projections = await plexxis.getAllCostProjections();
-    res.json({ projections, count: projections.length });
+    const [allBVA, projections] = await Promise.all([
+      plexxis.getAllBudgetVsActual(),
+      plexxis.getAllCostProjections()
+    ]);
+
+    // Build projection lookup by job_number for job_name / pm / status
+    const projMap = {};
+    for (const p of projections) projMap[p.job_number] = p;
+
+    // Group BVA by job — material lines only
+    // Material = expense_type contains 'material' (case-insensitive) OR cost_code ends in '.02'
+    function isMaterial(row) {
+      const et = (row.expense_type || '').toLowerCase();
+      const cc = (row.cost_code || '');
+      return et.includes('material') || cc.endsWith('.02');
+    }
+
+    const byJob = {};
+    for (const row of allBVA) {
+      const jn = row.job_number;
+      if (!jn) continue;
+      if (!byJob[jn]) {
+        byJob[jn] = {
+          job_number:          jn,
+          material_budget:     0,
+          material_posted:     0,
+          material_committed:  0,
+          total_budget:        0,
+          total_posted:        0,
+          total_committed:     0,
+        };
+      }
+      byJob[jn].total_budget    += row.cost_budget_revised || row.cost_budget_original || 0;
+      byJob[jn].total_posted    += row.cost_actual_posted  || 0;
+      byJob[jn].total_committed += row.cost_actual_committed || 0;
+
+      if (isMaterial(row)) {
+        byJob[jn].material_budget    += row.cost_budget_revised || row.cost_budget_original || 0;
+        byJob[jn].material_posted    += row.cost_actual_posted  || 0;
+        byJob[jn].material_committed += row.cost_actual_committed || 0;
+      }
+    }
+
+    // Only include jobs that exist in active cost projections AND have a material budget
+    const activeJobNumbers = new Set(projections.map(p => p.job_number));
+
+    const jobs = [];
+    for (const [jn, j] of Object.entries(byJob)) {
+      if (!activeJobNumbers.has(jn)) continue;
+      if (j.material_budget <= 0) continue;
+
+      const proj = projMap[jn] || {};
+      const pct_used          = j.material_budget > 0 ? Math.round((j.material_posted / j.material_budget) * 100) : 0;
+      const pct_with_committed = j.material_budget > 0 ? Math.round(((j.material_posted + j.material_committed) / j.material_budget) * 100) : 0;
+      const variance          = j.material_budget - j.material_posted - j.material_committed;
+
+      let status = 'ok';
+      if (pct_with_committed > 100) status = 'overrun';
+      else if (pct_with_committed > 90) status = 'warning';
+
+      jobs.push({
+        job_number:                    jn,
+        job_name:                      proj.job_name    || jn,
+        pm:                            proj.estimator   || '',
+        division:                      proj.job_group   || '',
+        material_budget:               j.material_budget,
+        material_posted:               j.material_posted,
+        material_committed:            j.material_committed,
+        material_variance_with_committed: variance,
+        material_pct_used:             pct_used,
+        material_pct_with_committed:   pct_with_committed,
+        status
+      });
+    }
+
+    // Sort: overruns first, then warnings, then by job_number
+    const statusOrder = { overrun: 0, warning: 1, ok: 2 };
+    jobs.sort((a, b) => (statusOrder[a.status] - statusOrder[b.status]) || a.job_number.localeCompare(b.job_number));
+
+    const overruns = jobs.filter(j => j.status === 'overrun').length;
+    const warnings = jobs.filter(j => j.status === 'warning').length;
+
+    res.json({
+      total_jobs:               jobs.length,
+      overruns,
+      warnings,
+      total_material_budget:    jobs.reduce((s, j) => s + j.material_budget,    0),
+      total_material_posted:    jobs.reduce((s, j) => s + j.material_posted,    0),
+      total_material_committed: jobs.reduce((s, j) => s + j.material_committed, 0),
+      jobs
+    });
   } catch (err) {
     console.error('Intel overview error:', err.message);
     res.status(500).json({ error: 'Failed to fetch material intelligence data' });
   }
 });
 
-// Per-job: budget vs actual by expense type (Labor, Material, Sub, Equipment, etc.)
+// Per-job: budget vs actual detail broken out by cost code / expense type
 app.get('/api/plexxis/intel/job/:jobNumber', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
   try {
-    const bva = await plexxis.getJobBudgetVsActual(req.params.jobNumber);
-    res.json({ job_number: req.params.jobNumber, bva });
+    const jobNumber = req.params.jobNumber;
+    const [bvaRows, projections] = await Promise.all([
+      plexxis.getJobBudgetVsActual(jobNumber),
+      plexxis.getJobCostProjections(jobNumber)
+    ]);
+
+    const proj = projections[0] || {};
+
+    function isMaterial(row) {
+      const et = (row.expense_type || '').toLowerCase();
+      const cc = (row.cost_code || '');
+      return et.includes('material') || cc.endsWith('.02');
+    }
+
+    const lines = bvaRows.map(row => {
+      const budget_revised    = row.cost_budget_revised || row.cost_budget_original || 0;
+      const actual_total      = row.cost_actual_total   || 0;
+      const actual_committed  = row.cost_actual_committed || 0;
+      const variance          = budget_revised - actual_total - actual_committed;
+      return {
+        cost_code:        row.cost_code      || '',
+        division:         row.division       || '',
+        expense_type:     row.expense_type   || '',
+        budget_revised,
+        actual_total,
+        actual_committed,
+        variance,
+        is_material:      isMaterial(row)
+      };
+    });
+
+    const totals = {
+      budget_revised:   lines.reduce((s, l) => s + l.budget_revised,   0),
+      actual_total:     lines.reduce((s, l) => s + l.actual_total,     0),
+      actual_committed: lines.reduce((s, l) => s + l.actual_committed, 0),
+      variance:         lines.reduce((s, l) => s + l.variance,         0),
+    };
+
+    res.json({
+      bva: {
+        job_name: proj.job_name || jobNumber,
+        lines,
+        totals
+      }
+    });
   } catch (err) {
     console.error('Intel job error:', err.message);
     res.status(500).json({ error: 'Failed to fetch job intel' });
