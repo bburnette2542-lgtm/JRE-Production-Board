@@ -672,7 +672,7 @@ function StoneTrackerView({apiFetch}){
                     <span>Billed: <strong>{fmtMoney(lot.invoiced)}</strong> ({lot.invoiced_pct}%)</span>
                     <span>Outstanding: <strong style={{color:"#dc2626"}}>{fmtMoney(lot.outstanding)}</strong></span>
                     <span>Margin: <strong style={{color:marginColor}}>{lot.margin_pct}%</strong></span>
-                    {lot.extras_count>0&&<span>Extras: <strong style={{color:"#d97706"}}>{lot.extras_count} ({fmtMoney(lot.extras_value)})</strong></span>}
+                    {lot.extras_count>0&&<span>Extras: <strong style={{color:"#d97706"}}>{lot.extras_count} ({fmtMoney(Math.abs(lot.extras_value))})</strong></span>}
                   </div>
                 </div>;
               })}
