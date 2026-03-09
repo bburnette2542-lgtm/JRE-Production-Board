@@ -116,11 +116,11 @@ function CrewTag({crew,laborType,compact}){
 
 // ── Edit Modal ──
 function EditModal({job,refData,onSave,onDelete,onClose,isAdmin}){
-  const[form,setForm]=useState({name:job.name,location:job.location||'',division:job.division,crew:job.crew||'',labor_type:job.labor_type||'',pm:job.pm,site_super:job.site_super||'',status:job.status,start_date:job.start_date,end_date:job.end_date,progress:job.progress,notes:job.notes||'',next_milestone:job.next_milestone||'',job_number:job.job_number||'',material_status:job.material_status||'not_started',material_path:job.material_path||'standard'});
+  const[form,setForm]=useState({name:job.name,location:job.location||'',division:job.division,crew:job.crew||'',labor_type:job.labor_type||'',pm:job.pm,site_super:job.site_super||'',status:job.status,start_date:job.start_date,end_date:job.end_date,progress:job.progress,notes:job.notes||'',next_milestone:job.next_milestone||'',job_number:job.job_number||'',material_status:job.material_status||'not_started',material_path:job.material_path||'standard',job_track:job.job_track||'A'});
   const[saving,setSaving]=useState(false);const[confirmDel,setConfirmDel]=useState(false);const[deleting,setDeleting]=useState(false);
   const crews=refData?.divisions?.[form.division]||[];const showLT=form.division==="Unit Masonry"&&form.crew;
   const S={inp:{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12},lbl:{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:2}};
-  async function handleSave(){setSaving(true);try{await onSave({...form,crew:form.crew||null,labor_type:(form.division==="Unit Masonry"&&form.crew)?(form.labor_type||"JRE"):null,site_super:form.site_super||null,progress:parseInt(form.progress)||0,job_number:form.job_number||null,material_status:form.material_status||'not_started',material_path:form.material_path||'standard'});onClose()}catch(e){alert(e.message)}setSaving(false)}
+  async function handleSave(){setSaving(true);try{await onSave({...form,crew:form.crew||null,labor_type:(form.division==="Unit Masonry"&&form.crew)?(form.labor_type||"JRE"):null,site_super:form.site_super||null,progress:parseInt(form.progress)||0,job_number:form.job_number||null,material_status:form.material_status||'not_started',material_path:form.material_path||'standard',job_track:form.job_track||'A'});onClose()}catch(e){alert(e.message)}setSaving(false)}
   return(<div style={{position:"fixed",inset:0,zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center"}} onClick={onClose}>
     <div style={{position:"fixed",inset:0,backgroundColor:"rgba(0,0,0,0.5)"}}/>
     <div onClick={e=>e.stopPropagation()} style={{position:"relative",backgroundColor:"white",borderRadius:12,padding:24,width:520,maxHeight:"90vh",overflowY:"auto",boxShadow:"0 20px 60px rgba(0,0,0,0.3)"}}>
@@ -129,6 +129,13 @@ function EditModal({job,refData,onSave,onDelete,onClose,isAdmin}){
         <div style={{gridColumn:"1/3"}}><div style={S.lbl}>Job Name</div><input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} style={S.inp}/></div>
         <div><div style={S.lbl}>Job Number</div><input value={form.job_number} onChange={e=>setForm({...form,job_number:e.target.value})} style={{...S.inp,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}} placeholder="e.g. 126-001"/></div>
         <div><div style={S.lbl}>Location</div><input value={form.location} onChange={e=>setForm({...form,location:e.target.value})} style={S.inp}/></div>
+        <div style={{gridColumn:"1/3"}}><div style={S.lbl}>Contract Track <span style={{fontWeight:400,color:"#9ca3af",textTransform:"none",letterSpacing:0}}>(auto-detected from Plexxis when job number is saved)</span></div>
+          <div style={{display:"flex",gap:8,paddingTop:4}}>
+            {[{v:'A',label:'Track A — Lump Sum / GMP',bg:'#f0fdf4',color:'#16a34a',border:'#bbf7d0'},{v:'B',label:'Track B — T&M',bg:'#fffbeb',color:'#d97706',border:'#fde68a'},{v:'C',label:'Track C — Builder PO',bg:'#eff6ff',color:'#2563eb',border:'#bfdbfe'}].map(t=>(
+              <div key={t.v} style={{padding:"4px 10px",borderRadius:6,border:`1px solid ${form.job_track===t.v?t.border:'#e5e7eb'}`,background:form.job_track===t.v?t.bg:'white',color:form.job_track===t.v?t.color:'#9ca3af',fontSize:11,fontWeight:form.job_track===t.v?700:400,cursor:"pointer"}} onClick={()=>setForm({...form,job_track:t.v})}>{t.label}</div>
+            ))}
+          </div>
+        </div>
         <div><div style={S.lbl}>Job Type</div><select value={form.division} onChange={e=>setForm({...form,division:e.target.value,crew:"",labor_type:""})} style={S.inp}>{Object.keys(DIVISIONS).map(d=><option key={d}>{d}</option>)}</select></div>
         <div><div style={S.lbl}>PM</div><select value={form.pm} onChange={e=>setForm({...form,pm:e.target.value})} style={S.inp}>{!(refData?.pms||[]).includes(form.pm)&&<option value={form.pm}>{form.pm} (update)</option>}{(refData?.pms||[]).map(p=><option key={p}>{p}</option>)}</select></div>
         <div><div style={S.lbl}>Site Super</div><input value={form.site_super} onChange={e=>setForm({...form,site_super:e.target.value})} style={S.inp} placeholder="e.g. R. Dawson"/></div>
@@ -280,7 +287,11 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user,a
     <div style={{height:3,backgroundColor:d.color}}/>
     <div style={{padding:"12px 14px"}} onClick={onToggle}>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
-        <span style={{fontSize:9,fontWeight:700,padding:"2px 7px",borderRadius:4,backgroundColor:d.bg,color:d.color,textTransform:"uppercase",letterSpacing:"0.06em"}}>{job.division}</span>
+        <div style={{display:"flex",gap:5,alignItems:"center"}}>
+          <span style={{fontSize:9,fontWeight:700,padding:"2px 7px",borderRadius:4,backgroundColor:d.bg,color:d.color,textTransform:"uppercase",letterSpacing:"0.06em"}}>{job.division}</span>
+          {job.job_track==='B'&&<span style={{fontSize:9,fontWeight:700,padding:"2px 6px",borderRadius:4,backgroundColor:"#fffbeb",color:"#d97706",textTransform:"uppercase",letterSpacing:"0.06em",border:"1px solid #fde68a"}}>T&M</span>}
+          {job.job_track==='C'&&<span style={{fontSize:9,fontWeight:700,padding:"2px 6px",borderRadius:4,backgroundColor:"#eff6ff",color:"#2563eb",textTransform:"uppercase",letterSpacing:"0.06em",border:"1px solid #bfdbfe"}}>Builder PO</span>}
+        </div>
         <span style={{fontSize:10,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:dl<14&&job.status!=="pending"?"#dc2626":"#6b7280"}}>{job.status==="pending"?`${dl}d to mob`:`${dl}d left`}</span>
       </div>
       <div style={{fontSize:14,fontWeight:700,color:"#111827",lineHeight:1.3,marginBottom:2}}>{job.name}</div>
