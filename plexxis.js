@@ -51,7 +51,7 @@ async function getToken() {
 // ── Generic paginated fetch ──
 async function plexxisFetch(endpoint, params = {}) {
   const token = await getToken();
-  const PAGE_SIZE = 500;
+  const PAGE_SIZE = 1000;
   const qParam = Object.keys(params).length
     ? '&q=' + encodeURIComponent(JSON.stringify(params))
     : '';
