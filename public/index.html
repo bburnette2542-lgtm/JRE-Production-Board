@@ -463,7 +463,8 @@ function GenesisPanel({jobId,apiFetch}){
     setLoading(false);
   }
 
-  function handleOpen(){
+  function handleOpen(e){
+    e.stopPropagation();
     if(!open)load();
     setOpen(o=>!o);
   }
