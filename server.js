@@ -1557,7 +1557,7 @@ const DIVISION_PREFIX = {
   'Coatings':                         '4',
   'Commercial & Residential Repairs': '5',
   'Stone':                            '6',
-  'Package Projects':                 '7',
+  'Package Project':                  '7',
 };
 
 // Budget placeholder ranges — T&M or unknown-value jobs
