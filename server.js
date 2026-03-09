@@ -1235,23 +1235,31 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
       });
       const itemId = itemResult.lastInsertRowid;
 
-      for (const line of materialLines) {
-        stmts.createBillingSovLine.run({
-          cycle_id:           cycleId,
-          item_id:            itemId,
-          job_id:             job.id,
-          job_number:         job.job_number || null,
-          pb_detail_id:       line.pb_detail_id       || null,
-          seq:                line.seq                 || null,
-          group_name:         line.group_name          || null,
-          description:        line.description         || null,
-          contract_ref:       line.contract_ref        || null,
-          contract_type:      line.contract_type       || null,
-          total_subcontract:  line.total_subcontract   || 0,
-          total_approved:     line.total_approved      || 0,
-          outstanding_amount: line.outstanding_amount  || 0,
-          billable_amount:    (line.outstanding_amount || 0) * aggPct,
-        });
+      // SOV line detail — non-fatal: requires billing_sov_lines table in db.js
+      // If table not yet deployed, items and cycle totals still write correctly
+      if (stmts.createBillingSovLine) {
+        try {
+          for (const line of materialLines) {
+            stmts.createBillingSovLine.run({
+              cycle_id:           cycleId,
+              item_id:            itemId,
+              job_id:             job.id,
+              job_number:         job.job_number || null,
+              pb_detail_id:       line.pb_detail_id       || null,
+              seq:                line.seq                 || null,
+              group_name:         line.group_name          || null,
+              description:        line.description         || null,
+              contract_ref:       line.contract_ref        || null,
+              contract_type:      line.contract_type       || null,
+              total_subcontract:  line.total_subcontract   || 0,
+              total_approved:     line.total_approved      || 0,
+              outstanding_amount: line.outstanding_amount  || 0,
+              billable_amount:    (line.outstanding_amount || 0) * aggPct,
+            });
+          }
+        } catch (sovErr) {
+          console.warn(`SOV line insert skipped for ${job.job_number}: ${sovErr.message}`);
+        }
       }
     }
 
