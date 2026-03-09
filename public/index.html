@@ -261,11 +261,11 @@ function FinancialPanel({jobNumber}){
   return(<div style={{padding:"10px 12px",borderRadius:8,border:"1px solid #e0e7ff",backgroundColor:"#f8faff",marginBottom:8}}>
     <div style={{fontSize:11,fontWeight:700,color:"#4338ca",textTransform:"uppercase",marginBottom:8}}>Financials</div>
     <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:6,fontSize:11}}>
-      <div><span style={{color:"#6b7280"}}>Contract: </span><strong style={{fontFamily:"'IBM Plex Mono',monospace"}}>{contract?fmtMoney(contract):"—"}</strong></div>
+      <div><span style={{color:"#6b7280"}}>Contract: </span><strong style={{fontFamily:"'IBM Plex Mono',monospace",color:contract?undefined:"#d97706"}}>{contract?fmtMoney(contract):"Not set in Plexxis"}</strong></div>
       <div><span style={{color:"#6b7280"}}>Budget Cost: </span><strong style={{fontFamily:"'IBM Plex Mono',monospace"}}>{budgetCost?fmtMoney(budgetCost):"—"}</strong></div>
-      <div><span style={{color:"#6b7280"}}>Margin: </span><strong style={{fontFamily:"'IBM Plex Mono',monospace",color:marginColor}}>{contract?`${marginPct}% (${fmtMoney(marginDollars)})`:"—"}</strong></div>
-      <div><span style={{color:"#6b7280"}}>Billed: </span><strong style={{fontFamily:"'IBM Plex Mono',monospace",color:billedColor}}>{billed?`${fmtMoney(billed)} (${billedPct}%)`:"—"}</strong></div>
-      <div><span style={{color:"#6b7280"}}>Outstanding: </span><strong style={{fontFamily:"'IBM Plex Mono',monospace",color:"#dc2626"}}>{outstanding?fmtMoney(outstanding):"—"}</strong></div>
+      <div><span style={{color:"#6b7280"}}>Margin: </span><strong style={{fontFamily:"'IBM Plex Mono',monospace",color:contract?marginColor:"#9ca3af"}}>{contract?`${marginPct}% (${fmtMoney(marginDollars)})`:"—"}</strong></div>
+      <div><span style={{color:"#6b7280"}}>Billed: </span><strong style={{fontFamily:"'IBM Plex Mono',monospace",color:billed?billedColor:undefined}}>{billed?`${fmtMoney(billed)}${contract?` (${billedPct}%)`:""}`:"—"}</strong></div>
+      <div><span style={{color:"#6b7280"}}>Outstanding: </span><strong style={{fontFamily:"'IBM Plex Mono',monospace",color:outstanding?"#dc2626":undefined}}>{outstanding?fmtMoney(outstanding):"—"}</strong></div>
     </div>
     {/* Billing progress bar */}
     <div style={{marginTop:8}}>
