@@ -51,20 +51,25 @@ async function getToken() {
 // ── Generic paginated fetch ──
 async function plexxisFetch(endpoint, params = {}) {
   const token = await getToken();
-  const queryParts = ['limit=500'];
-  if (Object.keys(params).length) {
-    queryParts.push('q=' + encodeURIComponent(JSON.stringify(params)));
-  }
+  const PAGE_SIZE = 500;
+  const qParam = Object.keys(params).length
+    ? '&q=' + encodeURIComponent(JSON.stringify(params))
+    : '';
 
-  let url = PLEXXIS_BASE + endpoint + '?' + queryParts.join('&');
   let items = [];
+  let offset = 0;
+  let hasMore = true;
 
-  while (url) {
+  while (hasMore) {
+    const url = `${PLEXXIS_BASE}${endpoint}?limit=${PAGE_SIZE}&offset=${offset}${qParam}`;
     const resp = await fetch(url, { headers: { 'Authorization': 'Bearer ' + token } });
     if (!resp.ok) throw new Error(`Plexxis API error ${resp.status} on ${endpoint}`);
     const data = await resp.json();
-    items = items.concat(data.items || []);
-    url = (data.hasMore && data.next) ? (data.next.$ref || data.next) : null;
+    const page = data.items || [];
+    items = items.concat(page);
+    // Plexxis returns hasMore:true but sometimes omits the next link — use manual offset
+    hasMore = data.hasMore === true && page.length === PAGE_SIZE;
+    offset += PAGE_SIZE;
   }
 
   return items;
