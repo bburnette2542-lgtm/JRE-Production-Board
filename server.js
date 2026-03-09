@@ -548,6 +548,17 @@ app.get('/api/plexxis/raw-stone-debug/:jobNumber', requireAuth, async (req, res)
   }
 });
 
+// DEBUG: raw contracts for a job — verify field names (status, outstanding_amount, etc.)
+app.get('/api/plexxis/raw-contracts/:jobNumber', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+  try {
+    const data = await plexxis.getJobContracts(req.params.jobNumber);
+    res.json({ count: data.length, all_keys: data[0] ? Object.keys(data[0]) : [], items: data });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // DEBUG: raw cost_projections payload — verify field names from Plexxis
 app.get('/api/plexxis/raw-projections/:jobNumber', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
