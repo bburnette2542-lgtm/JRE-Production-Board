@@ -567,6 +567,71 @@ function clearCache() {
 }
 
 // ═══════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════
+// WRITE UTILITIES — POST/upsert to Plexxis
+// ═══════════════════════════════════════════════════════
+
+async function plexxisPost(endpoint, payload) {
+  const token = await getToken();
+  const url = `${PLEXXIS_BASE}${endpoint}`;
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Authorization': 'Bearer ' + token,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) {
+    const text = await resp.text();
+    throw new Error(`Plexxis POST ${endpoint} failed ${resp.status}: ${text}`);
+  }
+  return resp.json();
+}
+
+// Generate the next sequential job number for a given trade prefix
+// Standard format: {prefix}{YY}-{NNN}  e.g.  526-001
+// T&M format:      {prefix}{YY}T-{NNN} e.g.  526T-001
+async function getNextJobNumber(prefix, isTM = false) {
+  const yy = String(new Date().getFullYear()).slice(-2);
+  const base = isTM ? `${prefix}${yy}T` : `${prefix}${yy}`;
+
+  // Fetch all jobs whose number starts with this base
+  const jobs = await plexxisFetch('/jobs', {
+    job_number: { $like: `${base}-%` }
+  });
+
+  let maxSeq = 0;
+  for (const j of jobs) {
+    const match = (j.job_number || '').match(/-(\d+)$/);
+    if (match) maxSeq = Math.max(maxSeq, parseInt(match[1], 10));
+  }
+
+  const next = String(maxSeq + 1).padStart(3, '0');
+  return `${base}-${next}`;
+}
+
+// Fetch a single job record from Plexxis by job number
+// Used for track auto-detection (reads job_type field)
+async function getJobByNumber(jobNumber) {
+  const results = await plexxisFetch('/jobs', {
+    job_number: { $eq: jobNumber }
+  });
+  return results[0] || null;
+}
+
+// Map Plexxis job_type to board track
+// Track A = Lump Sum / GMP / Commercial
+// Track B = Time & Material
+// Track C = Residential / Builder PO
+function detectTrackFromJobType(jobType) {
+  if (!jobType) return 'A';
+  const t = jobType.toLowerCase();
+  if (t.includes('time') || t.includes('material') || t === 't&m') return 'B';
+  if (t === 'residential') return 'C';
+  return 'A';
+}
+
 // EXPORTS
 // ═══════════════════════════════════════════════════════
 module.exports = {
@@ -598,5 +663,7 @@ module.exports = {
   getUnderperformers, getJobFinancialSummary,
   getUnbilledLots, getStoneSummary,
   // Utility
-  clearCache
+  clearCache,
+  // Write / Job Creation
+  plexxisPost, getNextJobNumber, getJobByNumber, detectTrackFromJobType,
 };
