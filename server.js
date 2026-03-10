@@ -701,6 +701,76 @@ app.get('/api/billing/debug-sov/:jobNumber', requireAuth, async (req, res) => {
   }
 });
 
+// DEBUG: Package Project trade structure — for a multi-trade job, shows whether SOV lines
+// can be split by trade via group_name or contract_ref → /contracts → subsection
+// Run this against a Package Project job (e.g. 725-010 CBH) to see how SOV lines are grouped
+// Returns: unique group_names on SOV, contracts list with subsection fields, cross-reference
+app.get('/api/billing/debug-trade-structure/:jobNumber', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+  try {
+    const jobNumber = req.params.jobNumber;
+    const [details, contracts, subsections] = await Promise.all([
+      plexxis.getJobProgressBillingDetails(jobNumber),
+      plexxis.getJobContracts(jobNumber),
+      plexxis.getJobSubsections(jobNumber),
+    ]);
+
+    const latest = details.filter(d => d.pb_detail_id === d.latest_rev_pb_detail_id);
+
+    // What are the unique group_names on SOV lines?
+    const groupNames = [...new Set(latest.map(l => l.group_name).filter(Boolean))];
+
+    // What are the unique contract_refs on SOV lines?
+    const contractRefs = [...new Set(latest.map(l => l.contract_ref).filter(Boolean))];
+
+    // For each group_name, what's the outstanding sum?
+    const byGroup = {};
+    for (const l of latest) {
+      const g = l.group_name || '__no_group__';
+      if (!byGroup[g]) byGroup[g] = { count: 0, outstanding_total: 0, sample_descriptions: [] };
+      byGroup[g].count++;
+      byGroup[g].outstanding_total += (l.outstanding_amount || 0);
+      if (byGroup[g].sample_descriptions.length < 3) byGroup[g].sample_descriptions.push(l.description);
+    }
+
+    res.json({
+      job_number:     jobNumber,
+      sov_rows_total: details.length,
+      sov_rows_latest: latest.length,
+      // KEY: are there distinct group_names per trade?
+      unique_group_names: groupNames,
+      // KEY: are there distinct contract_refs per trade?
+      unique_contract_refs_count: contractRefs.length,
+      unique_contract_refs:       contractRefs,
+      // Outstanding $ grouped by group_name — does each trade have its own group?
+      outstanding_by_group: byGroup,
+      // Contracts from /contracts — look for division, subsection_code, description fields
+      contracts_count: contracts.length,
+      contracts_fields: contracts[0] ? Object.keys(contracts[0]).sort() : [],
+      contracts_sample: contracts.slice(0, 10).map(c => ({
+        contract_id:        c.contract_id,
+        description:        c.description,
+        contract_type:      c.contract_type,
+        subsection_code:    c.subsection_code,
+        subsection_name:    c.subsection_name,
+        division:           c.division,
+        contract_value:     c.contract_value,
+        total_subcontract:  c.total_subcontract,
+      })),
+      // Subsections from /job_subsections — might show trade breakdown
+      subsections_count:  subsections.length,
+      subsections_fields: subsections[0] ? Object.keys(subsections[0]).sort() : [],
+      subsections:        subsections.map(s => ({
+        subsection_code: s.subsection_code,
+        subsection_name: s.subsection_name || s.name,
+        sequence:        s.sequence,
+      })),
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // DEBUG: probe invoice_billings endpoint — stone lots use invoice billing not progress billing
 app.get('/api/plexxis/raw-invoice-billings/:jobNumber', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
