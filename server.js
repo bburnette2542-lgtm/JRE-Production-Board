@@ -1309,26 +1309,26 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
 
     const allEligibleJobs = stmts.getBillableJobs.all();
 
-    // Deduplicate by job_number. Package Projects have one parent + N child jobs all sharing
-    // the same job_number. Without dedup the engine hits Plexxis once per child and creates
-    // one billing item per trade — inflating totals by Nx.
-    // Strategy: prefer the parent (no parent_id); fall back to first occurrence.
-    const jobsByNumber = new Map();
+    // Deduplicate by job_number|division.
+    // Key includes division so Package Project children (each a different trade on the same
+    // job_number) each get their own billing item. Without the division suffix, only the first
+    // qualifying child would be kept and the rest silently dropped (e.g. VA Home Masonry lost).
+    // Simple standalone jobs have a unique job_number so the key is effectively just job_number.
+    const jobsByKey = new Map();
     for (const job of allEligibleJobs) {
       if (!job.job_number) {
         // No job_number → include as-is (board-only job, won't call Plexxis)
-        jobsByNumber.set(`__id_${job.id}`, job);
+        jobsByKey.set(`__id_${job.id}`, job);
         continue;
       }
-      const existing = jobsByNumber.get(job.job_number);
-      if (!existing || (!job.parent_id && existing.parent_id)) {
-        // Prefer the parent row (parent_id IS NULL) over any child
-        jobsByNumber.set(job.job_number, job);
+      const key = `${job.job_number}|${job.division}`;
+      if (!jobsByKey.has(key)) {
+        jobsByKey.set(key, job);
       }
     }
-    const eligibleJobs = Array.from(jobsByNumber.values());
+    const eligibleJobs = Array.from(jobsByKey.values());
     if (allEligibleJobs.length !== eligibleJobs.length) {
-      console.log(`Billing: deduped ${allEligibleJobs.length} eligible rows → ${eligibleJobs.length} unique jobs (${allEligibleJobs.length - eligibleJobs.length} child/duplicate rows removed)`);
+      console.log(`Billing: deduped ${allEligibleJobs.length} eligible rows → ${eligibleJobs.length} unique job+trade combos (${allEligibleJobs.length - eligibleJobs.length} true duplicates removed)`);
     }
 
     const cycleResult = stmts.createBillingCycle.run({
@@ -2094,12 +2094,13 @@ app.get('/api/bids', requireAuth, async (req, res) => {
 // PUT /api/bids/:eventId — Update local metadata for a bid (result, estimator, division, notes, amount)
 app.put('/api/bids/:eventId', requireAuth, (req, res) => {
   const { eventId } = req.params;
-  const { result, estimator, division, estimated_amount, board_notes } = req.body;
+  const { result, estimator, co_estimators, division, estimated_amount, board_notes } = req.body;
   try {
     stmts.upsertBid.run({
       event_id: eventId,
       result: result || null,
       estimator: estimator || null,
+      co_estimators: co_estimators || null,
       division: division || null,
       estimated_amount: estimated_amount || null,
       board_notes: board_notes || null,
