@@ -459,7 +459,7 @@ function CalendarView({jobs,calMode,setCalMode}){
         <button onClick={()=>{const d=today();const day=d.getDay();setWeekStart(addDays(d,day===0?-6:1-day))}} style={{padding:"4px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",cursor:"pointer",fontSize:11,fontWeight:600,color:"#6b7280"}}>This Week</button>
       </>)}
       <div style={{flex:1}}/>
-      <button onClick={()=>window.print()} style={{padding:"4px 10px",borderRadius:5,border:"1px solid #d1d5db",background:"white",fontSize:11,fontWeight:600,cursor:"pointer",color:"#374151"}}>\u{1F5A8} Print</button>
+      <button onClick={()=>window.print()} style={{padding:"4px 10px",borderRadius:5,border:"1px solid #d1d5db",background:"white",fontSize:11,fontWeight:600,cursor:"pointer",color:"#374151"}}>🖨 Print</button>
     </div>
     {calMode==="month"&&(<div style={{backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb",overflow:"hidden"}}>
       <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)"}}>{["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(d=>(<div key={d} style={{padding:"8px 4px",textAlign:"center",fontSize:10,fontWeight:700,color:"#6b7280",textTransform:"uppercase",borderBottom:"1px solid #e5e7eb",backgroundColor:"#f9fafb"}}>{d}</div>))}</div>
