@@ -1327,6 +1327,7 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
         let materialLines = [];
         let totalOutstanding = 0;
         let costToRelease = 0;
+        let neverBilled = false;
 
         if (job.job_number && plexxis) {
           try {
@@ -1335,9 +1336,33 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
             // per billing application per SOV line. Jobs billed multiple times (e.g. Seminole) will
             // have duplicate lines — summing all of them inflates outstanding amounts by Nx.
             const details = await plexxis.getJobProgressBillingDetails(job.job_number);
-            const latestDetails = details.filter(d => d.pb_detail_id === d.latest_rev_pb_detail_id);
-            materialLines = latestDetails.filter(isMaterialSovLine);
-            totalOutstanding = materialLines.reduce((s, l) => s + (l.outstanding_amount || 0), 0);
+
+            if (details.length > 0) {
+              // Normal path: job has at least one billing application — deduplicate to latest revision
+              const latestDetails = details.filter(d => d.pb_detail_id === d.latest_rev_pb_detail_id);
+              materialLines = latestDetails.filter(isMaterialSovLine);
+              totalOutstanding = materialLines.reduce((s, l) => s + (l.outstanding_amount || 0), 0);
+            } else {
+              // Never-billed fallback: /progress_billing_details returns zero rows when no
+              // billing application has ever been created for this job in Plexxis.
+              // Fall back to /contracts to get the full scheduled value per SOV line.
+              // Since nothing has been billed yet, outstanding = full contract_value.
+              neverBilled = true;
+              const contracts = await plexxis.getJobContracts(job.job_number);
+              // Map contract fields → same shape isMaterialSovLine expects
+              const contractLines = contracts.map(c => ({
+                description:        c.description         || c.contract_description || c.subsection_name || '',
+                contract_type:      c.contract_type       || c.contract_style       || '',
+                outstanding_amount: c.contract_value      || c.total_subcontract    || 0,
+              }));
+              materialLines = contractLines.filter(isMaterialSovLine);
+              totalOutstanding = materialLines.reduce((s, l) => s + (l.outstanding_amount || 0), 0);
+              if (totalOutstanding > 0) {
+                console.log(`Billing: never-billed fallback OK for ${job.job_number} — ${materialLines.length} contract line(s), $${Math.round(totalOutstanding).toLocaleString()} billable`);
+              } else {
+                console.log(`Billing: never-billed fallback for ${job.job_number} — no material contract lines found (${contracts.length} total contracts)`);
+              }
+            }
           } catch (e) {
             console.warn(`Billing: skipped SOV fetch for ${job.job_number}: ${e.message}`);
           }
@@ -1360,7 +1385,7 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
         const marginAmount   = billableAmount   - costAmount;
         const marginPct      = billableAmount > 0 ? (marginAmount / billableAmount) * 100 : 0;
 
-        items.push({ job, materialLines, totalOutstanding, costToRelease, billableAmount, costAmount, marginAmount, marginPct });
+        items.push({ job, materialLines, totalOutstanding, costToRelease, billableAmount, costAmount, marginAmount, marginPct, neverBilled });
         totalBillable += billableAmount;
         totalCost     += costAmount;
         totalMargin   += marginAmount;
@@ -1368,7 +1393,7 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
     }
 
     // Insert job-level items and their SOV lines
-    for (const { job, materialLines, totalOutstanding, costToRelease, billableAmount, costAmount, marginAmount, marginPct } of items) {
+    for (const { job, materialLines, totalOutstanding, costToRelease, billableAmount, costAmount, marginAmount, marginPct, neverBilled } of items) {
       const itemResult = stmts.createBillingItem.run({
         cycle_id:        cycleId,
         job_id:          job.id,
@@ -1383,13 +1408,13 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
         margin_amount:   marginAmount,
         margin_pct:      marginPct,
         item_status:     'pending',
-        notes:           null
+        notes:           neverBilled ? '⚠️ No prior pay app in Plexxis — amounts from contract scheduled values' : null
       });
       const itemId = itemResult.lastInsertRowid;
 
-      // SOV line detail — non-fatal: requires billing_sov_lines table in db.js
-      // If table not yet deployed, items and cycle totals still write correctly
-      if (stmts.createBillingSovLine) {
+      // SOV line detail — skipped for never-billed jobs (no pb_detail_id available from contracts)
+      // Only write SOV lines when we have real progress billing detail IDs
+      if (!neverBilled && stmts.createBillingSovLine) {
         try {
           for (const line of materialLines) {
             stmts.createBillingSovLine.run({
