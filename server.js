@@ -1465,6 +1465,43 @@ function isMaterialSovLine(line) {
   return false;
 }
 
+// Maps board division names → Plexxis SOV group_name values
+// SOV lines on Package Project jobs carry a group_name per trade (e.g. "EIFS", "Siding & Trim").
+// This map lets the billing engine scope Mat. Billable to the correct trade's SOV lines,
+// preventing multi-trade jobs (CBH, VA Home) from showing the same full-job total on every trade row.
+// Fallback: if no group_name matches are found (single-trade jobs, null group_names),
+//           the engine uses all material lines — same behavior as before this fix.
+const DIVISION_TO_SOV_GROUP = {
+  'Unit Masonry':        ['Unit Masonry'],
+  'EIFS/Stucco':         ['EIFS', 'EIFS/Stucco', 'EIFS & Stucco', 'Stucco'],
+  'Siding & Trim':       ['Siding & Trim', 'Siding'],
+  'Air & Water Barrier': ['Air & Water Barrier', 'AWB', 'Air and Water Barrier'],
+  'Joint Sealants':      ['Joint Sealants', 'Sealants', 'Joint Sealant'],
+  'Waterproofing':       ['Waterproofing', 'Damp Proofing', 'Dampproofing'],
+  'Stone':               ['Stone', 'Stone Veneer', 'Masonry Stone'],
+  'Comm/Res Repairs':    ['Repairs', 'Comm/Res Repairs', 'Repair'],
+};
+
+// Scope an array of SOV material lines to a specific board division using group_name.
+// Returns: filtered subset if any lines match the division's known group_names,
+//          OR the original array unchanged if no match (safe fallback for single-trade jobs).
+function scopeMaterialLinesByTrade(materialLines, division) {
+  const sovGroups = DIVISION_TO_SOV_GROUP[division];
+  if (!sovGroups) return materialLines; // unmapped division (Package Project etc.) — use all
+
+  const lower = sovGroups.map(g => g.toLowerCase());
+  const filtered = materialLines.filter(l => {
+    const g = (l.group_name || '').toLowerCase();
+    return g && lower.some(sg => g === sg || g.includes(sg) || sg.includes(g));
+  });
+
+  if (filtered.length > 0) return filtered; // scoped — only this trade's SOV lines
+
+  // No group_name matches: single-trade job, group_names null, or Plexxis not yet tagging
+  // this job's SOV. Fall back to all material lines so nothing breaks.
+  return materialLines;
+}
+
 // Create new billing cycle
 app.post('/api/billing/cycles', requireAuth, async (req, res) => {
   try {
@@ -1532,7 +1569,14 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
             if (details.length > 0) {
               // Normal path: job has at least one billing application — deduplicate to latest revision
               const latestDetails = details.filter(d => d.pb_detail_id === d.latest_rev_pb_detail_id);
-              materialLines = latestDetails.filter(isMaterialSovLine);
+              const allMatLines = latestDetails.filter(isMaterialSovLine);
+              // Scope to this trade's SOV lines via group_name.
+              // Package Project jobs have distinct group_names per trade (e.g. "EIFS", "Siding & Trim").
+              // Single-trade jobs fall back to all material lines (scopeMaterialLinesByTrade returns original).
+              materialLines = scopeMaterialLinesByTrade(allMatLines, job.division);
+              if (materialLines.length !== allMatLines.length) {
+                console.log(`Billing SOV scope: ${job.job_number} ${job.division} → ${materialLines.length}/${allMatLines.length} lines (group_name filter applied)`);
+              }
               totalOutstanding = materialLines.reduce((s, l) => s + (l.outstanding_amount || 0), 0);
             } else {
               // Never-billed fallback: /progress_billing_details returns zero rows when no billing
