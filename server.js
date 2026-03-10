@@ -1465,12 +1465,32 @@ function isMaterialSovLine(line) {
   return false;
 }
 
-// Maps board division names → Plexxis SOV group_name values
-// SOV lines on Package Project jobs carry a group_name per trade (e.g. "EIFS", "Siding & Trim").
-// This map lets the billing engine scope Mat. Billable to the correct trade's SOV lines,
-// preventing multi-trade jobs (CBH, VA Home) from showing the same full-job total on every trade row.
-// Fallback: if no group_name matches are found (single-trade jobs, null group_names),
-//           the engine uses all material lines — same behavior as before this fix.
+// ── SOV Trade Scoping — Two-Tier System ──────────────────────────────────────
+//
+// PROBLEM: Multi-trade jobs have one Plexxis job number but multiple board rows (one per trade).
+// The billing engine fetches ALL material SOV lines for the job number, so without scoping
+// every trade row gets the full-job Mat. Billable — double/triple-counting.
+//
+// SOLUTION: Two-tier filtering, applied in order:
+//
+//   Tier 1 — group_name matching (Package Project / CBH-style jobs)
+//     Plexxis SOV lines carry group_name = trade name (e.g. "EIFS", "Siding & Trim").
+//     Works when GCs/estimators structure the SOV by trade group.
+//
+//   Tier 2 — description keyword matching (Virginia Home-style jobs)
+//     Some GCs structure the SOV by building section (Main Building, East Wing, etc.)
+//     with each section containing all trades. group_name = "Main Building", not a trade.
+//     In this case, classify each line by parsing its description text.
+//     e.g. "Unit Masonry CMU - Material" → Unit Masonry
+//          "Fiber Cement Siding & Trim - Material" → Siding & Trim
+//          "CI,Flashings, & Girt System - Material" → Siding & Trim
+//
+//   Fallback — return all material lines unchanged
+//     Single-trade jobs where the full SOV is already scoped to one trade.
+//     Also fires if both tiers return 0 matches (safe, same behavior as pre-scoping).
+// ─────────────────────────────────────────────────────────────────────────────
+
+// TIER 1: Board division → Plexxis SOV group_name aliases
 const DIVISION_TO_SOV_GROUP = {
   'Unit Masonry':        ['Unit Masonry'],
   'EIFS/Stucco':         ['EIFS', 'EIFS/Stucco', 'EIFS & Stucco', 'Stucco'],
@@ -1482,23 +1502,48 @@ const DIVISION_TO_SOV_GROUP = {
   'Comm/Res Repairs':    ['Repairs', 'Comm/Res Repairs', 'Repair'],
 };
 
-// Scope an array of SOV material lines to a specific board division using group_name.
-// Returns: filtered subset if any lines match the division's known group_names,
-//          OR the original array unchanged if no match (safe fallback for single-trade jobs).
+// TIER 2: Board division → SOV line description keywords (lowercase)
+// Order matters within arrays — more specific phrases listed first.
+// CI/Flashings/Girt System maps to Siding & Trim (it's part of the exterior cladding assembly).
+const DESCRIPTION_TRADE_KEYWORDS = {
+  'Unit Masonry':        ['unit masonry', 'masonry cmu', 'masonry brick', 'cmu - material', 'brick veneer - material', 'brick veneer -  material'],
+  'EIFS/Stucco':         ['eifs', 'exterior insulation finish', 'stucco - material', 'etics'],
+  'Siding & Trim':       ['fiber cement siding', 'siding & trim', 'siding and trim', 'architectural millwork', 'decora exterior trim', 'knight wall', 'ci,flashings', 'ci, flashings', 'girt system', 'continuous insulation', 'ci+furring', 'fiber cement'],
+  'Air & Water Barrier': ['air & water barrier', 'air and water barrier', 'rollershield wrb', 'rollershield', 'fluid applied', 'air barrier - material', 'water barrier - material'],
+  'Joint Sealants':      ['sealant - material', 'joint sealant', 'caulking - material'],
+  'Waterproofing':       ['damp-proofing - material', 'damp proofing - material', 'dampproofing', 'waterproofing - material'],
+  'Stone':               ['stone veneer - material', 'stone masonry', 'adhered stone', 'natural stone'],
+  'Comm/Res Repairs':    ['repair - material', 'patching - material', 'restoration - material'],
+};
+
+// Scope SOV material lines to the correct trade.
+// Applies Tier 1 (group_name), then Tier 2 (description keywords), then fallback (all lines).
 function scopeMaterialLinesByTrade(materialLines, division) {
+  // ── Tier 1: group_name ──
   const sovGroups = DIVISION_TO_SOV_GROUP[division];
-  if (!sovGroups) return materialLines; // unmapped division (Package Project etc.) — use all
+  if (sovGroups) {
+    const lower = sovGroups.map(g => g.toLowerCase());
+    const byGroup = materialLines.filter(l => {
+      const g = (l.group_name || '').toLowerCase();
+      return g && lower.some(sg => g === sg || g.includes(sg) || sg.includes(g));
+    });
+    if (byGroup.length > 0) return byGroup;
+  }
 
-  const lower = sovGroups.map(g => g.toLowerCase());
-  const filtered = materialLines.filter(l => {
-    const g = (l.group_name || '').toLowerCase();
-    return g && lower.some(sg => g === sg || g.includes(sg) || sg.includes(g));
-  });
+  // ── Tier 2: description keywords ──
+  // Fires when group_names are building sections (not trades), or when group_name is null.
+  const keywords = DESCRIPTION_TRADE_KEYWORDS[division];
+  if (keywords) {
+    const byDesc = materialLines.filter(l => {
+      const desc = (l.description || '').toLowerCase();
+      return keywords.some(kw => desc.includes(kw));
+    });
+    if (byDesc.length > 0) return byDesc;
+  }
 
-  if (filtered.length > 0) return filtered; // scoped — only this trade's SOV lines
-
-  // No group_name matches: single-trade job, group_names null, or Plexxis not yet tagging
-  // this job's SOV. Fall back to all material lines so nothing breaks.
+  // ── Fallback: all material lines ──
+  // Single-trade job, unmapped division, or no keywords matched.
+  // Returns unchanged so the job still appears in the billing cycle.
   return materialLines;
 }
 
@@ -1575,7 +1620,7 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
               // Single-trade jobs fall back to all material lines (scopeMaterialLinesByTrade returns original).
               materialLines = scopeMaterialLinesByTrade(allMatLines, job.division);
               if (materialLines.length !== allMatLines.length) {
-                console.log(`Billing SOV scope: ${job.job_number} ${job.division} → ${materialLines.length}/${allMatLines.length} lines (group_name filter applied)`);
+                console.log(`Billing SOV scope: ${job.job_number} ${job.division} → ${materialLines.length}/${allMatLines.length} lines scoped (${materialLines.length === 0 ? 'FALLBACK-ALL' : 'trade-filtered'})`);
               }
               totalOutstanding = materialLines.reduce((s, l) => s + (l.outstanding_amount || 0), 0);
             } else {
