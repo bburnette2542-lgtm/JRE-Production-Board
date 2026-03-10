@@ -1307,7 +1307,29 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
     const target_date = `${cycle_year}-${String(cycle_month).padStart(2,'0')}-19`;
     const aggPct = Math.min(100, Math.max(0, Number(aggressiveness))) / 100;
 
-    const eligibleJobs = stmts.getBillableJobs.all();
+    const allEligibleJobs = stmts.getBillableJobs.all();
+
+    // Deduplicate by job_number. Package Projects have one parent + N child jobs all sharing
+    // the same job_number. Without dedup the engine hits Plexxis once per child and creates
+    // one billing item per trade — inflating totals by Nx.
+    // Strategy: prefer the parent (no parent_id); fall back to first occurrence.
+    const jobsByNumber = new Map();
+    for (const job of allEligibleJobs) {
+      if (!job.job_number) {
+        // No job_number → include as-is (board-only job, won't call Plexxis)
+        jobsByNumber.set(`__id_${job.id}`, job);
+        continue;
+      }
+      const existing = jobsByNumber.get(job.job_number);
+      if (!existing || (!job.parent_id && existing.parent_id)) {
+        // Prefer the parent row (parent_id IS NULL) over any child
+        jobsByNumber.set(job.job_number, job);
+      }
+    }
+    const eligibleJobs = Array.from(jobsByNumber.values());
+    if (allEligibleJobs.length !== eligibleJobs.length) {
+      console.log(`Billing: deduped ${allEligibleJobs.length} eligible rows → ${eligibleJobs.length} unique jobs (${allEligibleJobs.length - eligibleJobs.length} child/duplicate rows removed)`);
+    }
 
     const cycleResult = stmts.createBillingCycle.run({
       cycle_month, cycle_year, target_date,
@@ -1343,13 +1365,12 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
               materialLines = latestDetails.filter(isMaterialSovLine);
               totalOutstanding = materialLines.reduce((s, l) => s + (l.outstanding_amount || 0), 0);
             } else {
-              // Never-billed fallback: /progress_billing_details returns zero rows when no
-              // billing application has ever been created for this job in Plexxis.
-              // Fall back to /contracts to get the full scheduled value per SOV line.
-              // Since nothing has been billed yet, outstanding = full contract_value.
+              // Never-billed fallback: /progress_billing_details returns zero rows when no billing
+              // application has ever been created for this job in Plexxis.
+              // Fall back to /contracts scheduled values — since nothing has been billed yet,
+              // outstanding = full contract_value.
               neverBilled = true;
               const contracts = await plexxis.getJobContracts(job.job_number);
-              // Map contract fields → same shape isMaterialSovLine expects
               const contractLines = contracts.map(c => ({
                 description:        c.description         || c.contract_description || c.subsection_name || '',
                 contract_type:      c.contract_type       || c.contract_style       || '',
@@ -1360,7 +1381,7 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
               if (totalOutstanding > 0) {
                 console.log(`Billing: never-billed fallback OK for ${job.job_number} — ${materialLines.length} contract line(s), $${Math.round(totalOutstanding).toLocaleString()} billable`);
               } else {
-                console.log(`Billing: never-billed fallback for ${job.job_number} — no material contract lines found (${contracts.length} total contracts)`);
+                console.log(`Billing: never-billed fallback for ${job.job_number} — no material contract lines matched (${contracts.length} total contracts)`);
               }
             }
           } catch (e) {
@@ -1413,7 +1434,6 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
       const itemId = itemResult.lastInsertRowid;
 
       // SOV line detail — skipped for never-billed jobs (no pb_detail_id available from contracts)
-      // Only write SOV lines when we have real progress billing detail IDs
       if (!neverBilled && stmts.createBillingSovLine) {
         try {
           for (const line of materialLines) {
