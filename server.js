@@ -771,6 +771,142 @@ app.get('/api/billing/debug-trade-structure/:jobNumber', requireAuth, async (req
   }
 });
 
+// ═══════════════════════════════════════════════════════════════════════════
+// JOB BILLING HEALTH ENDPOINT
+// GET /api/billing/job-health/:jobNumber/:division
+//
+// Purpose: Live diagnostic for any job+trade combo. Surfaces data quality issues
+//   BEFORE they distort a billing cycle. As Plexxis data improves over time,
+//   flags should go quiet on their own — silence = clean data.
+//
+// Returns:
+//   sov_summary        — scheduled value, billed to date, outstanding, completion %
+//   ctr_analysis       — raw BVA cost, pro-rated CTR, already-recovered estimate
+//   margin_on_remaining — what JRE actually makes on the outstanding balance
+//   data_flags         — list of anomalies that may indicate Plexxis data issues
+//
+// Example flags:
+//   CTR_EXCEEDS_BILLABLE   — cost to release > outstanding (negative margin before billing)
+//   CTR_EXCEEDS_SCHEDULED  — raw BVA cost > total SOV scheduled value (usually a coding error)
+//   NO_SOV_LINES           — no material SOV lines found (job may not be set up in Plexxis)
+//   NO_BVA_COST            — no material BVA lines found (Sky may not have entered POs yet)
+//   HIGH_COMPLETION_LOW_COST — job is mostly billed but BVA cost is very low (POs missing?)
+//   COST_CODE_MISMATCH     — BVA cost codes don't match expected Rosetta Stone prefixes
+// ═══════════════════════════════════════════════════════════════════════════
+app.get('/api/billing/job-health/:jobNumber/:division', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+  try {
+    const jobNumber = decodeURIComponent(req.params.jobNumber);
+    const division  = decodeURIComponent(req.params.division);
+    const flags     = [];
+
+    // ── 1. SOV data ──
+    const details     = await plexxis.getJobProgressBillingDetails(jobNumber);
+    const latest      = details.length > 0
+      ? details.filter(d => d.pb_detail_id === d.latest_rev_pb_detail_id)
+      : [];
+    const allMatLines = latest.filter(isMaterialSovLine);
+    const matLines    = scopeMaterialLinesByTrade(allMatLines, division);
+
+    const totalScheduledValue = matLines.reduce((s, l) => s + (l.total_subcontract  || 0), 0);
+    const totalBilledToDate   = matLines.reduce((s, l) => s + (l.total_approved     || 0), 0);
+    const totalOutstanding    = matLines.reduce((s, l) => s + (l.outstanding_amount || 0), 0);
+    const completionPct       = totalScheduledValue > 0
+      ? (totalBilledToDate / totalScheduledValue) * 100
+      : 0;
+    const completionRatio     = totalScheduledValue > 0
+      ? Math.min(1, totalOutstanding / totalScheduledValue)
+      : 1;
+
+    if (matLines.length === 0) {
+      flags.push({ code: 'NO_SOV_LINES', message: `No material SOV lines found for ${division} on ${jobNumber}. Job may not have a billing application in Plexxis yet, or trade division may not match SOV structure.` });
+    }
+
+    // ── 2. BVA / CTR data ──
+    const rawMatCost    = await plexxis.getTradeMatCost(jobNumber, division);
+    const proRatedCtr   = rawMatCost * completionRatio;
+    const alreadyRecovered = rawMatCost - proRatedCtr;
+    const marginOnRemaining   = totalOutstanding - proRatedCtr;
+    const marginPct     = totalOutstanding > 0 ? (marginOnRemaining / totalOutstanding) * 100 : 0;
+
+    if (rawMatCost === 0 && totalScheduledValue > 0) {
+      flags.push({ code: 'NO_BVA_COST', message: `No material cost found in BVA for ${division} cost codes. Sky POs may not be entered in Plexxis yet.` });
+    }
+    if (rawMatCost > totalScheduledValue && totalScheduledValue > 0) {
+      flags.push({ code: 'CTR_EXCEEDS_SCHEDULED', message: `Raw BVA material cost ($${Math.round(rawMatCost).toLocaleString()}) exceeds total SOV scheduled value ($${Math.round(totalScheduledValue).toLocaleString()}). Likely cost code mismatch in Plexxis — material POs may be coded to wrong trade.` });
+    }
+    if (proRatedCtr > totalOutstanding && totalOutstanding > 0) {
+      flags.push({ code: 'CTR_EXCEEDS_BILLABLE', message: `Pro-rated CTR ($${Math.round(proRatedCtr).toLocaleString()}) exceeds outstanding billable ($${Math.round(totalOutstanding).toLocaleString()}). Negative margin on remaining work.` });
+    }
+    if (completionPct > 70 && rawMatCost < totalScheduledValue * 0.3) {
+      flags.push({ code: 'HIGH_COMPLETION_LOW_COST', message: `Job is ${completionPct.toFixed(0)}% billed but BVA material cost is only $${Math.round(rawMatCost).toLocaleString()} vs $${Math.round(totalScheduledValue).toLocaleString()} scheduled. POs may be missing from Plexxis.` });
+    }
+
+    // ── 3. Cost code audit ──
+    const prefixes = plexxis.getDivisionCostCodePrefixes(division);
+    const bva      = await plexxis.getJobBudgetVsActual(jobNumber);
+    const allMatBva = bva.filter(l => (l.expense_type || '').toLowerCase().includes('material'));
+    const unexpectedCodes = prefixes
+      ? allMatBva
+          .filter(l => !prefixes.some(p => (l.cost_code || '').startsWith(p)))
+          .filter(l => (l.cost_actual_posted || 0) + (l.cost_actual_committed || 0) > 0)
+          .map(l => ({
+            cost_code:  l.cost_code,
+            amount:     (l.cost_actual_posted || 0) + (l.cost_actual_committed || 0),
+          }))
+      : [];
+
+    if (unexpectedCodes.length > 0) {
+      const total = unexpectedCodes.reduce((s, l) => s + l.amount, 0);
+      flags.push({ code: 'UNEXPECTED_COST_CODES', message: `$${Math.round(total).toLocaleString()} of material cost is posted to cost codes outside the expected ${division} prefixes (${(prefixes || []).join(', ')}). May indicate mis-coded POs.`, codes: unexpectedCodes });
+    }
+
+    res.json({
+      job_number: jobNumber,
+      division,
+      health:     flags.length === 0 ? 'CLEAN' : flags.some(f => ['CTR_EXCEEDS_SCHEDULED','NO_SOV_LINES'].includes(f.code)) ? 'ERROR' : 'WARNING',
+
+      sov_summary: {
+        total_scheduled_value: totalScheduledValue,
+        total_billed_to_date:  totalBilledToDate,
+        total_outstanding:     totalOutstanding,
+        completion_pct:        parseFloat(completionPct.toFixed(1)),
+        sov_material_lines:    matLines.length,
+      },
+
+      ctr_analysis: {
+        raw_bva_material_cost:    rawMatCost,
+        completion_ratio_applied: parseFloat((completionRatio * 100).toFixed(1)),
+        pro_rated_ctr:            parseFloat(proRatedCtr.toFixed(2)),
+        already_recovered_est:    parseFloat(alreadyRecovered.toFixed(2)),
+        _note: 'pro_rated_ctr = raw_bva_cost × (outstanding ÷ scheduled_value). already_recovered_est = what has likely been recouped through prior billing applications.',
+      },
+
+      margin_on_remaining: {
+        outstanding_billable: totalOutstanding,
+        cost_to_release:      parseFloat(proRatedCtr.toFixed(2)),
+        margin_dollars:       parseFloat(marginOnRemaining.toFixed(2)),
+        margin_pct:           parseFloat(marginPct.toFixed(1)),
+      },
+
+      data_flags: flags,
+
+      // Raw SOV lines for full transparency
+      sov_material_lines: matLines.map(l => ({
+        description:       l.description,
+        contract_type:     l.contract_type,
+        group_name:        l.group_name,
+        total_subcontract: l.total_subcontract || 0,
+        total_approved:    l.total_approved    || 0,
+        outstanding:       l.outstanding_amount || 0,
+      })),
+    });
+  } catch (e) {
+    console.error('Job health error:', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // DEBUG: probe invoice_billings endpoint — stone lots use invoice billing not progress billing
 app.get('/api/plexxis/raw-invoice-billings/:jobNumber', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
@@ -1660,10 +1796,32 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
 
           try {
             // BVA material lines → cost to release (what Sky paid/committed at vendors)
-            // Trade-scoped: only includes cost codes matching this job's division
-            // (e.g. Cedarfield EIFS billing sees 07.20/09.24 lines only, not Windows/other trades)
-            // Package Project and other unmapped divisions fall back to all material lines.
-            costToRelease = await plexxis.getTradeMatCost(job.job_number, job.division);
+            // Trade-scoped: only includes cost codes matching this job's division.
+            //
+            // PRO-RATED by SOV completion ratio:
+            //   Raw BVA cost reflects ALL material ever spent on this trade for this job,
+            //   including material already billed and recovered from the GC in prior months.
+            //   Showing the full raw cost overstates "what it costs to release the remaining balance."
+            //
+            //   Correct formula: rawBVACost × (outstanding ÷ totalScheduledValue)
+            //   → If 80% of the SOV has been billed, ~80% of material cost has been recovered.
+            //     Only the remaining ~20% is the true cost to release the outstanding balance.
+            //
+            //   Never-billed jobs: no prior billing → completion ratio = 1.0 → no pro-ration.
+            //   totalScheduledValue = 0: guard against division-by-zero → ratio = 1.0.
+            const rawMatCost = await plexxis.getTradeMatCost(job.job_number, job.division);
+            if (!neverBilled && rawMatCost > 0) {
+              const totalScheduledValue = materialLines.reduce((s, l) => s + (l.total_subcontract || 0), 0);
+              const completionRatio = totalScheduledValue > 0
+                ? Math.min(1, totalOutstanding / totalScheduledValue)
+                : 1;
+              costToRelease = rawMatCost * completionRatio;
+              if (completionRatio < 0.99) {
+                console.log(`Billing CTR pro-rate: ${job.job_number} ${job.division} — raw $${Math.round(rawMatCost).toLocaleString()} × ${(completionRatio * 100).toFixed(1)}% = $${Math.round(costToRelease).toLocaleString()}`);
+              }
+            } else {
+              costToRelease = rawMatCost; // never-billed: full cost is at risk
+            }
           } catch (e) {
             console.warn(`Billing: skipped BVA fetch for ${job.job_number}: ${e.message}`);
           }
