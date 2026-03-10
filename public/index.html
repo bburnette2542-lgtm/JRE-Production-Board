@@ -438,7 +438,7 @@ function CalendarView({jobs,calMode,setCalMode}){
   const now=today();const nowStr=dateStr(now);
   const monthDays=useMemo(()=>{const y=monthDate.getFullYear(),m=monthDate.getMonth();const first=new Date(y,m,1);const last=new Date(y,m+1,0);const startDay=first.getDay()||7;const days=[];for(let i=1-startDay+1;i<=last.getDate()+(7-(last.getDay()||7));i++){days.push(new Date(y,m,i))}return days},[monthDate]);
   const monthLabel=monthDate.toLocaleDateString("en-US",{month:"long",year:"numeric"});
-  const weekLabel=`${weekStart.toLocaleDateString("en-US",{month:"short",day:"numeric"})} – ${addDays(weekStart,6).toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"})}`;
+  const weekLabel=`${weekStart.toLocaleDateString("en-US",{month:"short",day:"numeric"})} \u2013 ${addDays(weekStart,6).toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"})}`;
   function jobsOnDate(date){return allJobs.filter(j=>isJobActiveOnDate(j,date))}
   const weekDays=useMemo(()=>{const d=[];for(let i=0;i<7;i++)d.push(addDays(weekStart,i));return d},[weekStart]);
 
@@ -448,22 +448,24 @@ function CalendarView({jobs,calMode,setCalMode}){
       <button onClick={()=>setCalMode("week")} style={{padding:"4px 10px",borderRadius:5,border:calMode==="week"?"1px solid #2563eb":"1px solid #d1d5db",background:calMode==="week"?"#eff6ff":"white",color:calMode==="week"?"#2563eb":"#374151",fontSize:11,fontWeight:600,cursor:"pointer"}}>Week</button>
       <div style={{width:1,height:20,backgroundColor:"#e5e7eb"}}/>
       {calMode==="month"?(<>
-        <button onClick={()=>setMonthDate(new Date(monthDate.getFullYear(),monthDate.getMonth()-1,1))} style={{padding:"4px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",cursor:"pointer",fontSize:12}}>←</button>
+        <button onClick={()=>setMonthDate(new Date(monthDate.getFullYear(),monthDate.getMonth()-1,1))} style={{padding:"4px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",cursor:"pointer",fontSize:12}}>\u2190</button>
         <span style={{fontSize:14,fontWeight:700,minWidth:160,textAlign:"center"}}>{monthLabel}</span>
-        <button onClick={()=>setMonthDate(new Date(monthDate.getFullYear(),monthDate.getMonth()+1,1))} style={{padding:"4px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",cursor:"pointer",fontSize:12}}>→</button>
+        <button onClick={()=>setMonthDate(new Date(monthDate.getFullYear(),monthDate.getMonth()+1,1))} style={{padding:"4px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",cursor:"pointer",fontSize:12}}>\u2192</button>
         <button onClick={()=>setMonthDate(new Date(today().getFullYear(),today().getMonth(),1))} style={{padding:"4px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",cursor:"pointer",fontSize:11,fontWeight:600,color:"#6b7280"}}>Today</button>
       </>):(<>
-        <button onClick={()=>setWeekStart(addDays(weekStart,-7))} style={{padding:"4px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",cursor:"pointer",fontSize:12}}>←</button>
+        <button onClick={()=>setWeekStart(addDays(weekStart,-7))} style={{padding:"4px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",cursor:"pointer",fontSize:12}}>\u2190</button>
         <span style={{fontSize:14,fontWeight:700,minWidth:200,textAlign:"center"}}>{weekLabel}</span>
-        <button onClick={()=>setWeekStart(addDays(weekStart,7))} style={{padding:"4px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",cursor:"pointer",fontSize:12}}>→</button>
+        <button onClick={()=>setWeekStart(addDays(weekStart,7))} style={{padding:"4px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",cursor:"pointer",fontSize:12}}>\u2192</button>
         <button onClick={()=>{const d=today();const day=d.getDay();setWeekStart(addDays(d,day===0?-6:1-day))}} style={{padding:"4px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",cursor:"pointer",fontSize:11,fontWeight:600,color:"#6b7280"}}>This Week</button>
       </>)}
+      <div style={{flex:1}}/>
+      <button onClick={()=>window.print()} style={{padding:"4px 10px",borderRadius:5,border:"1px solid #d1d5db",background:"white",fontSize:11,fontWeight:600,cursor:"pointer",color:"#374151"}}>\u{1F5A8} Print</button>
     </div>
     {calMode==="month"&&(<div style={{backgroundColor:"white",borderRadius:10,border:"1px solid #e5e7eb",overflow:"hidden"}}>
       <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)"}}>{["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(d=>(<div key={d} style={{padding:"8px 4px",textAlign:"center",fontSize:10,fontWeight:700,color:"#6b7280",textTransform:"uppercase",borderBottom:"1px solid #e5e7eb",backgroundColor:"#f9fafb"}}>{d}</div>))}</div>
-      <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)"}}>{monthDays.map((date,i)=>{const isCurrentMonth=date.getMonth()===monthDate.getMonth();const isToday=dateStr(date)===nowStr;const active=jobsOnDate(date);return(<div key={i} style={{minHeight:80,padding:4,borderRight:i%7<6?"1px solid #f3f4f6":"none",borderBottom:"1px solid #f3f4f6",backgroundColor:isToday?"#eff6ff":isCurrentMonth?"white":"#fafbfc",opacity:isCurrentMonth?1:0.4}}><div style={{fontSize:11,fontWeight:isToday?700:500,color:isToday?"#2563eb":"#374151",marginBottom:3}}>{date.getDate()}</div><div style={{display:"flex",flexDirection:"column",gap:1}}>{active.slice(0,4).map(j=>{const d=DIVISIONS[j.division]||{color:"#6b7280",bg:"#f9fafb"};return(<div key={j.id} style={{fontSize:8,padding:"1px 4px",borderRadius:2,backgroundColor:d.bg,color:d.color,fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={`${j.name} — ${j.crew||'TBD'}`}>{j.name.length>18?j.name.slice(0,16)+'…':j.name}</div>)})}{active.length>4&&<div style={{fontSize:8,color:"#9ca3af",fontWeight:600}}>+{active.length-4} more</div>}</div></div>)})}</div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)"}}>{monthDays.map((date,i)=>{const isCurrentMonth=date.getMonth()===monthDate.getMonth();const isToday=dateStr(date)===nowStr;const active=jobsOnDate(date);return(<div key={i} style={{minHeight:80,padding:4,borderRight:i%7<6?"1px solid #f3f4f6":"none",borderBottom:"1px solid #f3f4f6",backgroundColor:isToday?"#eff6ff":isCurrentMonth?"white":"#fafbfc",opacity:isCurrentMonth?1:0.4}}><div style={{fontSize:11,fontWeight:isToday?700:500,color:isToday?"#2563eb":"#374151",marginBottom:3}}>{date.getDate()}</div><div style={{display:"flex",flexDirection:"column",gap:1}}>{active.slice(0,4).map(j=>{const d=DIVISIONS[j.division]||{color:"#6b7280",bg:"#f9fafb"};return(<div key={j.id} style={{fontSize:8,padding:"1px 4px",borderRadius:2,backgroundColor:d.bg,color:d.color,fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={`${j.name} \u2014 ${j.crew||'TBD'}`}>{j.name.length>18?j.name.slice(0,16)+'\u2026':j.name}</div>)})}{active.length>4&&<div style={{fontSize:8,color:"#9ca3af",fontWeight:600}}>+{active.length-4} more</div>}</div></div>)})}</div>
     </div>)}
-    {calMode==="week"&&(<div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:8}}>{weekDays.map((date,i)=>{const isToday=dateStr(date)===nowStr;const active=jobsOnDate(date);const dayLabel=date.toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric"});return(<div key={i} style={{backgroundColor:isToday?"#eff6ff":"white",borderRadius:8,border:`1px solid ${isToday?"#bfdbfe":"#e5e7eb"}`,overflow:"hidden"}}><div style={{padding:"8px 8px 6px",borderBottom:"1px solid #f3f4f6",backgroundColor:isToday?"#dbeafe":"#f9fafb"}}><div style={{fontSize:11,fontWeight:700,color:isToday?"#2563eb":"#374151"}}>{dayLabel}</div><div style={{fontSize:10,color:"#9ca3af"}}>{active.length} job{active.length!==1?"s":""}</div></div><div style={{padding:6,display:"flex",flexDirection:"column",gap:4,maxHeight:400,overflowY:"auto"}}>{active.map(j=>{const d=DIVISIONS[j.division]||{color:"#6b7280",bg:"#f9fafb"};const sc=STATUS_CFG[j.status]||{color:"#6b7280"};return(<div key={j.id} style={{padding:"6px 8px",borderRadius:5,borderLeft:`3px solid ${d.color}`,backgroundColor:d.bg,fontSize:10}}><div style={{fontWeight:700,color:"#111827",marginBottom:2}}>{j.name}</div><div style={{color:"#6b7280"}}><CrewTag crew={j.crew} laborType={j.labor_type} compact/></div><div style={{display:"flex",justifyContent:"space-between",marginTop:2}}><span style={{color:sc.color,fontWeight:600}}>{STATUS_CFG[j.status]?.label}</span>{j.status!=="pending"&&<span style={{fontWeight:700,color:d.color}}>{j.progress}%</span>}</div></div>)})}{!active.length&&<div style={{padding:12,textAlign:"center",fontSize:11,color:"#d1d5db",fontStyle:"italic"}}>No jobs</div>}</div></div>)})}</div>)}
+    {calMode==="week"&&(<div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:6}}>{weekDays.map((date,i)=>{const isToday=dateStr(date)===nowStr;const active=jobsOnDate(date);const dayLabel=date.toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric"});return(<div key={i} style={{backgroundColor:isToday?"#eff6ff":"white",borderRadius:8,border:`1px solid ${isToday?"#bfdbfe":"#e5e7eb"}`,overflow:"hidden",display:"flex",flexDirection:"column"}}><div style={{padding:"5px 8px 4px",borderBottom:"1px solid #f3f4f6",backgroundColor:isToday?"#dbeafe":"#f9fafb",flexShrink:0}}><div style={{fontSize:10,fontWeight:700,color:isToday?"#2563eb":"#374151"}}>{dayLabel}</div><div style={{fontSize:9,color:"#9ca3af"}}>{active.length} job{active.length!==1?"s":""}</div></div><div style={{padding:4,display:"flex",flexDirection:"column",gap:3,flex:1}}>{active.map(j=>{const d=DIVISIONS[j.division]||{color:"#6b7280",bg:"#f9fafb"};const sc=STATUS_CFG[j.status]||{color:"#6b7280"};return(<div key={j.id} style={{padding:"4px 6px",borderRadius:4,borderLeft:`3px solid ${d.color}`,backgroundColor:d.bg,fontSize:9}}><div style={{fontWeight:700,color:"#111827",lineHeight:1.2,marginBottom:1,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{j.name}</div><div style={{display:"flex",justifyContent:"space-between"}}><span style={{color:sc.color,fontWeight:600,fontSize:8}}>{STATUS_CFG[j.status]?.label?.split(" ")[0]}</span>{j.status!=="pending"&&<span style={{fontWeight:700,color:d.color,fontSize:8}}>{j.progress}%</span>}</div></div>)})}{!active.length&&<div style={{padding:8,textAlign:"center",fontSize:10,color:"#d1d5db",fontStyle:"italic"}}>No jobs</div>}</div></div>)})}</div>)}
   </div>);
 }
 
@@ -1810,6 +1812,7 @@ function UserManagementView({apiFetch,user}){
 function PipelineView({apiFetch,user,jobs,refreshJobs}){
   const[fPM,setFPM]=useState("All");const[fDiv,setFDiv]=useState("All");const[matUpdating,setMatUpdating]=useState(null);
   const[editingId,setEditingId]=useState(null);
+  const[pSearch,setPSearch]=useState("");const[fStage,setFStage]=useState("All");
 
   // Flatten: standalone jobs + package project scopes (child jobs with real trades)
   const pipelineJobs=useMemo(()=>{
@@ -1828,9 +1831,15 @@ function PipelineView({apiFetch,user,jobs,refreshJobs}){
     return flat.filter(j=>{
       if(fPM!=="All"&&j.pm!==fPM)return false;
       if(fDiv!=="All"&&j.division!==fDiv)return false;
+      if(pSearch.trim()&&!(j.name||'').toLowerCase().includes(pSearch.toLowerCase()))return false;
+      if(fStage!=="All"){
+        const stageGroups={Submittals:['submittals_pending','submittals_sent'],Approved:['approved','queued'],'Purchasing':['released','ordered'],Fulfillment:['received','staged','billed'],'Needs Setup':['not_started']};
+        const allowed=stageGroups[fStage];
+        if(allowed&&!allowed.includes(j.material_status||'not_started'))return false;
+      }
       return true;
     });
-  },[jobs,fPM,fDiv]);
+  },[jobs,fPM,fDiv,pSearch,fStage]);
 
   // Group by material status
   const byStage=useMemo(()=>{
@@ -1898,12 +1907,22 @@ function PipelineView({apiFetch,user,jobs,refreshJobs}){
       <h2 style={{fontSize:18,fontWeight:700}}>Material Pipeline</h2>
       <span style={{fontSize:12,color:"#6b7280"}}>{totalActive} active jobs</span>
       <div style={{flex:1}}/>
+      <input value={pSearch} onChange={e=>setPSearch(e.target.value)} placeholder="Search jobs..." style={{padding:"5px 10px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,width:160}}/>
       <select value={fDiv} onChange={e=>setFDiv(e.target.value)} style={{padding:"5px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}>
         <option value="All">All Types</option>{Object.keys(DIVISIONS).filter(d=>d!=='Package Project').map(d=><option key={d}>{d}</option>)}
       </select>
       <select value={fPM} onChange={e=>setFPM(e.target.value)} style={{padding:"5px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}>
         <option value="All">All PMs</option>{[...new Set(pipelineJobs.map(j=>j.pm))].sort().map(p=><option key={p}>{p}</option>)}
       </select>
+      <select value={fStage} onChange={e=>setFStage(e.target.value)} style={{padding:"5px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}>
+        <option value="All">All Stages</option>
+        <option value="Needs Setup">Needs Setup</option>
+        <option value="Submittals">Submittals</option>
+        <option value="Approved">Approved / Queued</option>
+        <option value="Purchasing">Released / Ordered</option>
+        <option value="Fulfillment">Received / Staged / Billed</option>
+      </select>
+      {(pSearch||fDiv!=="All"||fPM!=="All"||fStage!=="All")&&<button onClick={()=>{setPSearch("");setFDiv("All");setFPM("All");setFStage("All");}} style={{padding:"4px 8px",borderRadius:5,border:"1px solid #fecaca",background:"#fef2f2",color:"#dc2626",fontSize:11,fontWeight:600,cursor:"pointer"}}>✕ Clear</button>}
     </div>
 
     {/* Summary Cards */}
@@ -2068,7 +2087,7 @@ function Dashboard(){
 
   // ── NAV VIEWS: added stone and reconcile ──
   const NAV_VIEWS=[
-    ["board","Status Board"],["crew","By Crew"],["type","By Type"],["calendar","Calendar"],["list","List"],
+    ["board","Status Board"],["calendar","Calendar"],
     ["pipeline","Pipeline"],["stone","Stone"],["reconcile","Reconcile"],["inbox","Inbox"],["inventory","Inventory"],["intel","Intel"],["billing","Billing"],
     ["sky","📦 Sky Queue"],["bids","🏷 Bids"],
     ...(user&&user.role==='admin'?[["users","👤 Users"]]:[]),
@@ -2146,39 +2165,7 @@ function Dashboard(){
             <div style={{display:"flex",flexDirection:"column",gap:8}}>{colJobs.map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user} apiFetch={apiFetch} refreshJobs={refreshJobs}/>)}{!colJobs.length&&<div style={{padding:20,textAlign:"center",fontSize:12,color:"#9ca3af",fontStyle:"italic"}}>No jobs</div>}</div></div>})}
       </div>}
 
-      {view==="crew"&&<div style={{display:"flex",flexDirection:"column",gap:16}}>
-        {Object.entries(byCrew).sort(([a],[b])=>a==="Unassigned"?1:b==="Unassigned"?-1:a.localeCompare(b)).map(([cn,cj])=>{
-          const isMasonry=JRE_MASONRY.includes(cn),act=cj.filter(j=>j.status==="active"||j.status==="delayed").length;
-          return<div key={cn}><div style={{display:"flex",alignItems:"center",gap:8,marginBottom:8,padding:"8px 12px",backgroundColor:cn==="Unassigned"?"#fef3c7":"#f0fdf4",borderRadius:8,border:`1px solid ${cn==="Unassigned"?"#fde68a":"#bbf7d0"}`,flexWrap:"wrap"}}>
-            <span style={{fontSize:13,fontWeight:700,color:cn==="Unassigned"?"#92400e":"#166534"}}>{cn}</span>
-            <span style={{fontSize:11,color:"#6b7280"}}>{cj.length} job{cj.length!==1?"s":""}</span>
-            {!isMasonry&&cn!=="Unassigned"&&act>1&&<span style={{fontSize:10,fontWeight:600,padding:"2px 6px",borderRadius:4,backgroundColor:"#fef2f2",color:"#dc2626"}}>{act} active</span>}
-          </div><div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:8}}>{cj.map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user} apiFetch={apiFetch} refreshJobs={refreshJobs}/>)}</div></div>})}
-      </div>}
-
-      {view==="type"&&<div style={{display:"flex",flexDirection:"column",gap:16}}>
-        {Object.entries(DIVISIONS).filter(([k])=>byDiv[k]?.length).map(([dn,dc])=><div key={dn}><div style={{display:"flex",alignItems:"center",gap:8,marginBottom:8,padding:"8px 12px",backgroundColor:dc.bg,borderRadius:8,borderLeft:`4px solid ${dc.color}`,border:`1px solid ${dc.color}22`,flexWrap:"wrap"}}><span style={{fontSize:13,fontWeight:700,color:dc.color}}>{dn}</span><span style={{fontSize:11,color:"#6b7280"}}>{byDiv[dn].length} job{byDiv[dn].length!==1?"s":""}</span></div>
-          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:8}}>{byDiv[dn].map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user} apiFetch={apiFetch} refreshJobs={refreshJobs}/>)}</div></div>)}
-      </div>}
-
       {view==="calendar"&&<CalendarView jobs={filtered} calMode={calMode} setCalMode={setCalMode}/>}
-
-      {view==="list"&&<div style={{backgroundColor:"white",borderRadius:10,overflow:"hidden",border:"1px solid #e5e7eb"}}>
-        <div style={{display:"grid",gridTemplateColumns:"1.8fr 0.7fr 0.9fr 1fr 0.6fr 0.6fr 0.5fr 1fr 1.3fr",padding:"10px 14px",backgroundColor:"#f9fafb",borderBottom:"1px solid #e5e7eb",fontSize:10,fontWeight:700,color:"#6b7280",textTransform:"uppercase",letterSpacing:"0.06em"}}><div>Job</div><div>Job #</div><div>Type</div><div>Crew</div><div>PM</div><div>Status</div><div>%</div><div>Material</div><div>Milestone</div></div>
-        {filtered.sort((a,b)=>(STATUS_CFG[a.status]?.order||0)-(STATUS_CFG[b.status]?.order||0)).map((job,i)=>{
-          const d=DIVISIONS[job.division]||{color:"#6b7280",bg:"#f9fafb"};const sc=STATUS_CFG[job.status]||{color:"#6b7280"};
-          return<div key={job.id} onClick={()=>{if(canEditJob(job))setEditJob(job)}} style={{display:"grid",gridTemplateColumns:"1.8fr 0.7fr 0.9fr 1fr 0.6fr 0.6fr 0.5fr 1fr 1.3fr",padding:"10px 14px",borderBottom:"1px solid #f3f4f6",cursor:"pointer",alignItems:"center",backgroundColor:i%2===0?"white":"#fafbfc"}} onMouseEnter={e=>e.currentTarget.style.backgroundColor="#f5f7ff"} onMouseLeave={e=>e.currentTarget.style.backgroundColor=i%2===0?"white":"#fafbfc"}>
-            <div><div style={{fontSize:13,fontWeight:600}}>{job.name}</div><div style={{fontSize:11,color:"#9ca3af"}}>{job.location} · {fmtD(job.start_date)} – {fmtD(job.end_date)}</div></div>
-            <div style={{fontSize:11,fontWeight:600,fontFamily:"'IBM Plex Mono',monospace",color:"#6b7280"}}>{job.job_number||"—"}</div>
-            <div><span style={{fontSize:9,fontWeight:700,padding:"2px 6px",borderRadius:3,backgroundColor:d.bg,color:d.color,textTransform:"uppercase"}}>{job.division}</span></div>
-            <div style={{fontSize:12}}><CrewTag crew={job.crew} laborType={job.labor_type} compact/></div>
-            <div style={{fontSize:12}}>{job.pm}</div>
-            <div style={{display:"flex",alignItems:"center",gap:4}}><span style={{width:7,height:7,borderRadius:"50%",backgroundColor:sc.color}}/><span style={{fontSize:11,fontWeight:600,color:sc.color}}>{sc.label?.split(" ")[0]}</span></div>
-            <div style={{fontSize:12,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:d.color}}>{job.status==="pending"?"—":`${job.progress}%`}</div>
-            <div>{(()=>{const ms=MAT_STAGES[job.material_status||'not_started'];return job.material_status&&job.material_status!=='not_started'?<span style={{fontSize:9,fontWeight:600,padding:"2px 5px",borderRadius:3,backgroundColor:ms.bg,color:ms.color,border:`1px solid ${ms.color}33`}}>{ms.short}</span>:<span style={{fontSize:10,color:"#d1d5db"}}>—</span>})()}</div>
-            <div style={{fontSize:11,color:"#6b7280"}}>{job.next_milestone||"—"}</div>
-          </div>})}
-      </div>}
 
       {view==="stone"&&<StoneTrackerView apiFetch={apiFetch}/>}
       {view==="reconcile"&&<ReconciliationView apiFetch={apiFetch}/>}
@@ -2325,6 +2312,11 @@ function BidCalendarView({apiFetch,user,refData}){
   const[promoting,setPromoting]=useState(null); // bid being promoted
   const[saving,setSaving]=useState(false);
   const[editForm,setEditForm]=useState({});
+  // Filters (list view)
+  const[bSearch,setBSearch]=useState("");
+  const[bFEstimator,setBFEstimator]=useState("All");
+  const[bFScope,setBFScope]=useState("All");
+  const[bFResult,setBFResult]=useState("All");
 
   async function load(){
     setLoading(true);
@@ -2350,7 +2342,7 @@ function BidCalendarView({apiFetch,user,refData}){
 
   function openEdit(bid){
     setSelected(bid);
-    setEditForm({result:bid.result||'Pending',estimator:bid.estimator||'',division:bid.division||'',estimated_amount:bid.estimated_amount||'',board_notes:bid.board_notes||''});
+    setEditForm({result:bid.result||'Pending',estimator:bid.estimator||'',co_estimators:bid.co_estimators||'',division:bid.division||'',estimated_amount:bid.estimated_amount||'',board_notes:bid.board_notes||''});
   }
 
   // Bids by calendar date (use bid_due field)
@@ -2380,13 +2372,38 @@ function BidCalendarView({apiFetch,user,refData}){
   const monthLabel=monthDate.toLocaleDateString("en-US",{month:"long",year:"numeric"});
   const nowStr=new Date().toISOString().slice(0,10);
 
-  // Sort bids by due date for list view
-  const sortedBids=useMemo(()=>[...bids].sort((a,b)=>{
-    if(!a.bid_due&&!b.bid_due)return 0;
-    if(!a.bid_due)return 1;
-    if(!b.bid_due)return -1;
-    return a.bid_due.localeCompare(b.bid_due);
-  }),[bids]);
+  // Sort + filter bids for list view
+  const sortedBids=useMemo(()=>[...bids]
+    .filter(b=>{
+      if(bSearch.trim()&&!(b.project_name||'').toLowerCase().includes(bSearch.toLowerCase()))return false;
+      if(bFEstimator!=="All"&&b.estimator!==bFEstimator)return false;
+      if(bFScope!=="All"&&b.division!==bFScope)return false;
+      if(bFResult!=="All"&&b.result!==bFResult)return false;
+      return true;
+    })
+    .sort((a,b)=>{
+      if(!a.bid_due&&!b.bid_due)return 0;
+      if(!a.bid_due)return 1;
+      if(!b.bid_due)return -1;
+      return a.bid_due.localeCompare(b.bid_due);
+    }),[bids,bSearch,bFEstimator,bFScope,bFResult]);
+  // Also filter calendar bids
+  const filteredBidsByDate=useMemo(()=>{
+    const map={};
+    bids.filter(b=>{
+      if(bSearch.trim()&&!(b.project_name||'').toLowerCase().includes(bSearch.toLowerCase()))return false;
+      if(bFEstimator!=="All"&&b.estimator!==bFEstimator)return false;
+      if(bFScope!=="All"&&b.division!==bFScope)return false;
+      if(bFResult!=="All"&&b.result!==bFResult)return false;
+      return true;
+    }).forEach(b=>{
+      if(!b.bid_due)return;
+      const d=b.bid_due.slice(0,10);
+      if(!map[d])map[d]=[];
+      map[d].push(b);
+    });
+    return map;
+  },[bids,bSearch,bFEstimator,bFScope,bFResult]);
 
   const resultCounts=useMemo(()=>{
     const c={Win:0,Loss:0,Pending:0,'No-Bid':0};
@@ -2442,6 +2459,21 @@ function BidCalendarView({apiFetch,user,refData}){
         </div>
       </div>
 
+      {/* Filter bar */}
+      <div style={{display:"flex",gap:8,alignItems:"center",marginBottom:12,flexWrap:"wrap"}}>
+        <input value={bSearch} onChange={e=>setBSearch(e.target.value)} placeholder="Search bids..." style={{padding:"5px 10px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,width:160}}/>
+        <select value={bFEstimator} onChange={e=>setBFEstimator(e.target.value)} style={{padding:"5px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}>
+          <option value="All">All Estimators</option>{ESTIMATORS.map(e=><option key={e}>{e}</option>)}
+        </select>
+        <select value={bFScope} onChange={e=>setBFScope(e.target.value)} style={{padding:"5px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}>
+          <option value="All">All Scopes</option>{Object.keys(DIVISIONS).filter(d=>d!=="Package Project").map(d=><option key={d}>{d}</option>)}
+        </select>
+        <select value={bFResult} onChange={e=>setBFResult(e.target.value)} style={{padding:"5px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}>
+          <option value="All">All Results</option>{Object.keys(RESULT_CFG).map(r=><option key={r}>{r}</option>)}
+        </select>
+        {(bSearch||bFEstimator!=="All"||bFScope!=="All"||bFResult!=="All")&&<button onClick={()=>{setBSearch("");setBFEstimator("All");setBFScope("All");setBFResult("All");}} style={{padding:"4px 8px",borderRadius:5,border:"1px solid #fecaca",background:"#fef2f2",color:"#dc2626",fontSize:11,fontWeight:600,cursor:"pointer"}}>&#x2715; Clear</button>}
+        <span style={{fontSize:11,color:"#9ca3af",marginLeft:4}}>{sortedBids.length} bid{sortedBids.length!==1?"s":""}</span>
+      </div>
       {loading&&<div style={{textAlign:"center",padding:40,color:"#9ca3af",fontSize:13}}>Loading bids...</div>}
 
       {/* CALENDAR VIEW */}
@@ -2457,7 +2489,7 @@ function BidCalendarView({apiFetch,user,refData}){
               const isCurrentMonth=date.getMonth()===monthDate.getMonth();
               const dStr=date.toISOString().slice(0,10);
               const isToday=dStr===nowStr;
-              const dayBids=bidsByDate[dStr]||[];
+              const dayBids=filteredBidsByDate[dStr]||[];
               return(
                 <div key={i} style={{minHeight:90,padding:4,borderRight:i%7<6?"1px solid #f3f4f6":"none",borderBottom:"1px solid #f3f4f6",backgroundColor:isToday?"#eff6ff":isCurrentMonth?"white":"#fafbfc",opacity:isCurrentMonth?1:0.35}}>
                   <div style={{fontSize:11,fontWeight:isToday?700:500,color:isToday?"#2563eb":"#374151",marginBottom:3}}>{date.getDate()}</div>
@@ -2490,7 +2522,7 @@ function BidCalendarView({apiFetch,user,refData}){
                 <div style={{textAlign:"right",flexShrink:0}}>
                   <div style={{fontSize:11,fontWeight:700,color:isPast&&bid.result==='Pending'?"#dc2626":"#374151"}}>{due}</div>
                   <div style={{display:"flex",alignItems:"center",gap:6,justifyContent:"flex-end",marginTop:3}}>
-                    {bid.estimator&&<span style={{fontSize:10,color:"#6b7280"}}>{bid.estimator}</span>}
+                    {bid.estimator&&<span style={{fontSize:10,color:"#6b7280"}}>{bid.estimator}{bid.co_estimators&&<span style={{color:"#9ca3af"}}> + {bid.co_estimators}</span>}</span>}
                     {bid.division&&(()=>{const dv=DIVISIONS[bid.division]||{color:"#6b7280",bg:"#f9fafb"};return<span style={{fontSize:9,padding:"1px 6px",borderRadius:3,backgroundColor:dv.bg,color:dv.color,fontWeight:700}}>{bid.division}</span>})()}
                     <span style={{fontSize:10,padding:"2px 8px",borderRadius:10,backgroundColor:rc.bg,color:rc.color,border:"1px solid "+rc.border,fontWeight:700}}>{bid.result}</span>
                   </div>
@@ -2537,11 +2569,28 @@ function BidCalendarView({apiFetch,user,refData}){
                 </div>
               </div>
               <div>
-                <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Estimator</div>
+                <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Lead Estimator</div>
                 <select value={editForm.estimator} onChange={e=>setEditForm({...editForm,estimator:e.target.value})} style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}>
                   <option value="">—</option>
                   {ESTIMATORS.map(e=><option key={e}>{e}</option>)}
                 </select>
+              </div>
+              <div>
+                <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Co-Estimators</div>
+                <div style={{display:"flex",flexDirection:"column",gap:4}}>
+                  {ESTIMATORS.filter(e=>e!=="Multiple").map(e=>{
+                    const current=(editForm.co_estimators||"").split(",").map(x=>x.trim()).filter(Boolean);
+                    const checked=current.includes(e);
+                    const isLead=e===editForm.estimator;
+                    return(<label key={e} style={{display:"flex",alignItems:"center",gap:6,fontSize:12,cursor:isLead?"not-allowed":"pointer",opacity:isLead?0.4:1}}>
+                      <input type="checkbox" disabled={isLead} checked={checked&&!isLead} onChange={ev=>{
+                        const prev=current.filter(x=>x!==e);
+                        const next=ev.target.checked?[...prev,e]:prev;
+                        setEditForm({...editForm,co_estimators:next.join(", ")});
+                      }}/>{e}
+                    </label>);
+                  })}
+                </div>
               </div>
               <div>
                 <div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Division</div>
