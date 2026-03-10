@@ -1505,11 +1505,12 @@ const DIVISION_TO_SOV_GROUP = {
 // TIER 2: Board division → SOV line description keywords (lowercase)
 // Order matters within arrays — more specific phrases listed first.
 // CI/Flashings/Girt System maps to Siding & Trim (it's part of the exterior cladding assembly).
+// Rollershield WRB appears as an EIFS substrate alternate at Cedarfield (CO#001-003) — mapped to EIFS.
 const DESCRIPTION_TRADE_KEYWORDS = {
   'Unit Masonry':        ['unit masonry', 'masonry cmu', 'masonry brick', 'cmu - material', 'brick veneer - material', 'brick veneer -  material'],
-  'EIFS/Stucco':         ['eifs', 'exterior insulation finish', 'stucco - material', 'etics'],
-  'Siding & Trim':       ['fiber cement siding', 'siding & trim', 'siding and trim', 'architectural millwork', 'decora exterior trim', 'knight wall', 'ci,flashings', 'ci, flashings', 'girt system', 'continuous insulation', 'ci+furring', 'fiber cement'],
-  'Air & Water Barrier': ['air & water barrier', 'air and water barrier', 'rollershield wrb', 'rollershield', 'fluid applied', 'air barrier - material', 'water barrier - material'],
+  'EIFS/Stucco':         ['eifs', 'exterior insulation finish', 'stucco - material', 'etics', 'rollershield', 'zip wall', 'temporary resident protection', 'select demolition'],
+  'Siding & Trim':       ['fiber cement siding', 'siding & trim', 'siding and trim', 'architectural millwork', 'decora exterior trim', 'knight wall', 'ci,flashings', 'ci, flashings', 'girt system', 'continuous insulation', 'ci+furring', 'fiber cement', 'window replacement', 'wood trim repairs', 'painting - material', 'painting material'],
+  'Air & Water Barrier': ['air & water barrier', 'air and water barrier', 'fluid applied', 'air barrier - material', 'water barrier - material'],
   'Joint Sealants':      ['sealant - material', 'joint sealant', 'caulking - material'],
   'Waterproofing':       ['damp-proofing - material', 'damp proofing - material', 'dampproofing', 'waterproofing - material'],
   'Stone':               ['stone veneer - material', 'stone masonry', 'adhered stone', 'natural stone'],
@@ -1520,6 +1521,10 @@ const DESCRIPTION_TRADE_KEYWORDS = {
 // Applies Tier 1 (group_name), then Tier 2 (description keywords), then fallback (all lines).
 function scopeMaterialLinesByTrade(materialLines, division) {
   // ── Tier 1: group_name ──
+  // Only returns if matched lines have outstanding_amount > 0.
+  // CRITICAL: If group_name-matched lines are all $0 (e.g. base contract lines fully billed
+  // in a prior month, with COs having a different or null group_name still carrying balance),
+  // returning them would drop the job entirely. Fall through to Tier 2 + fallback instead.
   const sovGroups = DIVISION_TO_SOV_GROUP[division];
   if (sovGroups) {
     const lower = sovGroups.map(g => g.toLowerCase());
@@ -1527,11 +1532,17 @@ function scopeMaterialLinesByTrade(materialLines, division) {
       const g = (l.group_name || '').toLowerCase();
       return g && lower.some(sg => g === sg || g.includes(sg) || sg.includes(g));
     });
-    if (byGroup.length > 0) return byGroup;
+    if (byGroup.length > 0) {
+      const groupOutstanding = byGroup.reduce((s, l) => s + (l.outstanding_amount || 0), 0);
+      if (groupOutstanding > 0) return byGroup; // scoped and has balance — use it
+      // All group-matched lines are $0 — fall through so COs with different group_names
+      // can still be caught by Tier 2 / fallback (e.g. Flow Hyundai CO#001 $12,234)
+    }
   }
 
   // ── Tier 2: description keywords ──
-  // Fires when group_names are building sections (not trades), or when group_name is null.
+  // Fires when group_names are building sections (not trades), group_name is null,
+  // or Tier 1 matched lines all had $0 outstanding.
   const keywords = DESCRIPTION_TRADE_KEYWORDS[division];
   if (keywords) {
     const byDesc = materialLines.filter(l => {
