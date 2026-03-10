@@ -1389,11 +1389,11 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
           }
 
           try {
-            // BVA material lines → cost to release (what Sky paid vendors)
-            const bva = await plexxis.getJobBudgetVsActual(job.job_number);
-            const matLines = bva.filter(l => (l.expense_type || '').toLowerCase().includes('material'));
-            costToRelease = matLines.reduce((s, l) =>
-              s + (l.cost_actual_posted || 0) + (l.cost_actual_committed || 0), 0);
+            // BVA material lines → cost to release (what Sky paid/committed at vendors)
+            // Trade-scoped: only includes cost codes matching this job's division
+            // (e.g. Cedarfield EIFS billing sees 07.20/09.24 lines only, not Windows/other trades)
+            // Package Project and other unmapped divisions fall back to all material lines.
+            costToRelease = await plexxis.getTradeMatCost(job.job_number, job.division);
           } catch (e) {
             console.warn(`Billing: skipped BVA fetch for ${job.job_number}: ${e.message}`);
           }
