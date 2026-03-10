@@ -691,6 +691,53 @@ function detectTrackFromJobType(jobType) {
   return 'A';
 }
 
+// ═══════════════════════════════════════════════════════
+// ROSETTA STONE: Division → Plexxis cost code prefix map
+// Source: JRE Rosetta Stone §2 — Full Trade → Cost Code Map
+// Used to scope BVA material lines to the specific trade being billed,
+// preventing multi-trade jobs (e.g. Cedarfield EIFS + Windows) from
+// inflating Cost to Release by including unrelated trade material costs.
+// ═══════════════════════════════════════════════════════
+
+const DIVISION_COST_CODE_MAP = {
+  'Unit Masonry':        ['04.20'],
+  'EIFS/Stucco':         ['07.20', '09.24'],
+  'Siding & Trim':       ['07.46'],
+  'Stone':               ['04.72'],
+  'Air & Water Barrier': ['07.27'],
+  'Joint Sealants':      ['07.92'],
+  'Waterproofing':       ['07.10'],
+  'Comm/Res Repairs':    ['18.00', '17.10'],
+};
+
+// Returns the cost code prefixes for a given board division.
+// Returns null for unmapped divisions (Package Project, etc.) —
+// callers treat null as "use all material lines" (safe fallback).
+function getDivisionCostCodePrefixes(division) {
+  return DIVISION_COST_CODE_MAP[division] || null;
+}
+
+// Returns Cost to Release scoped to the specified division's cost codes.
+// For mapped divisions: only BVA lines whose cost_code starts with a
+// known prefix for that trade are included.
+// For unmapped divisions (Package Project, etc.): falls back to all
+// material lines (expense_type includes 'material'), same as before.
+async function getTradeMatCost(jobNumber, division) {
+  const bva = await getJobBudgetVsActual(jobNumber);
+  const prefixes = getDivisionCostCodePrefixes(division);
+
+  const matLines = bva.filter(l => {
+    const isMat = (l.expense_type || '').toLowerCase().includes('material');
+    if (!isMat) return false;
+    if (!prefixes) return true; // unmapped division — include all material lines
+    const cc = (l.cost_code || '').trim();
+    return prefixes.some(p => cc.startsWith(p));
+  });
+
+  return matLines.reduce((s, l) =>
+    s + (l.cost_actual_posted || 0) + (l.cost_actual_committed || 0), 0);
+}
+
 // EXPORTS
 // ═══════════════════════════════════════════════════════
 module.exports = {
@@ -725,4 +772,6 @@ module.exports = {
   clearCache,
   // Write / Job Creation
   plexxisPost, getNextJobNumber, getJobByNumber, detectTrackFromJobType,
+  // Billing — trade-scoped cost
+  getTradeMatCost, getDivisionCostCodePrefixes, DIVISION_COST_CODE_MAP,
 };
