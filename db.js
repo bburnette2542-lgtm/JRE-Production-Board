@@ -254,6 +254,8 @@ addCol('jobs','submittal_sent_date','TEXT');
 addCol('jobs','submittal_approved_date','TEXT');
 addCol('jobs','queued_date','TEXT');
 addCol('jobs','released_date','TEXT');
+// Phase 3A: Bids — co-estimator support
+addCol('bids','co_estimators','TEXT');          // comma-separated list of supporting estimators
 
 // Stone lot billing tracking (invoice billing not exposed via Plexxis DataVerse API)
 db.exec(`CREATE TABLE IF NOT EXISTS stone_lot_billing (
@@ -407,11 +409,12 @@ const stmts = {
   // ═══ BIDS ═══
   getBid: db.prepare('SELECT * FROM bids WHERE event_id = ?'),
   getAllBids: db.prepare('SELECT * FROM bids ORDER BY created_at DESC'),
-  upsertBid: db.prepare(`INSERT INTO bids (event_id, result, estimator, division, estimated_amount, board_notes, updated_at)
-    VALUES (@event_id, @result, @estimator, @division, @estimated_amount, @board_notes, datetime('now'))
+  upsertBid: db.prepare(`INSERT INTO bids (event_id, result, estimator, co_estimators, division, estimated_amount, board_notes, updated_at)
+    VALUES (@event_id, @result, @estimator, @co_estimators, @division, @estimated_amount, @board_notes, datetime('now'))
     ON CONFLICT(event_id) DO UPDATE SET
       result = COALESCE(@result, result),
       estimator = COALESCE(@estimator, estimator),
+      co_estimators = @co_estimators,
       division = COALESCE(@division, division),
       estimated_amount = COALESCE(@estimated_amount, estimated_amount),
       board_notes = COALESCE(@board_notes, board_notes),
