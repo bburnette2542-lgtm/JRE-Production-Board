@@ -601,6 +601,106 @@ app.get('/api/plexxis/raw-contracts/:jobNumber', requireAuth, async (req, res) =
   }
 });
 
+// DEBUG: CTR breakdown — shows every BVA material line feeding Cost to Release for a given division
+// Usage: GET /api/billing/debug-ctr/724-002/Siding%20%26%20Trim
+// Returns: prefixes used, every matching line with cost_code + amounts, running total
+// Purpose: diagnose inflated CTR (e.g. Cedarfield S&T $1.25M) by showing exactly what codes are included
+app.get('/api/billing/debug-ctr/:jobNumber/:division', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+  try {
+    const jobNumber = req.params.jobNumber;
+    const division  = decodeURIComponent(req.params.division);
+    const bva       = await plexxis.getJobBudgetVsActual(jobNumber);
+    const prefixes  = plexxis.getDivisionCostCodePrefixes(division);
+
+    // All material lines on the job (no prefix filter)
+    const allMat = bva.filter(l => (l.expense_type || '').toLowerCase().includes('material'));
+
+    // Lines that pass the division prefix filter
+    const scoped = prefixes
+      ? allMat.filter(l => prefixes.some(p => (l.cost_code || '').trim().startsWith(p)))
+      : allMat; // unmapped division → all material lines
+
+    const scopedTotal = scoped.reduce((s, l) =>
+      s + (l.cost_actual_posted || 0) + (l.cost_actual_committed || 0), 0);
+
+    // All material lines NOT matched (useful to confirm excluded codes)
+    const excluded = prefixes
+      ? allMat.filter(l => !prefixes.some(p => (l.cost_code || '').trim().startsWith(p)))
+      : [];
+
+    res.json({
+      job_number:            jobNumber,
+      division,
+      prefixes_used:         prefixes || 'ALL (unmapped division)',
+      scoped_total_ctr:      scopedTotal,
+      scoped_line_count:     scoped.length,
+      excluded_line_count:   excluded.length,
+      // Full detail for every included line — look here for unexpected cost codes
+      included_lines: scoped.map(l => ({
+        cost_code:         l.cost_code,
+        expense_type:      l.expense_type,
+        cost_actual_posted:     l.cost_actual_posted     || 0,
+        cost_actual_committed:  l.cost_actual_committed  || 0,
+        line_total: (l.cost_actual_posted || 0) + (l.cost_actual_committed || 0),
+      })).sort((a, b) => b.line_total - a.line_total),
+      // Summary of excluded lines — confirm windows/other trades are NOT in here
+      excluded_summary: excluded.map(l => ({
+        cost_code:  l.cost_code,
+        line_total: (l.cost_actual_posted || 0) + (l.cost_actual_committed || 0),
+      })).sort((a, b) => b.line_total - a.line_total),
+      // Raw SOV fields diagnostic — shows all field names on progress_billing_details
+      // (piggybacked here so one endpoint tells us everything we need)
+      _note: 'Also run /api/billing/debug-sov/724-002 for SOV field list',
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// DEBUG: SOV line field inventory — shows all fields on progress_billing_details for a job
+// Purpose: determine whether SOV lines have cost_code/subsection fields we can use
+//          to scope Mat. Billable by trade (same way CTR uses BVA cost code prefixes)
+app.get('/api/billing/debug-sov/:jobNumber', requireAuth, async (req, res) => {
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+  try {
+    const details = await plexxis.getJobProgressBillingDetails(req.params.jobNumber);
+    const latest  = details.length > 0
+      ? details.filter(d => d.pb_detail_id === d.latest_rev_pb_detail_id)
+      : [];
+    // Material lines only (what the billing engine would include)
+    function isMat(l) {
+      const d = (l.description || '').toLowerCase();
+      const t = (l.contract_type || '').toLowerCase();
+      if (d.includes('labor') || d.includes('mobilization') || d.includes('preconstruction')) return false;
+      return d.includes('material') || t === 'change order';
+    }
+    const matLines = latest.filter(isMat);
+    res.json({
+      job_number:          req.params.jobNumber,
+      total_sov_rows:      details.length,
+      latest_rev_rows:     latest.length,
+      material_rows:       matLines.length,
+      // All field names on a raw row — KEY: look for cost_code, subsection_code, division
+      all_field_names:     details[0] ? Object.keys(details[0]).sort() : [],
+      // Full detail for first 10 material lines — shows actual values in key fields
+      material_sample:     matLines.slice(0, 10).map(l => ({
+        pb_detail_id:       l.pb_detail_id,
+        code:               l.code,
+        description:        l.description,
+        contract_type:      l.contract_type,
+        cost_code:          l.cost_code,          // may be null/undefined
+        subsection_code:    l.subsection_code,    // may be null/undefined
+        division:           l.division,           // may be null/undefined
+        outstanding_amount: l.outstanding_amount,
+        total_subcontract:  l.total_subcontract,
+      })),
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // DEBUG: probe invoice_billings endpoint — stone lots use invoice billing not progress billing
 app.get('/api/plexxis/raw-invoice-billings/:jobNumber', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
