@@ -619,9 +619,11 @@ const stmts = {
     LEFT JOIN users u ON t.created_by=u.id
     WHERE t.job_id=? ORDER BY t.ticket_date ASC, t.id ASC`),
   getTMTicket: db.prepare('SELECT * FROM tm_tickets WHERE id = ?'),
+  createTMTicket: db.prepare(`INSERT INTO tm_tickets (job_id, ticket_date, supervisor, day_total, cumulative_total, notes, work_description, created_by, created_at, updated_at)
+    VALUES (@job_id, @ticket_date, @supervisor, @day_total, @cumulative_total, @notes, @work_description, @created_by, datetime('now'), datetime('now'))`),
 
 
-  updateTMTicket: db.prepare(`UPDATE tm_tickets SET ticket_date=@ticket_date, supervisor=@supervisor, day_total=@day_total, cumulative_total=@cumulative_total, notes=@notes, updated_at=datetime('now') WHERE id=@id`),
+  updateTMTicket: db.prepare(`UPDATE tm_tickets SET ticket_date=@ticket_date, supervisor=@supervisor, day_total=@day_total, cumulative_total=@cumulative_total, notes=@notes, work_description=@work_description, updated_at=datetime('now') WHERE id=@id`),
   deleteTMTicket: db.prepare('DELETE FROM tm_tickets WHERE id = ?'),
 
   // Labor lines
