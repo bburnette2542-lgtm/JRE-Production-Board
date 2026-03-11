@@ -332,6 +332,56 @@ addCol('genesis_intake','updated_at',"TEXT DEFAULT (datetime('now'))");
 addCol('job_worksheet_items','cost_with_tax','REAL');
 addCol('job_worksheet_items','created_at',"TEXT DEFAULT (datetime('now'))");
 
+// ═══════════════════════════════════════════
+// TRACK B: TIME & MATERIAL TICKET SYSTEM
+// ═══════════════════════════════════════════
+
+db.exec(`
+  -- Per-job T&M rate settings
+  CREATE TABLE IF NOT EXISTS tm_settings (
+    job_id INTEGER PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+    labor_rate REAL NOT NULL DEFAULT 90.00,
+    material_markup_pct REAL NOT NULL DEFAULT 20.00,
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+
+  -- One row per daily ticket
+  CREATE TABLE IF NOT EXISTS tm_tickets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    ticket_date TEXT NOT NULL,
+    supervisor TEXT,
+    day_total REAL DEFAULT 0,
+    cumulative_total REAL DEFAULT 0,
+    notes TEXT,
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+
+  -- Labor lines per ticket (multiple men/hours entries per day)
+  CREATE TABLE IF NOT EXISTS tm_ticket_labor (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_id INTEGER NOT NULL REFERENCES tm_tickets(id) ON DELETE CASCADE,
+    men INTEGER NOT NULL DEFAULT 1,
+    hours REAL NOT NULL DEFAULT 8,
+    rate REAL NOT NULL DEFAULT 90.00,
+    total REAL NOT NULL DEFAULT 0,
+    notes TEXT
+  );
+
+  -- Material lines per ticket (one row per vendor receipt)
+  CREATE TABLE IF NOT EXISTS tm_ticket_materials (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_id INTEGER NOT NULL REFERENCES tm_tickets(id) ON DELETE CASCADE,
+    vendor TEXT,
+    raw_amount REAL NOT NULL DEFAULT 0,
+    markup_pct REAL NOT NULL DEFAULT 20.00,
+    marked_up_amount REAL NOT NULL DEFAULT 0,
+    notes TEXT
+  );
+`);
+
 // Stone lot billing tracking (invoice billing not exposed via Plexxis DataVerse API)
 db.exec(`CREATE TABLE IF NOT EXISTS stone_lot_billing (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -548,6 +598,35 @@ const stmts = {
   // Billing engine gate: only jobs where material is physically ordered, received, or staged at Sky.
   // APPROVED/QUEUED/RELEASED are excluded — material hasn't been ordered yet at those stages.
   getBillableJobs: db.prepare(`SELECT * FROM jobs WHERE material_status IN ('ordered','received','staged') AND status IN ('active','pending','delayed','demobilizing') AND (job_track IS NULL OR job_track = 'A') ORDER BY division, name`),
+
+  // ═══ T&M TICKET SYSTEM ═══
+
+  // Settings
+  getTMSettings: db.prepare('SELECT * FROM tm_settings WHERE job_id = ?'),
+  upsertTMSettings: db.prepare(`INSERT INTO tm_settings (job_id, labor_rate, material_markup_pct, updated_at)
+    VALUES (@job_id, @labor_rate, @material_markup_pct, datetime('now'))
+    ON CONFLICT(job_id) DO UPDATE SET
+      labor_rate=@labor_rate, material_markup_pct=@material_markup_pct, updated_at=datetime('now')`),
+
+  // Tickets
+  getTMTickets: db.prepare(`SELECT t.*, u.display_name as created_by_name FROM tm_tickets t
+    LEFT JOIN users u ON t.created_by=u.id
+    WHERE t.job_id=? ORDER BY t.ticket_date ASC, t.id ASC`),
+  getTMTicket: db.prepare('SELECT * FROM tm_tickets WHERE id = ?'),
+  createTMTicket: db.prepare(`INSERT INTO tm_tickets (job_id, ticket_date, supervisor, day_total, cumulative_total, notes, created_by)
+    VALUES (@job_id, @ticket_date, @supervisor, @day_total, @cumulative_total, @notes, @created_by)`),
+  updateTMTicket: db.prepare(`UPDATE tm_tickets SET ticket_date=@ticket_date, supervisor=@supervisor, day_total=@day_total, cumulative_total=@cumulative_total, notes=@notes, updated_at=datetime('now') WHERE id=@id`),
+  deleteTMTicket: db.prepare('DELETE FROM tm_tickets WHERE id = ?'),
+
+  // Labor lines
+  getTMLabor: db.prepare('SELECT * FROM tm_ticket_labor WHERE ticket_id = ? ORDER BY id'),
+  insertTMLabor: db.prepare('INSERT INTO tm_ticket_labor (ticket_id, men, hours, rate, total, notes) VALUES (@ticket_id, @men, @hours, @rate, @total, @notes)'),
+  deleteTMLabor: db.prepare('DELETE FROM tm_ticket_labor WHERE ticket_id = ?'),
+
+  // Material lines
+  getTMMaterials: db.prepare('SELECT * FROM tm_ticket_materials WHERE ticket_id = ? ORDER BY id'),
+  insertTMMaterial: db.prepare('INSERT INTO tm_ticket_materials (ticket_id, vendor, raw_amount, markup_pct, marked_up_amount, notes) VALUES (@ticket_id, @vendor, @raw_amount, @markup_pct, @marked_up_amount, @notes)'),
+  deleteTMMaterials: db.prepare('DELETE FROM tm_ticket_materials WHERE ticket_id = ?'),
 
 };
 
