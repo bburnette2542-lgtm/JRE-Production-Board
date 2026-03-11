@@ -2958,10 +2958,39 @@ app.post('/api/genesis/:jobId/push-to-plexxis', requireAuth, async (req, res) =>
       ];
     }
 
-    // 4. Push all lines in one call
+    // 5. Push all lines — with self-healing retry if stored budget_id is stale
     console.log('[Genesis] budget_details_upsert lines sample:', JSON.stringify(lines.slice(0, 2)));
-    const detailsResp = await plexxis.plexxisPost('/budget_details_upsert', { data: lines });
+
+    async function pushLines(bId, lineData) {
+      return await plexxis.plexxisPost('/budget_details_upsert', { data: lineData.map(l => ({ ...l, budget_id: bId })) });
+    }
+
+    let detailsResp = await pushLines(budgetId, lines);
     console.log('[Genesis] budget_details_upsert response:', JSON.stringify(detailsResp));
+
+    // Self-healing: if ALL lines fail with budget-related errors, the stored budget_id is stale.
+    // Create a fresh budget and retry once.
+    const allFailed = detailsResp?.successful === 0 && detailsResp?.errors > 0;
+    const budgetError = allFailed && detailsResp?.results?.every(r =>
+      r.error && (r.error.includes('Budget ID does not exist') || r.error.includes('Budget is locked'))
+    );
+
+    if (budgetError) {
+      console.warn('[Genesis] Stale budget_id detected — creating fresh budget and retrying');
+      const freshBudgetData = await plexxis.plexxisPost('/budget_upsert', {
+        budget_type:       'Contract Budget',
+        job_number:        jobNumber,
+        description:       job.name,
+        reference_date:    today,
+        original_estimate: contractValue,
+      });
+      const freshBudgetId = freshBudgetData?.budget_id || freshBudgetData?.items?.[0]?.budget_id || freshBudgetData?.id;
+      if (!freshBudgetId) throw new Error(`Fresh budget upsert returned no budget_id: ${JSON.stringify(freshBudgetData)}`);
+      console.log('[Genesis] Fresh budget created:', freshBudgetId);
+      budgetId = freshBudgetId;
+      detailsResp = await pushLines(budgetId, lines);
+      console.log('[Genesis] Retry budget_details_upsert response:', JSON.stringify(detailsResp));
+    }
 
     stmts.markIntakePushed.run({ plexxis_budget_id: String(budgetId), pushed_by: req.user.display_name, job_id: jobId });
     res.json({ ok: true, budget_id: budgetId, lines_pushed: lines.length, mode: wsItems.length > 0 ? 'worksheet' : 'estimates' });
