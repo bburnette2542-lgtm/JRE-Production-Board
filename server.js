@@ -2155,12 +2155,16 @@ app.get('/api/reference', requireAuth, (req, res) => {
 const DIVISION_PREFIX = {
   'Unit Masonry':                     '1',
   'Joint Sealants':                   '2',
+  'Air & Water Barrier':              '2',
   'Fluid-Applied Air Barrier':        '2',
+  'Siding & Trim':                    '3',
   'Siding/Misc':                      '3',
   'EIFS/Stucco':                      '4',
   'Coatings':                         '4',
+  'Comm/Res Repairs':                 '5',
   'Commercial & Residential Repairs': '5',
   'Stone':                            '6',
+  'Waterproofing':                    '6',
   'Package Project':                  '7',
 };
 
