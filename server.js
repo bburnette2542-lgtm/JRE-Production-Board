@@ -2820,7 +2820,7 @@ app.post('/api/genesis/:jobId/push-to-plexxis', requireAuth, async (req, res) =>
       job_name:            job.name,
       job_type:            'Commercial',
       branch:              'GENERAL',
-      project_manager:     job.pm || null,
+      // project_manager intentionally omitted — Plexxis requires exact PM username, not display name
       address1:            intake ? (intake.location || null) : null,
       start_date:          job.start_date || null,
       est_completion_date: job.end_date   || null,
