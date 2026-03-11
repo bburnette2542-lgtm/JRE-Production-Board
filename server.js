@@ -2788,18 +2788,17 @@ app.post('/api/genesis/:jobId/push-to-plexxis', requireAuth, async (req, res) =>
   const jobNumber = job.job_number;
   if (!jobNumber) return res.status(400).json({ error: 'Job has no Plexxis job number' });
 
-  const { PLEXXIS_BASE_URL, PLEXXIS_API_KEY } = process.env;
-  const headers = { 'Content-Type': 'application/json', 'Authorization': `Bearer ${PLEXXIS_API_KEY}` };
+  const { plexxisPost } = require('./plexxis');
 
   try {
     // 1. Create budget header
     const contractValue = intake ? (intake.contract_value || 0) : 0;
-    const budgetRes = await fetch(`${PLEXXIS_BASE_URL}/budgets_upsert`, {
-      method: 'POST', headers,
-      body: JSON.stringify({ job_number: jobNumber, description: `${job.name} — JRE Genesis`, contract_value: contractValue }),
+    const budgetData = await plexxisPost('/budgets_upsert', {
+      job_number:    jobNumber,
+      description:   `${job.name} — JRE Genesis`,
+      contract_value: contractValue,
     });
-    const budgetData = await budgetRes.json();
-    const budgetId   = budgetData.budget_id || budgetData.id;
+    const budgetId = budgetData.budget_id || budgetData.id;
     if (!budgetId) throw new Error(`Budget upsert failed: ${JSON.stringify(budgetData)}`);
 
     // 2. Push budget detail lines
@@ -2808,16 +2807,13 @@ app.post('/api/genesis/:jobId/push-to-plexxis', requireAuth, async (req, res) =>
     if (wsItems.length > 0) {
       // PATH A: line-item push from pricing module
       for (const item of wsItems) {
-        await fetch(`${PLEXXIS_BASE_URL}/budget_details_upsert`, {
-          method: 'POST', headers,
-          body: JSON.stringify({
-            budget_id:    budgetId,
-            cost_code:    item.cost_code,
-            description:  item.description,
-            tab:          item.tab,
-            expense_type: item.expense_type,
-            cost:         item.extended_cost,
-          }),
+        await plexxisPost('/budget_details_upsert', {
+          budget_id:    budgetId,
+          cost_code:    item.cost_code,
+          description:  item.description,
+          tab:          item.tab,
+          expense_type: item.expense_type,
+          cost:         item.extended_cost,
         });
         linesPushed++;
       }
@@ -2825,12 +2821,12 @@ app.post('/api/genesis/:jobId/push-to-plexxis', requireAuth, async (req, res) =>
       // PATH B: fallback percentage estimates
       const cv = contractValue;
       const fallbackLines = [
-        { cost_code: job.division === 'Siding & Trim' ? '07.46.02' : '07.20.02', description: 'Material', tab: 'Material', expense_type: 'Material', cost: cv * 0.44 },
-        { cost_code: job.division === 'Siding & Trim' ? '07.46.00' : '07.20.00', description: 'Equipment', tab: 'Equipment', expense_type: 'Equipment', cost: cv * 0.05 },
-        { cost_code: job.division === 'Siding & Trim' ? '07.46.04' : '07.20.04', description: 'S&T Labor', tab: 'Sub Trades', expense_type: 'Sub-Contract', cost: cv * 0.32 },
+        { cost_code: job.division === 'Siding & Trim' ? '07.46.02' : '07.20.02', description: 'Material',   tab: 'Material',    expense_type: 'Material',      cost: cv * 0.44 },
+        { cost_code: job.division === 'Siding & Trim' ? '07.46.00' : '07.20.00', description: 'Equipment',  tab: 'Equipment',   expense_type: 'Equipment',     cost: cv * 0.05 },
+        { cost_code: job.division === 'Siding & Trim' ? '07.46.04' : '07.20.04', description: 'S&T Labor',  tab: 'Sub Trades',  expense_type: 'Sub-Contract',  cost: cv * 0.32 },
       ];
       for (const line of fallbackLines) {
-        await fetch(`${PLEXXIS_BASE_URL}/budget_details_upsert`, { method: 'POST', headers, body: JSON.stringify({ budget_id: budgetId, ...line }) });
+        await plexxisPost('/budget_details_upsert', { budget_id: budgetId, ...line });
         linesPushed++;
       }
     }
