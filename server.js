@@ -2787,52 +2787,51 @@ app.post('/api/genesis/:jobId/push-to-plexxis', requireAuth, async (req, res) =>
   const wsItems   = stmts.getWorksheetItems.all(jobId);
   const jobNumber = job.job_number;
   if (!jobNumber) return res.status(400).json({ error: 'Job has no Plexxis job number' });
-
-  const { plexxisPost } = require('./plexxis');
+  if (!plexxis)   return res.status(503).json({ error: 'Plexxis not configured' });
 
   try {
-    // 1. Create budget header
     const contractValue = intake ? (intake.contract_value || 0) : 0;
-    const budgetData = await plexxisPost('/budgets_upsert', {
-      job_number:    jobNumber,
-      description:   `${job.name} — JRE Genesis`,
-      contract_value: contractValue,
+    const today = new Date().toISOString().split('T')[0];
+
+    // 1. Create budget header
+    const budgetData = await plexxis.plexxisPost('/budget_upsert', {
+      budget_type:    'Contract Budget',
+      job_number:     jobNumber,
+      description:    job.name,
+      reference_date: today,
+      original_estimate: contractValue,
     });
-    const budgetId = budgetData.budget_id || budgetData.id;
-    if (!budgetId) throw new Error(`Budget upsert failed: ${JSON.stringify(budgetData)}`);
+    const budgetId = budgetData?.budget_id || budgetData?.items?.[0]?.budget_id || budgetData?.id;
+    if (!budgetId) throw new Error(`Budget upsert returned no budget_id: ${JSON.stringify(budgetData)}`);
 
-    // 2. Push budget detail lines
-    let linesPushed = 0;
-
+    // 2. Build detail lines array
+    let lines = [];
     if (wsItems.length > 0) {
       // PATH A: line-item push from pricing module
-      for (const item of wsItems) {
-        await plexxisPost('/budget_details_upsert', {
-          budget_id:    budgetId,
-          cost_code:    item.cost_code,
-          description:  item.description,
-          tab:          item.tab,
-          expense_type: item.expense_type,
-          cost:         item.extended_cost,
-        });
-        linesPushed++;
-      }
+      lines = wsItems.map(item => ({
+        budget_id:    budgetId,
+        cost_code:    item.cost_code,
+        description:  item.description,
+        tab:          item.tab,
+        expense_type: item.expense_type,
+        cost:         item.extended_cost,
+      }));
     } else {
       // PATH B: fallback percentage estimates
       const cv = contractValue;
-      const fallbackLines = [
-        { cost_code: job.division === 'Siding & Trim' ? '07.46.02' : '07.20.02', description: 'Material',   tab: 'Material',    expense_type: 'Material',      cost: cv * 0.44 },
-        { cost_code: job.division === 'Siding & Trim' ? '07.46.00' : '07.20.00', description: 'Equipment',  tab: 'Equipment',   expense_type: 'Equipment',     cost: cv * 0.05 },
-        { cost_code: job.division === 'Siding & Trim' ? '07.46.04' : '07.20.04', description: 'S&T Labor',  tab: 'Sub Trades',  expense_type: 'Sub-Contract',  cost: cv * 0.32 },
+      const base = job.division === 'Siding & Trim' ? '07.46' : '07.20';
+      lines = [
+        { budget_id: budgetId, cost_code: `${base}.02`, description: 'Material',  tab: 'Material',   expense_type: 'Material',     cost: Math.round(cv * 0.44) },
+        { budget_id: budgetId, cost_code: `${base}.00`, description: 'Equipment', tab: 'Equipment',  expense_type: 'Equipment',    cost: Math.round(cv * 0.05) },
+        { budget_id: budgetId, cost_code: `${base}.04`, description: 'S&T Labor', tab: 'Sub Trades', expense_type: 'Sub-Contract', cost: Math.round(cv * 0.32) },
       ];
-      for (const line of fallbackLines) {
-        await plexxisPost('/budget_details_upsert', { budget_id: budgetId, ...line });
-        linesPushed++;
-      }
     }
 
+    // 3. Push all lines in one call
+    await plexxis.plexxisPost('/budget_details_upsert', { data: lines });
+
     stmts.markIntakePushed.run({ plexxis_budget_id: String(budgetId), pushed_by: req.user.display_name, job_id: jobId });
-    res.json({ ok: true, budget_id: budgetId, lines_pushed: linesPushed, mode: wsItems.length > 0 ? 'worksheet' : 'estimates' });
+    res.json({ ok: true, budget_id: budgetId, lines_pushed: lines.length, mode: wsItems.length > 0 ? 'worksheet' : 'estimates' });
   } catch (err) {
     console.error('Push to Plexxis error:', err);
     res.status(500).json({ error: err.message });
