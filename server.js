@@ -3030,12 +3030,15 @@ async function _pushTMToPlexxis(job) {
     }
 
     // Step 1: Ensure job exists in Plexxis (jobs_upsert is idempotent)
-    await plexxis.plexxisPost('/jobs_upsert', {
+    // Try to get customer from genesis intake, fall back to PM name or generic
+    const intake = stmts.getIntake ? stmts.getIntake.get(job.id) : null;
+    const plexxisCustomer = (intake && intake.gc_name) ? intake.gc_name : (job.pm || 'JRE');
+    const jobUpsertResp = await plexxis.plexxisPost('/jobs_upsert', {
       job_number:          job.job_number,
       job_name:            job.name,
       job_type:            'Residential Repairs',
       branch:              'GENERAL',
-      customer:            job.customer_code || job.customer || 'MISC',
+      customer:            plexxisCustomer,
       project_manager:     job.pm || null,
       address1:            job.location || null,
       start_date:          job.start_date || null,
@@ -3043,6 +3046,11 @@ async function _pushTMToPlexxis(job) {
       original_contract:   0,
       original_estimate:   0,
     });
+    console.log(`T&M jobs_upsert response for ${job.job_number}:`, JSON.stringify(jobUpsertResp));
+    if (jobUpsertResp && jobUpsertResp.success === false) {
+      console.warn(`T&M jobs_upsert failed for ${job.job_number}: ${jobUpsertResp.error}`);
+      return;
+    }
 
     // Step 2: Get or create the job's budget in Plexxis
     const budgetResp = await plexxis.plexxisPost('/budget_upsert', {
