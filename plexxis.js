@@ -338,7 +338,8 @@ const getTimecards = cached('timecards', async function (jobNumber = null) {
 // ═══════════════════════════════════════════════════════
 
 const getInventoryItems = cached('inventory-items', async function () {
-  return plexxisFetch('/inventory_items');
+  // Endpoint is /items (dataverse.items view) — /inventory_items returns 404
+  return plexxisFetch('/items');
 });
 
 const getPurchaseOrders = cached('purchase-orders', async function (jobNumber = null) {
