@@ -2815,7 +2815,7 @@ app.post('/api/genesis/:jobId/push-to-plexxis', requireAuth, async (req, res) =>
       }
     }
     await plexxis.plexxisPost('/jobs_upsert', {
-      job_number,
+      job_number:          jobNumber,
       job_name:            job.name,
       job_type:            'Commercial',
       branch:              'GENERAL',
@@ -2831,7 +2831,7 @@ app.post('/api/genesis/:jobId/push-to-plexxis', requireAuth, async (req, res) =>
     // 2. Create budget header
     const budgetData = await plexxis.plexxisPost('/budget_upsert', {
       budget_type:       'Contract Budget',
-      job_number,
+      job_number:        jobNumber,
       description:       job.name,
       reference_date:    today,
       original_estimate: contractValue,
