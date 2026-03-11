@@ -388,7 +388,7 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user,a
               </div>
             </div>})()}
           {/* Genesis Onboarding Checklist */}
-          {job.status!=='done'&&<GenesisPanel jobId={job.id} apiFetch={apiFetch} job={job}/>}
+          {job.status!=='done'&&<GenesisPanel jobId={job.id} apiFetch={apiFetch}/>}
           <div style={{display:"flex",gap:6}}>
             {canEdit&&<button onClick={e=>{e.stopPropagation();onEdit(job)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #2563eb",background:"#eff6ff",color:"#2563eb",fontSize:11,fontWeight:600,cursor:"pointer"}}>Edit Job</button>}
             {canEdit&&isPkg&&<button onClick={e=>{e.stopPropagation();onAddScope(job)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #ea580c",background:"#fff7ed",color:"#ea580c",fontSize:11,fontWeight:600,cursor:"pointer"}}>+ Add Scope</button>}
@@ -469,118 +469,67 @@ function CalendarView({jobs,calMode,setCalMode}){
   </div>);
 }
 
-// ── Genesis Panel — Intake + Onboarding Checklist ──
-function GenesisPanel({jobId,apiFetch,job}){
+// ── Genesis Panel (Intake + Pricing Module + Checklist) ──
+function GenesisPanel({jobId,apiFetch}){
   const[open,setOpen]=useState(false);
-  const[steps,setSteps]=useState(null);
-  const[intake,setIntake]=useState(null);
-  const[docs,setDocs]=useState([]);
+  const[tab,setTab]=useState('checklist');
+  const[checkData,setCheckData]=useState(null);
+  const[intakeData,setIntakeData]=useState(null);
   const[loading,setLoading]=useState(false);
   const[toggling,setToggling]=useState(null);
-  const[uploading,setUploading]=useState(false);
+  // Intake state
+  const[intake,setIntake]=useState({contract_value:'',gc_name:'',gc_contact_name:'',gc_contact_email:'',location:'',scope_notes:'',start_date:'',end_date:''});
+  const[parseStatus,setParseStatus]=useState(null); // null|'parsing'|'review'|'error'|'pushed'
+  const[confidence,setConfidence]=useState({});
+  const[docs,setDocs]=useState([]);
+  const[saving,setSaving]=useState(false);
   const[pushing,setPushing]=useState(false);
-  const[editing,setEditing]=useState(false);
-  const[editFields,setEditFields]=useState({});
-  const[tab,setTab]=useState('intake'); // 'intake' | 'checklist'
+  const[pushResult,setPushResult]=useState(null);
+  const[dragOver,setDragOver]=useState(false);
+  const[dragOverPricing,setDragOverPricing]=useState(false);
+  // Worksheet state
+  const[worksheetItems,setWorksheetItems]=useState([]);
+  const[worksheetSummary,setWorksheetSummary]=useState([]);
+  const[worksheetFile,setWorksheetFile]=useState(null);
+  const[uploadingPricing,setUploadingPricing]=useState(false);
+  const[showPreview,setShowPreview]=useState(false);
 
-  async function loadAll(){
-    setLoading(true);
+  async function loadChecklist(){
+    if(checkData)return;
+    try{const r=await apiFetch('/api/genesis/'+jobId);setCheckData(r);}catch(e){console.error(e);}
+  }
+  async function loadIntake(){
+    if(intakeData)return;
     try{
-      const[s,i]=await Promise.all([
-        apiFetch('/api/genesis/'+jobId),
-        apiFetch('/api/genesis/'+jobId+'/intake')
-      ]);
-      setSteps(s);
-      setIntake(i.intake);
-      setDocs(i.docs||[]);
+      const r=await apiFetch('/api/genesis/'+jobId+'/intake');
+      setIntakeData(r);
+      if(r.intake){
+        setIntake({
+          contract_value: r.intake.contract_value||'',
+          gc_name: r.intake.gc_name||'',
+          gc_contact_name: r.intake.gc_contact_name||'',
+          gc_contact_email: r.intake.gc_contact_email||'',
+          location: r.intake.location||'',
+          scope_notes: r.intake.scope_notes||'',
+          start_date: r.intake.start_date||'',
+          end_date: r.intake.end_date||'',
+        });
+        setParseStatus(r.intake.status);
+        if(r.intake.confidence){try{setConfidence(JSON.parse(r.intake.confidence));}catch(e){}}
+      }
+      if(r.docs)setDocs(r.docs);
+      if(r.worksheet_items)setWorksheetItems(r.worksheet_items);
+      if(r.worksheet_summary)setWorksheetSummary(r.worksheet_summary);
     }catch(e){console.error(e);}
-    setLoading(false);
   }
 
   function handleOpen(e){
     e.stopPropagation();
-    if(!open&&!steps)loadAll();
+    if(!open){
+      loadChecklist();
+      loadIntake();
+    }
     setOpen(o=>!o);
-  }
-
-  // Polling for parse completion
-  function pollParse(docId){
-    const interval=setInterval(async()=>{
-      try{
-        const i=await apiFetch('/api/genesis/'+jobId+'/intake');
-        const doc=(i.docs||[]).find(d=>d.id===docId);
-        if(doc&&doc.parse_status!=='pending'){
-          clearInterval(interval);
-          setIntake(i.intake);
-          setDocs(i.docs||[]);
-        }
-      }catch(e){clearInterval(interval);}
-    },3000);
-    setTimeout(()=>clearInterval(interval),60000);
-  }
-
-  async function handleFileUpload(e){
-    const file=e.target.files[0];
-    if(!file)return;
-    setUploading(true);
-    try{
-      const base64=await new Promise((res,rej)=>{
-        const r=new FileReader();
-        r.onload=()=>res(r.result.split(',')[1]);
-        r.onerror=()=>rej(new Error('Read failed'));
-        r.readAsDataURL(file);
-      });
-      const docType=file.name.toLowerCase().includes('po')?'builder_po':file.name.toLowerCase().includes('proposal')?'proposal':'subcontract';
-      const resp=await apiFetch('/api/genesis/'+jobId+'/upload',{
-        method:'POST',
-        body:JSON.stringify({doc_type:docType,file_name:file.name,file_data:base64,mime_type:file.type||'application/pdf',file_size:file.size})
-      });
-      const newDoc={id:resp.doc_id,file_name:file.name,doc_type:docType,parse_status:'pending',uploaded_at:new Date().toISOString()};
-      setDocs(d=>[newDoc,...d]);
-      pollParse(resp.doc_id);
-    }catch(e){alert('Upload failed: '+e.message);}
-    setUploading(false);
-  }
-
-  async function handleRefreshIntake(){
-    try{
-      const i=await apiFetch('/api/genesis/'+jobId+'/intake');
-      setIntake(i.intake);
-      setDocs(i.docs||[]);
-    }catch(e){}
-  }
-
-  function startEdit(){
-    setEditFields({
-      contract_value:intake?intake.contract_value:'',
-      gc_name:intake?intake.gc_name:'',
-      gc_contact_name:intake?intake.gc_contact_name:'',
-      gc_contact_email:intake?intake.gc_contact_email:'',
-      location:intake?intake.location:'',
-      scope_notes:intake?intake.scope_notes:'',
-      start_date:intake?intake.start_date:'',
-      end_date:intake?intake.end_date:'',
-    });
-    setEditing(true);
-  }
-
-  async function saveEdit(){
-    try{
-      const r=await apiFetch('/api/genesis/'+jobId+'/intake',{method:'PUT',body:JSON.stringify(editFields)});
-      setIntake(r.intake);
-      setEditing(false);
-    }catch(e){alert(e.message);}
-  }
-
-  async function pushToPlexxis(){
-    if(!confirm('Push budget to Plexxis? This will create a Contract Budget with all cost code lines.'))return;
-    setPushing(true);
-    try{
-      const r=await apiFetch('/api/genesis/'+jobId+'/push-to-plexxis',{method:'POST'});
-      alert('Pushed to Plexxis! Budget ID: '+r.budget_id+' | '+r.lines_pushed+' lines | $'+Number(r.contract_value).toLocaleString());
-      handleRefreshIntake();
-    }catch(e){alert('Push failed: '+e.message);}
-    setPushing(false);
   }
 
   async function toggleStep(stepNum,currentDone){
@@ -588,181 +537,350 @@ function GenesisPanel({jobId,apiFetch,job}){
     setToggling(stepNum);
     try{
       const r=await apiFetch('/api/genesis/'+jobId+'/steps/'+stepNum,{method:'PUT',body:JSON.stringify({completed:!currentDone})});
-      setSteps(d=>({...d,steps:d.steps.map(s=>s.step_num===stepNum?r.step:s),completed:r.completed,pct:r.pct}));
+      setCheckData(d=>({...d,steps:d.steps.map(s=>s.step_num===stepNum?r.step:s),completed:r.completed,pct:r.pct}));
     }catch(e){alert(e.message);}
     setToggling(null);
   }
 
-  const pct=steps?steps.pct:0;
-  const done=steps?steps.completed:0;
-  const total=steps?steps.total:10;
-  const latestDoc=docs[0];
-  const isParsed=latestDoc&&latestDoc.parse_status==='parsed';
-  const isParsing=latestDoc&&latestDoc.parse_status==='pending';
-  const isFailed=latestDoc&&latestDoc.parse_status==='failed';
-  const isPushed=intake&&intake.status==='pushed';
+  async function uploadFile(file){
+    if(!file)return;
+    const reader=new FileReader();
+    reader.onload=async(ev)=>{
+      const base64=ev.target.result.split(',')[1];
+      try{
+        setParseStatus('parsing');
+        await apiFetch('/api/genesis/'+jobId+'/upload',{method:'POST',body:JSON.stringify({file_name:file.name,mime_type:file.type||'application/pdf',file_data:base64,file_size:file.size})});
+        // Poll for parse completion
+        let attempts=0;
+        const poll=setInterval(async()=>{
+          attempts++;
+          try{
+            const r=await apiFetch('/api/genesis/'+jobId+'/intake');
+            if(r.intake&&r.intake.status!=='parsing'){
+              clearInterval(poll);
+              setIntakeData(r);
+              setIntake({
+                contract_value:r.intake.contract_value||'',gc_name:r.intake.gc_name||'',
+                gc_contact_name:r.intake.gc_contact_name||'',gc_contact_email:r.intake.gc_contact_email||'',
+                location:r.intake.location||'',scope_notes:r.intake.scope_notes||'',
+                start_date:r.intake.start_date||'',end_date:r.intake.end_date||'',
+              });
+              setParseStatus(r.intake.status);
+              if(r.intake.confidence){try{setConfidence(JSON.parse(r.intake.confidence));}catch(e){}}
+              if(r.docs)setDocs(r.docs);
+            }
+          }catch(e){}
+          if(attempts>20)clearInterval(poll);
+        },3000);
+      }catch(e){setParseStatus('error');alert('Upload failed: '+e.message);}
+    };
+    reader.readAsDataURL(file);
+  }
 
-  const confColor=(v)=>v>=0.8?'#16a34a':v>=0.5?'#d97706':'#dc2626';
-  const confLabel=(v)=>v>=0.8?'high':v>=0.5?'med':'low';
-  const conf=intake&&intake.confidence?JSON.parse(intake.confidence):{};
+  async function saveIntake(){
+    setSaving(true);
+    try{
+      await apiFetch('/api/genesis/'+jobId+'/intake',{method:'PUT',body:JSON.stringify(intake)});
+      setParseStatus('review');
+    }catch(e){alert(e.message);}
+    setSaving(false);
+  }
+
+  async function pushToPlexxis(){
+    if(!confirm('Push budget lines to Plexxis now?'))return;
+    setPushing(true);
+    try{
+      const r=await apiFetch('/api/genesis/'+jobId+'/push-to-plexxis',{method:'POST',body:JSON.stringify({})});
+      setPushResult(r);
+      setParseStatus('pushed');
+    }catch(e){alert('Push failed: '+e.message);}
+    setPushing(false);
+  }
+
+  async function uploadPricingFile(file){
+    if(!file)return;
+    setWorksheetFile(file.name);
+    setUploadingPricing(true);
+    const reader=new FileReader();
+    reader.onload=async(ev)=>{
+      const base64=ev.target.result.split(',')[1];
+      try{
+        const r=await apiFetch('/api/genesis/'+jobId+'/upload-pricing',{method:'POST',body:JSON.stringify({file_data:base64,file_name:file.name})});
+        const r2=await apiFetch('/api/genesis/'+jobId+'/intake');
+        setWorksheetItems(r2.worksheet_items||[]);
+        setWorksheetSummary(r2.worksheet_summary||[]);
+        // Auto-fill GC fields from project info if blank
+        if(r.project_info){
+          const pi=r.project_info;
+          setIntake(prev=>({
+            ...prev,
+            gc_name: prev.gc_name||pi.gc_name||'',
+            gc_contact_name: prev.gc_contact_name||pi.gc_contact_name||'',
+            gc_contact_email: prev.gc_contact_email||pi.gc_contact_email||'',
+            location: prev.location||(pi.address?(pi.address+(pi.city_state?', '+pi.city_state:'')):'')||'',
+          }));
+        }
+      }catch(e){alert('Pricing parse failed: '+e.message);}
+      setUploadingPricing(false);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  const confColor=(field)=>{
+    const c=confidence[field];
+    if(c==='high')return '#16a34a';
+    if(c==='medium')return '#d97706';
+    return c?'#dc2626':'#9ca3af';
+  };
+  const confLabel=(field)=>{
+    const c=confidence[field];
+    return c?(c==='high'?'✓':'~'):'?';
+  };
+
+  const pct=checkData?checkData.pct:0;
+  const done=checkData?checkData.completed:0;
+  const total=checkData?checkData.total:10;
+  const wsTotalDirect=worksheetSummary.reduce((a,b)=>a+(b.total_cost||0),0);
+
+  const S={
+    inp:{padding:'5px 8px',borderRadius:5,border:'1px solid #d1d5db',fontSize:11,width:'100%',boxSizing:'border-box'},
+    lbl:{fontSize:10,fontWeight:600,color:'#6b7280',textTransform:'uppercase',letterSpacing:'0.05em',marginBottom:3},
+    tabBtn:(active)=>({padding:'5px 12px',borderRadius:5,border:active?'1px solid #4338ca':'1px solid #e5e7eb',background:active?'#ede9fe':'#f9fafb',color:active?'#4338ca':'#6b7280',fontSize:10,fontWeight:700,cursor:'pointer',textTransform:'uppercase',letterSpacing:'0.05em'}),
+  };
 
   return(
     <div style={{marginBottom:8,borderRadius:7,border:'1px solid #e0e7ff',overflow:'hidden'}}>
       {/* Header */}
       <div onClick={handleOpen} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'8px 12px',backgroundColor:'#f8f9ff',cursor:'pointer',userSelect:'none'}}>
         <div style={{display:'flex',alignItems:'center',gap:8}}>
-          <span style={{fontSize:11,fontWeight:700,color:'#4338ca',textTransform:'uppercase',letterSpacing:'0.05em'}}>Onboarding</span>
-          {steps&&<span style={{fontSize:10,color:'#6b7280'}}>{done}/{total}</span>}
-          {isPushed&&<span style={{fontSize:9,padding:'1px 6px',borderRadius:10,backgroundColor:'#dcfce7',color:'#16a34a',fontWeight:700}}>✓ PLEXXIS LIVE</span>}
-          {steps&&pct===100&&!isPushed&&<span style={{fontSize:9,padding:'1px 6px',borderRadius:10,backgroundColor:'#dcfce7',color:'#16a34a',fontWeight:700}}>✓ COMPLETE</span>}
+          <span style={{fontSize:11,fontWeight:700,color:'#4338ca',textTransform:'uppercase',letterSpacing:'0.05em'}}>Genesis</span>
+          {checkData&&<span style={{fontSize:10,color:'#6b7280'}}>{done}/{total}</span>}
+          {checkData&&pct===100&&<span style={{fontSize:9,padding:'1px 6px',borderRadius:10,backgroundColor:'#dcfce7',color:'#16a34a',fontWeight:700}}>✓ COMPLETE</span>}
+          {parseStatus==='pushed'&&<span style={{fontSize:9,padding:'1px 6px',borderRadius:10,backgroundColor:'#dcfce7',color:'#16a34a',fontWeight:700}}>✓ PLEXXIS LIVE</span>}
+          {worksheetItems.length>0&&<span style={{fontSize:9,padding:'1px 6px',borderRadius:10,backgroundColor:'#dbeafe',color:'#1d4ed8',fontWeight:700}}>{worksheetItems.length} lines</span>}
         </div>
         <div style={{display:'flex',alignItems:'center',gap:8}}>
-          {steps&&<div style={{width:80,height:5,borderRadius:3,backgroundColor:'#e0e7ff',overflow:'hidden'}}><div style={{height:'100%',width:pct+'%',backgroundColor:pct===100?'#16a34a':'#4338ca',borderRadius:3,transition:'width 0.3s'}}/></div>}
+          {checkData&&<div style={{width:60,height:4,borderRadius:3,backgroundColor:'#e0e7ff',overflow:'hidden'}}><div style={{height:'100%',width:pct+'%',backgroundColor:pct===100?'#16a34a':'#4338ca',borderRadius:3,transition:'width 0.3s'}}/></div>}
           <span style={{fontSize:12,color:'#94a3b8',transform:open?'rotate(180deg)':'none',display:'inline-block',transition:'transform 0.2s'}}>▾</span>
         </div>
       </div>
 
       {open&&(
         <div style={{backgroundColor:'white'}}>
-          {loading&&<div style={{padding:12,textAlign:'center',fontSize:11,color:'#9ca3af'}}>Loading...</div>}
+          {/* Tab bar */}
+          <div style={{display:'flex',gap:4,padding:'8px 12px 0',borderBottom:'1px solid #f3f4f6'}}>
+            <button style={S.tabBtn(tab==='intake')} onClick={e=>{e.stopPropagation();setTab('intake')}}>📄 Contract</button>
+            <button style={S.tabBtn(tab==='pricing')} onClick={e=>{e.stopPropagation();setTab('pricing')}}>📊 Pricing{worksheetItems.length>0?' ✓':''}</button>
+            <button style={S.tabBtn(tab==='checklist')} onClick={e=>{e.stopPropagation();setTab('checklist')}}>☑️ Checklist</button>
+          </div>
 
-          {!loading&&(
-            <div>
-              {/* Sub-tabs */}
-              <div style={{display:'flex',borderBottom:'1px solid #f3f4f6'}}>
-                {['intake','checklist'].map(t=>(
-                  <button key={t} onClick={e=>{e.stopPropagation();setTab(t);}} style={{flex:1,padding:'6px 0',border:'none',borderBottom:tab===t?'2px solid #4338ca':'2px solid transparent',background:'none',cursor:'pointer',fontSize:11,fontWeight:tab===t?700:500,color:tab===t?'#4338ca':'#6b7280',textTransform:'capitalize'}}>
-                    {t==='intake'?'📄 Contract Intake':'☑️ Checklist'}
-                  </button>
-                ))}
-              </div>
+          {/* ── CONTRACT INTAKE TAB ── */}
+          {tab==='intake'&&(
+            <div style={{padding:12}} onClick={e=>e.stopPropagation()}>
+              {/* Upload zone */}
+              {parseStatus!=='parsing'&&(
+                <div
+                  onDragOver={e=>{e.preventDefault();setDragOver(true);}}
+                  onDragLeave={()=>setDragOver(false)}
+                  onDrop={e=>{e.preventDefault();setDragOver(false);const f=e.dataTransfer.files[0];if(f)uploadFile(f);}}
+                  style={{border:`2px dashed ${dragOver?'#4338ca':'#c7d2fe'}`,borderRadius:7,padding:14,textAlign:'center',marginBottom:10,backgroundColor:dragOver?'#ede9fe':'#faf9ff',cursor:'pointer',transition:'all 0.15s'}}
+                  onClick={()=>document.getElementById('contract-upload-'+jobId).click()}
+                >
+                  <div style={{fontSize:18,marginBottom:3}}>📄</div>
+                  <div style={{fontSize:11,color:'#6b7280',fontWeight:500}}>Drop contract PDF here or click to upload</div>
+                  {docs.length>0&&<div style={{fontSize:10,color:'#4338ca',marginTop:4}}>{docs[0].file_name}</div>}
+                  <input id={'contract-upload-'+jobId} type="file" accept=".pdf" style={{display:'none'}} onChange={e=>{const f=e.target.files[0];if(f)uploadFile(f);e.target.value='';}}/>
+                </div>
+              )}
 
-              {/* ── INTAKE TAB ── */}
-              {tab==='intake'&&(
-                <div style={{padding:'12px'}}>
+              {/* Parsing spinner */}
+              {parseStatus==='parsing'&&(
+                <div style={{textAlign:'center',padding:'16px 0',color:'#6b7280',fontSize:12}}>
+                  <div style={{fontSize:20,marginBottom:6}}>🤖</div>
+                  AI parsing contract… (15–30 sec)
+                </div>
+              )}
 
-                  {/* Document Upload */}
-                  {!latestDoc&&(
+              {/* Parse error */}
+              {parseStatus==='error'&&(
+                <div style={{padding:'8px 10px',borderRadius:5,backgroundColor:'#fef2f2',border:'1px solid #fecaca',fontSize:11,color:'#dc2626',marginBottom:8}}>
+                  ⚠ Parse failed — fill fields manually below
+                </div>
+              )}
+
+              {/* Fields */}
+              {(parseStatus==='review'||parseStatus==='pushed'||parseStatus===null||parseStatus==='error')&&(
+                <div>
+                  {parseStatus==='pushed'&&(
+                    <div style={{padding:'8px 10px',borderRadius:5,backgroundColor:'#dcfce7',border:'1px solid #86efac',fontSize:11,color:'#15803d',marginBottom:10,display:'flex',alignItems:'center',gap:6}}>
+                      <span>✓</span>
+                      <span><strong>PLEXXIS LIVE</strong> — Budget ID {pushResult&&pushResult.budget_id} · {pushResult&&pushResult.lines_pushed} lines pushed</span>
+                    </div>
+                  )}
+                  <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:8}}>
                     <div>
-                      <div style={{fontSize:11,fontWeight:700,color:'#374151',marginBottom:6}}>CONTRACT DOCUMENT</div>
-                      <div
-                        onDragOver={e=>{e.preventDefault();e.stopPropagation();}}
-                        onDrop={e=>{e.preventDefault();e.stopPropagation();const f=e.dataTransfer.files[0];if(f){const fakeEvt={target:{files:[f]}};handleFileUpload(fakeEvt);}}}
-                        onClick={e=>{e.stopPropagation();document.getElementById('genesis-file-'+jobId).click();}}
-                        style={{border:'2px dashed #c7d2fe',borderRadius:6,padding:'16px',textAlign:'center',cursor:'pointer',backgroundColor:'#f8f9ff'}}>
-                        <input id={'genesis-file-'+jobId} type="file" accept=".pdf,.doc,.docx" onChange={handleFileUpload} style={{display:'none'}}/>
-                        {uploading?<span style={{fontSize:12,color:'#6366f1'}}>Uploading & parsing...</span>:<span style={{fontSize:12,color:'#6366f1'}}>📎 Drop PDF / click to upload<br/><span style={{fontSize:10,color:'#9ca3af'}}>Subcontract · Signed Proposal · Builder PO</span></span>}
+                      <div style={{...S.lbl,display:'flex',justifyContent:'space-between'}}>
+                        Contract Value
+                        {confidence.contract_value&&<span style={{color:confColor('contract_value'),fontSize:10}}>{confLabel('contract_value')}</span>}
                       </div>
-                      <div style={{marginTop:8,fontSize:10,color:'#9ca3af',textAlign:'center'}}>Or fill fields manually below ↓</div>
+                      <input style={S.inp} type="number" value={intake.contract_value} onChange={e=>setIntake({...intake,contract_value:e.target.value})} placeholder="$"/>
                     </div>
-                  )}
-
-                  {/* Document status badge */}
-                  {latestDoc&&(
-                    <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'6px 10px',borderRadius:5,backgroundColor:isParsed?'#f0fdf4':isParsing?'#fefce8':isFailed?'#fef2f2':'#f9fafb',marginBottom:10}}>
-                      <div style={{display:'flex',alignItems:'center',gap:6}}>
-                        <span style={{fontSize:14}}>{isParsed?'✅':isParsing?'⏳':isFailed?'❌':'📄'}</span>
-                        <div>
-                          <div style={{fontSize:11,fontWeight:600,color:'#111827'}}>{latestDoc.file_name}</div>
-                          <div style={{fontSize:10,color:'#6b7280'}}>{isParsed?'AI parsed successfully':isParsing?'Parsing… refresh in a moment':isFailed?'Parse failed — edit manually':''}</div>
-                        </div>
+                    <div>
+                      <div style={{...S.lbl,display:'flex',justifyContent:'space-between'}}>
+                        GC / Owner
+                        {confidence.gc_name&&<span style={{color:confColor('gc_name'),fontSize:10}}>{confLabel('gc_name')}</span>}
                       </div>
-                      <div style={{display:'flex',gap:6}}>
-                        {isParsing&&<button onClick={e=>{e.stopPropagation();handleRefreshIntake();}} style={{fontSize:10,padding:'2px 6px',borderRadius:4,border:'1px solid #d1d5db',background:'white',cursor:'pointer'}}>↻ Refresh</button>}
-                        <button onClick={e=>{e.stopPropagation();document.getElementById('genesis-replace-'+jobId).click();}} style={{fontSize:10,padding:'2px 6px',borderRadius:4,border:'1px solid #d1d5db',background:'white',cursor:'pointer'}}>Replace</button>
-                        <input id={'genesis-replace-'+jobId} type="file" accept=".pdf,.doc,.docx" onChange={handleFileUpload} style={{display:'none'}}/>
-                      </div>
+                      <input style={S.inp} value={intake.gc_name} onChange={e=>setIntake({...intake,gc_name:e.target.value})} placeholder="General Contractor"/>
                     </div>
-                  )}
-
-                  {/* Parsed / editable fields */}
-                  {!editing&&intake&&(
-                    <div style={{marginBottom:10}}>
-                      <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:6}}>
-                        <div style={{fontSize:11,fontWeight:700,color:'#374151'}}>CONTRACT DETAILS</div>
-                        {!isPushed&&<button onClick={e=>{e.stopPropagation();startEdit();}} style={{fontSize:10,padding:'2px 8px',borderRadius:4,border:'1px solid #d1d5db',background:'white',cursor:'pointer'}}>✏️ Edit</button>}
+                    <div>
+                      <div style={{...S.lbl,display:'flex',justifyContent:'space-between'}}>
+                        Contact Name
+                        {confidence.gc_contact_name&&<span style={{color:confColor('gc_contact_name'),fontSize:10}}>{confLabel('gc_contact_name')}</span>}
                       </div>
-                      {[
-                        {label:'Contract Value',key:'contract_value',fmt:(v)=>v?'$'+Number(v).toLocaleString():'—'},
-                        {label:'GC / Customer',key:'gc_name',fmt:(v)=>v||'—'},
-                        {label:'Contact',key:'gc_contact_name',fmt:(v)=>v||'—'},
-                        {label:'Email',key:'gc_contact_email',fmt:(v)=>v||'—'},
-                        {label:'Location',key:'location',fmt:(v)=>v||'—'},
-                        {label:'Start',key:'start_date',fmt:(v)=>v||'—'},
-                        {label:'End',key:'end_date',fmt:(v)=>v||'—'},
-                      ].map(f=>(
-                        <div key={f.key} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'4px 0',borderBottom:'1px solid #f9fafb'}}>
-                          <span style={{fontSize:11,color:'#6b7280',width:90,flexShrink:0}}>{f.label}</span>
-                          <span style={{fontSize:11,color:'#111827',flex:1}}>{f.fmt(intake[f.key])}</span>
-                          {conf[f.key]!==undefined&&<span style={{fontSize:9,fontWeight:700,color:confColor(conf[f.key]),marginLeft:6}}>{confLabel(conf[f.key])}</span>}
-                        </div>
-                      ))}
-                      {intake.scope_notes&&<div style={{marginTop:6,padding:'6px 8px',borderRadius:4,backgroundColor:'#f9fafb',fontSize:11,color:'#374151'}}>{intake.scope_notes}</div>}
+                      <input style={S.inp} value={intake.gc_contact_name} onChange={e=>setIntake({...intake,gc_contact_name:e.target.value})} placeholder="PM name"/>
                     </div>
-                  )}
-
-                  {/* Edit form */}
-                  {editing&&(
-                    <div style={{marginBottom:10}} onClick={e=>e.stopPropagation()}>
-                      <div style={{fontSize:11,fontWeight:700,color:'#374151',marginBottom:6}}>EDIT CONTRACT DETAILS</div>
-                      {[
-                        {label:'Contract Value ($)',key:'contract_value',type:'number'},
-                        {label:'GC / Customer',key:'gc_name',type:'text'},
-                        {label:'Contact Name',key:'gc_contact_name',type:'text'},
-                        {label:'Contact Email',key:'gc_contact_email',type:'email'},
-                        {label:'Location',key:'location',type:'text'},
-                        {label:'Start Date',key:'start_date',type:'date'},
-                        {label:'End Date',key:'end_date',type:'date'},
-                      ].map(f=>(
-                        <div key={f.key} style={{marginBottom:6}}>
-                          <div style={{fontSize:10,color:'#6b7280',marginBottom:2}}>{f.label}</div>
-                          <input type={f.type} value={editFields[f.key]||''} onChange={ev=>setEditFields(ef=>({...ef,[f.key]:ev.target.value}))}
-                            style={{width:'100%',padding:'4px 8px',borderRadius:4,border:'1px solid #d1d5db',fontSize:11,boxSizing:'border-box'}}/>
-                        </div>
-                      ))}
-                      <div style={{marginBottom:6}}>
-                        <div style={{fontSize:10,color:'#6b7280',marginBottom:2}}>Scope Notes</div>
-                        <textarea value={editFields.scope_notes||''} onChange={ev=>setEditFields(ef=>({...ef,scope_notes:ev.target.value}))} rows={3}
-                          style={{width:'100%',padding:'4px 8px',borderRadius:4,border:'1px solid #d1d5db',fontSize:11,boxSizing:'border-box',resize:'vertical'}}/>
+                    <div>
+                      <div style={{...S.lbl,display:'flex',justifyContent:'space-between'}}>
+                        Contact Email
+                        {confidence.gc_contact_email&&<span style={{color:confColor('gc_contact_email'),fontSize:10}}>{confLabel('gc_contact_email')}</span>}
                       </div>
-                      <div style={{display:'flex',gap:6}}>
-                        <button onClick={saveEdit} style={{flex:1,padding:'6px',borderRadius:4,border:'none',backgroundColor:'#4338ca',color:'white',fontSize:11,fontWeight:600,cursor:'pointer'}}>Save</button>
-                        <button onClick={e=>{e.stopPropagation();setEditing(false);}} style={{padding:'6px 12px',borderRadius:4,border:'1px solid #d1d5db',background:'white',fontSize:11,cursor:'pointer'}}>Cancel</button>
+                      <input style={S.inp} value={intake.gc_contact_email} onChange={e=>setIntake({...intake,gc_contact_email:e.target.value})} placeholder="email@gc.com"/>
+                    </div>
+                    <div style={{gridColumn:'span 2'}}>
+                      <div style={{...S.lbl,display:'flex',justifyContent:'space-between'}}>
+                        Project Location
+                        {confidence.location&&<span style={{color:confColor('location'),fontSize:10}}>{confLabel('location')}</span>}
                       </div>
+                      <input style={S.inp} value={intake.location} onChange={e=>setIntake({...intake,location:e.target.value})} placeholder="123 Main St, Richmond VA"/>
                     </div>
-                  )}
-
-                  {/* Manual entry prompt if no intake yet */}
-                  {!intake&&!editing&&(
-                    <div style={{marginTop:8}}>
-                      <button onClick={e=>{e.stopPropagation();setEditing(true);setEditFields({});}} style={{width:'100%',padding:'8px',borderRadius:4,border:'1px dashed #d1d5db',background:'#f9fafb',fontSize:11,color:'#6b7280',cursor:'pointer'}}>
-                        ✏️ Enter contract details manually
-                      </button>
+                    <div>
+                      <div style={{...S.lbl,display:'flex',justifyContent:'space-between'}}>
+                        Start Date
+                        {confidence.start_date&&<span style={{color:confColor('start_date'),fontSize:10}}>{confLabel('start_date')}</span>}
+                      </div>
+                      <input style={S.inp} type="date" value={intake.start_date} onChange={e=>setIntake({...intake,start_date:e.target.value})}/>
                     </div>
-                  )}
-
-                  {/* Push to Plexxis */}
-                  {intake&&!isPushed&&!editing&&(
-                    <button onClick={e=>{e.stopPropagation();pushToPlexxis();}} disabled={pushing||!intake.contract_value}
-                      style={{width:'100%',marginTop:8,padding:'8px',borderRadius:5,border:'none',backgroundColor:pushing||!intake.contract_value?'#e5e7eb':'#4338ca',color:pushing||!intake.contract_value?'#9ca3af':'white',fontSize:12,fontWeight:700,cursor:pushing||!intake.contract_value?'not-allowed':'pointer'}}>
-                      {pushing?'Pushing to Plexxis...':'🚀 Push Budget to Plexxis'}
+                    <div>
+                      <div style={{...S.lbl,display:'flex',justifyContent:'space-between'}}>
+                        End Date
+                        {confidence.end_date&&<span style={{color:confColor('end_date'),fontSize:10}}>{confLabel('end_date')}</span>}
+                      </div>
+                      <input style={S.inp} type="date" value={intake.end_date} onChange={e=>setIntake({...intake,end_date:e.target.value})}/>
+                    </div>
+                    <div style={{gridColumn:'span 2'}}>
+                      <div style={S.lbl}>Scope Notes</div>
+                      <textarea style={{...S.inp,resize:'vertical'}} rows={2} value={intake.scope_notes} onChange={e=>setIntake({...intake,scope_notes:e.target.value})} placeholder="Brief scope summary"/>
+                    </div>
+                  </div>
+                  <div style={{display:'flex',gap:6,justifyContent:'flex-end'}}>
+                    <button onClick={saveIntake} disabled={saving||parseStatus==='pushed'} style={{padding:'5px 14px',borderRadius:5,border:'none',background:saving?'#9ca3af':'#2563eb',color:'white',fontSize:11,fontWeight:600,cursor:'pointer',opacity:parseStatus==='pushed'?0.5:1}}>{saving?'Saving…':'Save'}</button>
+                    <button onClick={pushToPlexxis} disabled={pushing||parseStatus==='pushed'} style={{padding:'5px 14px',borderRadius:5,border:'none',background:pushing?'#9ca3af':parseStatus==='pushed'?'#16a34a':'#7c3aed',color:'white',fontSize:11,fontWeight:600,cursor:'pointer'}}>
+                      {pushing?'Pushing…':parseStatus==='pushed'?'✓ Pushed':'Push to Plexxis'+(worksheetItems.length>0?' ('+worksheetItems.length+' lines)':' (estimates)')}
                     </button>
-                  )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
-                  {isPushed&&(
-                    <div style={{marginTop:8,padding:'8px 10px',borderRadius:5,backgroundColor:'#f0fdf4',border:'1px solid #bbf7d0'}}>
-                      <div style={{fontSize:11,fontWeight:700,color:'#16a34a'}}>✓ Pushed to Plexxis</div>
-                      <div style={{fontSize:10,color:'#6b7280',marginTop:2}}>Budget ID {intake.plexxis_budget_id} · {intake.pushed_by} · {intake.pushed_at?intake.pushed_at.slice(0,10):''}</div>
+          {/* ── PRICING MODULE TAB ── */}
+          {tab==='pricing'&&(
+            <div style={{padding:12}} onClick={e=>e.stopPropagation()}>
+              {/* Upload zone */}
+              {worksheetItems.length===0&&(
+                <div
+                  onDragOver={e=>{e.preventDefault();setDragOverPricing(true);}}
+                  onDragLeave={()=>setDragOverPricing(false)}
+                  onDrop={e=>{e.preventDefault();setDragOverPricing(false);const f=e.dataTransfer.files[0];if(f)uploadPricingFile(f);}}
+                  style={{border:`2px dashed ${dragOverPricing?'#059669':'#a7f3d0'}`,borderRadius:7,padding:16,textAlign:'center',backgroundColor:dragOverPricing?'#ecfdf5':'#f0fdf4',cursor:'pointer',marginBottom:10}}
+                  onClick={()=>document.getElementById('pricing-upload-'+jobId).click()}
+                >
+                  <div style={{fontSize:20,marginBottom:4}}>📊</div>
+                  <div style={{fontSize:11,color:'#6b7280',fontWeight:500}}>Drop JRE Pricing Module Excel here</div>
+                  <div style={{fontSize:10,color:'#9ca3af',marginTop:2}}>JRE_ST_Pricing_Module_v2.xlsx</div>
+                  <input id={'pricing-upload-'+jobId} type="file" accept=".xlsx,.xls" style={{display:'none'}} onChange={e=>{const f=e.target.files[0];if(f)uploadPricingFile(f);e.target.value='';}}/>
+                </div>
+              )}
+              {uploadingPricing&&<div style={{textAlign:'center',padding:'12px 0',fontSize:11,color:'#6b7280'}}>⏳ Parsing Excel…</div>}
+
+              {/* Summary table */}
+              {worksheetSummary.length>0&&(
+                <div>
+                  <div style={{fontSize:11,fontWeight:700,color:'#374151',marginBottom:6}}>
+                    {worksheetFile||'Pricing Module'} — {worksheetItems.length} lines
+                  </div>
+                  <table style={{width:'100%',borderCollapse:'collapse',fontSize:10,marginBottom:8}}>
+                    <thead>
+                      <tr style={{backgroundColor:'#f3f4f6'}}>
+                        <th style={{padding:'4px 6px',textAlign:'left',fontWeight:700,color:'#374151'}}>Cost Code</th>
+                        <th style={{padding:'4px 6px',textAlign:'left',fontWeight:700,color:'#374151'}}>Tab</th>
+                        <th style={{padding:'4px 6px',textAlign:'right',fontWeight:700,color:'#374151'}}>Lines</th>
+                        <th style={{padding:'4px 6px',textAlign:'right',fontWeight:700,color:'#374151'}}>Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {worksheetSummary.map((row,i)=>(
+                        <tr key={i} style={{borderTop:'1px solid #f3f4f6'}}>
+                          <td style={{padding:'4px 6px',fontFamily:'monospace',color:'#1d4ed8'}}>{row.cost_code}</td>
+                          <td style={{padding:'4px 6px',color:'#374151'}}>{row.tab}</td>
+                          <td style={{padding:'4px 6px',textAlign:'right',color:'#6b7280'}}>{row.line_count}</td>
+                          <td style={{padding:'4px 6px',textAlign:'right',fontWeight:600,color:'#111827'}}>${(row.total_cost||0).toLocaleString('en-US',{maximumFractionDigits:0})}</td>
+                        </tr>
+                      ))}
+                      <tr style={{borderTop:'2px solid #d1d5db',backgroundColor:'#f9fafb'}}>
+                        <td colSpan={3} style={{padding:'4px 6px',fontWeight:700,fontSize:10,color:'#374151'}}>TOTAL DIRECT COST</td>
+                        <td style={{padding:'4px 6px',textAlign:'right',fontWeight:700,fontSize:11,color:'#111827'}}>${wsTotalDirect.toLocaleString('en-US',{maximumFractionDigits:0})}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+
+                  {/* Replace button */}
+                  <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:6}}>
+                    <button onClick={()=>setShowPreview(p=>!p)} style={{padding:'3px 10px',borderRadius:4,border:'1px solid #d1d5db',background:'white',fontSize:10,fontWeight:600,cursor:'pointer',color:'#374151'}}>
+                      {showPreview?'Hide':'Show'} All Lines
+                    </button>
+                    <button onClick={()=>document.getElementById('pricing-upload-'+jobId).click()} style={{padding:'3px 10px',borderRadius:4,border:'1px solid #d1d5db',background:'white',fontSize:10,fontWeight:600,cursor:'pointer',color:'#6b7280'}}>
+                      Replace Excel
+                    </button>
+                    <input id={'pricing-upload-'+jobId} type="file" accept=".xlsx,.xls" style={{display:'none'}} onChange={e=>{const f=e.target.files[0];if(f)uploadPricingFile(f);e.target.value='';}}/>
+                  </div>
+
+                  {/* Line preview */}
+                  {showPreview&&(
+                    <div style={{maxHeight:200,overflowY:'auto',border:'1px solid #e5e7eb',borderRadius:5}}>
+                      <table style={{width:'100%',borderCollapse:'collapse',fontSize:9}}>
+                        <thead style={{position:'sticky',top:0,backgroundColor:'#f9fafb'}}>
+                          <tr>
+                            <th style={{padding:'3px 5px',textAlign:'left',fontWeight:700,color:'#374151'}}>Description</th>
+                            <th style={{padding:'3px 5px',textAlign:'left',fontWeight:700,color:'#374151'}}>Code</th>
+                            <th style={{padding:'3px 5px',textAlign:'right',fontWeight:700,color:'#374151'}}>Amount</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {worksheetItems.map((item,i)=>(
+                            <tr key={i} style={{borderTop:'1px solid #f3f4f6',backgroundColor:i%2===0?'white':'#fafafa'}}>
+                              <td style={{padding:'2px 5px',color:'#374151',maxWidth:160,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{item.description}</td>
+                              <td style={{padding:'2px 5px',fontFamily:'monospace',color:'#1d4ed8'}}>{item.cost_code}</td>
+                              <td style={{padding:'2px 5px',textAlign:'right',color:'#111827'}}>${(item.extended_cost||0).toLocaleString('en-US',{maximumFractionDigits:0})}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
                   )}
                 </div>
               )}
+            </div>
+          )}
 
-              {/* ── CHECKLIST TAB ── */}
-              {tab==='checklist'&&steps&&steps.steps.map(step=>{
+          {/* ── CHECKLIST TAB ── */}
+          {tab==='checklist'&&(
+            <div style={{backgroundColor:'white'}}>
+              {!checkData&&<div style={{padding:'12px',textAlign:'center',fontSize:11,color:'#9ca3af'}}>Loading…</div>}
+              {checkData&&checkData.steps.map(step=>{
                 const isDone=!!step.completed;
                 return(
-                  <div key={step.step_num} onClick={e=>{e.stopPropagation();toggleStep(step.step_num,isDone);}}
+                  <div key={step.step_num} onClick={e=>{e.stopPropagation();toggleStep(step.step_num,isDone)}}
                     style={{display:'flex',alignItems:'flex-start',gap:10,padding:'7px 12px',borderTop:'1px solid #f3f4f6',cursor:'pointer',backgroundColor:isDone?'#f0fdf4':'white',opacity:toggling===step.step_num?0.6:1,transition:'background 0.15s'}}>
                     <div style={{flexShrink:0,marginTop:1,width:16,height:16,borderRadius:'50%',border:`2px solid ${isDone?'#16a34a':'#d1d5db'}`,backgroundColor:isDone?'#16a34a':'white',display:'flex',alignItems:'center',justifyContent:'center'}}>
                       {isDone&&<span style={{color:'white',fontSize:9,fontWeight:700,lineHeight:1}}>✓</span>}
