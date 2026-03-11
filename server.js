@@ -2616,7 +2616,7 @@ function parsePricingModuleExcel(base64Data) {
         source: 'Material Calc', category, description: col1,
         qty, unit, unit_cost: unitCost,
         extended_cost: extended, cost_with_tax: withTax,
-        cost_code: costCodes.material, tab: 'Material', expense_type: 'Material',
+        cost_code: costCodes.material, tab: 'MAT', expense_type: 'Material',
         sort_order: sort++,
       });
     }
@@ -2632,7 +2632,7 @@ function parsePricingModuleExcel(base64Data) {
             source: 'Material Calc', category: 'Freight', description: col1,
             qty: null, unit: 'ls', unit_cost: null,
             extended_cost: ext, cost_with_tax: ext,
-            cost_code: costCodes.material, tab: 'Material', expense_type: 'Material',
+            cost_code: costCodes.material, tab: 'MAT', expense_type: 'Material',
             sort_order: sort++,
           });
         }
@@ -2664,7 +2664,7 @@ function parsePricingModuleExcel(base64Data) {
         source: 'Equipment Calc', category: 'Equipment', description,
         qty, unit, unit_cost: unitCost,
         extended_cost: extended, cost_with_tax: extended,
-        cost_code: costCodes.equipment, tab: 'Equipment', expense_type: 'Equipment',
+        cost_code: costCodes.equipment, tab: 'EQP', expense_type: 'Equipment',
         sort_order: sort++,
       });
     }
@@ -2689,7 +2689,7 @@ function parsePricingModuleExcel(base64Data) {
         source: 'Pricing Summary', category: 'Labor', description: `S&T Labor + Burden${laborBurden > 0 ? ` (burden: $${laborBurden.toLocaleString()})` : ''}`,
         qty: null, unit: null, unit_cost: null,
         extended_cost: total, cost_with_tax: total,
-        cost_code: laborCode, tab: 'Sub Trades', expense_type: 'Sub-Contract',
+        cost_code: laborCode, tab: 'SUB', expense_type: 'Sub-Contract',
         sort_order: sort++,
       });
     }
@@ -2846,31 +2846,49 @@ app.post('/api/genesis/:jobId/push-to-plexxis', requireAuth, async (req, res) =>
     const budgetId = budgetData?.budget_id || budgetData?.items?.[0]?.budget_id || budgetData?.id;
     if (!budgetId) throw new Error(`Budget upsert returned no budget_id: ${JSON.stringify(budgetData)}`);
 
+    // Tab code mapping: worksheet/display values → Plexxis enum codes
+    // API docs (budget_details_upsert) require short codes: MAT, EQP, SUB, LAB, OTH
+    const PLEXXIS_TAB = {
+      'Material':    'MAT',
+      'Equipment':   'EQP',
+      'Sub Trades':  'SUB',
+      'Sub Trade':   'SUB',
+      'Sub-Trade':   'SUB',
+      'Labor':       'LAB',
+      'Labour':      'LAB',
+      'Other Costs': 'OTH',
+      // passthrough if already correct
+      'MAT': 'MAT', 'EQP': 'EQP', 'SUB': 'SUB',
+      'LAB': 'LAB', 'OTH': 'OTH',
+    };
+
     // 3. Build detail lines array
+    // API requires: unit_cost + quantity (NOT "cost" — that field is Other Costs tab only)
     let lines = [];
     if (wsItems.length > 0) {
       lines = wsItems.map(item => ({
         budget_id:    budgetId,
         cost_code:    item.cost_code,
         description:  item.description,
-        tab:          item.tab,
+        tab:          PLEXXIS_TAB[item.tab] || item.tab,
+        quantity:     1,
+        unit_cost:    item.extended_cost,
         expense_type: item.expense_type,
-        cost:         item.extended_cost,
       }));
     } else {
       const cv   = contractValue;
       const base = job.division === 'Siding & Trim' ? '07.46' : '07.20';
       lines = [
-        { budget_id: budgetId, cost_code: `${base}.02`, description: 'Material',  tab: 'Material',   expense_type: 'Material',     cost: Math.round(cv * 0.44) },
-        { budget_id: budgetId, cost_code: `${base}.00`, description: 'Equipment', tab: 'Equipment',  expense_type: 'Equipment',    cost: Math.round(cv * 0.05) },
-        { budget_id: budgetId, cost_code: `${base}.04`, description: 'S&T Labor', tab: 'Sub Trades', expense_type: 'Sub-Contract', cost: Math.round(cv * 0.32) },
+        { budget_id: budgetId, cost_code: `${base}.02`, description: 'Material',  tab: 'MAT', quantity: 1, unit_cost: Math.round(cv * 0.44), expense_type: 'Material'     },
+        { budget_id: budgetId, cost_code: `${base}.00`, description: 'Equipment', tab: 'EQP', quantity: 1, unit_cost: Math.round(cv * 0.05), expense_type: 'Equipment'    },
+        { budget_id: budgetId, cost_code: `${base}.04`, description: 'S&T Labor', tab: 'SUB', quantity: 1, unit_cost: Math.round(cv * 0.32), expense_type: 'Sub-Contract' },
       ];
     }
 
     // 4. Push all lines in one call
+    console.log('[Genesis] budget_details_upsert lines sample:', JSON.stringify(lines.slice(0, 2)));
     const detailsResp = await plexxis.plexxisPost('/budget_details_upsert', { data: lines });
     console.log('[Genesis] budget_details_upsert response:', JSON.stringify(detailsResp));
-    console.log('[Genesis] lines sent:', JSON.stringify(lines.slice(0,2)));
 
     stmts.markIntakePushed.run({ plexxis_budget_id: String(budgetId), pushed_by: req.user.display_name, job_id: jobId });
     res.json({ ok: true, budget_id: budgetId, lines_pushed: lines.length, mode: wsItems.length > 0 ? 'worksheet' : 'estimates' });
