@@ -2852,66 +2852,101 @@ app.post('/api/genesis/:jobId/push-to-plexxis', requireAuth, async (req, res) =>
       console.log('[Genesis] Reusing existing budget_id:', budgetId);
     }
 
-    // Tab code mapping: worksheet/display values → Plexxis enum codes
-    // Confirmed valid Plexxis tab values from live testing:
-    //   LAB        → quantity + unit_cost fields  ✓
-    //   SUB        → quantity + unit_cost fields  ✓
-    //   Other Costs → cost (lump sum) field ONLY  ✓  (no quantity/unit_cost)
-    //   MAT        → requires inventory item_code + dimension_code  ✗ (unusable for custom items)
-    //   EQP        → invalid tab value entirely   ✗
-    //
-    // Strategy: Material AND Equipment both go to 'Other Costs' with their expense_type set
-    // accordingly. Plexxis uses expense_type to distinguish them within the Other Costs bucket.
-    const PLEXXIS_TAB = {
-      'Material':    'Other Costs',  // freeform cost line, expense_type: 'Material'
-      'Equipment':   'Other Costs',  // freeform cost line, expense_type: 'Equipment'
-      'Sub Trades':  'SUB',
-      'Sub Trade':   'SUB',
-      'Sub-Trade':   'SUB',
-      'Labor':       'LAB',
-      'Labour':      'LAB',
-      'Other Costs': 'Other Costs',
-      // passthrough / legacy remaps
-      'MAT': 'Other Costs',  // legacy MAT rows → Other Costs
-      'EQP': 'Other Costs',  // EQP is not a valid Plexxis tab
-      'EGP': 'Other Costs',  // legacy typo variant
-      'SUB': 'SUB',
-      'LAB': 'LAB',
-      'OTH': 'Other Costs',
-    };
+    // 3. Fetch active Plexxis inventory items and build lookup map
+    // MAT tab requires item_code + dimension_code from Plexxis inventory.
+    // We fetch all inventory items, then match worksheet lines by description (uppercase).
+    // Confirmed via SQL: dimension_code === main_uom for all SIDING items (SQFT, LF, EA).
+    // Items not found in inventory fall back to 'Other Costs' tab (lump sum, no item lookup).
+    let itemLookup = {}; // key: CODE_UPPERCASE → { item_code, dimension_code, uom }
+    try {
+      const inventoryItems = await plexxis.getInventoryItems();
+      for (const inv of (inventoryItems || [])) {
+        // Field names from /inventory_items endpoint
+        const code    = inv.code || inv.item_code || inv.CODE;
+        const uom     = inv.main_uom || inv.uom || inv.MAIN_UOM || 'EA';
+        const active  = inv.is_active !== undefined ? inv.is_active : inv.IS_ACTIVE;
+        if (code && (active === 1 || active === true || active === '1')) {
+          // dimension_code = main_uom (confirmed for all JRE siding items via SQL)
+          itemLookup[code.toUpperCase()] = {
+            item_code:      code,
+            dimension_code: uom,
+            uom:            uom,
+          };
+        }
+      }
+      console.log(`[Genesis] Item lookup built: ${Object.keys(itemLookup).length} active items`);
+    } catch (e) {
+      // Non-fatal — if item lookup fails, all MAT lines fall back to Other Costs
+      console.warn('[Genesis] Item lookup failed (non-fatal), falling back to Other Costs:', e.message);
+    }
 
-    // 3. Build detail lines array
-    // Plexxis field requirements by tab:
-    //   LAB / SUB   → quantity (number) + unit_cost (number)
-    //   Other Costs → cost (lump sum total) — no quantity/unit_cost
+    // Valid Plexxis tab values confirmed via live testing:
+    //   MAT         → item_code + dimension_code + quantity + unit_cost + uom  (inventory match required)
+    //   SUB         → quantity + unit_cost
+    //   LAB         → quantity + unit_cost
+    //   Other Costs → cost (lump sum only — no quantity/unit_cost)
+    //   EQP         → INVALID (use Other Costs with expense_type: 'Equipment')
+
+    // 4. Build detail lines array
     let lines = [];
     if (wsItems.length > 0) {
       lines = wsItems.map(item => {
-        const resolvedTab = PLEXXIS_TAB[item.tab] || item.tab;
-        const isOtherCosts = resolvedTab === 'Other Costs';
-        const extCost = item.extended_cost && Number(item.extended_cost) > 0
+        const expType    = item.expense_type || '';
+        const isMaterial = expType.toLowerCase() === 'material' ||
+                           item.tab === 'MAT' || item.tab === 'Material';
+        const isEquip    = expType.toLowerCase() === 'equipment' ||
+                           item.tab === 'EQP' || item.tab === 'EGP' || item.tab === 'Equipment';
+        const isSub      = expType.toLowerCase().includes('sub') ||
+                           item.tab === 'SUB' || item.tab === 'Sub Trades';
+        const isLab      = expType.toLowerCase() === 'labor' || expType.toLowerCase() === 'labour' ||
+                           item.tab === 'LAB';
+
+        const extCost = Number(item.extended_cost) > 0
           ? Number(item.extended_cost)
           : (Number(item.qty) || 1) * (Number(item.unit_cost) || 0);
 
-        const line = {
+        const base = {
           budget_id:    budgetId,
           cost_code:    item.cost_code,
           description:  item.description,
-          tab:          resolvedTab,
-          expense_type: item.expense_type,
+          expense_type: expType,
         };
 
-        if (isOtherCosts) {
-          // Other Costs tab: lump sum only
-          line.cost = Math.round(extCost * 100) / 100;
-        } else {
-          // LAB / SUB tabs: quantity + unit_cost
-          line.quantity  = item.qty && Number(item.qty) > 0 ? Number(item.qty) : 1;
-          line.unit_cost = item.unit_cost && Number(item.unit_cost) > 0
-            ? Number(item.unit_cost)
-            : extCost;
+        if (isMaterial) {
+          // Try to match against Plexxis inventory for native MAT tab (qty + rate display)
+          const invMatch = itemLookup[item.description.toUpperCase()];
+          if (invMatch) {
+            return {
+              ...base,
+              tab:            'MAT',
+              item_code:      invMatch.item_code,
+              dimension_code: invMatch.dimension_code,
+              uom:            invMatch.uom,
+              quantity:       Number(item.qty) > 0 ? Number(item.qty) : 1,
+              unit_cost:      Number(item.unit_cost) > 0 ? Number(item.unit_cost) : extCost,
+            };
+          }
+          // No inventory match — fall back to Other Costs lump sum
+          return { ...base, tab: 'Other Costs', cost: Math.round(extCost * 100) / 100 };
         }
-        return line;
+
+        if (isEquip) {
+          // Equipment always uses Other Costs (EQP tab is invalid in Plexxis)
+          return { ...base, tab: 'Other Costs', cost: Math.round(extCost * 100) / 100 };
+        }
+
+        if (isSub || isLab) {
+          const tabCode = isSub ? 'SUB' : 'LAB';
+          return {
+            ...base,
+            tab:       tabCode,
+            quantity:  Number(item.qty) > 0 ? Number(item.qty) : 1,
+            unit_cost: Number(item.unit_cost) > 0 ? Number(item.unit_cost) : extCost,
+          };
+        }
+
+        // Unknown type — Other Costs fallback
+        return { ...base, tab: 'Other Costs', cost: Math.round(extCost * 100) / 100 };
       });
     } else {
       const cv   = contractValue;
