@@ -707,7 +707,7 @@ const DIVISION_COST_CODE_MAP = {
   'Air & Water Barrier': ['07.27'],
   'Joint Sealants':      ['07.92'],
   'Waterproofing':       ['07.10'],
-  'Comm/Res Repairs':    ['18.00', '17.10'],
+  'Comm/Res Repairs':    ['18.00', '17.00'],
 };
 
 // Returns the cost code prefixes for a given board division.
