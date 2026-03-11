@@ -2735,6 +2735,7 @@ app.post('/api/genesis/:jobId/upload-pricing', requireAuth, (req, res) => {
     // Insert all line items
     const insertMany = db.transaction((rows) => {
       for (const item of rows) {
+        if (item.extended_cost == null) continue; // skip any rows that slipped through
         stmts.insertWorksheetItem.run({ job_id: jobId, ...item });
       }
     });
