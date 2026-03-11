@@ -2611,7 +2611,7 @@ function parsePricingModuleExcel(base64Data) {
       const unitCost = row[4] != null ? Number(row[4]) : null;
       const extended = row[5] != null ? Number(row[5]) : null;
       const withTax  = row[6] != null ? Number(row[6]) : null;
-      if (extended == null || extended === 0) continue;
+      if (extended == null || extended === 0 || isNaN(extended)) continue;
       items.push({
         source: 'Material Calc', category, description: col1,
         qty, unit, unit_cost: unitCost,
@@ -2735,7 +2735,7 @@ app.post('/api/genesis/:jobId/upload-pricing', requireAuth, (req, res) => {
     // Insert all line items
     const insertMany = db.transaction((rows) => {
       for (const item of rows) {
-        if (item.extended_cost == null) continue; // skip any rows that slipped through
+        if (item.extended_cost == null || isNaN(item.extended_cost)) continue;
         stmts.insertWorksheetItem.run({ job_id: jobId, ...item });
       }
     });
