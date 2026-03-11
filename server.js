@@ -9,7 +9,7 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 
 app.use(cors());
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '20mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ── AUTH ──
@@ -2824,6 +2824,265 @@ app.post('/api/genesis/:jobId/init', requireAuth, (req, res) => {
 
   _initGenesisSteps(jobId);
   res.json({ steps: stmts.getGenesisSteps.all(jobId), initialized: true });
+});
+
+// ═══════════════════════════════════════════════════════════
+// GENESIS INTAKE — Document Upload + AI Parse + Plexxis Push
+// ═══════════════════════════════════════════════════════════
+
+// Helper: call Anthropic Claude to extract contract data from a PDF
+async function parseDocumentWithClaude(base64Data, mimeType, jobContext) {
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) throw new Error('ANTHROPIC_API_KEY not configured');
+
+  const prompt = `You are parsing a construction contract document for James River Exteriors, a specialty exterior subcontractor.
+Extract fields and return ONLY a valid JSON object with no other text, no markdown, no code fences:
+{
+  "contract_value": <total contract dollar amount as number, or null>,
+  "gc_name": <general contractor or customer company name, or null>,
+  "gc_contact_name": <primary contact person name, or null>,
+  "gc_contact_email": <primary contact email, or null>,
+  "location": <full project address including city and state, or null>,
+  "scope_notes": <1-2 sentence summary of the scope of work, or null>,
+  "start_date": <project start date as YYYY-MM-DD, or null>,
+  "end_date": <project completion date as YYYY-MM-DD, or null>,
+  "doc_type": <"subcontract" if GC-issued contract, "proposal" if JRE proposal signed by customer, "builder_po" if purchase order from builder>,
+  "confidence": {
+    "contract_value": <0.0 to 1.0>,
+    "gc_name": <0.0 to 1.0>,
+    "location": <0.0 to 1.0>,
+    "start_date": <0.0 to 1.0>,
+    "end_date": <0.0 to 1.0>
+  }
+}
+Job context: Name="${jobContext.name}", Division="${jobContext.division}", Location hint="${jobContext.location || 'unknown'}"`;
+
+  const payload = JSON.stringify({
+    model: 'claude-opus-4-5',
+    max_tokens: 1024,
+    messages: [{
+      role: 'user',
+      content: [
+        { type: 'document', source: { type: 'base64', media_type: mimeType, data: base64Data } },
+        { type: 'text', text: prompt }
+      ]
+    }]
+  });
+
+  const resp = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': apiKey,
+      'anthropic-version': '2023-06-01',
+    },
+    body: payload
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text();
+    throw new Error(`Anthropic API error ${resp.status}: ${errText}`);
+  }
+
+  const data = await resp.json();
+  const text = (data.content || []).map(b => b.text || '').join('');
+  const clean = text.replace(/```json|```/g, '').trim();
+  return JSON.parse(clean);
+}
+
+// POST /api/genesis/:jobId/upload — Upload contract document, trigger AI parse
+app.post('/api/genesis/:jobId/upload', requireAuth, async (req, res) => {
+  const jobId = parseInt(req.params.jobId);
+  const job = stmts.getJobById.get(jobId);
+  if (!job) return res.status(404).json({ error: 'Job not found' });
+
+  const { doc_type, file_name, file_data, mime_type, file_size } = req.body;
+  if (!file_data || !file_name) return res.status(400).json({ error: 'file_data and file_name required' });
+
+  // Store document
+  const docResult = stmts.createJobDocument.run({
+    job_id:      jobId,
+    doc_type:    doc_type || 'subcontract',
+    file_name:   file_name,
+    file_data:   file_data,
+    mime_type:   mime_type || 'application/pdf',
+    file_size:   file_size || 0,
+    uploaded_by: req.user.display_name,
+  });
+  const docId = docResult.lastInsertRowid;
+
+  // Trigger AI parse asynchronously — respond immediately, parse in background
+  res.json({ doc_id: docId, parse_status: 'pending', message: 'Document uploaded, parsing started' });
+
+  // Background parse
+  try {
+    const parsed = await parseDocumentWithClaude(file_data, mime_type || 'application/pdf', job);
+
+    stmts.updateDocumentParse.run({
+      id:           docId,
+      parse_status: 'parsed',
+      parsed_data:  JSON.stringify(parsed),
+      parse_error:  null,
+    });
+
+    // Upsert genesis_intake with AI results
+    stmts.upsertGenesisIntake.run({
+      job_id:           jobId,
+      doc_id:           docId,
+      contract_value:   parsed.contract_value || null,
+      gc_name:          parsed.gc_name || null,
+      gc_contact_name:  parsed.gc_contact_name || null,
+      gc_contact_email: parsed.gc_contact_email || null,
+      location:         parsed.location || job.location || null,
+      scope_notes:      parsed.scope_notes || null,
+      start_date:       parsed.start_date || job.start_date || null,
+      end_date:         parsed.end_date || job.end_date || null,
+      confidence:       JSON.stringify(parsed.confidence || {}),
+      status:           'pending',
+    });
+
+    console.log(`Genesis parse complete for job ${jobId}: contract_value=${parsed.contract_value}`);
+  } catch (e) {
+    console.error(`Genesis parse failed for job ${jobId}: ${e.message}`);
+    stmts.updateDocumentParse.run({ id: docId, parse_status: 'failed', parsed_data: null, parse_error: e.message });
+  }
+});
+
+// GET /api/genesis/:jobId/intake — Return intake record + latest doc status
+app.get('/api/genesis/:jobId/intake', requireAuth, (req, res) => {
+  const jobId = parseInt(req.params.jobId);
+  const job = stmts.getJobById.get(jobId);
+  if (!job) return res.status(404).json({ error: 'Job not found' });
+
+  const intake = stmts.getGenesisIntake.get(jobId);
+  const docs   = stmts.getJobDocuments.all(jobId);
+  res.json({ intake: intake || null, docs, job: { id: job.id, name: job.name, division: job.division, location: job.location } });
+});
+
+// PUT /api/genesis/:jobId/intake — Save reviewed/edited intake fields
+app.put('/api/genesis/:jobId/intake', requireAuth, (req, res) => {
+  const jobId = parseInt(req.params.jobId);
+  const job = stmts.getJobById.get(jobId);
+  if (!job) return res.status(404).json({ error: 'Job not found' });
+
+  const { contract_value, gc_name, gc_contact_name, gc_contact_email, location, scope_notes, start_date, end_date } = req.body;
+
+  const existing = stmts.getGenesisIntake.get(jobId);
+  if (existing) {
+    stmts.updateGenesisIntakeFields.run({
+      job_id: jobId,
+      contract_value: contract_value !== undefined ? contract_value : existing.contract_value,
+      gc_name: gc_name !== undefined ? gc_name : existing.gc_name,
+      gc_contact_name: gc_contact_name !== undefined ? gc_contact_name : existing.gc_contact_name,
+      gc_contact_email: gc_contact_email !== undefined ? gc_contact_email : existing.gc_contact_email,
+      location: location !== undefined ? location : existing.location,
+      scope_notes: scope_notes !== undefined ? scope_notes : existing.scope_notes,
+      start_date: start_date !== undefined ? start_date : existing.start_date,
+      end_date: end_date !== undefined ? end_date : existing.end_date,
+      status: existing.status === 'pushed' ? 'pushed' : 'reviewed',
+    });
+  } else {
+    stmts.upsertGenesisIntake.run({
+      job_id: jobId, doc_id: null,
+      contract_value: contract_value || null,
+      gc_name: gc_name || null,
+      gc_contact_name: gc_contact_name || null,
+      gc_contact_email: gc_contact_email || null,
+      location: location || null,
+      scope_notes: scope_notes || null,
+      start_date: start_date || null,
+      end_date: end_date || null,
+      confidence: '{}',
+      status: 'reviewed',
+    });
+  }
+
+  res.json({ intake: stmts.getGenesisIntake.get(jobId) });
+});
+
+// POST /api/genesis/:jobId/push-to-plexxis — Push budget to Plexxis
+app.post('/api/genesis/:jobId/push-to-plexxis', requireAuth, async (req, res) => {
+  const jobId = parseInt(req.params.jobId);
+  const job = stmts.getJobById.get(jobId);
+  if (!job) return res.status(404).json({ error: 'Job not found' });
+
+  const intake = stmts.getGenesisIntake.get(jobId);
+  if (!intake) return res.status(400).json({ error: 'No intake data found — fill in contract details first' });
+  if (!intake.contract_value) return res.status(400).json({ error: 'Contract value required before pushing to Plexxis' });
+  if (!job.job_number) return res.status(400).json({ error: 'Job number not assigned — Plexxis job must be created first' });
+
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis not connected' });
+
+  try {
+    // 1 — Create budget header
+    const budgetResp = await plexxis.plexxisPost('/budgets_upsert', {
+      job_number:   job.job_number,
+      budget_type:  'Contract Budget',
+      description:  job.name,
+      reference_date: new Date().toISOString().split('T')[0],
+    });
+    const budget_id = budgetResp.budget_id;
+    if (!budget_id) throw new Error('Plexxis did not return budget_id');
+
+    // 2 — Determine cost code base from division
+    const DIVISION_BASE_CODE = {
+      'Siding & Trim':        '07.46',
+      'EIFS/Stucco':          '07.20',
+      'Unit Masonry':         '04.20',
+      'Joint Sealants':       '07.92',
+      'Waterproofing':        '07.10',
+      'Air & Water Barrier':  '07.27',
+      'Stone':                '04.72',
+      'Comm/Res Repairs':     '18.00',
+      'Framing':              '06.16',
+      'Demolition':           '02.40',
+      'Painting':             '09.90',
+    };
+    const baseCode = DIVISION_BASE_CODE[job.division] || '07.46';
+    const cv = intake.contract_value;
+
+    // 3 — Build full budget lines (Equipment, Labor, Material, Sub-Contract)
+    const lines = buildBudgetLines(budget_id, baseCode, job.division, cv);
+
+    // 4 — Push all budget detail lines
+    for (const line of lines) {
+      await plexxis.plexxisPost('/budget_details_upsert', line);
+    }
+
+    // 5 — Update job original_contract in Plexxis
+    await plexxis.plexxisPost('/jobs_upsert', {
+      job_number:        job.job_number,
+      original_contract: cv,
+      original_estimate: cv,
+    });
+
+    // 6 — Mark intake as pushed in board DB
+    stmts.markIntakePushed.run({
+      job_id:            jobId,
+      plexxis_budget_id: budget_id,
+      pushed_by:         req.user.display_name,
+    });
+
+    res.json({
+      success: true,
+      budget_id,
+      lines_pushed: lines.length,
+      contract_value: cv,
+      job_number: job.job_number,
+    });
+  } catch (e) {
+    console.error(`Genesis push-to-Plexxis failed for job ${jobId}: ${e.message}`);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// DELETE /api/genesis/:jobId/document/:docId — Remove uploaded document
+app.delete('/api/genesis/:jobId/document/:docId', requireAuth, (req, res) => {
+  const jobId = parseInt(req.params.jobId);
+  const docId = parseInt(req.params.docId);
+  stmts.deleteJobDocument.run(docId);
+  const docs = stmts.getJobDocuments.all(jobId);
+  res.json({ deleted: true, docs });
 });
 
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
