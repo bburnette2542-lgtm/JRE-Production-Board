@@ -2868,7 +2868,9 @@ app.post('/api/genesis/:jobId/push-to-plexxis', requireAuth, async (req, res) =>
     }
 
     // 4. Push all lines in one call
-    await plexxis.plexxisPost('/budget_details_upsert', { data: lines });
+    const detailsResp = await plexxis.plexxisPost('/budget_details_upsert', { data: lines });
+    console.log('[Genesis] budget_details_upsert response:', JSON.stringify(detailsResp));
+    console.log('[Genesis] lines sent:', JSON.stringify(lines.slice(0,2)));
 
     stmts.markIntakePushed.run({ plexxis_budget_id: String(budgetId), pushed_by: req.user.display_name, job_id: jobId });
     res.json({ ok: true, budget_id: budgetId, lines_pushed: lines.length, mode: wsItems.length > 0 ? 'worksheet' : 'estimates' });
