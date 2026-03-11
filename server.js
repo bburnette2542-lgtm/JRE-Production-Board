@@ -3012,6 +3012,149 @@ app.post('/api/genesis/:jobId/reset-push-state', requireAuth, (req, res) => {
 // TRACK B: TIME & MATERIAL TICKET ENDPOINTS
 // ═══════════════════════════════════════════════════════════
 
+// ── Helper: Push cumulative T&M cost code totals to Plexxis budget (non-fatal) ──
+async function _pushTMToPlexxis(job) {
+  if (!plexxis || !job.job_number) return;
+  try {
+    const today = new Date().toISOString().split('T')[0];
+    const tickets = stmts.getTMTickets.all(job.id);
+    let jreLabor = 0, subLabor = 0, matRaw = 0;
+    for (const t of tickets) {
+      const laborLines = stmts.getTMLabor.all(t.id);
+      const matLines   = stmts.getTMMaterials.all(t.id);
+      for (const l of laborLines) {
+        if ((l.labor_type || 'jre') === 'sub') subLabor += (l.total || 0);
+        else                                    jreLabor += (l.total || 0);
+      }
+      for (const m of matLines) matRaw += (m.raw_amount || 0);
+    }
+
+    // Get or create the job's budget in Plexxis
+    const budgetResp = await plexxis.plexxisPost('/budget_upsert', {
+      budget_type:    'Contract Budget',
+      job_number:     job.job_number,
+      description:    job.name,
+      reference_date: today,
+    });
+    const budgetId = budgetResp?.budget_id || budgetResp?.items?.[0]?.budget_id || budgetResp?.id;
+    if (!budgetId) { console.warn('T&M push: no budget_id returned'); return; }
+
+    const lines = [];
+    if (jreLabor > 0) lines.push({ budget_id: budgetId, cost_code: '17.00.01', description: 'JRE Field Labor',  tab: 'LAB',         expense_type: 'Labor',        quantity: 1, unit_cost: Math.round(jreLabor * 100) / 100 });
+    if (subLabor > 0) lines.push({ budget_id: budgetId, cost_code: '17.00.04', description: 'Sub Labor',         tab: 'SUB',         expense_type: 'Sub-Contract', quantity: 1, unit_cost: Math.round(subLabor * 100) / 100 });
+    if (matRaw   > 0) lines.push({ budget_id: budgetId, cost_code: '17.00.02', description: 'Materials (T&M)',   tab: 'Other Costs', expense_type: 'Material',     cost: Math.round(matRaw * 100) / 100 });
+
+    if (lines.length > 0) {
+      await plexxis.plexxisPost('/budget_details_upsert', { data: lines });
+      console.log(`T&M Plexxis push OK: ${job.job_number} — JRE $${jreLabor.toFixed(2)}, Sub $${subLabor.toFixed(2)}, Mat $${matRaw.toFixed(2)}`);
+    }
+  } catch (e) {
+    console.warn(`T&M Plexxis push failed for ${job.job_number}: ${e.message}`);
+  }
+}
+
+// ── Helper: Send daily ticket email via Mailgun to GC contact + PM ──
+async function _sendTicketEmail(job, ticket, laborLines, materialLines) {
+  if (!process.env.MAILGUN_API_KEY || !process.env.MAILGUN_DOMAIN) return;
+  try {
+    const intake = stmts.getIntake ? stmts.getIntake.get(job.id) : null;
+    const gcEmail  = intake ? intake.gc_contact_email : null;
+    const gcName   = intake ? intake.gc_contact_name  : null;
+    const pmSlug   = (job.pm || '').toLowerCase().replace(/\s+/g, '');
+    const pmEmail  = `${pmSlug}@jamesriverexteriors.com`;
+
+    const recipients = [pmEmail];
+    if (gcEmail) recipients.push(gcEmail);
+
+    const fmt = v => '$' + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const fmtDate = d => d ? new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) : '';
+
+    const jreLines = laborLines.filter(l => (l.labor_type || 'jre') !== 'sub');
+    const subLines = laborLines.filter(l => (l.labor_type || 'jre') === 'sub');
+    const jreTotal = jreLines.reduce((s, l) => s + (l.total || 0), 0);
+    const subTotal = subLines.reduce((s, l) => s + (l.total || 0), 0);
+    const matTotal = materialLines.reduce((s, m) => s + (m.marked_up_amount || 0), 0);
+
+    const rowStyle = 'border:1px solid #e5e7eb;padding:6px 10px;';
+    const thStyle  = 'background:#f3f4f6;border:1px solid #e5e7eb;padding:6px 10px;text-align:left;font-size:11px;font-weight:700;color:#374151;';
+
+    let body = `<div style="font-family:Arial,sans-serif;font-size:13px;color:#1f2937;max-width:600px;">
+<div style="background:#92400e;color:white;padding:12px 16px;border-radius:6px 6px 0 0;">
+  <div style="font-size:10px;opacity:0.7;text-transform:uppercase;letter-spacing:0.1em;">James River Exteriors — T&M Daily Ticket</div>
+  <div style="font-size:18px;font-weight:700;margin-top:2px;">${fmtDate(ticket.ticket_date)}</div>
+</div>
+<div style="background:#fffbeb;border:1px solid #fde68a;border-top:none;padding:12px 16px;margin-bottom:12px;">
+  <strong>${job.name}</strong> ${job.job_number ? `(${job.job_number})` : ''}<br>
+  ${job.location ? `📍 ${job.location}<br>` : ''}
+  Supervisor: <strong>${ticket.supervisor || 'Not specified'}</strong> &nbsp;|&nbsp; PM: ${job.pm}
+  ${gcName ? `<br>GC Contact: ${gcName}` : ''}
+</div>`;
+
+    if (jreLines.length > 0) {
+      body += `<h3 style="font-size:12px;font-weight:700;color:#374151;margin:12px 0 6px;text-transform:uppercase;letter-spacing:0.05em;">JRE Field Labor — Cost Code 17.00.01</h3>
+<table style="width:100%;border-collapse:collapse;font-size:12px;">
+<tr><th style="${thStyle}">Men</th><th style="${thStyle}">Hours</th><th style="${thStyle}">Rate</th><th style="${thStyle}">Total</th></tr>`;
+      for (const l of jreLines) body += `<tr><td style="${rowStyle}">${l.men}</td><td style="${rowStyle}">${l.hours}</td><td style="${rowStyle}">${fmt(l.rate)}/hr</td><td style="${rowStyle}"><strong>${fmt(l.total)}</strong></td></tr>`;
+      body += `<tr style="background:#fef3c7;"><td colspan="3" style="${rowStyle}"><strong>JRE Labor Subtotal</strong></td><td style="${rowStyle}"><strong>${fmt(jreTotal)}</strong></td></tr></table>`;
+    }
+
+    if (subLines.length > 0) {
+      body += `<h3 style="font-size:12px;font-weight:700;color:#374151;margin:12px 0 6px;text-transform:uppercase;letter-spacing:0.05em;">Sub Labor — Cost Code 17.00.04</h3>
+<table style="width:100%;border-collapse:collapse;font-size:12px;">
+<tr><th style="${thStyle}">Men</th><th style="${thStyle}">Hours</th><th style="${thStyle}">Rate</th><th style="${thStyle}">Total</th></tr>`;
+      for (const l of subLines) body += `<tr><td style="${rowStyle}">${l.men}</td><td style="${rowStyle}">${l.hours}</td><td style="${rowStyle}">${fmt(l.rate)}/hr</td><td style="${rowStyle}"><strong>${fmt(l.total)}</strong></td></tr>`;
+      body += `<tr style="background:#fef3c7;"><td colspan="3" style="${rowStyle}"><strong>Sub Labor Subtotal</strong></td><td style="${rowStyle}"><strong>${fmt(subTotal)}</strong></td></tr></table>`;
+    }
+
+    if (materialLines.length > 0) {
+      body += `<h3 style="font-size:12px;font-weight:700;color:#374151;margin:12px 0 6px;text-transform:uppercase;letter-spacing:0.05em;">Materials — Cost Code 17.00.02</h3>
+<table style="width:100%;border-collapse:collapse;font-size:12px;">
+<tr><th style="${thStyle}">Vendor</th><th style="${thStyle}">Raw Amount</th><th style="${thStyle}">Markup</th><th style="${thStyle}">Billed</th></tr>`;
+      for (const m of materialLines) body += `<tr><td style="${rowStyle}">${m.vendor || '—'}</td><td style="${rowStyle}">${fmt(m.raw_amount)}</td><td style="${rowStyle}">${m.markup_pct}%</td><td style="${rowStyle}"><strong>${fmt(m.marked_up_amount)}</strong></td></tr>`;
+      body += `<tr style="background:#fef3c7;"><td colspan="3" style="${rowStyle}"><strong>Materials Subtotal (billed)</strong></td><td style="${rowStyle}"><strong>${fmt(matTotal)}</strong></td></tr></table>`;
+    }
+
+    if (ticket.notes || ticket.work_description) {
+      body += `<h3 style="font-size:12px;font-weight:700;color:#374151;margin:12px 0 6px;text-transform:uppercase;letter-spacing:0.05em;">Work Description</h3>
+<p style="background:#f9fafb;border:1px solid #e5e7eb;padding:10px 12px;border-radius:4px;margin:0;">${(ticket.work_description || ticket.notes || '').replace(/\n/g, '<br>')}</p>`;
+    }
+
+    body += `<div style="background:#92400e;color:white;padding:12px 16px;border-radius:0 0 6px 6px;margin-top:12px;display:flex;justify-content:space-between;">
+<div><div style="font-size:10px;opacity:0.7;text-transform:uppercase;">Day Total</div><div style="font-size:18px;font-weight:800;">${fmt(ticket.day_total)}</div></div>
+<div><div style="font-size:10px;opacity:0.7;text-transform:uppercase;">Cumulative Total</div><div style="font-size:18px;font-weight:800;">${fmt(ticket.cumulative_total)}</div></div>
+</div></div>`;
+
+    const formData = new URLSearchParams();
+    formData.append('from', `JRE Field Tickets <tickets@${process.env.MAILGUN_DOMAIN}>`);
+    formData.append('to', recipients.join(', '));
+    formData.append('subject', `T&M Ticket — ${job.name} — ${ticket.ticket_date}`);
+    formData.append('html', body);
+
+    const resp = await fetch(`https://api.mailgun.net/v3/${process.env.MAILGUN_DOMAIN}/messages`, {
+      method: 'POST',
+      headers: { 'Authorization': 'Basic ' + Buffer.from('api:' + process.env.MAILGUN_API_KEY).toString('base64') },
+      body: formData,
+    });
+    if (resp.ok) console.log(`T&M email sent → ${recipients.join(', ')}`);
+    else console.warn(`T&M email failed: ${resp.status} ${await resp.text().catch(() => '')}`);
+  } catch (e) {
+    console.warn('T&M email error:', e.message);
+  }
+}
+
+// ── Field role: T&M jobs assigned to this user as site_super ──
+app.get('/api/tm/field-jobs', requireAuth, (req, res) => {
+  const displayName = req.user.display_name;
+  const jobs = db.prepare(`
+    SELECT * FROM jobs
+    WHERE job_track = 'B'
+      AND status NOT IN ('done')
+      AND site_super = ?
+    ORDER BY name
+  `).all(displayName);
+  res.json(jobs);
+});
+
 // GET /api/tm/:jobId/settings
 app.get('/api/tm/:jobId/settings', requireAuth, (req, res) => {
   const jobId = parseInt(req.params.jobId);
@@ -3041,9 +3184,9 @@ app.get('/api/tm/:jobId/tickets', requireAuth, (req, res) => {
 
 // POST /api/tm/:jobId/tickets — create ticket with labor + material lines
 // Recalculates day_total and cumulative_total server-side
-app.post('/api/tm/:jobId/tickets', requireAuth, (req, res) => {
+app.post('/api/tm/:jobId/tickets', requireAuth, async (req, res) => {
   const jobId = parseInt(req.params.jobId);
-  const { ticket_date, supervisor, labor = [], materials = [], notes } = req.body;
+  const { ticket_date, supervisor, labor = [], materials = [], notes, work_description } = req.body;
   if (!ticket_date) return res.status(400).json({ error: 'ticket_date required' });
 
   // Compute day total
@@ -3057,12 +3200,12 @@ app.post('/api/tm/:jobId/tickets', requireAuth, (req, res) => {
   const cumulative_total = Math.round((priorTotal + day_total) * 100) / 100;
 
   const insert = db.transaction(() => {
-    const r = stmts.createTMTicket.run({ job_id: jobId, ticket_date, supervisor: supervisor || null, day_total, cumulative_total, notes: notes || null, created_by: req.user.id });
+    const r = stmts.createTMTicket.run({ job_id: jobId, ticket_date, supervisor: supervisor || null, day_total, cumulative_total, notes: notes || null, work_description: work_description || null, created_by: req.user.id });
     const ticketId = r.lastInsertRowid;
 
     for (const l of labor) {
       const total = Math.round(Number(l.men) * Number(l.hours) * Number(l.rate) * 100) / 100;
-      stmts.insertTMLabor.run({ ticket_id: ticketId, men: Number(l.men), hours: Number(l.hours), rate: Number(l.rate), total, notes: l.notes || null });
+      stmts.insertTMLabor.run({ ticket_id: ticketId, men: Number(l.men), hours: Number(l.hours), rate: Number(l.rate), total, labor_type: l.labor_type || 'jre', notes: l.notes || null });
     }
     for (const m of materials) {
       const marked_up_amount = Math.round(Number(m.raw_amount) * (1 + Number(m.markup_pct) / 100) * 100) / 100;
@@ -3076,29 +3219,44 @@ app.post('/api/tm/:jobId/tickets', requireAuth, (req, res) => {
   // Recalculate ALL cumulative totals in date order (handles inserts out of order)
   _recalcCumulatives(jobId);
 
-  const ticket = stmts.getTMTicket.get(ticketId);
-  res.json({ ...ticket, labor: stmts.getTMLabor.all(ticketId), materials: stmts.getTMMaterials.all(ticketId) });
+  const ticket    = stmts.getTMTicket.get(ticketId);
+  const laborOut  = stmts.getTMLabor.all(ticketId);
+  const matsOut   = stmts.getTMMaterials.all(ticketId);
+
+  // Non-blocking: push to Plexxis + send email
+  const job = stmts.getJobById.get(jobId);
+  if (job) {
+    _pushTMToPlexxis(job).catch(() => {});
+    _sendTicketEmail(job, ticket, laborOut, matsOut).catch(() => {});
+  }
+
+  res.json({ ...ticket, labor: laborOut, materials: matsOut });
 });
 
 // PUT /api/tm/tickets/:ticketId — update ticket + replace labor/material lines
-app.put('/api/tm/tickets/:ticketId', requireAuth, (req, res) => {
+app.put('/api/tm/tickets/:ticketId', requireAuth, async (req, res) => {
   const ticketId = parseInt(req.params.ticketId);
   const existing = stmts.getTMTicket.get(ticketId);
   if (!existing) return res.status(404).json({ error: 'Ticket not found' });
 
-  const { ticket_date, supervisor, labor = [], materials = [], notes } = req.body;
+  // Field users can only edit their own tickets
+  if (req.user.role === 'field' && existing.created_by !== req.user.id) {
+    return res.status(403).json({ error: 'You can only edit your own tickets' });
+  }
+
+  const { ticket_date, supervisor, labor = [], materials = [], notes, work_description } = req.body;
 
   const laborTotal    = labor.reduce((s, l) => s + (Number(l.men) * Number(l.hours) * Number(l.rate)), 0);
   const materialTotal = materials.reduce((s, m) => s + (Number(m.raw_amount) * (1 + Number(m.markup_pct) / 100)), 0);
   const day_total     = Math.round((laborTotal + materialTotal) * 100) / 100;
 
   db.transaction(() => {
-    stmts.updateTMTicket.run({ id: ticketId, ticket_date: ticket_date || existing.ticket_date, supervisor: supervisor ?? existing.supervisor, day_total, cumulative_total: 0, notes: notes ?? existing.notes });
+    stmts.updateTMTicket.run({ id: ticketId, ticket_date: ticket_date || existing.ticket_date, supervisor: supervisor ?? existing.supervisor, day_total, cumulative_total: 0, notes: notes ?? existing.notes, work_description: work_description !== undefined ? work_description : existing.work_description });
     stmts.deleteTMLabor.run(ticketId);
     stmts.deleteTMMaterials.run(ticketId);
     for (const l of labor) {
       const total = Math.round(Number(l.men) * Number(l.hours) * Number(l.rate) * 100) / 100;
-      stmts.insertTMLabor.run({ ticket_id: ticketId, men: Number(l.men), hours: Number(l.hours), rate: Number(l.rate), total, notes: l.notes || null });
+      stmts.insertTMLabor.run({ ticket_id: ticketId, men: Number(l.men), hours: Number(l.hours), rate: Number(l.rate), total, labor_type: l.labor_type || 'jre', notes: l.notes || null });
     }
     for (const m of materials) {
       const marked_up_amount = Math.round(Number(m.raw_amount) * (1 + Number(m.markup_pct) / 100) * 100) / 100;
@@ -3108,8 +3266,14 @@ app.put('/api/tm/tickets/:ticketId', requireAuth, (req, res) => {
 
   _recalcCumulatives(existing.job_id);
 
-  const ticket = stmts.getTMTicket.get(ticketId);
-  res.json({ ...ticket, labor: stmts.getTMLabor.all(ticketId), materials: stmts.getTMMaterials.all(ticketId) });
+  const ticket   = stmts.getTMTicket.get(ticketId);
+  const laborOut = stmts.getTMLabor.all(ticketId);
+  const matsOut  = stmts.getTMMaterials.all(ticketId);
+
+  const job = stmts.getJobById.get(existing.job_id);
+  if (job) _pushTMToPlexxis(job).catch(() => {});
+
+  res.json({ ...ticket, labor: laborOut, materials: matsOut });
 });
 
 // DELETE /api/tm/tickets/:ticketId
@@ -3117,6 +3281,12 @@ app.delete('/api/tm/tickets/:ticketId', requireAuth, (req, res) => {
   const ticketId = parseInt(req.params.ticketId);
   const ticket = stmts.getTMTicket.get(ticketId);
   if (!ticket) return res.status(404).json({ error: 'Ticket not found' });
+
+  // Field users can only delete their own tickets
+  if (req.user.role === 'field' && ticket.created_by !== req.user.id) {
+    return res.status(403).json({ error: 'You can only delete your own tickets' });
+  }
+
   stmts.deleteTMTicket.run(ticketId);
   _recalcCumulatives(ticket.job_id);
   res.json({ ok: true });
