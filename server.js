@@ -2793,14 +2793,33 @@ app.post('/api/genesis/:jobId/push-to-plexxis', requireAuth, async (req, res) =>
     const contractValue = intake ? (intake.contract_value || 0) : 0;
     const today = new Date().toISOString().split('T')[0];
 
-    // 1. Ensure job exists in Plexxis (upsert is safe to call even if it already exists)
+    // 1. Ensure job exists in Plexxis — resolve customer code from gc_name
     const gcName = intake ? (intake.gc_name || null) : null;
+    let customerCode = null;
+    if (plexxis && gcName) {
+      try {
+        const jobs    = await plexxis.getJobs();
+        const gcLower = gcName.toLowerCase().trim();
+        const custMap = {};
+        for (const j of jobs) {
+          if (j.customer_name && j.customer_code) custMap[j.customer_code] = j.customer_name;
+        }
+        const customers  = Object.entries(custMap).map(([code, name]) => ({ code, name }));
+        const exact      = customers.find(c => c.name.toLowerCase() === gcLower);
+        const startsWith = customers.find(c => c.name.toLowerCase().startsWith(gcLower) || gcLower.startsWith(c.name.toLowerCase()));
+        const includes   = customers.find(c => c.name.toLowerCase().includes(gcLower) || gcLower.includes(c.name.toLowerCase()));
+        const match      = exact || startsWith || includes;
+        if (match) customerCode = match.code;
+      } catch (e) {
+        console.warn('Customer lookup failed (non-fatal):', e.message);
+      }
+    }
     await plexxis.plexxisPost('/jobs_upsert', {
       job_number,
       job_name:            job.name,
       job_type:            'Commercial',
       branch:              'GENERAL',
-      customer:            gcName,
+      customer:            customerCode || gcName,
       project_manager:     job.pm || null,
       address1:            intake ? (intake.location || null) : null,
       start_date:          job.start_date || null,
