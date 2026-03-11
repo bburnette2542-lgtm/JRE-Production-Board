@@ -1807,7 +1807,7 @@ app.post('/api/plexxis/create-job', requireAuth, async (req, res) => {
     const job_number = await plexxis.getNextJobNumber(prefix, isTM);
 
     // 2 ── Create job in Plexxis
-    await plexxis.plexxisPost('/jobs_upsert', {
+    const jobUpsertPayload = {
       job_number,
       job_name:             name,
       job_type:             job_type || 'Commercial',
@@ -2183,7 +2183,7 @@ app.post('/api/bids/:eventId/promote', requireAuth, async (req, res) => {
       const prefix = DIVISION_PREFIX[division] || '5';
       plexxisJobNumber = await plexxis.getNextJobNumber(prefix, false);
 
-      await plexxis.plexxisPost('/jobs_upsert', {
+      const jobUpsertPayload = {
         job_number:           plexxisJobNumber,
         job_name:             project_name,
         job_type:             'Commercial',
@@ -2814,19 +2814,26 @@ app.post('/api/genesis/:jobId/push-to-plexxis', requireAuth, async (req, res) =>
         console.warn('Customer lookup failed (non-fatal):', e.message);
       }
     }
-    await plexxis.plexxisPost('/jobs_upsert', {
+    // Only pass customer if we resolved a confirmed Plexxis code — display name causes silent failure
+    const jobUpsertPayload = {
       job_number:          jobNumber,
       job_name:            job.name,
       job_type:            'Commercial',
       branch:              'GENERAL',
-      customer:            customerCode || gcName,
       project_manager:     job.pm || null,
       address1:            intake ? (intake.location || null) : null,
       start_date:          job.start_date || null,
       est_completion_date: job.end_date   || null,
       original_contract:   contractValue,
       original_estimate:   contractValue,
-    });
+    };
+    if (customerCode) jobUpsertPayload.customer = customerCode;
+
+    const jobUpsertResp = await plexxis.plexxisPost('/jobs_upsert', jobUpsertPayload);
+    console.log('[Genesis] jobs_upsert response:', JSON.stringify(jobUpsertResp));
+    if (jobUpsertResp && jobUpsertResp.success === false) {
+      throw new Error('jobs_upsert failed: ' + (jobUpsertResp.error || JSON.stringify(jobUpsertResp)));
+    }
 
     // 2. Create budget header
     const budgetData = await plexxis.plexxisPost('/budget_upsert', {
