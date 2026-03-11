@@ -2173,10 +2173,10 @@ const BUDGET_RANGE_MIDPOINTS = { small: 2500, medium: 12500 };
 function buildBudgetLines(budget_id, baseCode, label, totalValue) {
   const v = totalValue;
   return [
-    { budget_id, cost_code: `${baseCode}.00`, description: `${label} Equipment`,  tab: 'Other Costs', expense_type: 'Equipment',     cost: Math.round(v * 0.05) },
-    { budget_id, cost_code: `${baseCode}.01`, description: `${label} Labor`,       tab: 'LAB',         expense_type: 'Labor',          cost: Math.round(v * 0.20) },
-    { budget_id, cost_code: `${baseCode}.02`, description: `${label} Material`,    tab: 'MAT',         expense_type: 'Material',        cost: Math.round(v * 0.20) },
-    { budget_id, cost_code: `${baseCode}.04`, description: `${label} Sub Labor`,   tab: 'LAB',         expense_type: 'Sub-Contract',    cost: Math.round(v * 0.30) },
+    { budget_id, cost_code: `${baseCode}.00`, description: `${label} Equipment`,  tab: 'Equipment',   expense_type: 'Equipment',     cost: Math.round(v * 0.05) },
+    { budget_id, cost_code: `${baseCode}.01`, description: `${label} Labor`,       tab: 'Labor',       expense_type: 'Labor',          cost: Math.round(v * 0.20) },
+    { budget_id, cost_code: `${baseCode}.02`, description: `${label} Material`,    tab: 'Material',    expense_type: 'Material',        cost: Math.round(v * 0.20) },
+    { budget_id, cost_code: `${baseCode}.04`, description: `${label} Sub Labor`,   tab: 'Sub Trades',  expense_type: 'Sub-Contract',    cost: Math.round(v * 0.30) },
   ];
 }
 
