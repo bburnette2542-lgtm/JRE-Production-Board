@@ -3008,6 +3008,164 @@ app.post('/api/genesis/:jobId/reset-push-state', requireAuth, (req, res) => {
   res.json({ ok: true, job_id: jobId, message: 'Push state cleared — next push will create a new Plexxis budget' });
 });
 
+// ═══════════════════════════════════════════════════════════
+// TRACK B: TIME & MATERIAL TICKET ENDPOINTS
+// ═══════════════════════════════════════════════════════════
+
+// GET /api/tm/:jobId/settings
+app.get('/api/tm/:jobId/settings', requireAuth, (req, res) => {
+  const jobId = parseInt(req.params.jobId);
+  const settings = stmts.getTMSettings.get(jobId);
+  res.json(settings || { job_id: jobId, labor_rate: 90.00, material_markup_pct: 20.00 });
+});
+
+// PUT /api/tm/:jobId/settings
+app.put('/api/tm/:jobId/settings', requireAuth, (req, res) => {
+  const jobId = parseInt(req.params.jobId);
+  const { labor_rate, material_markup_pct } = req.body;
+  stmts.upsertTMSettings.run({ job_id: jobId, labor_rate: Number(labor_rate) || 90, material_markup_pct: Number(material_markup_pct) || 20 });
+  res.json(stmts.getTMSettings.get(jobId));
+});
+
+// GET /api/tm/:jobId/tickets — returns tickets with their labor + material lines
+app.get('/api/tm/:jobId/tickets', requireAuth, (req, res) => {
+  const jobId = parseInt(req.params.jobId);
+  const tickets = stmts.getTMTickets.all(jobId);
+  const result = tickets.map(t => ({
+    ...t,
+    labor:     stmts.getTMLabor.all(t.id),
+    materials: stmts.getTMMaterials.all(t.id),
+  }));
+  res.json(result);
+});
+
+// POST /api/tm/:jobId/tickets — create ticket with labor + material lines
+// Recalculates day_total and cumulative_total server-side
+app.post('/api/tm/:jobId/tickets', requireAuth, (req, res) => {
+  const jobId = parseInt(req.params.jobId);
+  const { ticket_date, supervisor, labor = [], materials = [], notes } = req.body;
+  if (!ticket_date) return res.status(400).json({ error: 'ticket_date required' });
+
+  // Compute day total
+  const laborTotal    = labor.reduce((s, l) => s + (Number(l.men) * Number(l.hours) * Number(l.rate)), 0);
+  const materialTotal = materials.reduce((s, m) => s + (Number(m.raw_amount) * (1 + Number(m.markup_pct) / 100)), 0);
+  const day_total     = Math.round((laborTotal + materialTotal) * 100) / 100;
+
+  // Compute cumulative: sum of all prior tickets for this job + this day
+  const prior = stmts.getTMTickets.all(jobId);
+  const priorTotal = prior.reduce((s, t) => s + (t.day_total || 0), 0);
+  const cumulative_total = Math.round((priorTotal + day_total) * 100) / 100;
+
+  const insert = db.transaction(() => {
+    const r = stmts.createTMTicket.run({ job_id: jobId, ticket_date, supervisor: supervisor || null, day_total, cumulative_total, notes: notes || null, created_by: req.user.id });
+    const ticketId = r.lastInsertRowid;
+
+    for (const l of labor) {
+      const total = Math.round(Number(l.men) * Number(l.hours) * Number(l.rate) * 100) / 100;
+      stmts.insertTMLabor.run({ ticket_id: ticketId, men: Number(l.men), hours: Number(l.hours), rate: Number(l.rate), total, notes: l.notes || null });
+    }
+    for (const m of materials) {
+      const marked_up_amount = Math.round(Number(m.raw_amount) * (1 + Number(m.markup_pct) / 100) * 100) / 100;
+      stmts.insertTMMaterial.run({ ticket_id: ticketId, vendor: m.vendor || null, raw_amount: Number(m.raw_amount), markup_pct: Number(m.markup_pct), marked_up_amount, notes: m.notes || null });
+    }
+    return ticketId;
+  });
+
+  const ticketId = insert();
+
+  // Recalculate ALL cumulative totals in date order (handles inserts out of order)
+  _recalcCumulatives(jobId);
+
+  const ticket = stmts.getTMTicket.get(ticketId);
+  res.json({ ...ticket, labor: stmts.getTMLabor.all(ticketId), materials: stmts.getTMMaterials.all(ticketId) });
+});
+
+// PUT /api/tm/tickets/:ticketId — update ticket + replace labor/material lines
+app.put('/api/tm/tickets/:ticketId', requireAuth, (req, res) => {
+  const ticketId = parseInt(req.params.ticketId);
+  const existing = stmts.getTMTicket.get(ticketId);
+  if (!existing) return res.status(404).json({ error: 'Ticket not found' });
+
+  const { ticket_date, supervisor, labor = [], materials = [], notes } = req.body;
+
+  const laborTotal    = labor.reduce((s, l) => s + (Number(l.men) * Number(l.hours) * Number(l.rate)), 0);
+  const materialTotal = materials.reduce((s, m) => s + (Number(m.raw_amount) * (1 + Number(m.markup_pct) / 100)), 0);
+  const day_total     = Math.round((laborTotal + materialTotal) * 100) / 100;
+
+  db.transaction(() => {
+    stmts.updateTMTicket.run({ id: ticketId, ticket_date: ticket_date || existing.ticket_date, supervisor: supervisor ?? existing.supervisor, day_total, cumulative_total: 0, notes: notes ?? existing.notes });
+    stmts.deleteTMLabor.run(ticketId);
+    stmts.deleteTMMaterials.run(ticketId);
+    for (const l of labor) {
+      const total = Math.round(Number(l.men) * Number(l.hours) * Number(l.rate) * 100) / 100;
+      stmts.insertTMLabor.run({ ticket_id: ticketId, men: Number(l.men), hours: Number(l.hours), rate: Number(l.rate), total, notes: l.notes || null });
+    }
+    for (const m of materials) {
+      const marked_up_amount = Math.round(Number(m.raw_amount) * (1 + Number(m.markup_pct) / 100) * 100) / 100;
+      stmts.insertTMMaterial.run({ ticket_id: ticketId, vendor: m.vendor || null, raw_amount: Number(m.raw_amount), markup_pct: Number(m.markup_pct), marked_up_amount, notes: m.notes || null });
+    }
+  })();
+
+  _recalcCumulatives(existing.job_id);
+
+  const ticket = stmts.getTMTicket.get(ticketId);
+  res.json({ ...ticket, labor: stmts.getTMLabor.all(ticketId), materials: stmts.getTMMaterials.all(ticketId) });
+});
+
+// DELETE /api/tm/tickets/:ticketId
+app.delete('/api/tm/tickets/:ticketId', requireAuth, (req, res) => {
+  const ticketId = parseInt(req.params.ticketId);
+  const ticket = stmts.getTMTicket.get(ticketId);
+  if (!ticket) return res.status(404).json({ error: 'Ticket not found' });
+  stmts.deleteTMTicket.run(ticketId);
+  _recalcCumulatives(ticket.job_id);
+  res.json({ ok: true });
+});
+
+// GET /api/tm/:jobId/invoice — compile all tickets into billable invoice summary
+app.get('/api/tm/:jobId/invoice', requireAuth, (req, res) => {
+  const jobId = parseInt(req.params.jobId);
+  const job = stmts.getJobById.get(jobId);
+  if (!job) return res.status(404).json({ error: 'Job not found' });
+
+  const tickets = stmts.getTMTickets.all(jobId).map(t => ({
+    ...t,
+    labor:     stmts.getTMLabor.all(t.id),
+    materials: stmts.getTMMaterials.all(t.id),
+  }));
+
+  const total_labor    = tickets.reduce((s, t) => s + t.labor.reduce((ls, l) => ls + l.total, 0), 0);
+  const total_mat_raw  = tickets.reduce((s, t) => s + t.materials.reduce((ms, m) => ms + m.raw_amount, 0), 0);
+  const total_mat_billed = tickets.reduce((s, t) => s + t.materials.reduce((ms, m) => ms + m.marked_up_amount, 0), 0);
+  const grand_total    = tickets.reduce((s, t) => s + t.day_total, 0);
+
+  res.json({
+    job: { id: job.id, name: job.name, job_number: job.job_number, location: job.location, pm: job.pm },
+    tickets,
+    summary: {
+      ticket_count:      tickets.length,
+      total_labor:       Math.round(total_labor * 100) / 100,
+      total_mat_raw:     Math.round(total_mat_raw * 100) / 100,
+      total_mat_billed:  Math.round(total_mat_billed * 100) / 100,
+      grand_total:       Math.round(grand_total * 100) / 100,
+    },
+    generated_at: new Date().toISOString(),
+  });
+});
+
+// Helper: recalculate cumulative totals in date order after any ticket change
+function _recalcCumulatives(jobId) {
+  const tickets = stmts.getTMTickets.all(jobId); // ordered by ticket_date ASC, id ASC
+  let running = 0;
+  const upd = db.prepare('UPDATE tm_tickets SET cumulative_total=? WHERE id=?');
+  db.transaction(() => {
+    for (const t of tickets) {
+      running = Math.round((running + (t.day_total || 0)) * 100) / 100;
+      upd.run(running, t.id);
+    }
+  })();
+}
+
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
 app.listen(PORT, () => console.log(`\n  JRE Production Board running at http://localhost:${PORT}\n`));
