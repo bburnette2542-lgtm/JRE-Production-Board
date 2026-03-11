@@ -528,7 +528,7 @@ function TMPanel({jobId,apiFetch,canEdit}){
       </div>
     </div>
 
-    {open&&<div style={{padding:'0 12px 12px'}}>
+    {open&&<div onClick={e=>e.stopPropagation()} style={{padding:'0 12px 12px'}}>
       {loading&&<div style={{fontSize:12,color:'#9ca3af',padding:'8px 0'}}>Loading...</div>}
 
       {/* Rate settings bar */}
