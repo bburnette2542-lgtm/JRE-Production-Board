@@ -388,7 +388,7 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user,a
               </div>
             </div>})()}
           {/* Genesis Onboarding Checklist */}
-          {job.status!=='done'&&<GenesisPanel jobId={job.id} apiFetch={apiFetch}/>}
+          {job.status!=='done'&&<GenesisPanel jobId={job.id} apiFetch={apiFetch} job={job}/>}
           <div style={{display:"flex",gap:6}}>
             {canEdit&&<button onClick={e=>{e.stopPropagation();onEdit(job)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #2563eb",background:"#eff6ff",color:"#2563eb",fontSize:11,fontWeight:600,cursor:"pointer"}}>Edit Job</button>}
             {canEdit&&isPkg&&<button onClick={e=>{e.stopPropagation();onAddScope(job)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #ea580c",background:"#fff7ed",color:"#ea580c",fontSize:11,fontWeight:600,cursor:"pointer"}}>+ Add Scope</button>}
@@ -469,25 +469,118 @@ function CalendarView({jobs,calMode,setCalMode}){
   </div>);
 }
 
-// ── Genesis Panel (collapsible onboarding checklist on job card) ──
-function GenesisPanel({jobId,apiFetch}){
+// ── Genesis Panel — Intake + Onboarding Checklist ──
+function GenesisPanel({jobId,apiFetch,job}){
   const[open,setOpen]=useState(false);
-  const[data,setData]=useState(null);
+  const[steps,setSteps]=useState(null);
+  const[intake,setIntake]=useState(null);
+  const[docs,setDocs]=useState([]);
   const[loading,setLoading]=useState(false);
   const[toggling,setToggling]=useState(null);
+  const[uploading,setUploading]=useState(false);
+  const[pushing,setPushing]=useState(false);
+  const[editing,setEditing]=useState(false);
+  const[editFields,setEditFields]=useState({});
+  const[tab,setTab]=useState('intake'); // 'intake' | 'checklist'
 
-  async function load(){
-    if(data)return;
+  async function loadAll(){
     setLoading(true);
-    try{const r=await apiFetch('/api/genesis/'+jobId);setData(r);}
-    catch(e){console.error(e);}
+    try{
+      const[s,i]=await Promise.all([
+        apiFetch('/api/genesis/'+jobId),
+        apiFetch('/api/genesis/'+jobId+'/intake')
+      ]);
+      setSteps(s);
+      setIntake(i.intake);
+      setDocs(i.docs||[]);
+    }catch(e){console.error(e);}
     setLoading(false);
   }
 
   function handleOpen(e){
     e.stopPropagation();
-    if(!open)load();
+    if(!open&&!steps)loadAll();
     setOpen(o=>!o);
+  }
+
+  // Polling for parse completion
+  function pollParse(docId){
+    const interval=setInterval(async()=>{
+      try{
+        const i=await apiFetch('/api/genesis/'+jobId+'/intake');
+        const doc=(i.docs||[]).find(d=>d.id===docId);
+        if(doc&&doc.parse_status!=='pending'){
+          clearInterval(interval);
+          setIntake(i.intake);
+          setDocs(i.docs||[]);
+        }
+      }catch(e){clearInterval(interval);}
+    },3000);
+    setTimeout(()=>clearInterval(interval),60000);
+  }
+
+  async function handleFileUpload(e){
+    const file=e.target.files[0];
+    if(!file)return;
+    setUploading(true);
+    try{
+      const base64=await new Promise((res,rej)=>{
+        const r=new FileReader();
+        r.onload=()=>res(r.result.split(',')[1]);
+        r.onerror=()=>rej(new Error('Read failed'));
+        r.readAsDataURL(file);
+      });
+      const docType=file.name.toLowerCase().includes('po')?'builder_po':file.name.toLowerCase().includes('proposal')?'proposal':'subcontract';
+      const resp=await apiFetch('/api/genesis/'+jobId+'/upload',{
+        method:'POST',
+        body:JSON.stringify({doc_type:docType,file_name:file.name,file_data:base64,mime_type:file.type||'application/pdf',file_size:file.size})
+      });
+      const newDoc={id:resp.doc_id,file_name:file.name,doc_type:docType,parse_status:'pending',uploaded_at:new Date().toISOString()};
+      setDocs(d=>[newDoc,...d]);
+      pollParse(resp.doc_id);
+    }catch(e){alert('Upload failed: '+e.message);}
+    setUploading(false);
+  }
+
+  async function handleRefreshIntake(){
+    try{
+      const i=await apiFetch('/api/genesis/'+jobId+'/intake');
+      setIntake(i.intake);
+      setDocs(i.docs||[]);
+    }catch(e){}
+  }
+
+  function startEdit(){
+    setEditFields({
+      contract_value:intake?intake.contract_value:'',
+      gc_name:intake?intake.gc_name:'',
+      gc_contact_name:intake?intake.gc_contact_name:'',
+      gc_contact_email:intake?intake.gc_contact_email:'',
+      location:intake?intake.location:'',
+      scope_notes:intake?intake.scope_notes:'',
+      start_date:intake?intake.start_date:'',
+      end_date:intake?intake.end_date:'',
+    });
+    setEditing(true);
+  }
+
+  async function saveEdit(){
+    try{
+      const r=await apiFetch('/api/genesis/'+jobId+'/intake',{method:'PUT',body:JSON.stringify(editFields)});
+      setIntake(r.intake);
+      setEditing(false);
+    }catch(e){alert(e.message);}
+  }
+
+  async function pushToPlexxis(){
+    if(!confirm('Push budget to Plexxis? This will create a Contract Budget with all cost code lines.'))return;
+    setPushing(true);
+    try{
+      const r=await apiFetch('/api/genesis/'+jobId+'/push-to-plexxis',{method:'POST'});
+      alert('Pushed to Plexxis! Budget ID: '+r.budget_id+' | '+r.lines_pushed+' lines | $'+Number(r.contract_value).toLocaleString());
+      handleRefreshIntake();
+    }catch(e){alert('Push failed: '+e.message);}
+    setPushing(false);
   }
 
   async function toggleStep(stepNum,currentDone){
@@ -495,47 +588,193 @@ function GenesisPanel({jobId,apiFetch}){
     setToggling(stepNum);
     try{
       const r=await apiFetch('/api/genesis/'+jobId+'/steps/'+stepNum,{method:'PUT',body:JSON.stringify({completed:!currentDone})});
-      setData(d=>({...d,steps:d.steps.map(s=>s.step_num===stepNum?r.step:s),completed:r.completed,pct:r.pct}));
+      setSteps(d=>({...d,steps:d.steps.map(s=>s.step_num===stepNum?r.step:s),completed:r.completed,pct:r.pct}));
     }catch(e){alert(e.message);}
     setToggling(null);
   }
 
-  const pct=data?data.pct:0;
-  const done=data?data.completed:0;
-  const total=data?data.total:10;
+  const pct=steps?steps.pct:0;
+  const done=steps?steps.completed:0;
+  const total=steps?steps.total:10;
+  const latestDoc=docs[0];
+  const isParsed=latestDoc&&latestDoc.parse_status==='parsed';
+  const isParsing=latestDoc&&latestDoc.parse_status==='pending';
+  const isFailed=latestDoc&&latestDoc.parse_status==='failed';
+  const isPushed=intake&&intake.status==='pushed';
+
+  const confColor=(v)=>v>=0.8?'#16a34a':v>=0.5?'#d97706':'#dc2626';
+  const confLabel=(v)=>v>=0.8?'high':v>=0.5?'med':'low';
+  const conf=intake&&intake.confidence?JSON.parse(intake.confidence):{};
 
   return(
-    <div style={{marginBottom:8,borderRadius:7,border:"1px solid #e0e7ff",overflow:"hidden"}}>
-      <div onClick={handleOpen} style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"8px 12px",backgroundColor:"#f8f9ff",cursor:"pointer",userSelect:"none"}}>
-        <div style={{display:"flex",alignItems:"center",gap:8}}>
-          <span style={{fontSize:11,fontWeight:700,color:"#4338ca",textTransform:"uppercase",letterSpacing:"0.05em"}}>Onboarding</span>
-          {data&&<span style={{fontSize:10,color:"#6b7280"}}>{done}/{total}</span>}
-          {data&&pct===100&&<span style={{fontSize:9,padding:"1px 6px",borderRadius:10,backgroundColor:"#dcfce7",color:"#16a34a",fontWeight:700}}>✓ COMPLETE</span>}
+    <div style={{marginBottom:8,borderRadius:7,border:'1px solid #e0e7ff',overflow:'hidden'}}>
+      {/* Header */}
+      <div onClick={handleOpen} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'8px 12px',backgroundColor:'#f8f9ff',cursor:'pointer',userSelect:'none'}}>
+        <div style={{display:'flex',alignItems:'center',gap:8}}>
+          <span style={{fontSize:11,fontWeight:700,color:'#4338ca',textTransform:'uppercase',letterSpacing:'0.05em'}}>Onboarding</span>
+          {steps&&<span style={{fontSize:10,color:'#6b7280'}}>{done}/{total}</span>}
+          {isPushed&&<span style={{fontSize:9,padding:'1px 6px',borderRadius:10,backgroundColor:'#dcfce7',color:'#16a34a',fontWeight:700}}>✓ PLEXXIS LIVE</span>}
+          {steps&&pct===100&&!isPushed&&<span style={{fontSize:9,padding:'1px 6px',borderRadius:10,backgroundColor:'#dcfce7',color:'#16a34a',fontWeight:700}}>✓ COMPLETE</span>}
         </div>
-        <div style={{display:"flex",alignItems:"center",gap:8}}>
-          {data&&<div style={{width:80,height:5,borderRadius:3,backgroundColor:"#e0e7ff",overflow:"hidden"}}><div style={{height:"100%",width:pct+"%",backgroundColor:pct===100?"#16a34a":"#4338ca",borderRadius:3,transition:"width 0.3s"}}/></div>}
-          <span style={{fontSize:12,color:"#94a3b8",transform:open?"rotate(180deg)":"none",display:"inline-block",transition:"transform 0.2s"}}>▾</span>
+        <div style={{display:'flex',alignItems:'center',gap:8}}>
+          {steps&&<div style={{width:80,height:5,borderRadius:3,backgroundColor:'#e0e7ff',overflow:'hidden'}}><div style={{height:'100%',width:pct+'%',backgroundColor:pct===100?'#16a34a':'#4338ca',borderRadius:3,transition:'width 0.3s'}}/></div>}
+          <span style={{fontSize:12,color:'#94a3b8',transform:open?'rotate(180deg)':'none',display:'inline-block',transition:'transform 0.2s'}}>▾</span>
         </div>
       </div>
+
       {open&&(
-        <div style={{backgroundColor:"white"}}>
-          {loading&&<div style={{padding:"12px",textAlign:"center",fontSize:11,color:"#9ca3af"}}>Loading...</div>}
-          {data&&data.steps.map(step=>{
-            const isDone=!!step.completed;
-            return(
-              <div key={step.step_num} onClick={e=>{e.stopPropagation();toggleStep(step.step_num,isDone)}}
-                style={{display:"flex",alignItems:"flex-start",gap:10,padding:"7px 12px",borderTop:"1px solid #f3f4f6",cursor:"pointer",backgroundColor:isDone?"#f0fdf4":"white",opacity:toggling===step.step_num?0.6:1,transition:"background 0.15s"}}>
-                <div style={{flexShrink:0,marginTop:1,width:16,height:16,borderRadius:"50%",border:`2px solid ${isDone?"#16a34a":"#d1d5db"}`,backgroundColor:isDone?"#16a34a":"white",display:"flex",alignItems:"center",justifyContent:"center"}}>
-                  {isDone&&<span style={{color:"white",fontSize:9,fontWeight:700,lineHeight:1}}>✓</span>}
-                </div>
-                <div style={{flex:1,minWidth:0}}>
-                  <div style={{fontSize:11,fontWeight:isDone?500:600,color:isDone?"#6b7280":"#111827",textDecoration:isDone?"line-through":"none"}}>{step.step_name}</div>
-                  <div style={{fontSize:10,color:"#9ca3af"}}>{step.step_owner}{isDone&&step.completed_by&&" · "+step.completed_by}</div>
-                </div>
-                <div style={{flexShrink:0,fontSize:9,fontWeight:700,color:"#94a3b8"}}>{step.step_num}</div>
+        <div style={{backgroundColor:'white'}}>
+          {loading&&<div style={{padding:12,textAlign:'center',fontSize:11,color:'#9ca3af'}}>Loading...</div>}
+
+          {!loading&&(
+            <div>
+              {/* Sub-tabs */}
+              <div style={{display:'flex',borderBottom:'1px solid #f3f4f6'}}>
+                {['intake','checklist'].map(t=>(
+                  <button key={t} onClick={e=>{e.stopPropagation();setTab(t);}} style={{flex:1,padding:'6px 0',border:'none',borderBottom:tab===t?'2px solid #4338ca':'2px solid transparent',background:'none',cursor:'pointer',fontSize:11,fontWeight:tab===t?700:500,color:tab===t?'#4338ca':'#6b7280',textTransform:'capitalize'}}>
+                    {t==='intake'?'📄 Contract Intake':'☑️ Checklist'}
+                  </button>
+                ))}
               </div>
-            );
-          })}
+
+              {/* ── INTAKE TAB ── */}
+              {tab==='intake'&&(
+                <div style={{padding:'12px'}}>
+
+                  {/* Document Upload */}
+                  {!latestDoc&&(
+                    <div>
+                      <div style={{fontSize:11,fontWeight:700,color:'#374151',marginBottom:6}}>CONTRACT DOCUMENT</div>
+                      <label style={{display:'block',border:'2px dashed #c7d2fe',borderRadius:6,padding:'16px',textAlign:'center',cursor:'pointer',backgroundColor:'#f8f9ff'}} onClick={e=>e.stopPropagation()}>
+                        <input type="file" accept=".pdf,.doc,.docx" onChange={handleFileUpload} style={{display:'none'}}/>
+                        {uploading?<span style={{fontSize:12,color:'#6366f1'}}>Uploading & parsing...</span>:<span style={{fontSize:12,color:'#6366f1'}}>📎 Drop PDF / click to upload<br/><span style={{fontSize:10,color:'#9ca3af'}}>Subcontract · Signed Proposal · Builder PO</span></span>}
+                      </label>
+                      <div style={{marginTop:8,fontSize:10,color:'#9ca3af',textAlign:'center'}}>Or fill fields manually below ↓</div>
+                    </div>
+                  )}
+
+                  {/* Document status badge */}
+                  {latestDoc&&(
+                    <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'6px 10px',borderRadius:5,backgroundColor:isParsed?'#f0fdf4':isParsing?'#fefce8':isFailed?'#fef2f2':'#f9fafb',marginBottom:10}}>
+                      <div style={{display:'flex',alignItems:'center',gap:6}}>
+                        <span style={{fontSize:14}}>{isParsed?'✅':isParsing?'⏳':isFailed?'❌':'📄'}</span>
+                        <div>
+                          <div style={{fontSize:11,fontWeight:600,color:'#111827'}}>{latestDoc.file_name}</div>
+                          <div style={{fontSize:10,color:'#6b7280'}}>{isParsed?'AI parsed successfully':isParsing?'Parsing… refresh in a moment':isFailed?'Parse failed — edit manually':''}</div>
+                        </div>
+                      </div>
+                      <div style={{display:'flex',gap:6}}>
+                        {isParsing&&<button onClick={e=>{e.stopPropagation();handleRefreshIntake();}} style={{fontSize:10,padding:'2px 6px',borderRadius:4,border:'1px solid #d1d5db',background:'white',cursor:'pointer'}}>↻ Refresh</button>}
+                        <label style={{fontSize:10,padding:'2px 6px',borderRadius:4,border:'1px solid #d1d5db',background:'white',cursor:'pointer'}} onClick={e=>e.stopPropagation()}>
+                          <input type="file" accept=".pdf,.doc,.docx" onChange={handleFileUpload} style={{display:'none'}}/>
+                          Replace
+                        </label>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Parsed / editable fields */}
+                  {!editing&&intake&&(
+                    <div style={{marginBottom:10}}>
+                      <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:6}}>
+                        <div style={{fontSize:11,fontWeight:700,color:'#374151'}}>CONTRACT DETAILS</div>
+                        {!isPushed&&<button onClick={e=>{e.stopPropagation();startEdit();}} style={{fontSize:10,padding:'2px 8px',borderRadius:4,border:'1px solid #d1d5db',background:'white',cursor:'pointer'}}>✏️ Edit</button>}
+                      </div>
+                      {[
+                        {label:'Contract Value',key:'contract_value',fmt:(v)=>v?'$'+Number(v).toLocaleString():'—'},
+                        {label:'GC / Customer',key:'gc_name',fmt:(v)=>v||'—'},
+                        {label:'Contact',key:'gc_contact_name',fmt:(v)=>v||'—'},
+                        {label:'Email',key:'gc_contact_email',fmt:(v)=>v||'—'},
+                        {label:'Location',key:'location',fmt:(v)=>v||'—'},
+                        {label:'Start',key:'start_date',fmt:(v)=>v||'—'},
+                        {label:'End',key:'end_date',fmt:(v)=>v||'—'},
+                      ].map(f=>(
+                        <div key={f.key} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'4px 0',borderBottom:'1px solid #f9fafb'}}>
+                          <span style={{fontSize:11,color:'#6b7280',width:90,flexShrink:0}}>{f.label}</span>
+                          <span style={{fontSize:11,color:'#111827',flex:1}}>{f.fmt(intake[f.key])}</span>
+                          {conf[f.key]!==undefined&&<span style={{fontSize:9,fontWeight:700,color:confColor(conf[f.key]),marginLeft:6}}>{confLabel(conf[f.key])}</span>}
+                        </div>
+                      ))}
+                      {intake.scope_notes&&<div style={{marginTop:6,padding:'6px 8px',borderRadius:4,backgroundColor:'#f9fafb',fontSize:11,color:'#374151'}}>{intake.scope_notes}</div>}
+                    </div>
+                  )}
+
+                  {/* Edit form */}
+                  {editing&&(
+                    <div style={{marginBottom:10}} onClick={e=>e.stopPropagation()}>
+                      <div style={{fontSize:11,fontWeight:700,color:'#374151',marginBottom:6}}>EDIT CONTRACT DETAILS</div>
+                      {[
+                        {label:'Contract Value ($)',key:'contract_value',type:'number'},
+                        {label:'GC / Customer',key:'gc_name',type:'text'},
+                        {label:'Contact Name',key:'gc_contact_name',type:'text'},
+                        {label:'Contact Email',key:'gc_contact_email',type:'email'},
+                        {label:'Location',key:'location',type:'text'},
+                        {label:'Start Date',key:'start_date',type:'date'},
+                        {label:'End Date',key:'end_date',type:'date'},
+                      ].map(f=>(
+                        <div key={f.key} style={{marginBottom:6}}>
+                          <div style={{fontSize:10,color:'#6b7280',marginBottom:2}}>{f.label}</div>
+                          <input type={f.type} value={editFields[f.key]||''} onChange={ev=>setEditFields(ef=>({...ef,[f.key]:ev.target.value}))}
+                            style={{width:'100%',padding:'4px 8px',borderRadius:4,border:'1px solid #d1d5db',fontSize:11,boxSizing:'border-box'}}/>
+                        </div>
+                      ))}
+                      <div style={{marginBottom:6}}>
+                        <div style={{fontSize:10,color:'#6b7280',marginBottom:2}}>Scope Notes</div>
+                        <textarea value={editFields.scope_notes||''} onChange={ev=>setEditFields(ef=>({...ef,scope_notes:ev.target.value}))} rows={3}
+                          style={{width:'100%',padding:'4px 8px',borderRadius:4,border:'1px solid #d1d5db',fontSize:11,boxSizing:'border-box',resize:'vertical'}}/>
+                      </div>
+                      <div style={{display:'flex',gap:6}}>
+                        <button onClick={saveEdit} style={{flex:1,padding:'6px',borderRadius:4,border:'none',backgroundColor:'#4338ca',color:'white',fontSize:11,fontWeight:600,cursor:'pointer'}}>Save</button>
+                        <button onClick={e=>{e.stopPropagation();setEditing(false);}} style={{padding:'6px 12px',borderRadius:4,border:'1px solid #d1d5db',background:'white',fontSize:11,cursor:'pointer'}}>Cancel</button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Manual entry prompt if no intake yet */}
+                  {!intake&&!editing&&(
+                    <div style={{marginTop:8}}>
+                      <button onClick={e=>{e.stopPropagation();setEditing(true);setEditFields({});}} style={{width:'100%',padding:'8px',borderRadius:4,border:'1px dashed #d1d5db',background:'#f9fafb',fontSize:11,color:'#6b7280',cursor:'pointer'}}>
+                        ✏️ Enter contract details manually
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Push to Plexxis */}
+                  {intake&&!isPushed&&!editing&&(
+                    <button onClick={e=>{e.stopPropagation();pushToPlexxis();}} disabled={pushing||!intake.contract_value}
+                      style={{width:'100%',marginTop:8,padding:'8px',borderRadius:5,border:'none',backgroundColor:pushing||!intake.contract_value?'#e5e7eb':'#4338ca',color:pushing||!intake.contract_value?'#9ca3af':'white',fontSize:12,fontWeight:700,cursor:pushing||!intake.contract_value?'not-allowed':'pointer'}}>
+                      {pushing?'Pushing to Plexxis...':'🚀 Push Budget to Plexxis'}
+                    </button>
+                  )}
+
+                  {isPushed&&(
+                    <div style={{marginTop:8,padding:'8px 10px',borderRadius:5,backgroundColor:'#f0fdf4',border:'1px solid #bbf7d0'}}>
+                      <div style={{fontSize:11,fontWeight:700,color:'#16a34a'}}>✓ Pushed to Plexxis</div>
+                      <div style={{fontSize:10,color:'#6b7280',marginTop:2}}>Budget ID {intake.plexxis_budget_id} · {intake.pushed_by} · {intake.pushed_at?intake.pushed_at.slice(0,10):''}</div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* ── CHECKLIST TAB ── */}
+              {tab==='checklist'&&steps&&steps.steps.map(step=>{
+                const isDone=!!step.completed;
+                return(
+                  <div key={step.step_num} onClick={e=>{e.stopPropagation();toggleStep(step.step_num,isDone);}}
+                    style={{display:'flex',alignItems:'flex-start',gap:10,padding:'7px 12px',borderTop:'1px solid #f3f4f6',cursor:'pointer',backgroundColor:isDone?'#f0fdf4':'white',opacity:toggling===step.step_num?0.6:1,transition:'background 0.15s'}}>
+                    <div style={{flexShrink:0,marginTop:1,width:16,height:16,borderRadius:'50%',border:`2px solid ${isDone?'#16a34a':'#d1d5db'}`,backgroundColor:isDone?'#16a34a':'white',display:'flex',alignItems:'center',justifyContent:'center'}}>
+                      {isDone&&<span style={{color:'white',fontSize:9,fontWeight:700,lineHeight:1}}>✓</span>}
+                    </div>
+                    <div style={{flex:1,minWidth:0}}>
+                      <div style={{fontSize:11,fontWeight:isDone?500:600,color:isDone?'#6b7280':'#111827',textDecoration:isDone?'line-through':'none'}}>{step.step_name}</div>
+                      <div style={{fontSize:10,color:'#9ca3af'}}>{step.step_owner}{isDone&&step.completed_by&&' · '+step.completed_by}</div>
+                    </div>
+                    <div style={{flexShrink:0,fontSize:9,fontWeight:700,color:'#94a3b8'}}>{step.step_num}</div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
     </div>
