@@ -773,10 +773,15 @@ function GenesisPanel({jobId,apiFetch}){
                     </div>
                   </div>
                   <div style={{display:'flex',gap:6,justifyContent:'flex-end'}}>
-                    <button onClick={saveIntake} disabled={saving||parseStatus==='pushed'} style={{padding:'5px 14px',borderRadius:5,border:'none',background:saving?'#9ca3af':'#2563eb',color:'white',fontSize:11,fontWeight:600,cursor:'pointer',opacity:parseStatus==='pushed'?0.5:1}}>{saving?'Saving…':'Save'}</button>
-                    <button onClick={pushToPlexxis} disabled={pushing||parseStatus==='pushed'} style={{padding:'5px 14px',borderRadius:5,border:'none',background:pushing?'#9ca3af':parseStatus==='pushed'?'#16a34a':'#7c3aed',color:'white',fontSize:11,fontWeight:600,cursor:'pointer'}}>
+                    <button onClick={saveIntake} disabled={saving} style={{padding:'5px 14px',borderRadius:5,border:'none',background:saving?'#9ca3af':'#2563eb',color:'white',fontSize:11,fontWeight:600,cursor:'pointer'}}>{saving?'Saving…':'Save'}</button>
+                    <button onClick={pushToPlexxis} disabled={pushing} style={{padding:'5px 14px',borderRadius:5,border:'none',background:pushing?'#9ca3af':parseStatus==='pushed'?'#16a34a':'#7c3aed',color:'white',fontSize:11,fontWeight:600,cursor:'pointer'}}>
                       {pushing?'Pushing…':parseStatus==='pushed'?'✓ Pushed':'Push to Plexxis'+(worksheetItems.length>0?' ('+worksheetItems.length+' lines)':' (estimates)')}
                     </button>
+                    {parseStatus==='pushed'&&(
+                      <button onClick={pushToPlexxis} disabled={pushing} style={{padding:'5px 14px',borderRadius:5,border:'1px solid #d97706',background:'white',color:'#d97706',fontSize:11,fontWeight:600,cursor:'pointer'}} title="Re-run push to Plexxis">
+                        {pushing?'Pushing…':'↺ Re-Push'}
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
