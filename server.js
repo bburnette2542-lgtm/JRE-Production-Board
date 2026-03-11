@@ -2650,7 +2650,7 @@ function parsePricingModuleExcel(base64Data) {
       if (!row) continue;
       const col1 = String(row[1] || '').trim();
       if (/RENTAL EQUIPMENT|CONSUMABLES/i.test(col1)) { inData = true; continue; }
-      if (/EQUIPMENT TOTAL|PLEXXIS/i.test(col1)) break;
+      if (/^EQUIPMENT TOTAL$|^PLEXXIS BUDGET/i.test(col1)) break;
       if (!inData || !col1) continue;
       // col1=item, col2=qty, col3=unit, col4=unit_cost, col5=duration, col6=extended
       const qty      = row[2] != null ? Number(row[2]) : null;
