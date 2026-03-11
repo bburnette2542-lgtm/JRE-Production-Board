@@ -318,6 +318,20 @@ addCol('jobs','released_date','TEXT');
 // Phase 3A: Bids — co-estimator support
 addCol('bids','co_estimators','TEXT');          // comma-separated list of supporting estimators
 
+// Genesis / Intake / Worksheet migrations (guard against partial prior deploys)
+addCol('job_documents','parse_status',"TEXT DEFAULT 'pending'");
+addCol('job_documents','parsed_data','TEXT');
+addCol('job_documents','parse_error','TEXT');
+addCol('job_documents','created_at',"TEXT DEFAULT (datetime('now'))");
+addCol('genesis_intake','scope_notes','TEXT');
+addCol('genesis_intake','confidence','TEXT');
+addCol('genesis_intake','plexxis_budget_id','TEXT');
+addCol('genesis_intake','pushed_at','TEXT');
+addCol('genesis_intake','pushed_by','TEXT');
+addCol('genesis_intake','updated_at',"TEXT DEFAULT (datetime('now'))");
+addCol('job_worksheet_items','cost_with_tax','REAL');
+addCol('job_worksheet_items','created_at',"TEXT DEFAULT (datetime('now'))");
+
 // Stone lot billing tracking (invoice billing not exposed via Plexxis DataVerse API)
 db.exec(`CREATE TABLE IF NOT EXISTS stone_lot_billing (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
