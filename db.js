@@ -333,6 +333,12 @@ addCol('job_worksheet_items','cost_with_tax','REAL');
 addCol('job_worksheet_items','created_at',"TEXT DEFAULT (datetime('now'))");
 
 // ═══════════════════════════════════════════
+// TRACK B: TIME & MATERIAL TICKET SYSTEM — MIGRATIONS
+// ═══════════════════════════════════════════
+addCol('tm_ticket_labor', 'labor_type', "TEXT DEFAULT 'jre'");   // 'jre' (17.00.01) | 'sub' (17.00.04)
+addCol('tm_tickets', 'work_description', 'TEXT');                  // explicit work description (separate from notes)
+
+// ═══════════════════════════════════════════
 // TRACK B: TIME & MATERIAL TICKET SYSTEM
 // ═══════════════════════════════════════════
 
@@ -613,14 +619,14 @@ const stmts = {
     LEFT JOIN users u ON t.created_by=u.id
     WHERE t.job_id=? ORDER BY t.ticket_date ASC, t.id ASC`),
   getTMTicket: db.prepare('SELECT * FROM tm_tickets WHERE id = ?'),
-  createTMTicket: db.prepare(`INSERT INTO tm_tickets (job_id, ticket_date, supervisor, day_total, cumulative_total, notes, created_by)
-    VALUES (@job_id, @ticket_date, @supervisor, @day_total, @cumulative_total, @notes, @created_by)`),
+
+
   updateTMTicket: db.prepare(`UPDATE tm_tickets SET ticket_date=@ticket_date, supervisor=@supervisor, day_total=@day_total, cumulative_total=@cumulative_total, notes=@notes, updated_at=datetime('now') WHERE id=@id`),
   deleteTMTicket: db.prepare('DELETE FROM tm_tickets WHERE id = ?'),
 
   // Labor lines
   getTMLabor: db.prepare('SELECT * FROM tm_ticket_labor WHERE ticket_id = ? ORDER BY id'),
-  insertTMLabor: db.prepare('INSERT INTO tm_ticket_labor (ticket_id, men, hours, rate, total, notes) VALUES (@ticket_id, @men, @hours, @rate, @total, @notes)'),
+  insertTMLabor: db.prepare('INSERT INTO tm_ticket_labor (ticket_id, men, hours, rate, total, labor_type, notes) VALUES (@ticket_id, @men, @hours, @rate, @total, @labor_type, @notes)'),
   deleteTMLabor: db.prepare('DELETE FROM tm_ticket_labor WHERE ticket_id = ?'),
 
   // Material lines
