@@ -3029,7 +3029,22 @@ async function _pushTMToPlexxis(job) {
       for (const m of matLines) matRaw += (m.raw_amount || 0);
     }
 
-    // Get or create the job's budget in Plexxis
+    // Step 1: Ensure job exists in Plexxis (jobs_upsert is idempotent)
+    await plexxis.plexxisPost('/jobs_upsert', {
+      job_number:          job.job_number,
+      job_name:            job.name,
+      job_type:            'Residential Repairs',
+      branch:              'GENERAL',
+      customer:            job.customer_code || job.customer || 'MISC',
+      project_manager:     job.pm || null,
+      address1:            job.location || null,
+      start_date:          job.start_date || null,
+      est_completion_date: job.end_date || null,
+      original_contract:   0,
+      original_estimate:   0,
+    });
+
+    // Step 2: Get or create the job's budget in Plexxis
     const budgetResp = await plexxis.plexxisPost('/budget_upsert', {
       budget_type:    'Contract Budget',
       job_number:     job.job_number,
