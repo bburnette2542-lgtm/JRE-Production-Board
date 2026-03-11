@@ -3036,8 +3036,13 @@ async function _pushTMToPlexxis(job) {
       description:    job.name,
       reference_date: today,
     });
-    const budgetId = budgetResp?.budget_id || budgetResp?.items?.[0]?.budget_id || budgetResp?.id;
-    if (!budgetId) { console.warn('T&M push: no budget_id returned'); return; }
+    console.log(`T&M budget_upsert response for ${job.job_number}:`, JSON.stringify(budgetResp));
+    const budgetId = budgetResp?.budget_id
+      || budgetResp?.items?.[0]?.budget_id
+      || budgetResp?.id
+      || budgetResp?.data?.[0]?.budget_id
+      || (Array.isArray(budgetResp) ? budgetResp[0]?.budget_id : null);
+    if (!budgetId) { console.warn('T&M push: no budget_id returned — raw:', JSON.stringify(budgetResp)); return; }
 
     const lines = [];
     if (jreLabor > 0) lines.push({ budget_id: budgetId, cost_code: '17.00.01', description: 'JRE Field Labor',  tab: 'LAB',         expense_type: 'Labor',        quantity: 1, unit_cost: Math.round(jreLabor * 100) / 100 });
