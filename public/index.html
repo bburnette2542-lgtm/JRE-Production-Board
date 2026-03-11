@@ -352,8 +352,8 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user,a
           )}
           {/* Stone: unbilled lots */}
           {isStone&&job.job_number&&(<div style={{marginBottom:8}}><StoneLotPanel jobNumber={job.job_number}/></div>)}
-          {/* Material Pipeline Status */}
-          {!isPkg&&job.status!=='done'&&(()=>{
+          {/* Material Pipeline Status — Track A/C only */}
+          {!isPkg&&job.status!=='done'&&job.job_track!=='B'&&(()=>{
             const ms=job.material_status||'not_started';
             const mp=job.material_path||'standard';
             const stage=MAT_STAGES[ms]||MAT_STAGES.not_started;
@@ -515,7 +515,7 @@ function TMPanel({jobId,apiFetch,canEdit}){
 
   return(<div style={{marginTop:8,borderRadius:8,border:'1px solid #fde68a',background:'#fffbeb',overflow:'hidden'}}>
     {/* Header */}
-    <div onClick={toggle} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'8px 12px',cursor:'pointer'}}>
+    <div onClick={e=>{e.stopPropagation();toggle()}} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'8px 12px',cursor:'pointer'}}>
       <div style={{display:'flex',alignItems:'center',gap:8}}>
         <span style={{fontSize:11,fontWeight:700,color:'#d97706',textTransform:'uppercase',letterSpacing:'0.05em'}}>T&M Tickets</span>
         {tickets.length>0&&<span style={{fontSize:11,color:'#92400e',background:'#fef3c7',padding:'1px 7px',borderRadius:10,fontWeight:600}}>{tickets.length} tickets</span>}
