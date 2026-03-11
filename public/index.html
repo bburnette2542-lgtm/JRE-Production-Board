@@ -2478,7 +2478,7 @@ function UserManagementView({apiFetch,user}){
         <div><div style={S.lbl}>Display Name</div><input value={form.display_name} onChange={e=>setForm({...form,display_name:e.target.value})} placeholder="e.g. Erin Smith" style={S.inp} autoFocus/></div>
         <div><div style={S.lbl}>Username</div><input value={form.username} onChange={e=>setForm({...form,username:e.target.value})} placeholder="e.g. esmith" style={S.inp}/></div>
         <div><div style={S.lbl}>Password</div><input type="password" value={form.password} onChange={e=>setForm({...form,password:e.target.value})} placeholder="Temporary password" style={S.inp}/></div>
-        <div><div style={S.lbl}>Role</div><select value={form.role} onChange={e=>setForm({...form,role:e.target.value})} style={S.inp}><option value="pm">PM — edit assigned jobs</option><option value="admin">Admin — full access</option></select></div>
+        <div><div style={S.lbl}>Role</div><select value={form.role} onChange={e=>setForm({...form,role:e.target.value})} style={S.inp}><option value="pm">PM — edit assigned jobs</option><option value="admin">Admin — full access</option><option value="field">Field — T&amp;M ticket entry only</option></select></div>
       </div>
       <button onClick={handleAdd} disabled={saving} style={{padding:"8px 20px",borderRadius:6,border:"none",background:"#16a34a",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",opacity:saving?0.7:1}}>{saving?"Creating...":"Create User"}</button>
     </div>}
@@ -2503,7 +2503,7 @@ function UserManagementView({apiFetch,user}){
             {isEditing&&<div style={{padding:"12px 14px",backgroundColor:"#f0f9ff",borderBottom:"1px solid #bae6fd"}}>
               <div style={{display:"grid",gridTemplateColumns:"1fr 0.7fr 1fr",gap:10,alignItems:"end"}}>
                 <div><div style={S.lbl}>Display Name</div><input value={editForm.display_name} onChange={e=>setEditForm({...editForm,display_name:e.target.value})} style={S.inp}/></div>
-                <div><div style={S.lbl}>Role</div><select value={editForm.role} onChange={e=>setEditForm({...editForm,role:e.target.value})} style={S.inp}><option value="pm">PM</option><option value="admin">Admin</option></select></div>
+                <div><div style={S.lbl}>Role</div><select value={editForm.role} onChange={e=>setEditForm({...editForm,role:e.target.value})} style={S.inp}><option value="pm">PM</option><option value="admin">Admin</option><option value="field">Field</option></select></div>
                 <div><div style={S.lbl}>New Password (optional)</div><input type="password" value={editForm.password} onChange={e=>setEditForm({...editForm,password:e.target.value})} placeholder="Leave blank to keep" style={S.inp}/></div>
               </div>
               <button onClick={()=>handleEdit(u)} disabled={saving} style={{marginTop:10,padding:"6px 16px",borderRadius:5,border:"none",background:"#2563eb",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",opacity:saving?0.7:1}}>{saving?"Saving...":"Save Changes"}</button>
