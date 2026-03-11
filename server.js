@@ -3029,26 +3029,11 @@ async function _pushTMToPlexxis(job) {
       for (const m of matLines) matRaw += (m.raw_amount || 0);
     }
 
-    // Step 1: Ensure job exists in Plexxis (jobs_upsert is idempotent)
-    // Try to get customer from genesis intake, fall back to PM name or generic
-    const intake = stmts.getIntake ? stmts.getIntake.get(job.id) : null;
-    const plexxisCustomer = (intake && intake.gc_name) ? intake.gc_name : (job.pm || 'JRE');
-    const jobUpsertResp = await plexxis.plexxisPost('/jobs_upsert', {
-      job_number:          job.job_number,
-      job_name:            job.name,
-      job_type:            'Time & Material',
-      branch:              'GENERAL',
-      customer:            plexxisCustomer,
-      project_manager:     job.pm || null,
-      address1:            job.location || null,
-      start_date:          job.start_date || null,
-      est_completion_date: job.end_date || null,
-      original_contract:   0,
-      original_estimate:   0,
-    });
-    console.log(`T&M jobs_upsert response for ${job.job_number}:`, JSON.stringify(jobUpsertResp));
-    if (jobUpsertResp && jobUpsertResp.success === false) {
-      console.warn(`T&M jobs_upsert failed for ${job.job_number}: ${jobUpsertResp.error}`);
+    // Step 1: Verify job exists in Plexxis — T&M jobs are created manually by Michelle
+    // Don't auto-create; if not in Plexxis yet, skip silently
+    const existingJob = await plexxis.getJobByNumber(job.job_number).catch(() => null);
+    if (!existingJob) {
+      console.log(`T&M push skipped for ${job.job_number} — not yet in Plexxis (Michelle creates these)`);
       return;
     }
 
