@@ -2853,55 +2853,73 @@ app.post('/api/genesis/:jobId/push-to-plexxis', requireAuth, async (req, res) =>
     }
 
     // Tab code mapping: worksheet/display values → Plexxis enum codes
-    // IMPORTANT: MAT tab requires a valid Plexxis inventory item_code + dimension_code — fields
-    // that don't exist for custom siding descriptions. Instead we use 'Other Costs' tab with
-    // expense_type 'Material', which accepts freeform description lines with no inventory lookup.
-    // This is equivalent to how the Plexxis CSV import handles custom material line items.
+    // Confirmed valid Plexxis tab values from live testing:
+    //   LAB        → quantity + unit_cost fields  ✓
+    //   SUB        → quantity + unit_cost fields  ✓
+    //   Other Costs → cost (lump sum) field ONLY  ✓  (no quantity/unit_cost)
+    //   MAT        → requires inventory item_code + dimension_code  ✗ (unusable for custom items)
+    //   EQP        → invalid tab value entirely   ✗
+    //
+    // Strategy: Material AND Equipment both go to 'Other Costs' with their expense_type set
+    // accordingly. Plexxis uses expense_type to distinguish them within the Other Costs bucket.
     const PLEXXIS_TAB = {
-      'Material':    'Other Costs',   // ← freeform material lines, no item_code required
-      'Equipment':   'EQP',
+      'Material':    'Other Costs',  // freeform cost line, expense_type: 'Material'
+      'Equipment':   'Other Costs',  // freeform cost line, expense_type: 'Equipment'
       'Sub Trades':  'SUB',
       'Sub Trade':   'SUB',
       'Sub-Trade':   'SUB',
       'Labor':       'LAB',
       'Labour':      'LAB',
       'Other Costs': 'Other Costs',
-      // passthrough if already correct tab codes
-      'MAT': 'Other Costs',           // ← remap legacy MAT → Other Costs for same reason
-      'EQP': 'EQP', 'SUB': 'SUB',
-      'LAB': 'LAB', 'OTH': 'Other Costs',
-      // legacy typo fix — rows parsed before EQP was corrected
-      'EGP': 'EQP',
+      // passthrough / legacy remaps
+      'MAT': 'Other Costs',  // legacy MAT rows → Other Costs
+      'EQP': 'Other Costs',  // EQP is not a valid Plexxis tab
+      'EGP': 'Other Costs',  // legacy typo variant
+      'SUB': 'SUB',
+      'LAB': 'LAB',
+      'OTH': 'Other Costs',
     };
 
     // 3. Build detail lines array
-    // All lines use: budget_id, cost_code, description, tab, quantity, unit_cost, expense_type
-    // Material lines map to 'Other Costs' tab (expense_type: 'Material') — avoids Plexxis
-    // inventory item_code + dimension_code requirements that apply to the native MAT tab.
+    // Plexxis field requirements by tab:
+    //   LAB / SUB   → quantity (number) + unit_cost (number)
+    //   Other Costs → cost (lump sum total) — no quantity/unit_cost
     let lines = [];
     if (wsItems.length > 0) {
       lines = wsItems.map(item => {
         const resolvedTab = PLEXXIS_TAB[item.tab] || item.tab;
+        const isOtherCosts = resolvedTab === 'Other Costs';
+        const extCost = item.extended_cost && Number(item.extended_cost) > 0
+          ? Number(item.extended_cost)
+          : (Number(item.qty) || 1) * (Number(item.unit_cost) || 0);
+
         const line = {
           budget_id:    budgetId,
           cost_code:    item.cost_code,
           description:  item.description,
           tab:          resolvedTab,
-          quantity:     item.qty && Number(item.qty) > 0 ? Number(item.qty) : 1,
-          unit_cost:    item.unit_cost && Number(item.unit_cost) > 0
-                          ? Number(item.unit_cost)
-                          : item.extended_cost,
           expense_type: item.expense_type,
         };
+
+        if (isOtherCosts) {
+          // Other Costs tab: lump sum only
+          line.cost = Math.round(extCost * 100) / 100;
+        } else {
+          // LAB / SUB tabs: quantity + unit_cost
+          line.quantity  = item.qty && Number(item.qty) > 0 ? Number(item.qty) : 1;
+          line.unit_cost = item.unit_cost && Number(item.unit_cost) > 0
+            ? Number(item.unit_cost)
+            : extCost;
+        }
         return line;
       });
     } else {
       const cv   = contractValue;
       const base = job.division === 'Siding & Trim' ? '07.46' : '07.20';
       lines = [
-        { budget_id: budgetId, cost_code: `${base}.02`, description: 'Material',  tab: 'Other Costs', quantity: 1, unit_cost: Math.round(cv * 0.44), expense_type: 'Material'     },
-        { budget_id: budgetId, cost_code: `${base}.00`, description: 'Equipment', tab: 'EQP',         quantity: 1, unit_cost: Math.round(cv * 0.05), expense_type: 'Equipment'    },
-        { budget_id: budgetId, cost_code: `${base}.04`, description: 'S&T Labor', tab: 'SUB',         quantity: 1, unit_cost: Math.round(cv * 0.32), expense_type: 'Sub-Contract' },
+        { budget_id: budgetId, cost_code: `${base}.02`, description: 'Material',  tab: 'Other Costs', expense_type: 'Material',     cost: Math.round(cv * 0.44) },
+        { budget_id: budgetId, cost_code: `${base}.00`, description: 'Equipment', tab: 'Other Costs', expense_type: 'Equipment',    cost: Math.round(cv * 0.05) },
+        { budget_id: budgetId, cost_code: `${base}.04`, description: 'S&T Labor', tab: 'SUB',         expense_type: 'Sub-Contract', quantity: 1, unit_cost: Math.round(cv * 0.32) },
       ];
     }
 
@@ -2916,6 +2934,14 @@ app.post('/api/genesis/:jobId/push-to-plexxis', requireAuth, async (req, res) =>
     console.error('Push to Plexxis error:', err);
     res.status(500).json({ error: err.message });
   }
+});
+
+// POST /api/genesis/:jobId/reset-push-state — Clear stored budget_id so next push creates fresh
+app.post('/api/genesis/:jobId/reset-push-state', requireAuth, (req, res) => {
+  const jobId = parseInt(req.params.jobId);
+  if (!jobId) return res.status(400).json({ error: 'Invalid job id' });
+  db.prepare(`UPDATE genesis_intake SET plexxis_budget_id = NULL, status = 'pending', pushed_at = NULL, pushed_by = NULL WHERE job_id = ?`).run(jobId);
+  res.json({ ok: true, job_id: jobId, message: 'Push state cleared — next push will create a new Plexxis budget' });
 });
 
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
