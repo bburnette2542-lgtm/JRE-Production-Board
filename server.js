@@ -3036,7 +3036,7 @@ async function _pushTMToPlexxis(job) {
     const jobUpsertResp = await plexxis.plexxisPost('/jobs_upsert', {
       job_number:          job.job_number,
       job_name:            job.name,
-      job_type:            'Residential Repairs',
+      job_type:            'Time & Material',
       branch:              'GENERAL',
       customer:            plexxisCustomer,
       project_manager:     job.pm || null,
