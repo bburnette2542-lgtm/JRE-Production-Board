@@ -2848,6 +2848,7 @@ app.post('/api/genesis/:jobId/push-to-plexxis', requireAuth, async (req, res) =>
 
     // Tab code mapping: worksheet/display values → Plexxis enum codes
     // API docs (budget_details_upsert) require short codes: MAT, EQP, SUB, LAB, OTH
+    // NOTE: 'EGP' added as legacy passthrough — old DB rows parsed before the EQP fix
     const PLEXXIS_TAB = {
       'Material':    'MAT',
       'Equipment':   'EQP',
@@ -2860,21 +2861,36 @@ app.post('/api/genesis/:jobId/push-to-plexxis', requireAuth, async (req, res) =>
       // passthrough if already correct
       'MAT': 'MAT', 'EQP': 'EQP', 'SUB': 'SUB',
       'LAB': 'LAB', 'OTH': 'OTH',
+      // legacy typo fix — rows parsed before EQP was corrected
+      'EGP': 'EQP',
     };
 
     // 3. Build detail lines array
     // API requires: unit_cost + quantity (NOT "cost" — that field is Other Costs tab only)
+    // MAT tab also requires item_code — must be a valid Plexxis inventory item code.
+    // We send description.toUpperCase() which matches Plexxis item codes (e.g. "FC1A — ARCH WALL PANEL").
+    // EQP tab does NOT require item_code. SUB tab does NOT require item_code.
     let lines = [];
     if (wsItems.length > 0) {
-      lines = wsItems.map(item => ({
-        budget_id:    budgetId,
-        cost_code:    item.cost_code,
-        description:  item.description,
-        tab:          PLEXXIS_TAB[item.tab] || item.tab,
-        quantity:     1,
-        unit_cost:    item.extended_cost,
-        expense_type: item.expense_type,
-      }));
+      lines = wsItems.map(item => {
+        const resolvedTab = PLEXXIS_TAB[item.tab] || item.tab;
+        const line = {
+          budget_id:    budgetId,
+          cost_code:    item.cost_code,
+          description:  item.description,
+          tab:          resolvedTab,
+          quantity:     item.qty && Number(item.qty) > 0 ? Number(item.qty) : 1,
+          unit_cost:    resolvedTab === 'MAT' && item.unit_cost && Number(item.unit_cost) > 0
+                          ? Number(item.unit_cost)
+                          : item.extended_cost,
+          expense_type: item.expense_type,
+        };
+        // MAT tab: item_code is required by Plexxis — must match an inventory item
+        if (resolvedTab === 'MAT') {
+          line.item_code = item.description.toUpperCase();
+        }
+        return line;
+      });
     } else {
       const cv   = contractValue;
       const base = job.division === 'Siding & Trim' ? '07.46' : '07.20';
