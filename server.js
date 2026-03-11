@@ -2835,41 +2835,49 @@ app.post('/api/genesis/:jobId/push-to-plexxis', requireAuth, async (req, res) =>
       throw new Error('jobs_upsert failed: ' + (jobUpsertResp.error || JSON.stringify(jobUpsertResp)));
     }
 
-    // 2. Create budget header
-    const budgetData = await plexxis.plexxisPost('/budget_upsert', {
-      budget_type:       'Contract Budget',
-      job_number:        jobNumber,
-      description:       job.name,
-      reference_date:    today,
-      original_estimate: contractValue,
-    });
-    const budgetId = budgetData?.budget_id || budgetData?.items?.[0]?.budget_id || budgetData?.id;
-    if (!budgetId) throw new Error(`Budget upsert returned no budget_id: ${JSON.stringify(budgetData)}`);
+    // 2. Create budget header — reuse stored budget_id if already pushed; never create duplicates
+    let budgetId = intake?.plexxis_budget_id ? parseInt(intake.plexxis_budget_id) : null;
+    if (!budgetId) {
+      const budgetData = await plexxis.plexxisPost('/budget_upsert', {
+        budget_type:       'Contract Budget',
+        job_number:        jobNumber,
+        description:       job.name,
+        reference_date:    today,
+        original_estimate: contractValue,
+      });
+      budgetId = budgetData?.budget_id || budgetData?.items?.[0]?.budget_id || budgetData?.id;
+      if (!budgetId) throw new Error(`Budget upsert returned no budget_id: ${JSON.stringify(budgetData)}`);
+      console.log('[Genesis] New budget created:', budgetId);
+    } else {
+      console.log('[Genesis] Reusing existing budget_id:', budgetId);
+    }
 
     // Tab code mapping: worksheet/display values → Plexxis enum codes
-    // API docs (budget_details_upsert) require short codes: MAT, EQP, SUB, LAB, OTH
-    // NOTE: 'EGP' added as legacy passthrough — old DB rows parsed before the EQP fix
+    // IMPORTANT: MAT tab requires a valid Plexxis inventory item_code + dimension_code — fields
+    // that don't exist for custom siding descriptions. Instead we use 'Other Costs' tab with
+    // expense_type 'Material', which accepts freeform description lines with no inventory lookup.
+    // This is equivalent to how the Plexxis CSV import handles custom material line items.
     const PLEXXIS_TAB = {
-      'Material':    'MAT',
+      'Material':    'Other Costs',   // ← freeform material lines, no item_code required
       'Equipment':   'EQP',
       'Sub Trades':  'SUB',
       'Sub Trade':   'SUB',
       'Sub-Trade':   'SUB',
       'Labor':       'LAB',
       'Labour':      'LAB',
-      'Other Costs': 'OTH',
-      // passthrough if already correct
-      'MAT': 'MAT', 'EQP': 'EQP', 'SUB': 'SUB',
-      'LAB': 'LAB', 'OTH': 'OTH',
+      'Other Costs': 'Other Costs',
+      // passthrough if already correct tab codes
+      'MAT': 'Other Costs',           // ← remap legacy MAT → Other Costs for same reason
+      'EQP': 'EQP', 'SUB': 'SUB',
+      'LAB': 'LAB', 'OTH': 'Other Costs',
       // legacy typo fix — rows parsed before EQP was corrected
       'EGP': 'EQP',
     };
 
     // 3. Build detail lines array
-    // API requires: unit_cost + quantity (NOT "cost" — that field is Other Costs tab only)
-    // MAT tab also requires item_code — must be a valid Plexxis inventory item code.
-    // We send description.toUpperCase() which matches Plexxis item codes (e.g. "FC1A — ARCH WALL PANEL").
-    // EQP tab does NOT require item_code. SUB tab does NOT require item_code.
+    // All lines use: budget_id, cost_code, description, tab, quantity, unit_cost, expense_type
+    // Material lines map to 'Other Costs' tab (expense_type: 'Material') — avoids Plexxis
+    // inventory item_code + dimension_code requirements that apply to the native MAT tab.
     let lines = [];
     if (wsItems.length > 0) {
       lines = wsItems.map(item => {
@@ -2880,24 +2888,20 @@ app.post('/api/genesis/:jobId/push-to-plexxis', requireAuth, async (req, res) =>
           description:  item.description,
           tab:          resolvedTab,
           quantity:     item.qty && Number(item.qty) > 0 ? Number(item.qty) : 1,
-          unit_cost:    resolvedTab === 'MAT' && item.unit_cost && Number(item.unit_cost) > 0
+          unit_cost:    item.unit_cost && Number(item.unit_cost) > 0
                           ? Number(item.unit_cost)
                           : item.extended_cost,
           expense_type: item.expense_type,
         };
-        // MAT tab: item_code is required by Plexxis — must match an inventory item
-        if (resolvedTab === 'MAT') {
-          line.item_code = item.description.toUpperCase();
-        }
         return line;
       });
     } else {
       const cv   = contractValue;
       const base = job.division === 'Siding & Trim' ? '07.46' : '07.20';
       lines = [
-        { budget_id: budgetId, cost_code: `${base}.02`, description: 'Material',  tab: 'MAT', quantity: 1, unit_cost: Math.round(cv * 0.44), expense_type: 'Material'     },
-        { budget_id: budgetId, cost_code: `${base}.00`, description: 'Equipment', tab: 'EQP', quantity: 1, unit_cost: Math.round(cv * 0.05), expense_type: 'Equipment'    },
-        { budget_id: budgetId, cost_code: `${base}.04`, description: 'S&T Labor', tab: 'SUB', quantity: 1, unit_cost: Math.round(cv * 0.32), expense_type: 'Sub-Contract' },
+        { budget_id: budgetId, cost_code: `${base}.02`, description: 'Material',  tab: 'Other Costs', quantity: 1, unit_cost: Math.round(cv * 0.44), expense_type: 'Material'     },
+        { budget_id: budgetId, cost_code: `${base}.00`, description: 'Equipment', tab: 'EQP',         quantity: 1, unit_cost: Math.round(cv * 0.05), expense_type: 'Equipment'    },
+        { budget_id: budgetId, cost_code: `${base}.04`, description: 'S&T Labor', tab: 'SUB',         quantity: 1, unit_cost: Math.round(cv * 0.32), expense_type: 'Sub-Contract' },
       ];
     }
 
