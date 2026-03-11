@@ -1807,7 +1807,7 @@ app.post('/api/plexxis/create-job', requireAuth, async (req, res) => {
     const job_number = await plexxis.getNextJobNumber(prefix, isTM);
 
     // 2 ── Create job in Plexxis
-    const jobUpsertPayload = {
+    await plexxis.plexxisPost('/jobs_upsert', {
       job_number,
       job_name:             name,
       job_type:             job_type || 'Commercial',
@@ -1826,7 +1826,7 @@ app.post('/api/plexxis/create-job', requireAuth, async (req, res) => {
     try {
       const budgetResp = await plexxis.plexxisPost('/budget_upsert', {
         budget_type:    'Contract Budget',
-        job_number,
+        job_number:     job_number,
         description:    name,
         reference_date: today,
       });
@@ -2183,7 +2183,7 @@ app.post('/api/bids/:eventId/promote', requireAuth, async (req, res) => {
       const prefix = DIVISION_PREFIX[division] || '5';
       plexxisJobNumber = await plexxis.getNextJobNumber(prefix, false);
 
-      const jobUpsertPayload = {
+      await plexxis.plexxisPost('/jobs_upsert', {
         job_number:           plexxisJobNumber,
         job_name:             project_name,
         job_type:             'Commercial',
