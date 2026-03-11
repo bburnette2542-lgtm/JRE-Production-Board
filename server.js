@@ -3053,9 +3053,49 @@ async function _pushTMToPlexxis(job) {
     if (!budgetId) { console.warn('T&M push: no budget_id returned — raw:', JSON.stringify(budgetResp)); return; }
 
     const lines = [];
-    if (jreLabor > 0) lines.push({ budget_id: budgetId, cost_code: '17.00.01', description: 'JRE Field Labor',  tab: 'LAB',         expense_type: 'Labor',        quantity: 1, unit_cost: Math.round(jreLabor * 100) / 100 });
-    if (subLabor > 0) lines.push({ budget_id: budgetId, cost_code: '17.00.04', description: 'Sub Labor',         tab: 'SUB',         expense_type: 'Sub-Contract', quantity: 1, unit_cost: Math.round(subLabor * 100) / 100 });
-    if (matRaw   > 0) lines.push({ budget_id: budgetId, cost_code: '17.00.02', description: 'Materials (T&M)',   tab: 'Other Costs', expense_type: 'Material',     cost: Math.round(matRaw * 100) / 100 });
+    // Compute total hours per type for proper qty/rate format
+    let jreHours = 0, subHours = 0;
+    for (const t of tickets) {
+      const laborLines = stmts.getTMLabor.all(t.id);
+      for (const l of laborLines) {
+        const hrs = Number(l.men) * Number(l.hours);
+        if ((l.labor_type || 'jre') === 'sub') subHours += hrs;
+        else jreHours += hrs;
+      }
+    }
+    const jreRate = jreHours > 0 ? Math.round((jreLabor / jreHours) * 100) / 100 : 90;
+    const subRate = subHours > 0 ? Math.round((subLabor / subHours) * 100) / 100 : 90;
+
+    if (jreLabor > 0) lines.push({
+      budget_id:     budgetId,
+      cost_code:     '17.00.01',
+      activity_code: '17.00.01',
+      description:   'JRE Field Labor',
+      tab:           'LAB',
+      expense_type:  'Labor',
+      quantity:      Math.round(jreHours * 100) / 100,
+      unit_cost:     jreRate,
+      uom:           'HR',
+    });
+    if (subLabor > 0) lines.push({
+      budget_id:     budgetId,
+      cost_code:     '17.00.04',
+      item_code:     'RESIDENTIAL REPAIR SUB (HR)',
+      description:   'Sub Labor',
+      tab:           'SUB',
+      expense_type:  'Sub-Contract',
+      quantity:      Math.round(subHours * 100) / 100,
+      unit_cost:     subRate,
+      uom:           'HR',
+    });
+    if (matRaw > 0) lines.push({
+      budget_id:    budgetId,
+      cost_code:    '17.00.02',
+      description:  'Materials (T&M)',
+      tab:          'Other Costs',
+      expense_type: 'Material',
+      cost:         Math.round(matRaw * 100) / 100,
+    });
 
     if (lines.length > 0) {
       await plexxis.plexxisPost('/budget_details_upsert', { data: lines });
@@ -3302,6 +3342,8 @@ app.delete('/api/tm/tickets/:ticketId', requireAuth, (req, res) => {
 
   stmts.deleteTMTicket.run(ticketId);
   _recalcCumulatives(ticket.job_id);
+  const job = stmts.getJobById.get(ticket.job_id);
+  if (job) _pushTMToPlexxis(job).catch(() => {});
   res.json({ ok: true });
 });
 
