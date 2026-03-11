@@ -228,6 +228,67 @@ db.exec(`
     UNIQUE(job_id, step_num)
   );
 
+  -- ═══════════════════════════════════════════
+  -- GENESIS INTAKE: CONTRACT DOCUMENTS + AI PARSE
+  -- ═══════════════════════════════════════════
+
+  CREATE TABLE IF NOT EXISTS job_documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    doc_type TEXT NOT NULL DEFAULT 'contract',
+    file_name TEXT NOT NULL,
+    file_data TEXT,
+    mime_type TEXT DEFAULT 'application/pdf',
+    file_size INTEGER DEFAULT 0,
+    uploaded_by TEXT,
+    parse_status TEXT DEFAULT 'pending',
+    parsed_data TEXT,
+    parse_error TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS genesis_intake (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER UNIQUE NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    doc_id INTEGER REFERENCES job_documents(id),
+    contract_value REAL,
+    gc_name TEXT,
+    gc_contact_name TEXT,
+    gc_contact_email TEXT,
+    location TEXT,
+    scope_notes TEXT,
+    start_date TEXT,
+    end_date TEXT,
+    confidence TEXT,
+    status TEXT DEFAULT 'empty',
+    plexxis_budget_id TEXT,
+    pushed_at TEXT,
+    pushed_by TEXT,
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+
+  -- ═══════════════════════════════════════════
+  -- GENESIS PRICING: WORKSHEET LINE ITEMS
+  -- ═══════════════════════════════════════════
+
+  CREATE TABLE IF NOT EXISTS job_worksheet_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    source TEXT NOT NULL,
+    category TEXT,
+    description TEXT NOT NULL,
+    qty REAL,
+    unit TEXT,
+    unit_cost REAL,
+    extended_cost REAL NOT NULL,
+    cost_with_tax REAL,
+    cost_code TEXT NOT NULL,
+    tab TEXT NOT NULL,
+    expense_type TEXT NOT NULL,
+    sort_order INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+
   -- Sync log -- tracks when data was last pulled from Fishbowl
   CREATE TABLE IF NOT EXISTS fb_sync_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -256,44 +317,6 @@ addCol('jobs','queued_date','TEXT');
 addCol('jobs','released_date','TEXT');
 // Phase 3A: Bids — co-estimator support
 addCol('bids','co_estimators','TEXT');          // comma-separated list of supporting estimators
-
-// Genesis document uploads — stores PDF/doc associated with a job win
-db.exec(`CREATE TABLE IF NOT EXISTS job_documents (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
-  doc_type TEXT NOT NULL,       -- 'subcontract' | 'proposal' | 'builder_po'
-  file_name TEXT NOT NULL,
-  file_data BLOB,               -- base64-encoded file bytes
-  mime_type TEXT DEFAULT 'application/pdf',
-  file_size INTEGER DEFAULT 0,
-  uploaded_by TEXT,
-  uploaded_at TEXT DEFAULT (datetime('now')),
-  parse_status TEXT DEFAULT 'pending',  -- 'pending' | 'parsed' | 'failed'
-  parsed_data TEXT,             -- JSON string from AI extraction
-  parse_error TEXT
-);`);
-
-// Genesis intake — one record per job, tracks AI-extracted + reviewed contract data
-db.exec(`CREATE TABLE IF NOT EXISTS genesis_intake (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  job_id INTEGER UNIQUE NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
-  doc_id INTEGER REFERENCES job_documents(id),
-  contract_value REAL,
-  gc_name TEXT,
-  gc_contact_name TEXT,
-  gc_contact_email TEXT,
-  location TEXT,
-  scope_notes TEXT,
-  start_date TEXT,
-  end_date TEXT,
-  confidence TEXT,              -- JSON: {field: 0-1 score}
-  status TEXT DEFAULT 'pending', -- 'pending' | 'reviewed' | 'pushed'
-  plexxis_budget_id INTEGER,
-  pushed_at TEXT,
-  pushed_by TEXT,
-  created_at TEXT DEFAULT (datetime('now')),
-  updated_at TEXT DEFAULT (datetime('now'))
-);`);
 
 // Stone lot billing tracking (invoice billing not exposed via Plexxis DataVerse API)
 db.exec(`CREATE TABLE IF NOT EXISTS stone_lot_billing (
@@ -468,31 +491,6 @@ const stmts = {
     SET completed=@completed, completed_by=@completed_by, completed_at=@completed_at, notes=@notes
     WHERE job_id=@job_id AND step_num=@step_num`),
 
-  // ═══ GENESIS DOCUMENTS ═══
-  createJobDocument: db.prepare(`INSERT INTO job_documents (job_id, doc_type, file_name, file_data, mime_type, file_size, uploaded_by)
-    VALUES (@job_id, @doc_type, @file_name, @file_data, @mime_type, @file_size, @uploaded_by)`),
-  getJobDocuments: db.prepare('SELECT id, job_id, doc_type, file_name, mime_type, file_size, uploaded_by, uploaded_at, parse_status, parsed_data, parse_error FROM job_documents WHERE job_id = ? ORDER BY uploaded_at DESC'),
-  getJobDocumentById: db.prepare('SELECT * FROM job_documents WHERE id = ?'),
-  updateDocumentParse: db.prepare(`UPDATE job_documents SET parse_status=@parse_status, parsed_data=@parsed_data, parse_error=@parse_error WHERE id=@id`),
-  deleteJobDocument: db.prepare('DELETE FROM job_documents WHERE id = ?'),
-
-  // ═══ GENESIS INTAKE ═══
-  upsertGenesisIntake: db.prepare(`INSERT INTO genesis_intake (job_id, doc_id, contract_value, gc_name, gc_contact_name, gc_contact_email, location, scope_notes, start_date, end_date, confidence, status)
-    VALUES (@job_id, @doc_id, @contract_value, @gc_name, @gc_contact_name, @gc_contact_email, @location, @scope_notes, @start_date, @end_date, @confidence, @status)
-    ON CONFLICT(job_id) DO UPDATE SET
-      doc_id=@doc_id, contract_value=@contract_value, gc_name=@gc_name,
-      gc_contact_name=@gc_contact_name, gc_contact_email=@gc_contact_email,
-      location=@location, scope_notes=@scope_notes, start_date=@start_date,
-      end_date=@end_date, confidence=@confidence, status=@status,
-      updated_at=datetime('now')`),
-  getGenesisIntake: db.prepare('SELECT * FROM genesis_intake WHERE job_id = ?'),
-  updateGenesisIntakeFields: db.prepare(`UPDATE genesis_intake SET
-    contract_value=@contract_value, gc_name=@gc_name, gc_contact_name=@gc_contact_name,
-    gc_contact_email=@gc_contact_email, location=@location, scope_notes=@scope_notes,
-    start_date=@start_date, end_date=@end_date, status=@status, updated_at=datetime('now')
-    WHERE job_id=@job_id`),
-  markIntakePushed: db.prepare(`UPDATE genesis_intake SET status='pushed', plexxis_budget_id=@plexxis_budget_id, pushed_at=datetime('now'), pushed_by=@pushed_by WHERE job_id=@job_id`),
-
   // Jobs eligible for the billing engine.
   // IMPORTANT: explicit allowlist — only stages where material is approved or further along.
   // Submittals Pending and Submittals Sent are excluded until the GC approves the submittal.
@@ -507,6 +505,30 @@ const stmts = {
   markStoneLotBilled: db.prepare(`UPDATE stone_lot_billing SET billed=1, billed_date=datetime('now'), billed_by=?, updated_at=datetime('now') WHERE job_number=? AND contract_reference=?`),
   markStoneLotUnbilled: db.prepare(`UPDATE stone_lot_billing SET billed=0, billed_date=NULL, billed_by=NULL, updated_at=datetime('now') WHERE job_number=? AND contract_reference=?`),
   getAllUnbilledStoneLots: db.prepare(`SELECT * FROM stone_lot_billing WHERE billed=0 ORDER BY job_number, contract_reference`),
+
+  // ═══ JOB DOCUMENTS ═══
+  createDocument: db.prepare(`INSERT INTO job_documents (job_id, doc_type, file_name, file_data, mime_type, file_size, uploaded_by, parse_status) VALUES (@job_id, @doc_type, @file_name, @file_data, @mime_type, @file_size, @uploaded_by, @parse_status)`),
+  getDocumentsByJob: db.prepare('SELECT id, job_id, doc_type, file_name, mime_type, file_size, uploaded_by, parse_status, parsed_data, parse_error, created_at FROM job_documents WHERE job_id = ? ORDER BY created_at DESC'),
+  getDocumentById: db.prepare('SELECT * FROM job_documents WHERE id = ?'),
+  updateDocumentParse: db.prepare(`UPDATE job_documents SET parse_status=@parse_status, parsed_data=@parsed_data, parse_error=@parse_error WHERE id=@id`),
+  deleteDocument: db.prepare('DELETE FROM job_documents WHERE id = ?'),
+
+  // ═══ GENESIS INTAKE ═══
+  getIntake: db.prepare('SELECT * FROM genesis_intake WHERE job_id = ?'),
+  upsertIntake: db.prepare(`INSERT INTO genesis_intake (job_id, doc_id, contract_value, gc_name, gc_contact_name, gc_contact_email, location, scope_notes, start_date, end_date, confidence, status, updated_at)
+    VALUES (@job_id, @doc_id, @contract_value, @gc_name, @gc_contact_name, @gc_contact_email, @location, @scope_notes, @start_date, @end_date, @confidence, @status, datetime('now'))
+    ON CONFLICT(job_id) DO UPDATE SET
+      doc_id=@doc_id, contract_value=@contract_value, gc_name=@gc_name, gc_contact_name=@gc_contact_name,
+      gc_contact_email=@gc_contact_email, location=@location, scope_notes=@scope_notes,
+      start_date=@start_date, end_date=@end_date, confidence=@confidence, status=@status, updated_at=datetime('now')`),
+  markIntakePushed: db.prepare(`UPDATE genesis_intake SET plexxis_budget_id=@plexxis_budget_id, pushed_at=datetime('now'), pushed_by=@pushed_by, status='pushed', updated_at=datetime('now') WHERE job_id=@job_id`),
+
+  // ═══ JOB WORKSHEET ITEMS ═══
+  insertWorksheetItem: db.prepare(`INSERT INTO job_worksheet_items (job_id, source, category, description, qty, unit, unit_cost, extended_cost, cost_with_tax, cost_code, tab, expense_type, sort_order)
+    VALUES (@job_id, @source, @category, @description, @qty, @unit, @unit_cost, @extended_cost, @cost_with_tax, @cost_code, @tab, @expense_type, @sort_order)`),
+  getWorksheetItems: db.prepare('SELECT * FROM job_worksheet_items WHERE job_id = ? ORDER BY sort_order, id'),
+  deleteWorksheetItems: db.prepare('DELETE FROM job_worksheet_items WHERE job_id = ?'),
+  getWorksheetSummary: db.prepare(`SELECT cost_code, tab, expense_type, COUNT(*) as line_count, SUM(extended_cost) as total_cost, SUM(COALESCE(cost_with_tax, extended_cost)) as total_with_tax FROM job_worksheet_items WHERE job_id = ? GROUP BY cost_code ORDER BY cost_code`),
 
   getStagedJobs: db.prepare(`SELECT * FROM jobs WHERE material_status IN ('staged','received','ordered') AND status IN ('active','pending','delayed','demobilizing') ORDER BY division, name`),
   // Billing engine gate: only jobs where material is physically ordered, received, or staged at Sky.
