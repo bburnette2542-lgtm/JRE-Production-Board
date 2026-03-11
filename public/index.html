@@ -387,8 +387,9 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user,a
                 </div>}
               </div>
             </div>})()}
-          {/* Genesis Onboarding Checklist */}
-          {job.status!=='done'&&<GenesisPanel jobId={job.id} apiFetch={apiFetch}/>}
+          {/* Genesis / T&M Panel based on track */}
+          {job.status!=='done'&&job.job_track==='B'&&<TMPanel jobId={job.id} apiFetch={apiFetch} canEdit={canEdit}/>}
+          {job.status!=='done'&&job.job_track!=='B'&&<GenesisPanel jobId={job.id} apiFetch={apiFetch}/>}
           <div style={{display:"flex",gap:6}}>
             {canEdit&&<button onClick={e=>{e.stopPropagation();onEdit(job)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #2563eb",background:"#eff6ff",color:"#2563eb",fontSize:11,fontWeight:600,cursor:"pointer"}}>Edit Job</button>}
             {canEdit&&isPkg&&<button onClick={e=>{e.stopPropagation();onAddScope(job)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #ea580c",background:"#fff7ed",color:"#ea580c",fontSize:11,fontWeight:600,cursor:"pointer"}}>+ Add Scope</button>}
@@ -466,6 +467,317 @@ function CalendarView({jobs,calMode,setCalMode}){
       <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)"}}>{monthDays.map((date,i)=>{const isCurrentMonth=date.getMonth()===monthDate.getMonth();const isToday=dateStr(date)===nowStr;const active=jobsOnDate(date);return(<div key={i} style={{minHeight:80,padding:4,borderRight:i%7<6?"1px solid #f3f4f6":"none",borderBottom:"1px solid #f3f4f6",backgroundColor:isToday?"#eff6ff":isCurrentMonth?"white":"#fafbfc",opacity:isCurrentMonth?1:0.4}}><div style={{fontSize:11,fontWeight:isToday?700:500,color:isToday?"#2563eb":"#374151",marginBottom:3}}>{date.getDate()}</div><div style={{display:"flex",flexDirection:"column",gap:1}}>{active.slice(0,4).map(j=>{const d=DIVISIONS[j.division]||{color:"#6b7280",bg:"#f9fafb"};return(<div key={j.id} style={{fontSize:8,padding:"1px 4px",borderRadius:2,backgroundColor:d.bg,color:d.color,fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={`${j.name} \u2014 ${j.crew||'TBD'}`}>{j.name.length>18?j.name.slice(0,16)+'\u2026':j.name}</div>)})}{active.length>4&&<div style={{fontSize:8,color:"#9ca3af",fontWeight:600}}>+{active.length-4} more</div>}</div></div>)})}</div>
     </div>)}
     {calMode==="week"&&(<div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:6}}>{weekDays.map((date,i)=>{const isToday=dateStr(date)===nowStr;const active=jobsOnDate(date);const dayLabel=date.toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric"});return(<div key={i} style={{backgroundColor:isToday?"#eff6ff":"white",borderRadius:8,border:`1px solid ${isToday?"#bfdbfe":"#e5e7eb"}`,overflow:"hidden",display:"flex",flexDirection:"column"}}><div style={{padding:"5px 8px 4px",borderBottom:"1px solid #f3f4f6",backgroundColor:isToday?"#dbeafe":"#f9fafb",flexShrink:0}}><div style={{fontSize:10,fontWeight:700,color:isToday?"#2563eb":"#374151"}}>{dayLabel}</div><div style={{fontSize:9,color:"#9ca3af"}}>{active.length} job{active.length!==1?"s":""}</div></div><div style={{padding:4,display:"flex",flexDirection:"column",gap:3,flex:1}}>{active.map(j=>{const d=DIVISIONS[j.division]||{color:"#6b7280",bg:"#f9fafb"};const sc=STATUS_CFG[j.status]||{color:"#6b7280"};return(<div key={j.id} style={{padding:"4px 6px",borderRadius:4,borderLeft:`3px solid ${d.color}`,backgroundColor:d.bg,fontSize:9}}><div style={{fontWeight:700,color:"#111827",lineHeight:1.2,marginBottom:1,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{j.name}</div><div style={{display:"flex",justifyContent:"space-between"}}><span style={{color:sc.color,fontWeight:600,fontSize:8}}>{STATUS_CFG[j.status]?.label?.split(" ")[0]}</span>{j.status!=="pending"&&<span style={{fontWeight:700,color:d.color,fontSize:8}}>{j.progress}%</span>}</div></div>)})}{!active.length&&<div style={{padding:8,textAlign:"center",fontSize:10,color:"#d1d5db",fontStyle:"italic"}}>No jobs</div>}</div></div>)})}</div>)}
+  </div>);
+}
+
+// ── T&M Panel (Track B jobs) ──
+function TMPanel({jobId,apiFetch,canEdit}){
+  const[open,setOpen]=useState(false);
+  const[view,setView]=useState('tickets'); // 'tickets'|'invoice'
+  const[tickets,setTickets]=useState([]);
+  const[settings,setSettings]=useState({labor_rate:90,material_markup_pct:20});
+  const[loading,setLoading]=useState(false);
+  const[showForm,setShowForm]=useState(false);
+  const[editTicket,setEditTicket]=useState(null);
+  const[showInvoice,setShowInvoice]=useState(false);
+  const[invoice,setInvoice]=useState(null);
+  const[savingSettings,setSavingSettings]=useState(false);
+  const[settingsOpen,setSettingsOpen]=useState(false);
+
+  async function load(){
+    setLoading(true);
+    try{
+      const[t,s]=await Promise.all([apiFetch('/api/tm/'+jobId+'/tickets'),apiFetch('/api/tm/'+jobId+'/settings')]);
+      setTickets(t);setSettings(s);
+    }catch(e){console.error(e);}
+    setLoading(false);
+  }
+  async function loadInvoice(){
+    try{const r=await apiFetch('/api/tm/'+jobId+'/invoice');setInvoice(r);setShowInvoice(true);}catch(e){alert('Invoice error: '+e.message);}
+  }
+  async function saveSettings(){
+    setSavingSettings(true);
+    try{const r=await apiFetch('/api/tm/'+jobId+'/settings',{method:'PUT',body:JSON.stringify(settings)});setSettings(r);setSettingsOpen(false);}catch(e){alert(e.message);}
+    setSavingSettings(false);
+  }
+  async function deleteTicket(id){
+    if(!confirm('Delete this ticket?'))return;
+    await apiFetch('/api/tm/tickets/'+id,{method:'DELETE'});
+    load();
+  }
+
+  function toggle(){if(!open){setOpen(true);load();}else setOpen(false);}
+
+  const grandTotal=tickets.reduce((s,t)=>s+t.day_total,0);
+  const lastCumulative=tickets.length?tickets[tickets.length-1].cumulative_total:0;
+  const fmt=v=>'$'+Number(v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const fmtDate=d=>d?new Date(d+'T12:00:00').toLocaleDateString('en-US',{month:'numeric',day:'numeric',year:'2-digit'}):'-';
+
+  return(<div style={{marginTop:8,borderRadius:8,border:'1px solid #fde68a',background:'#fffbeb',overflow:'hidden'}}>
+    {/* Header */}
+    <div onClick={toggle} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'8px 12px',cursor:'pointer'}}>
+      <div style={{display:'flex',alignItems:'center',gap:8}}>
+        <span style={{fontSize:11,fontWeight:700,color:'#d97706',textTransform:'uppercase',letterSpacing:'0.05em'}}>T&M Tickets</span>
+        {tickets.length>0&&<span style={{fontSize:11,color:'#92400e',background:'#fef3c7',padding:'1px 7px',borderRadius:10,fontWeight:600}}>{tickets.length} tickets</span>}
+        {lastCumulative>0&&<span style={{fontSize:11,color:'#92400e',fontWeight:700}}>Cumulative: {fmt(lastCumulative)}</span>}
+      </div>
+      <div style={{display:'flex',alignItems:'center',gap:6}}>
+        {canEdit&&open&&<button onClick={e=>{e.stopPropagation();setEditTicket(null);setShowForm(true)}} style={{fontSize:10,padding:'3px 10px',borderRadius:5,border:'none',background:'#d97706',color:'white',fontWeight:700,cursor:'pointer'}}>+ Add Ticket</button>}
+        {open&&<button onClick={e=>{e.stopPropagation();loadInvoice()}} style={{fontSize:10,padding:'3px 10px',borderRadius:5,border:'1px solid #d97706',background:'white',color:'#d97706',fontWeight:700,cursor:'pointer'}}>📄 Invoice</button>}
+        <span style={{color:'#d97706',fontSize:14}}>{open?'▲':'▼'}</span>
+      </div>
+    </div>
+
+    {open&&<div style={{padding:'0 12px 12px'}}>
+      {loading&&<div style={{fontSize:12,color:'#9ca3af',padding:'8px 0'}}>Loading...</div>}
+
+      {/* Rate settings bar */}
+      <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:8}}>
+        <span style={{fontSize:10,color:'#92400e'}}>Rate: <strong>${settings.labor_rate}/hr</strong></span>
+        <span style={{fontSize:10,color:'#92400e'}}>Mat Markup: <strong>{settings.material_markup_pct}%</strong></span>
+        {canEdit&&<button onClick={e=>{e.stopPropagation();setSettingsOpen(!settingsOpen)}} style={{fontSize:10,padding:'2px 8px',borderRadius:4,border:'1px solid #fbbf24',background:'white',color:'#92400e',cursor:'pointer'}}>Edit Rates</button>}
+      </div>
+
+      {settingsOpen&&<div style={{background:'white',border:'1px solid #fde68a',borderRadius:6,padding:'10px',marginBottom:8,display:'flex',gap:12,alignItems:'flex-end'}}>
+        <div><div style={{fontSize:10,fontWeight:600,color:'#6b7280',marginBottom:2}}>LABOR RATE ($/HR)</div>
+          <input type="number" value={settings.labor_rate} onChange={e=>setSettings({...settings,labor_rate:e.target.value})} style={{width:90,padding:'5px 7px',borderRadius:4,border:'1px solid #d1d5db',fontSize:12}}/></div>
+        <div><div style={{fontSize:10,fontWeight:600,color:'#6b7280',marginBottom:2}}>MATERIAL MARKUP %</div>
+          <input type="number" value={settings.material_markup_pct} onChange={e=>setSettings({...settings,material_markup_pct:e.target.value})} style={{width:80,padding:'5px 7px',borderRadius:4,border:'1px solid #d1d5db',fontSize:12}}/></div>
+        <button onClick={saveSettings} disabled={savingSettings} style={{padding:'5px 14px',borderRadius:5,border:'none',background:'#d97706',color:'white',fontSize:11,fontWeight:700,cursor:'pointer'}}>Save</button>
+        <button onClick={()=>setSettingsOpen(false)} style={{padding:'5px 10px',borderRadius:5,border:'1px solid #d1d5db',background:'white',color:'#6b7280',fontSize:11,cursor:'pointer'}}>Cancel</button>
+      </div>}
+
+      {/* Ticket list */}
+      {tickets.length===0&&!showForm&&<div style={{fontSize:12,color:'#9ca3af',padding:'8px 0',fontStyle:'italic'}}>No tickets yet. Add your first daily ticket.</div>}
+
+      {tickets.length>0&&<div style={{background:'white',borderRadius:6,border:'1px solid #fde68a',overflow:'hidden',marginBottom:8}}>
+        <table style={{width:'100%',borderCollapse:'collapse',fontSize:11}}>
+          <thead><tr style={{background:'#fef3c7'}}>
+            <th style={{padding:'6px 8px',textAlign:'left',fontWeight:700,color:'#92400e'}}>Date</th>
+            <th style={{padding:'6px 8px',textAlign:'left',fontWeight:700,color:'#92400e'}}>Supervisor</th>
+            <th style={{padding:'6px 8px',textAlign:'right',fontWeight:700,color:'#92400e'}}>Labor</th>
+            <th style={{padding:'6px 8px',textAlign:'right',fontWeight:700,color:'#92400e'}}>Materials</th>
+            <th style={{padding:'6px 8px',textAlign:'right',fontWeight:700,color:'#92400e'}}>Day Total</th>
+            <th style={{padding:'6px 8px',textAlign:'right',fontWeight:700,color:'#92400e'}}>Cumulative</th>
+            {canEdit&&<th style={{padding:'6px 8px',textAlign:'center',fontWeight:700,color:'#92400e'}}></th>}
+          </tr></thead>
+          <tbody>{tickets.map((t,i)=>{
+            const laborAmt=t.labor.reduce((s,l)=>s+l.total,0);
+            const matAmt=t.materials.reduce((s,m)=>s+m.marked_up_amount,0);
+            return(<React.Fragment key={t.id}>
+              <tr style={{borderTop:'1px solid #fef3c7',background:i%2===0?'white':'#fffdf5'}}>
+                <td style={{padding:'6px 8px',fontWeight:600,color:'#1f2937'}}>{fmtDate(t.ticket_date)}</td>
+                <td style={{padding:'6px 8px',color:'#374151'}}>{t.supervisor||'—'}</td>
+                <td style={{padding:'6px 8px',textAlign:'right',color:'#374151'}}>{laborAmt>0?fmt(laborAmt):'—'}</td>
+                <td style={{padding:'6px 8px',textAlign:'right',color:'#374151'}}>{matAmt>0?fmt(matAmt):'—'}</td>
+                <td style={{padding:'6px 8px',textAlign:'right',fontWeight:700,color:'#1f2937'}}>{fmt(t.day_total)}</td>
+                <td style={{padding:'6px 8px',textAlign:'right',color:'#6b7280'}}>{fmt(t.cumulative_total)}</td>
+                {canEdit&&<td style={{padding:'6px 8px',textAlign:'center'}}>
+                  <button onClick={e=>{e.stopPropagation();setEditTicket(t);setShowForm(true)}} style={{fontSize:10,padding:'2px 6px',borderRadius:3,border:'1px solid #d1d5db',background:'white',cursor:'pointer',marginRight:3}}>Edit</button>
+                  <button onClick={e=>{e.stopPropagation();deleteTicket(t.id)}} style={{fontSize:10,padding:'2px 6px',borderRadius:3,border:'1px solid #fca5a5',background:'#fff5f5',color:'#dc2626',cursor:'pointer'}}>Del</button>
+                </td>}
+              </tr>
+              {/* Labor detail rows */}
+              {t.labor.map(l=><tr key={'l'+l.id} style={{background:'#f9fafb'}}>
+                <td colSpan={2} style={{padding:'3px 8px 3px 20px',fontSize:10,color:'#6b7280',fontStyle:'italic'}}>↳ {l.men} {l.men===1?'man':'men'} × {l.hours}h @ ${l.rate}/hr</td>
+                <td style={{padding:'3px 8px',textAlign:'right',fontSize:10,color:'#6b7280'}}>{fmt(l.total)}</td>
+                <td colSpan={canEdit?3:2}/>
+              </tr>)}
+              {/* Material detail rows */}
+              {t.materials.map(m=><tr key={'m'+m.id} style={{background:'#f9fafb'}}>
+                <td colSpan={2} style={{padding:'3px 8px 3px 20px',fontSize:10,color:'#6b7280',fontStyle:'italic'}}>↳ {m.vendor||'Materials'}: ${m.raw_amount.toFixed(2)} + {m.markup_pct}%</td>
+                <td/>
+                <td style={{padding:'3px 8px',textAlign:'right',fontSize:10,color:'#6b7280'}}>{fmt(m.marked_up_amount)}</td>
+                <td colSpan={canEdit?2:1}/>
+              </tr>)}
+            </React.Fragment>);
+          })}</tbody>
+          <tfoot><tr style={{borderTop:'2px solid #fbbf24',background:'#fef3c7'}}>
+            <td colSpan={4} style={{padding:'7px 8px',fontWeight:700,color:'#92400e',fontSize:12}}>TOTAL TO DATE</td>
+            <td style={{padding:'7px 8px',textAlign:'right',fontWeight:700,color:'#92400e',fontSize:12}}>{fmt(grandTotal)}</td>
+            <td colSpan={canEdit?2:1}/>
+          </tfoot>
+        </table>
+      </div>}
+
+      {/* Add/Edit Ticket Form */}
+      {showForm&&<TicketForm
+        initial={editTicket}
+        defaultRate={settings.labor_rate}
+        defaultMarkup={settings.material_markup_pct}
+        onSave={async(payload)=>{
+          if(editTicket){await apiFetch('/api/tm/tickets/'+editTicket.id,{method:'PUT',body:JSON.stringify(payload)});}
+          else{await apiFetch('/api/tm/'+jobId+'/tickets',{method:'POST',body:JSON.stringify(payload)});}
+          setShowForm(false);setEditTicket(null);load();
+        }}
+        onClose={()=>{setShowForm(false);setEditTicket(null);}}
+      />}
+    </div>}
+
+    {/* Invoice Modal */}
+    {showInvoice&&invoice&&<TMInvoiceModal invoice={invoice} onClose={()=>setShowInvoice(false)}/>}
+  </div>);
+}
+
+// ── Ticket Form (Add / Edit) ──
+function TicketForm({initial,defaultRate,defaultMarkup,onSave,onClose}){
+  const[date,setDate]=useState(initial?initial.ticket_date:'');
+  const[supervisor,setSupervisor]=useState(initial?initial.supervisor||'':'');
+  const[notes,setNotes]=useState(initial?initial.notes||'':'');
+  const[labor,setLabor]=useState(initial&&initial.labor&&initial.labor.length?initial.labor.map(l=>({men:l.men,hours:l.hours,rate:l.rate})):[{men:1,hours:8,rate:defaultRate}]);
+  const[materials,setMaterials]=useState(initial&&initial.materials&&initial.materials.length?initial.materials.map(m=>({vendor:m.vendor||'',raw_amount:m.raw_amount,markup_pct:m.markup_pct})):[]);
+  const[saving,setSaving]=useState(false);
+
+  function addLabor(){setLabor([...labor,{men:1,hours:8,rate:defaultRate}]);}
+  function removeLabor(i){setLabor(labor.filter((_,idx)=>idx!==i));}
+  function updLabor(i,f,v){const n=[...labor];n[i]={...n[i],[f]:v};setLabor(n);}
+  function addMat(){setMaterials([...materials,{vendor:'',raw_amount:'',markup_pct:defaultMarkup}]);}
+  function removeMat(i){setMaterials(materials.filter((_,idx)=>idx!==i));}
+  function updMat(i,f,v){const n=[...materials];n[i]={...n[i],[f]:v};setMaterials(n);}
+
+  const laborTotal=labor.reduce((s,l)=>s+(Number(l.men)*Number(l.hours)*Number(l.rate)),0);
+  const matTotal=materials.reduce((s,m)=>s+(Number(m.raw_amount)*(1+Number(m.markup_pct)/100)),0);
+  const dayTotal=laborTotal+matTotal;
+  const fmt=v=>'$'+Number(v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+
+  const inp={width:'100%',padding:'5px 7px',borderRadius:4,border:'1px solid #d1d5db',fontSize:12,boxSizing:'border-box'};
+  const lbl={fontSize:10,fontWeight:600,color:'#6b7280',textTransform:'uppercase',marginBottom:2};
+
+  async function save(){
+    if(!date)return alert('Date required');
+    if(labor.length===0&&materials.length===0)return alert('At least one labor or material line required');
+    setSaving(true);
+    try{await onSave({ticket_date:date,supervisor,notes,labor,materials});}
+    catch(e){alert(e.message);}
+    setSaving(false);
+  }
+
+  return(<div style={{background:'white',border:'1px solid #fde68a',borderRadius:8,padding:14,marginTop:6}}>
+    <div style={{fontWeight:700,fontSize:13,color:'#92400e',marginBottom:10}}>{initial?'Edit Ticket':'New Daily Ticket'}</div>
+    <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10,marginBottom:10}}>
+      <div><div style={lbl}>Date *</div><input type="date" value={date} onChange={e=>setDate(e.target.value)} style={inp}/></div>
+      <div><div style={lbl}>Supervisor</div><input value={supervisor} onChange={e=>setSupervisor(e.target.value)} style={inp} placeholder="C. Bankston"/></div>
+    </div>
+
+    {/* Labor Lines */}
+    <div style={{marginBottom:10}}>
+      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:6}}>
+        <div style={{...lbl,margin:0}}>Labor</div>
+        <button onClick={addLabor} style={{fontSize:10,padding:'2px 8px',borderRadius:4,border:'1px solid #d97706',background:'#fffbeb',color:'#d97706',cursor:'pointer',fontWeight:700}}>+ Line</button>
+      </div>
+      {labor.map((l,i)=><div key={i} style={{display:'grid',gridTemplateColumns:'60px 70px 90px auto 24px',gap:6,marginBottom:5,alignItems:'center'}}>
+        <div><div style={lbl}>Men</div><input type="number" value={l.men} onChange={e=>updLabor(i,'men',e.target.value)} style={inp} min={1}/></div>
+        <div><div style={lbl}>Hours</div><input type="number" value={l.hours} onChange={e=>updLabor(i,'hours',e.target.value)} style={inp} min={0} step={0.5}/></div>
+        <div><div style={lbl}>$/hr</div><input type="number" value={l.rate} onChange={e=>updLabor(i,'rate',e.target.value)} style={inp} min={0}/></div>
+        <div style={{fontSize:11,fontWeight:700,color:'#374151',paddingTop:14}}>{fmt(Number(l.men)*Number(l.hours)*Number(l.rate))}</div>
+        <button onClick={()=>removeLabor(i)} style={{marginTop:14,fontSize:14,border:'none',background:'none',color:'#dc2626',cursor:'pointer',padding:0}}>×</button>
+      </div>)}
+      {labor.length===0&&<div style={{fontSize:11,color:'#9ca3af',fontStyle:'italic'}}>No labor lines</div>}
+    </div>
+
+    {/* Material Lines */}
+    <div style={{marginBottom:10}}>
+      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:6}}>
+        <div style={{...lbl,margin:0}}>Materials</div>
+        <button onClick={addMat} style={{fontSize:10,padding:'2px 8px',borderRadius:4,border:'1px solid #d97706',background:'#fffbeb',color:'#d97706',cursor:'pointer',fontWeight:700}}>+ Line</button>
+      </div>
+      {materials.map((m,i)=><div key={i} style={{display:'grid',gridTemplateColumns:'1fr 90px 60px auto 24px',gap:6,marginBottom:5,alignItems:'center'}}>
+        <div><div style={lbl}>Vendor</div><input value={m.vendor} onChange={e=>updMat(i,'vendor',e.target.value)} style={inp} placeholder="Home Depot"/></div>
+        <div><div style={lbl}>Amount</div><input type="number" value={m.raw_amount} onChange={e=>updMat(i,'raw_amount',e.target.value)} style={inp} min={0} step={0.01}/></div>
+        <div><div style={lbl}>Markup%</div><input type="number" value={m.markup_pct} onChange={e=>updMat(i,'markup_pct',e.target.value)} style={inp} min={0}/></div>
+        <div style={{fontSize:11,fontWeight:700,color:'#374151',paddingTop:14}}>{fmt(Number(m.raw_amount)*(1+Number(m.markup_pct)/100))}</div>
+        <button onClick={()=>removeMat(i)} style={{marginTop:14,fontSize:14,border:'none',background:'none',color:'#dc2626',cursor:'pointer',padding:0}}>×</button>
+      </div>)}
+      {materials.length===0&&<div style={{fontSize:11,color:'#9ca3af',fontStyle:'italic'}}>No material lines</div>}
+    </div>
+
+    {/* Notes */}
+    <div style={{marginBottom:10}}>
+      <div style={lbl}>Description of Work</div>
+      <textarea value={notes} onChange={e=>setNotes(e.target.value)} rows={2} style={{...inp,resize:'vertical'}} placeholder="Investigate water intrusion, remove stone, install barrier..."/>
+    </div>
+
+    {/* Day total */}
+    <div style={{background:'#fef3c7',borderRadius:6,padding:'8px 12px',marginBottom:10,display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+      <span style={{fontSize:12,fontWeight:700,color:'#92400e'}}>Day Total</span>
+      <span style={{fontSize:14,fontWeight:800,color:'#92400e'}}>{fmt(dayTotal)}</span>
+    </div>
+
+    <div style={{display:'flex',gap:8,justifyContent:'flex-end'}}>
+      <button onClick={onClose} style={{padding:'6px 14px',borderRadius:5,border:'1px solid #d1d5db',background:'white',fontSize:12,cursor:'pointer'}}>Cancel</button>
+      <button onClick={save} disabled={saving} style={{padding:'6px 16px',borderRadius:5,border:'none',background:'#d97706',color:'white',fontSize:12,fontWeight:700,cursor:'pointer',opacity:saving?.6:1}}>{saving?'Saving…':'Save Ticket'}</button>
+    </div>
+  </div>);
+}
+
+// ── T&M Invoice Modal ──
+function TMInvoiceModal({invoice,onClose}){
+  const{job,tickets,summary}=invoice;
+  const fmt=v=>'$'+Number(v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const fmtDate=d=>d?new Date(d+'T12:00:00').toLocaleDateString('en-US',{month:'numeric',day:'numeric',year:'2-digit'}):'-';
+  return(<div style={{position:'fixed',inset:0,zIndex:2000,display:'flex',alignItems:'center',justifyContent:'center'}} onClick={onClose}>
+    <div style={{position:'fixed',inset:0,background:'rgba(0,0,0,0.5)'}}/>
+    <div onClick={e=>e.stopPropagation()} style={{position:'relative',background:'white',borderRadius:12,padding:28,width:680,maxHeight:'85vh',overflowY:'auto',boxShadow:'0 20px 60px rgba(0,0,0,0.3)'}}>
+      {/* Header */}
+      <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',marginBottom:16}}>
+        <div>
+          <div style={{fontSize:18,fontWeight:800,color:'#1f2937'}}>T&M Invoice Summary</div>
+          <div style={{fontSize:12,color:'#6b7280',marginTop:2}}>{job.name} · {job.job_number} · {job.location||'—'}</div>
+          <div style={{fontSize:11,color:'#9ca3af',marginTop:1}}>PM: {job.pm} · Generated: {new Date(invoice.generated_at).toLocaleDateString()}</div>
+        </div>
+        <button onClick={onClose} style={{fontSize:18,border:'none',background:'none',cursor:'pointer',color:'#6b7280',padding:4}}>×</button>
+      </div>
+
+      {/* Summary boxes */}
+      <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:8,marginBottom:16}}>
+        {[{label:'Tickets',val:summary.ticket_count},{label:'Labor',val:fmt(summary.total_labor)},{label:'Materials (billed)',val:fmt(summary.total_mat_billed)},{label:'Grand Total',val:fmt(summary.grand_total),highlight:true}].map(b=>
+          <div key={b.label} style={{background:b.highlight?'#fffbeb':'#f9fafb',border:`1px solid ${b.highlight?'#fbbf24':'#e5e7eb'}`,borderRadius:8,padding:'10px 12px',textAlign:'center'}}>
+            <div style={{fontSize:10,fontWeight:600,color:'#6b7280',marginBottom:4,textTransform:'uppercase'}}>{b.label}</div>
+            <div style={{fontSize:15,fontWeight:800,color:b.highlight?'#92400e':'#1f2937'}}>{b.val}</div>
+          </div>
+        )}
+      </div>
+
+      {/* Ticket table */}
+      <table style={{width:'100%',borderCollapse:'collapse',fontSize:11,marginBottom:16}}>
+        <thead><tr style={{background:'#f3f4f6'}}>
+          <th style={{padding:'7px 10px',textAlign:'left',fontWeight:700,color:'#374151'}}>Date</th>
+          <th style={{padding:'7px 10px',textAlign:'left',fontWeight:700,color:'#374151'}}>Supervisor</th>
+          <th style={{padding:'7px 10px',textAlign:'left',fontWeight:700,color:'#374151'}}>Work Description</th>
+          <th style={{padding:'7px 10px',textAlign:'right',fontWeight:700,color:'#374151'}}>Labor</th>
+          <th style={{padding:'7px 10px',textAlign:'right',fontWeight:700,color:'#374151'}}>Materials</th>
+          <th style={{padding:'7px 10px',textAlign:'right',fontWeight:700,color:'#374151'}}>Day Total</th>
+          <th style={{padding:'7px 10px',textAlign:'right',fontWeight:700,color:'#374151'}}>Cumulative</th>
+        </tr></thead>
+        <tbody>{tickets.map((t,i)=>{
+          const laborAmt=t.labor.reduce((s,l)=>s+l.total,0);
+          const matAmt=t.materials.reduce((s,m)=>s+m.marked_up_amount,0);
+          return(<tr key={t.id} style={{borderTop:'1px solid #f3f4f6',background:i%2===0?'white':'#fafafa'}}>
+            <td style={{padding:'7px 10px',fontWeight:600}}>{fmtDate(t.ticket_date)}</td>
+            <td style={{padding:'7px 10px',color:'#374151'}}>{t.supervisor||'—'}</td>
+            <td style={{padding:'7px 10px',color:'#374151',fontSize:10}}>{t.notes||'—'}</td>
+            <td style={{padding:'7px 10px',textAlign:'right'}}>{laborAmt>0?fmt(laborAmt):'—'}</td>
+            <td style={{padding:'7px 10px',textAlign:'right'}}>{matAmt>0?fmt(matAmt):'—'}</td>
+            <td style={{padding:'7px 10px',textAlign:'right',fontWeight:700}}>{fmt(t.day_total)}</td>
+            <td style={{padding:'7px 10px',textAlign:'right',color:'#6b7280'}}>{fmt(t.cumulative_total)}</td>
+          </tr>);
+        })}</tbody>
+        <tfoot><tr style={{borderTop:'2px solid #374151',background:'#f3f4f6'}}>
+          <td colSpan={5} style={{padding:'8px 10px',fontWeight:800,color:'#1f2937'}}>TOTAL DUE</td>
+          <td style={{padding:'8px 10px',textAlign:'right',fontWeight:800,color:'#1f2937',fontSize:13}}>{fmt(summary.grand_total)}</td>
+          <td/>
+        </tr></tfoot>
+      </table>
+
+      {/* Terms reminder */}
+      <div style={{background:'#f9fafb',borderRadius:6,padding:'10px 14px',fontSize:10,color:'#6b7280',lineHeight:1.5}}>
+        <strong style={{color:'#374151'}}>Terms:</strong> Payment due upon receipt. Invoices submitted on all Fridays of workweeks, paid in full the following Monday before work begins again. Finance charge of 1.5%/month (18% APR) on unpaid balances.
+      </div>
+
+      <div style={{marginTop:14,textAlign:'right'}}>
+        <button onClick={onClose} style={{padding:'8px 20px',borderRadius:6,border:'none',background:'#374151',color:'white',fontSize:12,fontWeight:700,cursor:'pointer'}}>Close</button>
+      </div>
+    </div>
   </div>);
 }
 
