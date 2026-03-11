@@ -2,6 +2,7 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
+const XLSX = require('xlsx');
 const { db, stmts } = require('./db');
 const { hashPassword, verifyPassword, generateToken, requireAuth, requireAdmin } = require('./auth');
 
@@ -597,312 +598,6 @@ app.get('/api/plexxis/raw-contracts/:jobNumber', requireAuth, async (req, res) =
     const data = await plexxis.getJobContracts(req.params.jobNumber);
     res.json({ count: data.length, all_keys: data[0] ? Object.keys(data[0]) : [], items: data });
   } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-// DEBUG: CTR breakdown — shows every BVA material line feeding Cost to Release for a given division
-// Usage: GET /api/billing/debug-ctr/724-002/Siding%20%26%20Trim
-// Returns: prefixes used, every matching line with cost_code + amounts, running total
-// Purpose: diagnose inflated CTR (e.g. Cedarfield S&T $1.25M) by showing exactly what codes are included
-app.get('/api/billing/debug-ctr/:jobNumber/:division', requireAuth, async (req, res) => {
-  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
-  try {
-    const jobNumber = req.params.jobNumber;
-    const division  = decodeURIComponent(req.params.division);
-    const bva       = await plexxis.getJobBudgetVsActual(jobNumber);
-    const prefixes  = plexxis.getDivisionCostCodePrefixes(division);
-
-    // All material lines on the job (no prefix filter)
-    const allMat = bva.filter(l => (l.expense_type || '').toLowerCase().includes('material'));
-
-    // Lines that pass the division prefix filter
-    const scoped = prefixes
-      ? allMat.filter(l => prefixes.some(p => (l.cost_code || '').trim().startsWith(p)))
-      : allMat; // unmapped division → all material lines
-
-    const scopedTotal = scoped.reduce((s, l) =>
-      s + (l.cost_actual_posted || 0) + (l.cost_actual_committed || 0), 0);
-
-    // All material lines NOT matched (useful to confirm excluded codes)
-    const excluded = prefixes
-      ? allMat.filter(l => !prefixes.some(p => (l.cost_code || '').trim().startsWith(p)))
-      : [];
-
-    res.json({
-      job_number:            jobNumber,
-      division,
-      prefixes_used:         prefixes || 'ALL (unmapped division)',
-      scoped_total_ctr:      scopedTotal,
-      scoped_line_count:     scoped.length,
-      excluded_line_count:   excluded.length,
-      // Full detail for every included line — look here for unexpected cost codes
-      included_lines: scoped.map(l => ({
-        cost_code:         l.cost_code,
-        expense_type:      l.expense_type,
-        cost_actual_posted:     l.cost_actual_posted     || 0,
-        cost_actual_committed:  l.cost_actual_committed  || 0,
-        line_total: (l.cost_actual_posted || 0) + (l.cost_actual_committed || 0),
-      })).sort((a, b) => b.line_total - a.line_total),
-      // Summary of excluded lines — confirm windows/other trades are NOT in here
-      excluded_summary: excluded.map(l => ({
-        cost_code:  l.cost_code,
-        line_total: (l.cost_actual_posted || 0) + (l.cost_actual_committed || 0),
-      })).sort((a, b) => b.line_total - a.line_total),
-      // Raw SOV fields diagnostic — shows all field names on progress_billing_details
-      // (piggybacked here so one endpoint tells us everything we need)
-      _note: 'Also run /api/billing/debug-sov/724-002 for SOV field list',
-    });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-// DEBUG: SOV line field inventory — shows all fields on progress_billing_details for a job
-// Purpose: determine whether SOV lines have cost_code/subsection fields we can use
-//          to scope Mat. Billable by trade (same way CTR uses BVA cost code prefixes)
-app.get('/api/billing/debug-sov/:jobNumber', requireAuth, async (req, res) => {
-  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
-  try {
-    const details = await plexxis.getJobProgressBillingDetails(req.params.jobNumber);
-    const latest  = details.length > 0
-      ? details.filter(d => d.pb_detail_id === d.latest_rev_pb_detail_id)
-      : [];
-    // Material lines only (what the billing engine would include)
-    function isMat(l) {
-      const d = (l.description || '').toLowerCase();
-      const t = (l.contract_type || '').toLowerCase();
-      if (d.includes('labor') || d.includes('mobilization') || d.includes('preconstruction')) return false;
-      return d.includes('material') || t === 'change order';
-    }
-    const matLines = latest.filter(isMat);
-    res.json({
-      job_number:          req.params.jobNumber,
-      total_sov_rows:      details.length,
-      latest_rev_rows:     latest.length,
-      material_rows:       matLines.length,
-      // All field names on a raw row — KEY: look for cost_code, subsection_code, division
-      all_field_names:     details[0] ? Object.keys(details[0]).sort() : [],
-      // Full detail for first 10 material lines — shows actual values in key fields
-      material_sample:     matLines.slice(0, 10).map(l => ({
-        pb_detail_id:       l.pb_detail_id,
-        code:               l.code,
-        description:        l.description,
-        contract_type:      l.contract_type,
-        cost_code:          l.cost_code,          // may be null/undefined
-        subsection_code:    l.subsection_code,    // may be null/undefined
-        division:           l.division,           // may be null/undefined
-        outstanding_amount: l.outstanding_amount,
-        total_subcontract:  l.total_subcontract,
-      })),
-    });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-// DEBUG: Package Project trade structure — for a multi-trade job, shows whether SOV lines
-// can be split by trade via group_name or contract_ref → /contracts → subsection
-// Run this against a Package Project job (e.g. 725-010 CBH) to see how SOV lines are grouped
-// Returns: unique group_names on SOV, contracts list with subsection fields, cross-reference
-app.get('/api/billing/debug-trade-structure/:jobNumber', requireAuth, async (req, res) => {
-  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
-  try {
-    const jobNumber = req.params.jobNumber;
-    const [details, contracts, subsections] = await Promise.all([
-      plexxis.getJobProgressBillingDetails(jobNumber),
-      plexxis.getJobContracts(jobNumber),
-      plexxis.getJobSubsections(jobNumber),
-    ]);
-
-    const latest = details.filter(d => d.pb_detail_id === d.latest_rev_pb_detail_id);
-
-    // What are the unique group_names on SOV lines?
-    const groupNames = [...new Set(latest.map(l => l.group_name).filter(Boolean))];
-
-    // What are the unique contract_refs on SOV lines?
-    const contractRefs = [...new Set(latest.map(l => l.contract_ref).filter(Boolean))];
-
-    // For each group_name, what's the outstanding sum?
-    const byGroup = {};
-    for (const l of latest) {
-      const g = l.group_name || '__no_group__';
-      if (!byGroup[g]) byGroup[g] = { count: 0, outstanding_total: 0, sample_descriptions: [] };
-      byGroup[g].count++;
-      byGroup[g].outstanding_total += (l.outstanding_amount || 0);
-      if (byGroup[g].sample_descriptions.length < 3) byGroup[g].sample_descriptions.push(l.description);
-    }
-
-    res.json({
-      job_number:     jobNumber,
-      sov_rows_total: details.length,
-      sov_rows_latest: latest.length,
-      // KEY: are there distinct group_names per trade?
-      unique_group_names: groupNames,
-      // KEY: are there distinct contract_refs per trade?
-      unique_contract_refs_count: contractRefs.length,
-      unique_contract_refs:       contractRefs,
-      // Outstanding $ grouped by group_name — does each trade have its own group?
-      outstanding_by_group: byGroup,
-      // Contracts from /contracts — look for division, subsection_code, description fields
-      contracts_count: contracts.length,
-      contracts_fields: contracts[0] ? Object.keys(contracts[0]).sort() : [],
-      contracts_sample: contracts.slice(0, 10).map(c => ({
-        contract_id:        c.contract_id,
-        description:        c.description,
-        contract_type:      c.contract_type,
-        subsection_code:    c.subsection_code,
-        subsection_name:    c.subsection_name,
-        division:           c.division,
-        contract_value:     c.contract_value,
-        total_subcontract:  c.total_subcontract,
-      })),
-      // Subsections from /job_subsections — might show trade breakdown
-      subsections_count:  subsections.length,
-      subsections_fields: subsections[0] ? Object.keys(subsections[0]).sort() : [],
-      subsections:        subsections.map(s => ({
-        subsection_code: s.subsection_code,
-        subsection_name: s.subsection_name || s.name,
-        sequence:        s.sequence,
-      })),
-    });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-// ═══════════════════════════════════════════════════════════════════════════
-// JOB BILLING HEALTH ENDPOINT
-// GET /api/billing/job-health/:jobNumber/:division
-//
-// Purpose: Live diagnostic for any job+trade combo. Surfaces data quality issues
-//   BEFORE they distort a billing cycle. As Plexxis data improves over time,
-//   flags should go quiet on their own — silence = clean data.
-//
-// Returns:
-//   sov_summary        — scheduled value, billed to date, outstanding, completion %
-//   ctr_analysis       — raw BVA cost, pro-rated CTR, already-recovered estimate
-//   margin_on_remaining — what JRE actually makes on the outstanding balance
-//   data_flags         — list of anomalies that may indicate Plexxis data issues
-//
-// Example flags:
-//   CTR_EXCEEDS_BILLABLE   — cost to release > outstanding (negative margin before billing)
-//   CTR_EXCEEDS_SCHEDULED  — raw BVA cost > total SOV scheduled value (usually a coding error)
-//   NO_SOV_LINES           — no material SOV lines found (job may not be set up in Plexxis)
-//   NO_BVA_COST            — no material BVA lines found (Sky may not have entered POs yet)
-//   HIGH_COMPLETION_LOW_COST — job is mostly billed but BVA cost is very low (POs missing?)
-//   COST_CODE_MISMATCH     — BVA cost codes don't match expected Rosetta Stone prefixes
-// ═══════════════════════════════════════════════════════════════════════════
-app.get('/api/billing/job-health/:jobNumber/:division', requireAuth, async (req, res) => {
-  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
-  try {
-    const jobNumber = decodeURIComponent(req.params.jobNumber);
-    const division  = decodeURIComponent(req.params.division);
-    const flags     = [];
-
-    // ── 1. SOV data ──
-    const details     = await plexxis.getJobProgressBillingDetails(jobNumber);
-    const latest      = details.length > 0
-      ? details.filter(d => d.pb_detail_id === d.latest_rev_pb_detail_id)
-      : [];
-    const allMatLines = latest.filter(isMaterialSovLine);
-    const matLines    = scopeMaterialLinesByTrade(allMatLines, division);
-
-    const totalScheduledValue = matLines.reduce((s, l) => s + (l.total_subcontract  || 0), 0);
-    const totalBilledToDate   = matLines.reduce((s, l) => s + (l.total_approved     || 0), 0);
-    const totalOutstanding    = matLines.reduce((s, l) => s + (l.outstanding_amount || 0), 0);
-    const completionPct       = totalScheduledValue > 0
-      ? (totalBilledToDate / totalScheduledValue) * 100
-      : 0;
-    const completionRatio     = totalScheduledValue > 0
-      ? Math.min(1, totalOutstanding / totalScheduledValue)
-      : 1;
-
-    if (matLines.length === 0) {
-      flags.push({ code: 'NO_SOV_LINES', message: `No material SOV lines found for ${division} on ${jobNumber}. Job may not have a billing application in Plexxis yet, or trade division may not match SOV structure.` });
-    }
-
-    // ── 2. BVA / CTR data ──
-    const rawMatCost    = await plexxis.getTradeMatCost(jobNumber, division);
-    const proRatedCtr   = rawMatCost * completionRatio;
-    const alreadyRecovered = rawMatCost - proRatedCtr;
-    const marginOnRemaining   = totalOutstanding - proRatedCtr;
-    const marginPct     = totalOutstanding > 0 ? (marginOnRemaining / totalOutstanding) * 100 : 0;
-
-    if (rawMatCost === 0 && totalScheduledValue > 0) {
-      flags.push({ code: 'NO_BVA_COST', message: `No material cost found in BVA for ${division} cost codes. Sky POs may not be entered in Plexxis yet.` });
-    }
-    if (rawMatCost > totalScheduledValue && totalScheduledValue > 0) {
-      flags.push({ code: 'CTR_EXCEEDS_SCHEDULED', message: `Raw BVA material cost ($${Math.round(rawMatCost).toLocaleString()}) exceeds total SOV scheduled value ($${Math.round(totalScheduledValue).toLocaleString()}). Likely cost code mismatch in Plexxis — material POs may be coded to wrong trade.` });
-    }
-    if (proRatedCtr > totalOutstanding && totalOutstanding > 0) {
-      flags.push({ code: 'CTR_EXCEEDS_BILLABLE', message: `Pro-rated CTR ($${Math.round(proRatedCtr).toLocaleString()}) exceeds outstanding billable ($${Math.round(totalOutstanding).toLocaleString()}). Negative margin on remaining work.` });
-    }
-    if (completionPct > 70 && rawMatCost < totalScheduledValue * 0.3) {
-      flags.push({ code: 'HIGH_COMPLETION_LOW_COST', message: `Job is ${completionPct.toFixed(0)}% billed but BVA material cost is only $${Math.round(rawMatCost).toLocaleString()} vs $${Math.round(totalScheduledValue).toLocaleString()} scheduled. POs may be missing from Plexxis.` });
-    }
-
-    // ── 3. Cost code audit ──
-    const prefixes = plexxis.getDivisionCostCodePrefixes(division);
-    const bva      = await plexxis.getJobBudgetVsActual(jobNumber);
-    const allMatBva = bva.filter(l => (l.expense_type || '').toLowerCase().includes('material'));
-    const unexpectedCodes = prefixes
-      ? allMatBva
-          .filter(l => !prefixes.some(p => (l.cost_code || '').startsWith(p)))
-          .filter(l => (l.cost_actual_posted || 0) + (l.cost_actual_committed || 0) > 0)
-          .map(l => ({
-            cost_code:  l.cost_code,
-            amount:     (l.cost_actual_posted || 0) + (l.cost_actual_committed || 0),
-          }))
-      : [];
-
-    if (unexpectedCodes.length > 0) {
-      const total = unexpectedCodes.reduce((s, l) => s + l.amount, 0);
-      flags.push({ code: 'UNEXPECTED_COST_CODES', message: `$${Math.round(total).toLocaleString()} of material cost is posted to cost codes outside the expected ${division} prefixes (${(prefixes || []).join(', ')}). May indicate mis-coded POs.`, codes: unexpectedCodes });
-    }
-
-    res.json({
-      job_number: jobNumber,
-      division,
-      health:     flags.length === 0 ? 'CLEAN' : flags.some(f => ['CTR_EXCEEDS_SCHEDULED','NO_SOV_LINES'].includes(f.code)) ? 'ERROR' : 'WARNING',
-
-      sov_summary: {
-        total_scheduled_value: totalScheduledValue,
-        total_billed_to_date:  totalBilledToDate,
-        total_outstanding:     totalOutstanding,
-        completion_pct:        parseFloat(completionPct.toFixed(1)),
-        sov_material_lines:    matLines.length,
-      },
-
-      ctr_analysis: {
-        raw_bva_material_cost:    rawMatCost,
-        completion_ratio_applied: parseFloat((completionRatio * 100).toFixed(1)),
-        pro_rated_ctr:            parseFloat(proRatedCtr.toFixed(2)),
-        already_recovered_est:    parseFloat(alreadyRecovered.toFixed(2)),
-        _note: 'pro_rated_ctr = raw_bva_cost × (outstanding ÷ scheduled_value). already_recovered_est = what has likely been recouped through prior billing applications.',
-      },
-
-      margin_on_remaining: {
-        outstanding_billable: totalOutstanding,
-        cost_to_release:      parseFloat(proRatedCtr.toFixed(2)),
-        margin_dollars:       parseFloat(marginOnRemaining.toFixed(2)),
-        margin_pct:           parseFloat(marginPct.toFixed(1)),
-      },
-
-      data_flags: flags,
-
-      // Raw SOV lines for full transparency
-      sov_material_lines: matLines.map(l => ({
-        description:       l.description,
-        contract_type:     l.contract_type,
-        group_name:        l.group_name,
-        total_subcontract: l.total_subcontract || 0,
-        total_approved:    l.total_approved    || 0,
-        outstanding:       l.outstanding_amount || 0,
-      })),
-    });
-  } catch (e) {
-    console.error('Job health error:', e.message);
     res.status(500).json({ error: e.message });
   }
 });
@@ -1601,99 +1296,6 @@ function isMaterialSovLine(line) {
   return false;
 }
 
-// ── SOV Trade Scoping — Two-Tier System ──────────────────────────────────────
-//
-// PROBLEM: Multi-trade jobs have one Plexxis job number but multiple board rows (one per trade).
-// The billing engine fetches ALL material SOV lines for the job number, so without scoping
-// every trade row gets the full-job Mat. Billable — double/triple-counting.
-//
-// SOLUTION: Two-tier filtering, applied in order:
-//
-//   Tier 1 — group_name matching (Package Project / CBH-style jobs)
-//     Plexxis SOV lines carry group_name = trade name (e.g. "EIFS", "Siding & Trim").
-//     Works when GCs/estimators structure the SOV by trade group.
-//
-//   Tier 2 — description keyword matching (Virginia Home-style jobs)
-//     Some GCs structure the SOV by building section (Main Building, East Wing, etc.)
-//     with each section containing all trades. group_name = "Main Building", not a trade.
-//     In this case, classify each line by parsing its description text.
-//     e.g. "Unit Masonry CMU - Material" → Unit Masonry
-//          "Fiber Cement Siding & Trim - Material" → Siding & Trim
-//          "CI,Flashings, & Girt System - Material" → Siding & Trim
-//
-//   Fallback — return all material lines unchanged
-//     Single-trade jobs where the full SOV is already scoped to one trade.
-//     Also fires if both tiers return 0 matches (safe, same behavior as pre-scoping).
-// ─────────────────────────────────────────────────────────────────────────────
-
-// TIER 1: Board division → Plexxis SOV group_name aliases
-const DIVISION_TO_SOV_GROUP = {
-  'Unit Masonry':        ['Unit Masonry'],
-  'EIFS/Stucco':         ['EIFS', 'EIFS/Stucco', 'EIFS & Stucco', 'Stucco'],
-  'Siding & Trim':       ['Siding & Trim', 'Siding'],
-  'Air & Water Barrier': ['Air & Water Barrier', 'AWB', 'Air and Water Barrier'],
-  'Joint Sealants':      ['Joint Sealants', 'Sealants', 'Joint Sealant'],
-  'Waterproofing':       ['Waterproofing', 'Damp Proofing', 'Dampproofing'],
-  'Stone':               ['Stone', 'Stone Veneer', 'Masonry Stone'],
-  'Comm/Res Repairs':    ['Repairs', 'Comm/Res Repairs', 'Repair'],
-};
-
-// TIER 2: Board division → SOV line description keywords (lowercase)
-// Order matters within arrays — more specific phrases listed first.
-// CI/Flashings/Girt System maps to Siding & Trim (it's part of the exterior cladding assembly).
-// Rollershield WRB appears as an EIFS substrate alternate at Cedarfield (CO#001-003) — mapped to EIFS.
-const DESCRIPTION_TRADE_KEYWORDS = {
-  'Unit Masonry':        ['unit masonry', 'masonry cmu', 'masonry brick', 'cmu - material', 'brick veneer - material', 'brick veneer -  material'],
-  'EIFS/Stucco':         ['eifs', 'exterior insulation finish', 'stucco - material', 'etics', 'rollershield', 'zip wall', 'temporary resident protection', 'select demolition'],
-  'Siding & Trim':       ['fiber cement siding', 'siding & trim', 'siding and trim', 'architectural millwork', 'decora exterior trim', 'knight wall', 'ci,flashings', 'ci, flashings', 'girt system', 'continuous insulation', 'ci+furring', 'fiber cement', 'window replacement', 'wood trim repairs', 'painting - material', 'painting material'],
-  'Air & Water Barrier': ['air & water barrier', 'air and water barrier', 'fluid applied', 'air barrier - material', 'water barrier - material'],
-  'Joint Sealants':      ['sealant - material', 'joint sealant', 'caulking - material'],
-  'Waterproofing':       ['damp-proofing - material', 'damp proofing - material', 'dampproofing', 'waterproofing - material'],
-  'Stone':               ['stone veneer - material', 'stone masonry', 'adhered stone', 'natural stone'],
-  'Comm/Res Repairs':    ['repair - material', 'patching - material', 'restoration - material'],
-};
-
-// Scope SOV material lines to the correct trade.
-// Applies Tier 1 (group_name), then Tier 2 (description keywords), then fallback (all lines).
-function scopeMaterialLinesByTrade(materialLines, division) {
-  // ── Tier 1: group_name ──
-  // Only returns if matched lines have outstanding_amount > 0.
-  // CRITICAL: If group_name-matched lines are all $0 (e.g. base contract lines fully billed
-  // in a prior month, with COs having a different or null group_name still carrying balance),
-  // returning them would drop the job entirely. Fall through to Tier 2 + fallback instead.
-  const sovGroups = DIVISION_TO_SOV_GROUP[division];
-  if (sovGroups) {
-    const lower = sovGroups.map(g => g.toLowerCase());
-    const byGroup = materialLines.filter(l => {
-      const g = (l.group_name || '').toLowerCase();
-      return g && lower.some(sg => g === sg || g.includes(sg) || sg.includes(g));
-    });
-    if (byGroup.length > 0) {
-      const groupOutstanding = byGroup.reduce((s, l) => s + (l.outstanding_amount || 0), 0);
-      if (groupOutstanding > 0) return byGroup; // scoped and has balance — use it
-      // All group-matched lines are $0 — fall through so COs with different group_names
-      // can still be caught by Tier 2 / fallback (e.g. Flow Hyundai CO#001 $12,234)
-    }
-  }
-
-  // ── Tier 2: description keywords ──
-  // Fires when group_names are building sections (not trades), group_name is null,
-  // or Tier 1 matched lines all had $0 outstanding.
-  const keywords = DESCRIPTION_TRADE_KEYWORDS[division];
-  if (keywords) {
-    const byDesc = materialLines.filter(l => {
-      const desc = (l.description || '').toLowerCase();
-      return keywords.some(kw => desc.includes(kw));
-    });
-    if (byDesc.length > 0) return byDesc;
-  }
-
-  // ── Fallback: all material lines ──
-  // Single-trade job, unmapped division, or no keywords matched.
-  // Returns unchanged so the job still appears in the billing cycle.
-  return materialLines;
-}
-
 // Create new billing cycle
 app.post('/api/billing/cycles', requireAuth, async (req, res) => {
   try {
@@ -1761,14 +1363,7 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
             if (details.length > 0) {
               // Normal path: job has at least one billing application — deduplicate to latest revision
               const latestDetails = details.filter(d => d.pb_detail_id === d.latest_rev_pb_detail_id);
-              const allMatLines = latestDetails.filter(isMaterialSovLine);
-              // Scope to this trade's SOV lines via group_name.
-              // Package Project jobs have distinct group_names per trade (e.g. "EIFS", "Siding & Trim").
-              // Single-trade jobs fall back to all material lines (scopeMaterialLinesByTrade returns original).
-              materialLines = scopeMaterialLinesByTrade(allMatLines, job.division);
-              if (materialLines.length !== allMatLines.length) {
-                console.log(`Billing SOV scope: ${job.job_number} ${job.division} → ${materialLines.length}/${allMatLines.length} lines scoped (${materialLines.length === 0 ? 'FALLBACK-ALL' : 'trade-filtered'})`);
-              }
+              materialLines = latestDetails.filter(isMaterialSovLine);
               totalOutstanding = materialLines.reduce((s, l) => s + (l.outstanding_amount || 0), 0);
             } else {
               // Never-billed fallback: /progress_billing_details returns zero rows when no billing
@@ -1796,32 +1391,10 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
 
           try {
             // BVA material lines → cost to release (what Sky paid/committed at vendors)
-            // Trade-scoped: only includes cost codes matching this job's division.
-            //
-            // PRO-RATED by SOV completion ratio:
-            //   Raw BVA cost reflects ALL material ever spent on this trade for this job,
-            //   including material already billed and recovered from the GC in prior months.
-            //   Showing the full raw cost overstates "what it costs to release the remaining balance."
-            //
-            //   Correct formula: rawBVACost × (outstanding ÷ totalScheduledValue)
-            //   → If 80% of the SOV has been billed, ~80% of material cost has been recovered.
-            //     Only the remaining ~20% is the true cost to release the outstanding balance.
-            //
-            //   Never-billed jobs: no prior billing → completion ratio = 1.0 → no pro-ration.
-            //   totalScheduledValue = 0: guard against division-by-zero → ratio = 1.0.
-            const rawMatCost = await plexxis.getTradeMatCost(job.job_number, job.division);
-            if (!neverBilled && rawMatCost > 0) {
-              const totalScheduledValue = materialLines.reduce((s, l) => s + (l.total_subcontract || 0), 0);
-              const completionRatio = totalScheduledValue > 0
-                ? Math.min(1, totalOutstanding / totalScheduledValue)
-                : 1;
-              costToRelease = rawMatCost * completionRatio;
-              if (completionRatio < 0.99) {
-                console.log(`Billing CTR pro-rate: ${job.job_number} ${job.division} — raw $${Math.round(rawMatCost).toLocaleString()} × ${(completionRatio * 100).toFixed(1)}% = $${Math.round(costToRelease).toLocaleString()}`);
-              }
-            } else {
-              costToRelease = rawMatCost; // never-billed: full cost is at risk
-            }
+            // Trade-scoped: only includes cost codes matching this job's division
+            // (e.g. Cedarfield EIFS billing sees 07.20/09.24 lines only, not Windows/other trades)
+            // Package Project and other unmapped divisions fall back to all material lines.
+            costToRelease = await plexxis.getTradeMatCost(job.job_number, job.division);
           } catch (e) {
             console.warn(`Billing: skipped BVA fetch for ${job.job_number}: ${e.message}`);
           }
@@ -2155,16 +1728,12 @@ app.get('/api/reference', requireAuth, (req, res) => {
 const DIVISION_PREFIX = {
   'Unit Masonry':                     '1',
   'Joint Sealants':                   '2',
-  'Air & Water Barrier':              '2',
   'Fluid-Applied Air Barrier':        '2',
-  'Siding & Trim':                    '3',
   'Siding/Misc':                      '3',
   'EIFS/Stucco':                      '4',
   'Coatings':                         '4',
-  'Comm/Res Repairs':                 '5',
   'Commercial & Residential Repairs': '5',
   'Stone':                            '6',
-  'Waterproofing':                    '6',
   'Package Project':                  '7',
 };
 
@@ -2177,10 +1746,10 @@ const BUDGET_RANGE_MIDPOINTS = { small: 2500, medium: 12500 };
 function buildBudgetLines(budget_id, baseCode, label, totalValue) {
   const v = totalValue;
   return [
-    { budget_id, cost_code: `${baseCode}.00`, description: `${label} Equipment`,  tab: 'Equipment',   expense_type: 'Equipment',     cost: Math.round(v * 0.05) },
-    { budget_id, cost_code: `${baseCode}.01`, description: `${label} Labor`,       tab: 'Labor',       expense_type: 'Labor',          cost: Math.round(v * 0.20) },
-    { budget_id, cost_code: `${baseCode}.02`, description: `${label} Material`,    tab: 'Material',    expense_type: 'Material',        cost: Math.round(v * 0.20) },
-    { budget_id, cost_code: `${baseCode}.04`, description: `${label} Sub Labor`,   tab: 'Sub Trades',  expense_type: 'Sub-Contract',    cost: Math.round(v * 0.30) },
+    { budget_id, cost_code: `${baseCode}.00`, description: `${label} Equipment`,  tab: 'Other Costs', expense_type: 'Equipment',     cost: Math.round(v * 0.05) },
+    { budget_id, cost_code: `${baseCode}.01`, description: `${label} Labor`,       tab: 'LAB',         expense_type: 'Labor',          cost: Math.round(v * 0.20) },
+    { budget_id, cost_code: `${baseCode}.02`, description: `${label} Material`,    tab: 'MAT',         expense_type: 'Material',        cost: Math.round(v * 0.20) },
+    { budget_id, cost_code: `${baseCode}.04`, description: `${label} Sub Labor`,   tab: 'LAB',         expense_type: 'Sub-Contract',    cost: Math.round(v * 0.30) },
   ];
 }
 
@@ -2669,7 +2238,6 @@ app.post('/api/bids/:eventId/promote', requireAuth, async (req, res) => {
       event_id:         eventId,
       result:           'Win',
       estimator:        estimator || null,
-      co_estimators:    null,
       division:         division || null,
       estimated_amount: estimated_amount || null,
       board_notes:      null,
@@ -2831,263 +2399,447 @@ app.post('/api/genesis/:jobId/init', requireAuth, (req, res) => {
   res.json({ steps: stmts.getGenesisSteps.all(jobId), initialized: true });
 });
 
-// ═══════════════════════════════════════════════════════════
-// GENESIS INTAKE — Document Upload + AI Parse + Plexxis Push
-// ═══════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════
+// GENESIS INTAKE — CONTRACT DOCUMENT + AI PARSE
+// ══════════════════════════════════════════════════
 
-// Helper: call Anthropic Claude to extract contract data from a PDF
-async function parseDocumentWithClaude(base64Data, mimeType, jobContext) {
+// Helper: call Claude API to extract contract fields from PDF
+async function parseDocumentWithClaude(base64Data, mimeType, jobName) {
+  const fetch = (await import('node-fetch')).default;
   const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) throw new Error('ANTHROPIC_API_KEY not configured');
+  if (!apiKey) throw new Error('ANTHROPIC_API_KEY not set');
 
-  const prompt = `You are parsing a construction contract document for James River Exteriors, a specialty exterior subcontractor.
-Extract fields and return ONLY a valid JSON object with no other text, no markdown, no code fences:
+  const prompt = `You are reviewing a construction subcontract document for James River Exteriors.
+Extract the following fields and return ONLY valid JSON (no markdown, no preamble):
+
 {
-  "contract_value": <total contract dollar amount as number, or null>,
-  "gc_name": <general contractor or customer company name, or null>,
-  "gc_contact_name": <primary contact person name, or null>,
-  "gc_contact_email": <primary contact email, or null>,
-  "location": <full project address including city and state, or null>,
-  "scope_notes": <1-2 sentence summary of the scope of work, or null>,
-  "start_date": <project start date as YYYY-MM-DD, or null>,
-  "end_date": <project completion date as YYYY-MM-DD, or null>,
-  "doc_type": <"subcontract" if GC-issued contract, "proposal" if JRE proposal signed by customer, "builder_po" if purchase order from builder>,
+  "contract_value": <number or null>,
+  "gc_name": <string or null>,
+  "gc_contact_name": <string or null>,
+  "gc_contact_email": <string or null>,
+  "location": <full project address as string or null>,
+  "scope_notes": <2-3 sentence summary of scope or null>,
+  "start_date": <ISO date YYYY-MM-DD or null>,
+  "end_date": <ISO date YYYY-MM-DD or null>,
   "confidence": {
-    "contract_value": <0.0 to 1.0>,
-    "gc_name": <0.0 to 1.0>,
-    "location": <0.0 to 1.0>,
-    "start_date": <0.0 to 1.0>,
-    "end_date": <0.0 to 1.0>
+    "contract_value": <"high"|"medium"|"low">,
+    "gc_name": <"high"|"medium"|"low">,
+    "gc_contact_name": <"high"|"medium"|"low">,
+    "gc_contact_email": <"high"|"medium"|"low">,
+    "location": <"high"|"medium"|"low">,
+    "start_date": <"high"|"medium"|"low">,
+    "end_date": <"high"|"medium"|"low">
   }
 }
-Job context: Name="${jobContext.name}", Division="${jobContext.division}", Location hint="${jobContext.location || 'unknown'}"`;
 
-  const payload = JSON.stringify({
-    model: 'claude-opus-4-5',
-    max_tokens: 1024,
-    messages: [{
-      role: 'user',
-      content: [
-        { type: 'document', source: { type: 'base64', media_type: mimeType, data: base64Data } },
-        { type: 'text', text: prompt }
-      ]
-    }]
-  });
+Job context: ${jobName}`;
 
-  const resp = await fetch('https://api.anthropic.com/v1/messages', {
+  const response = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'x-api-key': apiKey,
       'anthropic-version': '2023-06-01',
     },
-    body: payload
+    body: JSON.stringify({
+      model: 'claude-opus-4-5',
+      max_tokens: 1000,
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'document', source: { type: 'base64', media_type: mimeType, data: base64Data } },
+          { type: 'text', text: prompt },
+        ],
+      }],
+    }),
   });
 
-  if (!resp.ok) {
-    const errText = await resp.text();
-    throw new Error(`Anthropic API error ${resp.status}: ${errText}`);
-  }
-
-  const data = await resp.json();
-  const text = (data.content || []).map(b => b.text || '').join('');
+  if (!response.ok) throw new Error(`Anthropic API error: ${response.status}`);
+  const data = await response.json();
+  const text = data.content.map(b => b.text || '').join('');
   const clean = text.replace(/```json|```/g, '').trim();
   return JSON.parse(clean);
 }
 
-// POST /api/genesis/:jobId/upload — Upload contract document, trigger AI parse
+// POST /api/genesis/:jobId/upload — Upload contract PDF, fire Claude parse in background
 app.post('/api/genesis/:jobId/upload', requireAuth, async (req, res) => {
   const jobId = parseInt(req.params.jobId);
-  const job = stmts.getJobById.get(jobId);
+  const job   = stmts.getJobById.get(jobId);
   if (!job) return res.status(404).json({ error: 'Job not found' });
 
-  const { doc_type, file_name, file_data, mime_type, file_size } = req.body;
-  if (!file_data || !file_name) return res.status(400).json({ error: 'file_data and file_name required' });
+  const { file_name, mime_type, file_data, file_size } = req.body;
+  if (!file_data) return res.status(400).json({ error: 'file_data required' });
 
-  // Store document
-  const docResult = stmts.createJobDocument.run({
-    job_id:      jobId,
-    doc_type:    doc_type || 'subcontract',
-    file_name:   file_name,
-    file_data:   file_data,
-    mime_type:   mime_type || 'application/pdf',
-    file_size:   file_size || 0,
-    uploaded_by: req.user.display_name,
+  const docId = stmts.createDocument.run({
+    job_id:       jobId,
+    doc_type:     'contract',
+    file_name:    file_name || 'contract.pdf',
+    file_data:    file_data,
+    mime_type:    mime_type || 'application/pdf',
+    file_size:    file_size || 0,
+    uploaded_by:  req.user.display_name,
+    parse_status: 'pending',
+  }).lastInsertRowid;
+
+  // Upsert intake record as 'parsing'
+  stmts.upsertIntake.run({
+    job_id: jobId, doc_id: docId,
+    contract_value: null, gc_name: null, gc_contact_name: null,
+    gc_contact_email: null, location: null, scope_notes: null,
+    start_date: null, end_date: null, confidence: null, status: 'parsing',
   });
-  const docId = docResult.lastInsertRowid;
 
-  // Trigger AI parse asynchronously — respond immediately, parse in background
-  res.json({ doc_id: docId, parse_status: 'pending', message: 'Document uploaded, parsing started' });
+  res.json({ doc_id: docId, status: 'parsing' });
 
   // Background parse
-  try {
-    const parsed = await parseDocumentWithClaude(file_data, mime_type || 'application/pdf', job);
-
-    stmts.updateDocumentParse.run({
-      id:           docId,
-      parse_status: 'parsed',
-      parsed_data:  JSON.stringify(parsed),
-      parse_error:  null,
+  parseDocumentWithClaude(file_data, mime_type || 'application/pdf', job.name)
+    .then(parsed => {
+      stmts.updateDocumentParse.run({
+        id: docId,
+        parse_status: 'complete',
+        parsed_data:  JSON.stringify(parsed),
+        parse_error:  null,
+      });
+      stmts.upsertIntake.run({
+        job_id:           jobId,
+        doc_id:           docId,
+        contract_value:   parsed.contract_value || null,
+        gc_name:          parsed.gc_name || null,
+        gc_contact_name:  parsed.gc_contact_name || null,
+        gc_contact_email: parsed.gc_contact_email || null,
+        location:         parsed.location || null,
+        scope_notes:      parsed.scope_notes || null,
+        start_date:       parsed.start_date || null,
+        end_date:         parsed.end_date || null,
+        confidence:       JSON.stringify(parsed.confidence || {}),
+        status:           'review',
+      });
+    })
+    .catch(err => {
+      stmts.updateDocumentParse.run({ id: docId, parse_status: 'error', parsed_data: null, parse_error: err.message });
+      stmts.upsertIntake.run({
+        job_id: jobId, doc_id: docId,
+        contract_value: null, gc_name: null, gc_contact_name: null,
+        gc_contact_email: null, location: null, scope_notes: null,
+        start_date: null, end_date: null, confidence: null, status: 'error',
+      });
     });
-
-    // Upsert genesis_intake with AI results
-    stmts.upsertGenesisIntake.run({
-      job_id:           jobId,
-      doc_id:           docId,
-      contract_value:   parsed.contract_value || null,
-      gc_name:          parsed.gc_name || null,
-      gc_contact_name:  parsed.gc_contact_name || null,
-      gc_contact_email: parsed.gc_contact_email || null,
-      location:         parsed.location || job.location || null,
-      scope_notes:      parsed.scope_notes || null,
-      start_date:       parsed.start_date || job.start_date || null,
-      end_date:         parsed.end_date || job.end_date || null,
-      confidence:       JSON.stringify(parsed.confidence || {}),
-      status:           'pending',
-    });
-
-    console.log(`Genesis parse complete for job ${jobId}: contract_value=${parsed.contract_value}`);
-  } catch (e) {
-    console.error(`Genesis parse failed for job ${jobId}: ${e.message}`);
-    stmts.updateDocumentParse.run({ id: docId, parse_status: 'failed', parsed_data: null, parse_error: e.message });
-  }
 });
 
-// GET /api/genesis/:jobId/intake — Return intake record + latest doc status
+// GET /api/genesis/:jobId/intake — Return intake record + document list
 app.get('/api/genesis/:jobId/intake', requireAuth, (req, res) => {
   const jobId = parseInt(req.params.jobId);
-  const job = stmts.getJobById.get(jobId);
-  if (!job) return res.status(404).json({ error: 'Job not found' });
-
-  const intake = stmts.getGenesisIntake.get(jobId);
-  const docs   = stmts.getJobDocuments.all(jobId);
-  res.json({ intake: intake || null, docs, job: { id: job.id, name: job.name, division: job.division, location: job.location } });
+  const intake = stmts.getIntake.get(jobId) || null;
+  const docs   = stmts.getDocumentsByJob.all(jobId);
+  const worksheetItems = stmts.getWorksheetItems.all(jobId);
+  const worksheetSummary = stmts.getWorksheetSummary.all(jobId);
+  res.json({ intake, docs, worksheet_items: worksheetItems, worksheet_summary: worksheetSummary });
 });
 
-// PUT /api/genesis/:jobId/intake — Save reviewed/edited intake fields
+// PUT /api/genesis/:jobId/intake — Save manually edited intake fields
 app.put('/api/genesis/:jobId/intake', requireAuth, (req, res) => {
   const jobId = parseInt(req.params.jobId);
-  const job = stmts.getJobById.get(jobId);
+  const job   = stmts.getJobById.get(jobId);
   if (!job) return res.status(404).json({ error: 'Job not found' });
 
   const { contract_value, gc_name, gc_contact_name, gc_contact_email, location, scope_notes, start_date, end_date } = req.body;
+  const existing = stmts.getIntake.get(jobId);
 
-  const existing = stmts.getGenesisIntake.get(jobId);
-  if (existing) {
-    stmts.updateGenesisIntakeFields.run({
-      job_id: jobId,
-      contract_value: contract_value !== undefined ? contract_value : existing.contract_value,
-      gc_name: gc_name !== undefined ? gc_name : existing.gc_name,
-      gc_contact_name: gc_contact_name !== undefined ? gc_contact_name : existing.gc_contact_name,
-      gc_contact_email: gc_contact_email !== undefined ? gc_contact_email : existing.gc_contact_email,
-      location: location !== undefined ? location : existing.location,
-      scope_notes: scope_notes !== undefined ? scope_notes : existing.scope_notes,
-      start_date: start_date !== undefined ? start_date : existing.start_date,
-      end_date: end_date !== undefined ? end_date : existing.end_date,
-      status: existing.status === 'pushed' ? 'pushed' : 'reviewed',
-    });
-  } else {
-    stmts.upsertGenesisIntake.run({
-      job_id: jobId, doc_id: null,
-      contract_value: contract_value || null,
-      gc_name: gc_name || null,
-      gc_contact_name: gc_contact_name || null,
-      gc_contact_email: gc_contact_email || null,
-      location: location || null,
-      scope_notes: scope_notes || null,
-      start_date: start_date || null,
-      end_date: end_date || null,
-      confidence: '{}',
-      status: 'reviewed',
-    });
-  }
+  stmts.upsertIntake.run({
+    job_id:           jobId,
+    doc_id:           existing ? existing.doc_id : null,
+    contract_value:   contract_value || null,
+    gc_name:          gc_name || null,
+    gc_contact_name:  gc_contact_name || null,
+    gc_contact_email: gc_contact_email || null,
+    location:         location || null,
+    scope_notes:      scope_notes || null,
+    start_date:       start_date || null,
+    end_date:         end_date || null,
+    confidence:       existing ? existing.confidence : null,
+    status:           'review',
+  });
 
-  res.json({ intake: stmts.getGenesisIntake.get(jobId) });
+  res.json({ intake: stmts.getIntake.get(jobId) });
 });
 
-// POST /api/genesis/:jobId/push-to-plexxis — Push budget to Plexxis
-app.post('/api/genesis/:jobId/push-to-plexxis', requireAuth, async (req, res) => {
-  const jobId = parseInt(req.params.jobId);
-  const job = stmts.getJobById.get(jobId);
-  if (!job) return res.status(404).json({ error: 'Job not found' });
+// DELETE /api/genesis/:jobId/document/:docId
+app.delete('/api/genesis/:jobId/document/:docId', requireAuth, (req, res) => {
+  stmts.deleteDocument.run(parseInt(req.params.docId));
+  res.json({ ok: true });
+});
 
-  const intake = stmts.getGenesisIntake.get(jobId);
-  if (!intake) return res.status(400).json({ error: 'No intake data found — fill in contract details first' });
-  if (!intake.contract_value) return res.status(400).json({ error: 'Contract value required before pushing to Plexxis' });
-  if (!job.job_number) return res.status(400).json({ error: 'Job number not assigned — Plexxis job must be created first' });
+// ══════════════════════════════════════════════════
+// GENESIS PRICING MODULE — EXCEL PARSE + STORE
+// ══════════════════════════════════════════════════
 
-  if (!plexxis) return res.status(503).json({ error: 'Plexxis not connected' });
+function parsePricingModuleExcel(base64Data) {
+  const buf  = Buffer.from(base64Data, 'base64');
+  const wb   = XLSX.read(buf, { type: 'buffer', cellDates: true });
+  const items = [];
+  let sort = 0;
 
-  try {
-    // 1 — Create budget header
-    const budgetResp = await plexxis.plexxisPost('/budgets_upsert', {
-      job_number:   job.job_number,
-      budget_type:  'Contract Budget',
-      description:  job.name,
-      reference_date: new Date().toISOString().split('T')[0],
-    });
-    const budget_id = budgetResp.budget_id;
-    if (!budget_id) throw new Error('Plexxis did not return budget_id');
+  // ── Read cost codes from Quick Reference sheet ──
+  const costCodes = { material: '07.46.02', equipment: '07.46.00' };
+  const qrSheet = wb.Sheets['Quick Reference'];
+  if (qrSheet) {
+    const qrRows = XLSX.utils.sheet_to_json(qrSheet, { header: 1, defval: null });
+    for (const row of qrRows) {
+      if (!row) continue;
+      const label = String(row[1] || '').trim();
+      const val   = String(row[2] || '').trim();
+      if (label === 'Material Cost Code' && val) costCodes.material = val;
+      if (label === 'Equipment Cost Code' && val) costCodes.equipment = val;
+    }
+  }
 
-    // 2 — Determine cost code base from division
-    const DIVISION_BASE_CODE = {
-      'Siding & Trim':        '07.46',
-      'EIFS/Stucco':          '07.20',
-      'Unit Masonry':         '04.20',
-      'Joint Sealants':       '07.92',
-      'Waterproofing':        '07.10',
-      'Air & Water Barrier':  '07.27',
-      'Stone':                '04.72',
-      'Comm/Res Repairs':     '18.00',
-      'Framing':              '06.16',
-      'Demolition':           '02.40',
-      'Painting':             '09.90',
-    };
-    const baseCode = DIVISION_BASE_CODE[job.division] || '07.46';
-    const cv = intake.contract_value;
-
-    // 3 — Build full budget lines (Equipment, Labor, Material, Sub-Contract)
-    const lines = buildBudgetLines(budget_id, baseCode, job.division, cv);
-
-    // 4 — Push all budget detail lines
-    for (const line of lines) {
-      await plexxis.plexxisPost('/budget_details_upsert', line);
+  // ── MATERIAL CALC sheet ──
+  const matSheet = wb.Sheets['Material Calc'];
+  if (matSheet) {
+    const rows = XLSX.utils.sheet_to_json(matSheet, { header: 1, defval: null });
+    let category = 'Materials';
+    for (const row of rows) {
+      if (!row || !row[1]) continue;
+      const col1 = String(row[1]).trim();
+      // Category headers (contain a number and a dot, e.g. "1. PANELS")
+      if (/^\d+\./.test(col1) && !row[2]) { category = col1.replace(/^\d+\.\s*/, '').split('—')[0].trim(); continue; }
+      // Subtotal/total rows — skip
+      if (/SUBTOTAL|TOTAL|Sales Tax|Freight|EQUIPMENT/i.test(col1)) continue;
+      // Data rows: col1=description, col2=qty, col3=unit, col4=unit$, col5=extended, col6=w/tax
+      const qty      = row[2] != null ? Number(row[2]) : null;
+      const unit     = row[3] ? String(row[3]).trim() : null;
+      const unitCost = row[4] != null ? Number(row[4]) : null;
+      const extended = row[5] != null ? Number(row[5]) : null;
+      const withTax  = row[6] != null ? Number(row[6]) : null;
+      if (extended == null || extended === 0) continue;
+      items.push({
+        source: 'Material Calc', category, description: col1,
+        qty, unit, unit_cost: unitCost,
+        extended_cost: extended, cost_with_tax: withTax,
+        cost_code: costCodes.material, tab: 'Material', expense_type: 'Material',
+        sort_order: sort++,
+      });
     }
 
-    // 5 — Update job original_contract in Plexxis
-    await plexxis.plexxisPost('/jobs_upsert', {
-      job_number:        job.job_number,
-      original_contract: cv,
-      original_estimate: cv,
-    });
+    // Freight row
+    for (const row of rows) {
+      if (!row) continue;
+      const col1 = String(row[1] || '').trim();
+      if (/^Freight/i.test(col1)) {
+        const ext = row[5] != null ? Number(row[5]) : null;
+        if (ext && ext > 0) {
+          items.push({
+            source: 'Material Calc', category: 'Freight', description: col1,
+            qty: null, unit: 'ls', unit_cost: null,
+            extended_cost: ext, cost_with_tax: ext,
+            cost_code: costCodes.material, tab: 'Material', expense_type: 'Material',
+            sort_order: sort++,
+          });
+        }
+        break;
+      }
+    }
+  }
 
-    // 6 — Mark intake as pushed in board DB
-    stmts.markIntakePushed.run({
-      job_id:            jobId,
-      plexxis_budget_id: budget_id,
-      pushed_by:         req.user.display_name,
-    });
+  // ── EQUIPMENT CALC sheet ──
+  const eqSheet = wb.Sheets['Equipment Calc'];
+  if (eqSheet) {
+    const rows = XLSX.utils.sheet_to_json(eqSheet, { header: 1, defval: null });
+    let inData = false;
+    for (const row of rows) {
+      if (!row) continue;
+      const col1 = String(row[1] || '').trim();
+      if (/RENTAL EQUIPMENT|CONSUMABLES/i.test(col1)) { inData = true; continue; }
+      if (/EQUIPMENT TOTAL|PLEXXIS/i.test(col1)) break;
+      if (!inData || !col1) continue;
+      // col1=item, col2=qty, col3=unit, col4=unit_cost, col5=duration, col6=extended
+      const qty      = row[2] != null ? Number(row[2]) : null;
+      const unit     = row[3] ? String(row[3]).trim() : null;
+      const unitCost = row[4] != null ? Number(row[4]) : null;
+      const duration = row[5] != null ? Number(row[5]) : null;
+      const extended = row[6] != null ? Number(row[6]) : null;
+      if (!extended || extended === 0) continue;
+      const description = duration && duration > 1 ? `${col1} × ${duration} mo` : col1;
+      items.push({
+        source: 'Equipment Calc', category: 'Equipment', description,
+        qty, unit, unit_cost: unitCost,
+        extended_cost: extended, cost_with_tax: extended,
+        cost_code: costCodes.equipment, tab: 'Equipment', expense_type: 'Equipment',
+        sort_order: sort++,
+      });
+    }
+  }
 
-    res.json({
-      success: true,
-      budget_id,
-      lines_pushed: lines.length,
-      contract_value: cv,
-      job_number: job.job_number,
+  // ── PRICING SUMMARY: Labor + Burden → Sub Trades ──
+  const psSheet = wb.Sheets['Pricing Summary'];
+  if (psSheet) {
+    const rows = XLSX.utils.sheet_to_json(psSheet, { header: 1, defval: null });
+    let stLabor = 0, laborBurden = 0;
+    const laborCode = costCodes.material.replace('.02', '.04');
+    for (const row of rows) {
+      if (!row) continue;
+      const label = String(row[1] || '').trim();
+      const amt   = row[2] != null ? Number(row[2]) : 0;
+      if (/S&T Labor/i.test(label) && amt > 0) stLabor = amt;
+      if (/Labor Burden/i.test(label) && amt > 0) laborBurden = amt;
+    }
+    if (stLabor > 0) {
+      const total = stLabor + laborBurden;
+      items.push({
+        source: 'Pricing Summary', category: 'Labor', description: `S&T Labor + Burden${laborBurden > 0 ? ` (burden: $${laborBurden.toLocaleString()})` : ''}`,
+        qty: null, unit: null, unit_cost: null,
+        extended_cost: total, cost_with_tax: total,
+        cost_code: laborCode, tab: 'Sub Trades', expense_type: 'Sub-Contract',
+        sort_order: sort++,
+      });
+    }
+  }
+
+  // ── Read project info ──
+  let projectInfo = {};
+  const piSheet = wb.Sheets['Project Info'];
+  if (piSheet) {
+    const rows = XLSX.utils.sheet_to_json(piSheet, { header: 1, defval: null });
+    for (const row of rows) {
+      if (!row) continue;
+      const lbl = String(row[1] || '').replace(':', '').trim();
+      const val = row[2];
+      if (lbl === 'Job Number')        projectInfo.job_number = val;
+      if (lbl === 'Project Name')      projectInfo.project_name = val;
+      if (lbl === 'General Contractor') projectInfo.gc_name = val;
+      if (lbl === 'Attn')              projectInfo.gc_contact_name = val;
+      if (lbl === 'Email')             projectInfo.gc_contact_email = val;
+      if (lbl === 'Address')           projectInfo.address = val;
+      if (lbl === 'City / State')      projectInfo.city_state = val;
+    }
+  }
+
+  return { items, cost_codes: costCodes, project_info: projectInfo };
+}
+
+// POST /api/genesis/:jobId/upload-pricing — Parse pricing module Excel, store line items
+app.post('/api/genesis/:jobId/upload-pricing', requireAuth, (req, res) => {
+  const jobId = parseInt(req.params.jobId);
+  const job   = stmts.getJobById.get(jobId);
+  if (!job) return res.status(404).json({ error: 'Job not found' });
+
+  const { file_data, file_name } = req.body;
+  if (!file_data) return res.status(400).json({ error: 'file_data required' });
+
+  try {
+    const { items, cost_codes, project_info } = parsePricingModuleExcel(file_data);
+
+    // Clear existing worksheet items for this job
+    stmts.deleteWorksheetItems.run(jobId);
+
+    // Insert all line items
+    const insertMany = db.transaction((rows) => {
+      for (const item of rows) {
+        stmts.insertWorksheetItem.run({ job_id: jobId, ...item });
+      }
     });
-  } catch (e) {
-    console.error(`Genesis push-to-Plexxis failed for job ${jobId}: ${e.message}`);
-    res.status(500).json({ error: e.message });
+    insertMany(items);
+
+    // Auto-fill intake gc fields if intake is empty
+    const existing = stmts.getIntake.get(jobId);
+    if (project_info.gc_name && (!existing || !existing.gc_name)) {
+      stmts.upsertIntake.run({
+        job_id:           jobId,
+        doc_id:           existing ? existing.doc_id : null,
+        contract_value:   existing ? existing.contract_value : null,
+        gc_name:          project_info.gc_name,
+        gc_contact_name:  project_info.gc_contact_name || (existing ? existing.gc_contact_name : null),
+        gc_contact_email: project_info.gc_contact_email || (existing ? existing.gc_contact_email : null),
+        location:         project_info.address ? `${project_info.address}, ${project_info.city_state || ''}`.trim() : (existing ? existing.location : null),
+        scope_notes:      existing ? existing.scope_notes : null,
+        start_date:       existing ? existing.start_date : null,
+        end_date:         existing ? existing.end_date : null,
+        confidence:       existing ? existing.confidence : null,
+        status:           existing ? existing.status : 'review',
+      });
+    }
+
+    const summary = stmts.getWorksheetSummary.all(jobId);
+    res.json({ ok: true, item_count: items.length, summary, project_info, cost_codes });
+  } catch (err) {
+    console.error('Pricing parse error:', err);
+    res.status(500).json({ error: err.message });
   }
 });
 
-// DELETE /api/genesis/:jobId/document/:docId — Remove uploaded document
-app.delete('/api/genesis/:jobId/document/:docId', requireAuth, (req, res) => {
+// GET /api/genesis/:jobId/worksheet — Return worksheet items + summary
+app.get('/api/genesis/:jobId/worksheet', requireAuth, (req, res) => {
   const jobId = parseInt(req.params.jobId);
-  const docId = parseInt(req.params.docId);
-  stmts.deleteJobDocument.run(docId);
-  const docs = stmts.getJobDocuments.all(jobId);
-  res.json({ deleted: true, docs });
+  res.json({
+    items:   stmts.getWorksheetItems.all(jobId),
+    summary: stmts.getWorksheetSummary.all(jobId),
+  });
+});
+
+// POST /api/genesis/:jobId/push-to-plexxis — Push budget lines to Plexxis
+app.post('/api/genesis/:jobId/push-to-plexxis', requireAuth, async (req, res) => {
+  const jobId = parseInt(req.params.jobId);
+  const job   = stmts.getJobById.get(jobId);
+  if (!job) return res.status(404).json({ error: 'Job not found' });
+
+  const intake    = stmts.getIntake.get(jobId);
+  const wsItems   = stmts.getWorksheetItems.all(jobId);
+  const jobNumber = job.job_number;
+  if (!jobNumber) return res.status(400).json({ error: 'Job has no Plexxis job number' });
+
+  const { PLEXXIS_BASE_URL, PLEXXIS_API_KEY } = process.env;
+  const headers = { 'Content-Type': 'application/json', 'Authorization': `Bearer ${PLEXXIS_API_KEY}` };
+
+  try {
+    // 1. Create budget header
+    const contractValue = intake ? (intake.contract_value || 0) : 0;
+    const budgetRes = await fetch(`${PLEXXIS_BASE_URL}/budgets_upsert`, {
+      method: 'POST', headers,
+      body: JSON.stringify({ job_number: jobNumber, description: `${job.name} — JRE Genesis`, contract_value: contractValue }),
+    });
+    const budgetData = await budgetRes.json();
+    const budgetId   = budgetData.budget_id || budgetData.id;
+    if (!budgetId) throw new Error(`Budget upsert failed: ${JSON.stringify(budgetData)}`);
+
+    // 2. Push budget detail lines
+    let linesPushed = 0;
+
+    if (wsItems.length > 0) {
+      // PATH A: line-item push from pricing module
+      for (const item of wsItems) {
+        await fetch(`${PLEXXIS_BASE_URL}/budget_details_upsert`, {
+          method: 'POST', headers,
+          body: JSON.stringify({
+            budget_id:    budgetId,
+            cost_code:    item.cost_code,
+            description:  item.description,
+            tab:          item.tab,
+            expense_type: item.expense_type,
+            cost:         item.extended_cost,
+          }),
+        });
+        linesPushed++;
+      }
+    } else {
+      // PATH B: fallback percentage estimates
+      const cv = contractValue;
+      const fallbackLines = [
+        { cost_code: job.division === 'Siding & Trim' ? '07.46.02' : '07.20.02', description: 'Material', tab: 'Material', expense_type: 'Material', cost: cv * 0.44 },
+        { cost_code: job.division === 'Siding & Trim' ? '07.46.00' : '07.20.00', description: 'Equipment', tab: 'Equipment', expense_type: 'Equipment', cost: cv * 0.05 },
+        { cost_code: job.division === 'Siding & Trim' ? '07.46.04' : '07.20.04', description: 'S&T Labor', tab: 'Sub Trades', expense_type: 'Sub-Contract', cost: cv * 0.32 },
+      ];
+      for (const line of fallbackLines) {
+        await fetch(`${PLEXXIS_BASE_URL}/budget_details_upsert`, { method: 'POST', headers, body: JSON.stringify({ budget_id: budgetId, ...line }) });
+        linesPushed++;
+      }
+    }
+
+    stmts.markIntakePushed.run({ plexxis_budget_id: String(budgetId), pushed_by: req.user.display_name, job_id: jobId });
+    res.json({ ok: true, budget_id: budgetId, lines_pushed: linesPushed, mode: wsItems.length > 0 ? 'worksheet' : 'estimates' });
+  } catch (err) {
+    console.error('Push to Plexxis error:', err);
+    res.status(500).json({ error: err.message });
+  }
 });
 
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
