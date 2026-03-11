@@ -2665,6 +2665,7 @@ app.post('/api/bids/:eventId/promote', requireAuth, async (req, res) => {
       event_id:         eventId,
       result:           'Win',
       estimator:        estimator || null,
+      co_estimators:    null,
       division:         division || null,
       estimated_amount: estimated_amount || null,
       board_notes:      null,
