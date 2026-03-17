@@ -697,10 +697,20 @@ app.get('/api/plexxis/reconciliation', requireAuth, async (req, res) => {
       plexxisByNumber[j.job_number] = j;
     });
 
-    const missingFromBoard = plexxisJobs.filter(pj => !boardByNumber[pj.job_number]);
+    // Track B jobs (job_track='B') use internal T&M numbering (526T-XXX) which never
+    // matches Plexxis job numbers — exclude them from the number-based reconciliation.
+    // Plexxis T&M-type jobs are also excluded from "Missing from Board" for the same reason.
+    const isTMNumber = (num) => /^\d{3}T-/.test(num || '');
+
+    const missingFromBoard = plexxisJobs.filter(pj => {
+      if (boardByNumber[pj.job_number]) return false; // matched
+      if (pj.job_type === 'Time & Material') return false; // T&M jobs tracked separately
+      return true;
+    });
 
     const matched = [];
     Object.entries(boardByNumber).forEach(([num, bj]) => {
+      if (bj.job_track === 'B' || isTMNumber(num)) return; // skip Track B
       const pj = plexxisByNumber[num];
       if (pj) {
         matched.push({
@@ -718,7 +728,11 @@ app.get('/api/plexxis/reconciliation', requireAuth, async (req, res) => {
     });
 
     const notInPlexxis = Object.entries(boardByNumber)
-      .filter(([num, bj]) => !plexxisByNumber[num] && bj.status !== 'done')
+      .filter(([num, bj]) => {
+        if (bj.status === 'done') return false;
+        if (bj.job_track === 'B' || isTMNumber(num)) return false; // Track B excluded
+        return !plexxisByNumber[num];
+      })
       .map(([num, bj]) => ({ job_number: num, name: bj.name, status: bj.status, pm: bj.pm, division: bj.division }));
 
     res.json({
