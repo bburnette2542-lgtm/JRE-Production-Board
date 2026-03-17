@@ -169,22 +169,50 @@ app.put('/api/jobs/:id', requireAuth, async (req, res) => {
 app.delete('/api/jobs/:id', requireAuth, requireAdmin, (req, res) => {
   const job = stmts.getJobById.get(req.params.id);
   if (!job) return res.status(404).json({ error: 'Job not found' });
-  db.transaction(() => {
-    const children = db.prepare('SELECT id FROM jobs WHERE parent_id = ?').all(req.params.id);
-    for (const child of children) {
-      db.prepare('DELETE FROM billing_items WHERE job_id = ?').run(child.id);
-      db.prepare('DELETE FROM job_history WHERE job_id = ?').run(child.id);
-      db.prepare('DELETE FROM inbox_suggestions WHERE job_id = ?').run(child.id);
-      db.prepare('UPDATE bids SET linked_job_id = NULL WHERE linked_job_id = ?').run(child.id);
+
+  // Helper: delete all table rows that reference a given job_id.
+  // Explicit cleanup covers every table regardless of whether ON DELETE CASCADE
+  // is active in the production DB (avoids FK failures on legacy schema).
+  function cleanJobRefs(jobId) {
+    // T&M: labor/materials must go before tickets (FK chain)
+    const tickets = db.prepare('SELECT id FROM tm_tickets WHERE job_id = ?').all(jobId);
+    for (const t of tickets) {
+      db.prepare('DELETE FROM tm_ticket_labor    WHERE ticket_id = ?').run(t.id);
+      db.prepare('DELETE FROM tm_ticket_materials WHERE ticket_id = ?').run(t.id);
     }
-    db.prepare('DELETE FROM jobs WHERE parent_id = ?').run(req.params.id);
-    db.prepare('DELETE FROM billing_items WHERE job_id = ?').run(req.params.id);
-    db.prepare('DELETE FROM job_history WHERE job_id = ?').run(req.params.id);
-    db.prepare('DELETE FROM inbox_suggestions WHERE job_id = ?').run(req.params.id);
-    db.prepare('UPDATE bids SET linked_job_id = NULL WHERE linked_job_id = ?').run(req.params.id);
-    stmts.deleteJob.run(req.params.id);
-  })();
-  res.json({ success: true });
+    db.prepare('DELETE FROM tm_tickets          WHERE job_id = ?').run(jobId);
+    db.prepare('DELETE FROM tm_settings         WHERE job_id = ?').run(jobId);
+    // Genesis / intake
+    db.prepare('DELETE FROM genesis_steps        WHERE job_id = ?').run(jobId);
+    db.prepare('DELETE FROM job_worksheet_items  WHERE job_id = ?').run(jobId);
+    db.prepare('DELETE FROM genesis_intake       WHERE job_id = ?').run(jobId);
+    db.prepare('DELETE FROM job_documents        WHERE job_id = ?').run(jobId);
+    // Non-cascade tables
+    db.prepare('DELETE FROM billing_items        WHERE job_id = ?').run(jobId);
+    db.prepare('DELETE FROM job_history          WHERE job_id = ?').run(jobId);
+    db.prepare('DELETE FROM inbox_suggestions    WHERE job_id = ?').run(jobId);
+    db.prepare('UPDATE bids SET linked_job_id = NULL WHERE linked_job_id = ?').run(jobId);
+  }
+
+  try {
+    db.transaction(() => {
+      // 1. Clean all child scope jobs first
+      const children = db.prepare('SELECT id FROM jobs WHERE parent_id = ?').all(req.params.id);
+      for (const child of children) {
+        cleanJobRefs(child.id);
+      }
+      // 2. Delete child job rows (FK references already gone)
+      db.prepare('DELETE FROM jobs WHERE parent_id = ?').run(req.params.id);
+      // 3. Clean parent job references
+      cleanJobRefs(req.params.id);
+      // 4. Delete parent job
+      stmts.deleteJob.run(req.params.id);
+    })();
+    res.json({ success: true });
+  } catch (err) {
+    console.error('Job delete error (id=%s):', req.params.id, err.message);
+    res.status(500).json({ error: err.message });
+  }
 });
 
 app.get('/api/jobs/:id/history', requireAuth, (req, res) => res.json(stmts.getJobHistory.all(req.params.id)));
@@ -2336,30 +2364,40 @@ const GENESIS_STEPS = [
 ];
 
 function _initGenesisSteps(jobId) {
+  let created = 0;
   for (const step of GENESIS_STEPS) {
-    stmts.initGenesisStep.run({
-      job_id:     jobId,
-      step_num:   step.num,
-      step_name:  step.name,
-      step_owner: step.owner,
-    });
+    try {
+      const r = stmts.initGenesisStep.run({
+        job_id:     jobId,
+        step_num:   step.num,
+        step_name:  step.name,
+        step_owner: step.owner,
+      });
+      if (r.changes > 0) created++;
+    } catch (e) {
+      console.error(`_initGenesisSteps: failed on step ${step.num} for job ${jobId}:`, e.message);
+    }
   }
+  console.log(`_initGenesisSteps: job ${jobId} → ${created} steps created`);
+  return created;
 }
 
-// GET /api/genesis/:jobId — Fetch Genesis checklist for a job (auto-inits if missing)
+// GET /api/genesis/:jobId — Fetch Genesis checklist for a job (auto-inits if any steps missing)
 app.get('/api/genesis/:jobId', requireAuth, (req, res) => {
   const jobId = parseInt(req.params.jobId);
   const job = stmts.getJobById.get(jobId);
   if (!job) return res.status(404).json({ error: 'Job not found' });
 
   let steps = stmts.getGenesisSteps.all(jobId);
-  if (!steps.length) {
+  // Always run initGenesisStep — INSERT OR IGNORE means it only creates missing rows
+  if (steps.length < GENESIS_STEPS.length) {
     _initGenesisSteps(jobId);
     steps = stmts.getGenesisSteps.all(jobId);
   }
 
   const completed = steps.filter(s => s.completed).length;
   res.json({ job_id: jobId, steps, completed, total: steps.length, pct: Math.round((completed / steps.length) * 100) });
+});
 });
 
 // PUT /api/genesis/:jobId/steps/:stepNum — Toggle a step complete / incomplete
