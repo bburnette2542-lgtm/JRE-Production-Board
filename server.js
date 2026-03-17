@@ -2398,7 +2398,6 @@ app.get('/api/genesis/:jobId', requireAuth, (req, res) => {
   const completed = steps.filter(s => s.completed).length;
   res.json({ job_id: jobId, steps, completed, total: steps.length, pct: Math.round((completed / steps.length) * 100) });
 });
-});
 
 // PUT /api/genesis/:jobId/steps/:stepNum — Toggle a step complete / incomplete
 app.put('/api/genesis/:jobId/steps/:stepNum', requireAuth, (req, res) => {
