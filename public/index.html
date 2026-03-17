@@ -819,6 +819,7 @@ function GenesisPanel({jobId,apiFetch}){
   const[open,setOpen]=useState(false);
   const[tab,setTab]=useState('checklist');
   const[checkData,setCheckData]=useState(null);
+  const[checkError,setCheckError]=useState(null);
   const[intakeData,setIntakeData]=useState(null);
   const[loading,setLoading]=useState(false);
   const[toggling,setToggling]=useState(null);
@@ -839,9 +840,12 @@ function GenesisPanel({jobId,apiFetch}){
   const[uploadingPricing,setUploadingPricing]=useState(false);
   const[showPreview,setShowPreview]=useState(false);
 
-  async function loadChecklist(){
-    if(checkData)return;
-    try{const r=await apiFetch('/api/genesis/'+jobId);setCheckData(r);}catch(e){console.error(e);}
+  async function loadChecklist(force){
+    // Always re-fetch if forced (retry button), otherwise skip if already loaded
+    if(checkData&&!force)return;
+    setCheckError(null);
+    try{const r=await apiFetch('/api/genesis/'+jobId);setCheckData(r);}
+    catch(e){console.error('Genesis checklist load failed:',e);setCheckError(e.message||'Failed to load checklist');}
   }
   async function loadIntake(){
     if(intakeData)return;
@@ -1226,7 +1230,8 @@ function GenesisPanel({jobId,apiFetch}){
           {/* ── CHECKLIST TAB ── */}
           {tab==='checklist'&&(
             <div style={{backgroundColor:'white'}}>
-              {!checkData&&<div style={{padding:'12px',textAlign:'center',fontSize:11,color:'#9ca3af'}}>Loading…</div>}
+              {!checkData&&!checkError&&<div style={{padding:'12px',textAlign:'center',fontSize:11,color:'#9ca3af'}}>Loading…</div>}
+              {checkError&&<div style={{padding:'12px',textAlign:'center'}}><div style={{fontSize:11,color:'#dc2626',marginBottom:6}}>⚠ {checkError}</div><button onClick={()=>loadChecklist(true)} style={{fontSize:11,padding:'4px 12px',borderRadius:5,border:'1px solid #d1d5db',background:'white',cursor:'pointer'}}>Retry</button></div>}
               {checkData&&checkData.steps.map(step=>{
                 const isDone=!!step.completed;
                 return(
