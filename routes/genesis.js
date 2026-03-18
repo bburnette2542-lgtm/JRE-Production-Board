@@ -873,7 +873,8 @@ Job context: ${jobName}`;
       res.json({ ok: true, budget_id: budgetId, contract_id: contractId || null, lines_pushed: lines.length, mode: wsItems.length > 0 ? 'worksheet' : 'estimates' });
     } catch (err) {
       console.error('Push to Plexxis error:', err);
-      res.status(500).json({ error: safeError(err) });
+      // Always show the real error for push-to-plexxis — admins need to see what Plexxis rejected
+      res.status(500).json({ error: err.message || 'Internal server error' });
     }
   });
 
