@@ -911,7 +911,10 @@ async function apBillDetailsUpsert(payload) {
 }
 
 // Create/update purchase orders.
-// See po_upsert docs for required fields.
+// Required for insert: vendor_code, and either job_id OR warehouse_code (not both)
+// Required for update: po_id
+// Optional: po_date, po_delivery_date, po_type (PO|PO_EQUIP|PO_CLEAN|PO_SUB|PO_MISC),
+//   purchaser_emp_code, requestor_emp_code
 async function poUpsert(payload) {
   return plexxisPost('/po_upsert', payload);
 }
@@ -931,26 +934,37 @@ async function poChangeStatus(payload) {
 }
 
 // Upload a document to a purchase order.
+// Required: po_id, file_data (base64, max 10 MB), reference_date
+// Optional: file_name, description, document_type, ref_doc_type_id, date (alias for reference_date)
 async function poDocumentUpload(payload) {
   return plexxisPost('/po_document_upload', payload);
 }
 
 // Create a PO receipt.
+// Required: po_id
+// Optional: date (defaults to current date)
 async function poReceiptCreate(payload) {
   return plexxisPost('/po_receipt_create', payload);
 }
 
-// Change PO receipt status.
+// Change PO receipt status: POST, UNPOST, LOCK, or UNLOCK.
+// Required: porct_id, action
+// POST/UNPOST for receipts that create GL transactions;
+// LOCK/UNLOCK for receipts that don't.
 async function poReceiptChangeStatus(payload) {
   return plexxisPost('/po_receipt_change_status', payload);
 }
 
-// Update received quantity on a PO receipt.
+// Update received quantity on PO receipt items (single or batch).
+// Required: porct_id, qty, and either porct_detail_id OR po_detail_id
 async function poReceiptUpdateReceivedQty(payload) {
   return plexxisPost('/po_receipt_update_received_qty', payload);
 }
 
-// Create/update vendor records.
+// Create/update vendor records (single or batch).
+// Required for insert: code, name
+// Required for update: code (only changed fields needed)
+// Boolean fields accept true/false or "Y"/"N"/"TRUE"/"FALSE"/"1"/"0"
 async function vendorsUpsert(payload) {
   return plexxisPost('/vendors_upsert', payload);
 }
