@@ -256,8 +256,13 @@ Job context: ${jobName}`;
     const items = [];
     let sort = 0;
 
-    // ── Read cost codes from Quick Reference sheet ──
-    const costCodes = { material: '07.46.02', equipment: '07.46.00' };
+    // ── Read cost codes from Quick Reference sheet (or derive from division) ──
+    const divCodes = divisionHint ? pricingTemplates.getCostCodes(divisionHint) : null;
+    const costCodes = {
+      material:  divCodes ? divCodes.material  : '07.46.02',
+      equipment: divCodes ? divCodes.equipment : '07.46.00',
+    };
+    let costCodesFromQR = false;
     const qrSheet = wb.Sheets['Quick Reference'];
     if (qrSheet) {
       const qrRows = XLSX.utils.sheet_to_json(qrSheet, { header: 1, defval: null });
@@ -265,20 +270,16 @@ Job context: ${jobName}`;
         if (!row) continue;
         const label = String(row[1] || '').trim();
         const val   = String(row[2] || '').trim();
-        if (label === 'Material Cost Code' && val) costCodes.material = val;
-        if (label === 'Equipment Cost Code' && val) costCodes.equipment = val;
+        if (label === 'Material Cost Code' && val) { costCodes.material = val; costCodesFromQR = true; }
+        if (label === 'Equipment Cost Code' && val) { costCodes.equipment = val; costCodesFromQR = true; }
       }
     }
 
     // ── Auto-detect division from cost codes and apply correct defaults ──
-    const detectedDivision = pricingTemplates.detectDivisionFromCostCodes(costCodes.material, costCodes.equipment);
+    const detectedDivision = costCodesFromQR
+      ? pricingTemplates.detectDivisionFromCostCodes(costCodes.material, costCodes.equipment)
+      : null;
     const division = divisionHint || detectedDivision;
-    if (division && !qrSheet) {
-      // No Quick Reference sheet — apply division defaults
-      const divCodes = pricingTemplates.getCostCodes(division);
-      costCodes.material = divCodes.material;
-      costCodes.equipment = divCodes.equipment;
-    }
 
     // ── MATERIAL CALC sheet ──
     const matSheet = wb.Sheets['Material Calc'];
@@ -363,7 +364,7 @@ Job context: ${jobName}`;
     const psSheet = psSheetName ? wb.Sheets[psSheetName] : null;
     if (psSheet) {
       const rows = XLSX.utils.sheet_to_json(psSheet, { header: 1, defval: null });
-      const laborCode = costCodes.material.replace('.02', '.04');
+      const laborCode = (divCodes && divCodes.labor) || costCodes.material.replace(/\.\d{2}$/, '.04');
       const eqpCode = costCodes.equipment;
 
       // Auto-detect column layout: find the header row with "Category" and "Amount"
