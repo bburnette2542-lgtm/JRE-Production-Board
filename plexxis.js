@@ -278,6 +278,61 @@ const getContacts = cached('contacts', async function () {
   return plexxisFetch('/contacts');
 });
 
+// GET /bid_invitations
+// Fields: active_flag, address, architect, architect_email, bid_invitation_id,
+//   bid_invitation_status, building_type, category, city, confidential_flag,
+//   contract_valid_days, country, create_date, drawing_date, estimator,
+//   estimator_email, finish_date, high_risk_flag, hours_type, modified_date,
+//   name, notes, physical_size, postal_code, private_flag, profit_percent,
+//   projected_start_date, province, record_type, reference, related_bid_status,
+//   start_date, stories, structures, suite, union_flag, units
+const getBidInvitations = cached('bid-invitations', async function (filters = {}) {
+  return plexxisFetch('/bid_invitations', filters);
+});
+
+// GET /contact_types
+// Fields: contact_type, contact_type_id, create_date, modified_date
+const getContactTypes = cached('contact-types', async function () {
+  return plexxisFetch('/contact_types');
+});
+
+// GET /contract_statuses
+// Fields: code, contract_status_id, is_allowed_to_be_invoiced,
+//   is_considered_on_hold, is_considered_void, is_included_in_budgets,
+//   is_included_in_open_contracts, name, notes
+const getContractStatuses = cached('contract-statuses', async function () {
+  return plexxisFetch('/contract_statuses');
+});
+
+// GET /job_codes_setup
+const getJobCodesSetup = cached('job-codes-setup', async function () {
+  return plexxisFetch('/job_codes_setup');
+});
+
+// GET /job_contacts
+const getJobContacts = cached('job-contacts', async function (jobNumber = null) {
+  const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
+  return plexxisFetch('/job_contacts', params);
+});
+
+// GET /job_custom_info
+const getJobCustomInfo = cached('job-custom-info', async function (jobNumber = null) {
+  const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
+  return plexxisFetch('/job_custom_info', params);
+});
+
+// GET /job_pm_doc_attachments
+const getJobPMDocAttachments = cached('job-pm-doc-attachments', async function (jobNumber = null) {
+  const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
+  return plexxisFetch('/job_pm_doc_attachments', params);
+});
+
+// GET /job_pm_doc_responses
+const getJobPMDocResponses = cached('job-pm-doc-responses', async function (jobNumber = null) {
+  const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
+  return plexxisFetch('/job_pm_doc_responses', params);
+});
+
 // ═══════════════════════════════════════════════════════
 // ACCOUNTS RECEIVABLE
 // ═══════════════════════════════════════════════════════
@@ -873,6 +928,9 @@ module.exports = {
   getJobSubsections, getJobCodes,
   getJobPMDocs, getJobDocumentRequirements,
   getDivisions, getCostCodes, getContacts,
+  getBidInvitations, getContactTypes, getContractStatuses,
+  getJobCodesSetup, getJobContacts, getJobCustomInfo,
+  getJobPMDocAttachments, getJobPMDocResponses,
   // Accounts Receivable
   getARInvoices, getARInvoiceDetails,
   getARPayments, getARPaymentDetails,
