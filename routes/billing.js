@@ -591,26 +591,5 @@ router.get('/api/sky/queue', requireAuth, (req, res) => {
   }
 });
 
-// ── REFERENCE DATA ──
-router.get('/api/reference', requireAuth, (req, res) => {
-  res.json({
-    divisions: {
-      "Unit Masonry": ["K. Harper", "M. Hennig", "D. Johnson", "J. Thomas", "B. Zhe"],
-      "EIFS/Stucco": ["MC Stucco"],
-      "Siding & Trim": ["S Trim", "ML Exteriors"],
-      "Joint Sealants": ["MC Stucco", "Bankston"],
-      "Stone": ["Stone Quality", "J&J Stoneworks"],
-      "Comm/Res Repairs": ["MC Stucco", "Bankston"],
-      "Air & Water Barrier": ["MC Stucco", "Bankston"],
-      "Package Project": ["K. Harper", "M. Hennig", "D. Johnson", "J. Thomas", "B. Zhe", "MC Stucco", "Bankston", "S Trim", "ML Exteriors", "Stone Quality", "J&J Stoneworks"],
-    },
-    scope_divisions: ["Unit Masonry", "EIFS/Stucco", "Siding & Trim", "Joint Sealants", "Stone", "Comm/Res Repairs", "Air & Water Barrier"],
-    pms: ["Gladwell", "Weaver", "Butner", "Castellanos", "Bankston", "Hunter"],
-    statuses: ["active", "pending", "demobilizing", "delayed", "done"],
-    jre_masonry_crews: ["K. Harper", "M. Hennig", "D. Johnson", "J. Thomas", "B. Zhe"],
-    thomas_labor_types: ["JRE", "MMA"],
-  });
-});
-
 return router;
 };

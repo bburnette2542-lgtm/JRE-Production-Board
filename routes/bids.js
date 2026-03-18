@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const { DIVISION_PREFIX } = require('./plexxis-jobs');
 
 module.exports = function ({ db, stmts, safeError, requireAuth, IS_PROD, getPlexxis, initGenesisSteps }) {
 
@@ -22,18 +23,6 @@ const BIDS_CALENDAR_NAME = 'JRE Bids';
 let _graphToken = null;
 let _graphTokenExpiry = 0;
 let _bidCalendarId = null;
-
-const DIVISION_PREFIX = {
-  'Unit Masonry':                     '1',
-  'Joint Sealants':                   '2',
-  'Fluid-Applied Air Barrier':        '2',
-  'Siding/Misc':                      '3',
-  'EIFS/Stucco':                      '4',
-  'Coatings':                         '4',
-  'Commercial & Residential Repairs': '5',
-  'Stone':                            '6',
-  'Package Project':                  '7',
-};
 
 // ── MS Graph helpers ──
 

@@ -356,12 +356,6 @@ addCol('job_worksheet_items','cost_with_tax','REAL');
 addCol('job_worksheet_items','created_at',"TEXT DEFAULT (datetime('now'))");
 
 // ═══════════════════════════════════════════
-// TRACK B: TIME & MATERIAL TICKET SYSTEM — MIGRATIONS
-// ═══════════════════════════════════════════
-addCol('tm_ticket_labor', 'labor_type', "TEXT DEFAULT 'jre'");   // 'jre' (17.00.01) | 'sub' (17.00.04)
-addCol('tm_tickets', 'work_description', 'TEXT');                  // explicit work description (separate from notes)
-
-// ═══════════════════════════════════════════
 // TRACK B: TIME & MATERIAL TICKET SYSTEM
 // ═══════════════════════════════════════════
 
@@ -410,6 +404,10 @@ db.exec(`
     notes TEXT
   );
 `);
+
+// T&M migrations — must run AFTER the CREATE TABLE block above
+addCol('tm_ticket_labor', 'labor_type', "TEXT DEFAULT 'jre'");   // 'jre' (17.00.01) | 'sub' (17.00.04)
+addCol('tm_tickets', 'work_description', 'TEXT');                  // explicit work description (separate from notes)
 
 // Stone lot billing tracking (invoice billing not exposed via Plexxis DataVerse API)
 db.exec(`CREATE TABLE IF NOT EXISTS stone_lot_billing (
