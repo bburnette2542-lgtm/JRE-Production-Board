@@ -400,6 +400,11 @@ const getCustomers = cached('customers', async function () {
   return Array.from(seen.values()).sort((a, b) => a.name.localeCompare(b.name));
 });
 
+// Customer address records.
+const getCustomerAddresses = cached('customer-addresses', async function (params = {}) {
+  return plexxisFetch('/customer_addresses', params);
+});
+
 const getARProgressBillings = cached('ar-progress-billings', async function (jobNumber = null) {
   const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
   return plexxisFetch('/ar_progress_billings', params);
@@ -1161,7 +1166,7 @@ module.exports = {
   // Accounts Receivable
   getARInvoices, getARInvoiceDetails,
   getARPayments, getARPaymentDetails,
-  getCustomers, getARProgressBillings,
+  getCustomers, getCustomerAddresses, getARProgressBillings,
   // General Ledger / Accounting
   getBranchGroups, getBranches,
   getGLAccounts, getGLAccountBalances, getGLBalanceByFiscalPeriod,
