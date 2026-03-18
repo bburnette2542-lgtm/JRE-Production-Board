@@ -555,12 +555,69 @@ const getEquipmentRates = cached('equipment-rates', async function (params = {})
 });
 
 // ═══════════════════════════════════════════════════════
-// INVENTORY
+// INVENTORY — Views
 // ═══════════════════════════════════════════════════════
 
+// Master item catalog — materials, supplies, parts, consumables.
 const getInventoryItems = cached('inventory-items', async function () {
   // Endpoint is /items (dataverse.items view) — /inventory_items returns 404
   return plexxisFetch('/items');
+});
+
+// Item dimension records (sizes, lengths, etc.).
+const getItemDimensions = cached('item-dimensions', async function (params = {}) {
+  return plexxisFetch('/item_dimensions', params);
+});
+
+// Item dimension package records (packaging UOMs, pieces per package).
+const getItemDimensionPackages = cached('item-dimension-packages', async function (params = {}) {
+  return plexxisFetch('/item_dimension_packages', params);
+});
+
+// Item custom information fields.
+const getItemCustomInfo = cached('item-custom-info', async function (params = {}) {
+  return plexxisFetch('/item_custom_info', params);
+});
+
+// Item property values for assignment via property_id1-6.
+// Filter by type_code to see properties for a specific item type.
+const getItemProperties = cached('item-properties', async function (params = {}) {
+  return plexxisFetch('/item_properties', params);
+});
+
+// Property slot definitions per item type (which slots 1-6 are configured).
+const getItemTypeProperties = cached('item-type-properties', async function (params = {}) {
+  return plexxisFetch('/item_type_properties', params);
+});
+
+// Current inventory levels by item, dimension, warehouse, and section.
+const getInventoryLevels = cached('inventory-levels', async function (params = {}) {
+  return plexxisFetch('/inventory_levels', params);
+});
+
+// Inventory transaction log — receipts, issues, transfers, adjustments, returns.
+const getInventoryTransactions = cached('inventory-transactions', async function (params = {}) {
+  return plexxisFetch('/inventory_transactions', params);
+});
+
+// Inventory signout headers — material signouts, job returns, crew signouts.
+const getInvSignouts = cached('inv-signouts', async function (params = {}) {
+  return plexxisFetch('/inv_signouts', params);
+});
+
+// Inventory signout detail line items.
+const getInvSignoutDetails = cached('inv-signout-details', async function (params = {}) {
+  return plexxisFetch('/inv_signout_details', params);
+});
+
+// Job-specific item pricing with vendor and pricing details.
+const getJobSpecialPricing = cached('job-special-pricing', async function (params = {}) {
+  return plexxisFetch('/job_special_pricing', params);
+});
+
+// Vendor item pricing with discounts and ratings.
+const getVendorItemPricing = cached('vendor-item-pricing', async function (params = {}) {
+  return plexxisFetch('/vendor_item_pricing', params);
 });
 
 const getPurchaseOrders = cached('purchase-orders', async function (jobNumber = null) {
@@ -1346,8 +1403,13 @@ module.exports = {
   getEquipmentProperties, getEquipmentRates,
   // Equipment — Functions
   equipmentLogsUpsert,
-  // Inventory
-  getInventoryItems, getPurchaseOrders,
+  // Inventory — Views
+  getInventoryItems, getItemDimensions, getItemDimensionPackages,
+  getItemCustomInfo, getItemProperties, getItemTypeProperties,
+  getInventoryLevels, getInventoryTransactions,
+  getInvSignouts, getInvSignoutDetails,
+  getJobSpecialPricing, getVendorItemPricing,
+  getPurchaseOrders,
   // Composite
   getUnderperformers, getJobFinancialSummary,
   getUnbilledLots, getStoneSummary,
