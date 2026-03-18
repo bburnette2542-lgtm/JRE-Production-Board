@@ -321,6 +321,14 @@ const getJobCustomInfo = cached('job-custom-info', async function (jobNumber = n
   return plexxisFetch('/job_custom_info', params);
 });
 
+// GET /job_reference_documents
+// Fields: create_date, description, document_type, job_active_flag, job_doc_id,
+//   job_id, job_name, job_number, modified_date, ref_doc_id, ref_doc_type_id, reference_date
+const getJobReferenceDocuments = cached('job-reference-documents', async function (jobNumber = null) {
+  const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
+  return plexxisFetch('/job_reference_documents', params);
+});
+
 // GET /job_pm_doc_attachments
 const getJobPMDocAttachments = cached('job-pm-doc-attachments', async function (jobNumber = null) {
   const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
@@ -930,6 +938,7 @@ module.exports = {
   getDivisions, getCostCodes, getContacts,
   getBidInvitations, getContactTypes, getContractStatuses,
   getJobCodesSetup, getJobContacts, getJobCustomInfo,
+  getJobReferenceDocuments,
   getJobPMDocAttachments, getJobPMDocResponses,
   // Accounts Receivable
   getARInvoices, getARInvoiceDetails,
