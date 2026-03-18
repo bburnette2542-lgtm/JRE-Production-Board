@@ -8,9 +8,10 @@ const PLEXXIS_BASE = 'https://jre.plexxis.software/ords/db1/dataverse';
 let _token = null;
 let _tokenExpiry = 0;
 
-// ── Response cache (5 min TTL) ──
+// ── Response cache (5 min TTL, max 200 entries) ──
 const _cache = {};
 const CACHE_TTL = 5 * 60 * 1000;
+const CACHE_MAX_SIZE = 200;
 
 function cached(key, fn) {
   return async function (...args) {
@@ -18,6 +19,22 @@ function cached(key, fn) {
     const hit = _cache[cacheKey];
     if (hit && Date.now() < hit.expiry) return hit.data;
     const data = await fn(...args);
+    // Evict oldest entries if cache is full
+    const keys = Object.keys(_cache);
+    if (keys.length >= CACHE_MAX_SIZE) {
+      const now = Date.now();
+      // First pass: remove expired entries
+      for (const k of keys) {
+        if (now >= _cache[k].expiry) delete _cache[k];
+      }
+      // If still over limit, remove oldest by expiry
+      const remaining = Object.keys(_cache);
+      if (remaining.length >= CACHE_MAX_SIZE) {
+        remaining.sort((a, b) => _cache[a].expiry - _cache[b].expiry);
+        const toRemove = remaining.slice(0, remaining.length - CACHE_MAX_SIZE + 1);
+        for (const k of toRemove) delete _cache[k];
+      }
+    }
     _cache[cacheKey] = { data, expiry: Date.now() + CACHE_TTL };
     return data;
   };

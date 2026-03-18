@@ -2,7 +2,11 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const { stmts } = require('./db');
 
-const SECRET = process.env.JWT_SECRET || 'jre-production-board-secret-change-me';
+const SECRET = process.env.JWT_SECRET;
+if (!SECRET) {
+  console.error('\n  ⚠  WARNING: JWT_SECRET is not set. Using an insecure default.\n  Set JWT_SECRET in your .env file before deploying to production.\n');
+}
+const JWT_KEY = SECRET || 'jre-production-board-secret-change-me';
 const TOKEN_EXPIRY = '7d';
 
 function hashPassword(password) {
@@ -16,7 +20,7 @@ function verifyPassword(password, hash) {
 function generateToken(user) {
   return jwt.sign(
     { id: user.id, username: user.username, role: user.role, display_name: user.display_name },
-    SECRET,
+    JWT_KEY,
     { expiresIn: TOKEN_EXPIRY }
   );
 }
@@ -30,7 +34,7 @@ function requireAuth(req, res, next) {
 
   try {
     const token = authHeader.split(' ')[1];
-    const decoded = jwt.verify(token, SECRET);
+    const decoded = jwt.verify(token, JWT_KEY);
     req.user = decoded;
     next();
   } catch (err) {

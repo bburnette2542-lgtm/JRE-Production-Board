@@ -13,8 +13,45 @@ app.use(cors());
 app.use(express.json({ limit: '20mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
+// ── RATE LIMITING ──
+function rateLimit({ windowMs = 15 * 60 * 1000, max = 100, message = 'Too many requests' } = {}) {
+  const hits = new Map();
+  // Clean up expired entries every 5 minutes
+  setInterval(() => {
+    const now = Date.now();
+    for (const [key, entry] of hits) {
+      if (now - entry.start > windowMs) hits.delete(key);
+    }
+  }, 5 * 60 * 1000).unref();
+
+  return (req, res, next) => {
+    const key = req.ip || req.connection.remoteAddress;
+    const now = Date.now();
+    const entry = hits.get(key);
+    if (!entry || now - entry.start > windowMs) {
+      hits.set(key, { start: now, count: 1 });
+      return next();
+    }
+    entry.count++;
+    if (entry.count > max) {
+      return res.status(429).json({ error: message });
+    }
+    next();
+  };
+}
+
+// ── ERROR SANITIZATION ──
+const IS_PROD = process.env.NODE_ENV === 'production';
+function safeError(err, fallback = 'Internal server error') {
+  if (IS_PROD) return fallback;
+  return err.message || fallback;
+}
+
+const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, message: 'Too many login attempts. Try again in 15 minutes.' });
+const webhookLimiter = rateLimit({ windowMs: 60 * 1000, max: 30, message: 'Too many webhook requests.' });
+
 // ── AUTH ──
-app.post('/api/login', (req, res) => {
+app.post('/api/login', loginLimiter, (req, res) => {
   const { username, password } = req.body;
   if (!username || !password) return res.status(400).json({ error: 'Username and password required' });
   const user = stmts.getUserByUsername.get(username.toLowerCase());
@@ -57,7 +94,7 @@ app.put('/api/users/:id', requireAuth, requireAdmin, (req, res) => {
     if (password) db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(password), userId);
     res.json(stmts.getUserById.get(userId));
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
 
@@ -68,7 +105,7 @@ app.delete('/api/users/:id', requireAuth, requireAdmin, (req, res) => {
     db.prepare('DELETE FROM users WHERE id = ?').run(userId);
     res.json({ success: true });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
 
@@ -211,7 +248,7 @@ app.delete('/api/jobs/:id', requireAuth, requireAdmin, (req, res) => {
     res.json({ success: true });
   } catch (err) {
     console.error('Job delete error (id=%s):', req.params.id, err.message);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: safeError(err) });
   }
 });
 
@@ -291,7 +328,7 @@ app.get('/api/pipeline', requireAuth, (req, res) => {
 const multer = require('multer');
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
 
-app.post('/api/inbox/webhook', upload.any(), async (req, res) => {
+app.post('/api/inbox/webhook', webhookLimiter, upload.any(), async (req, res) => {
   const webhookSecret = process.env.INBOX_WEBHOOK_SECRET;
   if (webhookSecret && req.query.secret !== webhookSecret && req.headers['x-webhook-secret'] !== webhookSecret) {
     return res.status(403).json({ error: 'Invalid webhook secret' });
@@ -398,9 +435,11 @@ app.post('/api/inbox/suggestions/:id/approve', requireAuth, (req, res) => {
       updateData[suggestion.field_name] = suggestion.suggested_value;
     }
 
-    stmts.logChange.run(job.id, req.user.id, suggestion.field_name, suggestion.current_value, suggestion.suggested_value);
-    stmts.updateJob.run(updateData);
-    stmts.updateSuggestionStatus.run('approved', req.user.id, suggestion.id);
+    db.transaction(() => {
+      stmts.logChange.run(job.id, req.user.id, suggestion.field_name, suggestion.current_value, suggestion.suggested_value);
+      stmts.updateJob.run(updateData);
+      stmts.updateSuggestionStatus.run('approved', req.user.id, suggestion.id);
+    })();
     res.json({ success: true });
   } catch (err) {
     console.error('Approve error:', err);
@@ -538,6 +577,9 @@ app.get('/api/plexxis/stone-summary', requireAuth, async (req, res) => {
 
 
 // ── FEATURE 1A: Job Financials — Budget vs. Actual (legacy route, now proxies getJobFinancialSummary) ──
+// DEBUG routes — only registered in non-production environments
+if (!IS_PROD) {
+
 // DEBUG: raw progress_billing_details — verify field names
 app.get('/api/plexxis/raw-billing-details/:jobNumber', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
@@ -545,7 +587,7 @@ app.get('/api/plexxis/raw-billing-details/:jobNumber', requireAuth, async (req, 
     const data = await plexxis.getJobProgressBillingDetails(req.params.jobNumber);
     res.json({ count: data.length, first: data[0] || null, all_keys: data[0] ? Object.keys(data[0]) : [] });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
 
@@ -574,7 +616,7 @@ app.get('/api/plexxis/raw-stone-debug/:jobNumber', requireAuth, async (req, res)
       }))
     });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
 
@@ -585,7 +627,7 @@ app.post('/api/stone/lots/:jobNumber/:contractRef/billed', requireAuth, (req, re
     stmts.markStoneLotBilled.run(user, req.params.jobNumber, decodeURIComponent(req.params.contractRef));
     res.json({ ok: true });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
 
@@ -594,7 +636,7 @@ app.post('/api/stone/lots/:jobNumber/:contractRef/unbilled', requireAuth, (req, 
     stmts.markStoneLotUnbilled.run(req.params.jobNumber, decodeURIComponent(req.params.contractRef));
     res.json({ ok: true });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
 
@@ -615,7 +657,7 @@ app.get('/api/plexxis/raw-invoice-details/:jobNumber', requireAuth, async (req, 
       totals_by_ref: byRef
     });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
 
@@ -626,7 +668,7 @@ app.get('/api/plexxis/raw-contracts/:jobNumber', requireAuth, async (req, res) =
     const data = await plexxis.getJobContracts(req.params.jobNumber);
     res.json({ count: data.length, all_keys: data[0] ? Object.keys(data[0]) : [], items: data });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
 
@@ -648,7 +690,7 @@ app.get('/api/plexxis/raw-invoice-billings/:jobNumber', requireAuth, async (req,
     }
     res.json(results);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
 
@@ -660,9 +702,11 @@ app.get('/api/plexxis/raw-projections/:jobNumber', requireAuth, async (req, res)
     const data = await plexxis.getJobCostProjections(req.params.jobNumber);
     res.json({ count: data.length, first: data[0] || null, all_keys: data[0] ? Object.keys(data[0]) : [] });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
+
+} // end DEBUG routes
 
 app.get('/api/plexxis/job-financials/:jobNumber', requireAuth, async (req, res) => {
   if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
@@ -769,7 +813,7 @@ app.get('/api/plexxis/job-statuses', requireAuth, async (req, res) => {
     const statuses = await plexxis.getJobStatuses();
     res.json(statuses);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
 
@@ -780,7 +824,7 @@ app.get('/api/plexxis/jobs', requireAuth, async (req, res) => {
     const jobs = await plexxis.getJobs();
     res.json(jobs);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
 
@@ -794,7 +838,7 @@ app.get('/api/plexxis/cost-projections', requireAuth, async (req, res) => {
     const projections = await plexxis.getAllCostProjections();
     res.json(projections);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
 
@@ -805,7 +849,7 @@ app.get('/api/plexxis/cost-projections/:jobNumber', requireAuth, async (req, res
     const projections = await plexxis.getJobCostProjections(req.params.jobNumber);
     res.json(projections);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
 
@@ -816,7 +860,7 @@ app.get('/api/plexxis/budget-vs-actual', requireAuth, async (req, res) => {
     const bva = await plexxis.getAllBudgetVsActual();
     res.json(bva);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
 
@@ -827,7 +871,7 @@ app.get('/api/plexxis/budget-vs-actual/:jobNumber', requireAuth, async (req, res
     const bva = await plexxis.getJobBudgetVsActual(req.params.jobNumber);
     res.json(bva);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
 
@@ -841,7 +885,7 @@ app.get('/api/plexxis/underperformers', requireAuth, async (req, res) => {
     const jobs = await plexxis.getUnderperformers(threshold);
     res.json({ threshold_pct: threshold, count: jobs.length, jobs });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
 
@@ -852,7 +896,7 @@ app.get('/api/plexxis/progress-billings/:jobNumber', requireAuth, async (req, re
     const billings = await plexxis.getJobProgressBillings(req.params.jobNumber);
     res.json(billings);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
 
@@ -865,7 +909,7 @@ app.get('/api/plexxis/progress-billing-details/:jobNumber', requireAuth, async (
     const details = await plexxis.getJobProgressBillingDetails(req.params.jobNumber);
     res.json(details);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
 
@@ -876,7 +920,7 @@ app.get('/api/plexxis/job-subsections/:jobNumber', requireAuth, async (req, res)
     const subsections = await plexxis.getJobSubsections(req.params.jobNumber);
     res.json(subsections);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
 
@@ -887,7 +931,7 @@ app.get('/api/plexxis/pm-docs/:jobNumber', requireAuth, async (req, res) => {
     const docs = await plexxis.getJobPMDocs(req.params.jobNumber);
     res.json(docs);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
 
@@ -898,7 +942,7 @@ app.get('/api/plexxis/ar-invoices', requireAuth, async (req, res) => {
     const invoices = await plexxis.getARInvoices(req.query.jobNumber || null);
     res.json(invoices);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
 
@@ -909,7 +953,7 @@ app.get('/api/plexxis/divisions', requireAuth, async (req, res) => {
     const divisions = await plexxis.getDivisions();
     res.json(divisions);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
 
@@ -1510,7 +1554,7 @@ app.post('/api/billing/cycles', requireAuth, async (req, res) => {
     res.json({ cycle, items: lineItems });
   } catch (err) {
     console.error('Create billing cycle error:', err.message);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: safeError(err) });
   }
 });
 
@@ -1520,7 +1564,7 @@ app.get('/api/billing/cycles', requireAuth, (req, res) => {
     const cycles = stmts.getAllBillingCycles.all();
     res.json(cycles);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: safeError(err) });
   }
 });
 
@@ -1532,7 +1576,7 @@ app.get('/api/billing/cycles/:id', requireAuth, (req, res) => {
     const items = stmts.getBillingItemsByCycle.all(cycle.id);
     res.json({ cycle, items });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: safeError(err) });
   }
 });
 
@@ -1598,7 +1642,7 @@ app.put('/api/billing/cycles/:id', requireAuth, (req, res) => {
     const updatedItems = stmts.getBillingItemsByCycle.all(cycle.id);
     res.json({ cycle: updated, items: updatedItems });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: safeError(err) });
   }
 });
 
@@ -1622,7 +1666,7 @@ app.post('/api/billing/cycles/:id/submit', requireAuth, (req, res) => {
     console.log(`Billing cycle ${cycle.id} submitted — ${advancedCount} jobs advanced to 'billed'`);
     res.json({ success: true, cycle: stmts.getBillingCycle.get(cycle.id), advanced_count: advancedCount });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: safeError(err) });
   }
 });
 
@@ -1635,7 +1679,7 @@ app.delete('/api/billing/cycles/:id', requireAuth, (req, res) => {
     stmts.deleteBillingCycle.run(cycle.id);
     res.json({ success: true });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: safeError(err) });
   }
 });
 
@@ -1672,7 +1716,7 @@ app.put('/api/billing/items/:id', requireAuth, (req, res) => {
     });
     res.json({ success: true, item: stmts.getBillingItem.get(item.id) });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: safeError(err) });
   }
 });
 
@@ -1684,7 +1728,7 @@ app.get('/api/billing/items/:id/sov-lines', requireAuth, (req, res) => {
     const lines = stmts.getBillingSovLinesByItem.all(item.id);
     res.json({ item_id: item.id, job_name: item.job_name, job_number: item.job_number, lines });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: safeError(err) });
   }
 });
 
@@ -1725,7 +1769,7 @@ app.get('/api/sky/queue', requireAuth, (req, res) => {
       }
     });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
 
@@ -1804,7 +1848,7 @@ app.get('/api/plexxis/customers', requireAuth, async (req, res) => {
     res.json(customers);
   } catch (e) {
     console.error('Customers fetch error:', e.message);
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
 
@@ -1920,7 +1964,7 @@ app.post('/api/plexxis/create-job', requireAuth, async (req, res) => {
     res.json({ success: true, job_number, job });
   } catch (e) {
     console.error('create-job error:', e.message);
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: safeError(e) });
   }
 });
 
@@ -2121,7 +2165,7 @@ app.get('/api/bids', requireAuth, async (req, res) => {
     res.json({ bids: merged, graph_connected: MS_GRAPH_ENABLED, count: merged.length });
   } catch (err) {
     console.error('Bids fetch error:', err.message);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: safeError(err) });
   }
 });
 
@@ -2142,7 +2186,7 @@ app.put('/api/bids/:eventId', requireAuth, (req, res) => {
     res.json(stmts.getBid.get(eventId));
   } catch (err) {
     console.error('Bid update error:', err.message);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: safeError(err) });
   }
 });
 
@@ -2293,7 +2337,7 @@ app.post('/api/bids/:eventId/promote', requireAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('Promote bid error:', err.message);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: safeError(err) });
   }
 });
 
@@ -2306,6 +2350,7 @@ app.post('/api/bids/refresh-calendar', requireAuth, (req, res) => {
 });
 
 // DEBUG: Inspect raw Graph responses to diagnose empty calendar
+if (!IS_PROD) {
 app.get('/api/bids/debug', requireAuth, async (req, res) => {
   if (!MS_GRAPH_ENABLED) return res.json({ error: 'Graph not configured' });
   try {
@@ -2352,6 +2397,7 @@ app.get('/api/bids/debug', requireAuth, async (req, res) => {
     res.json({ error: err.message, stack: err.stack });
   }
 });
+} // end bids DEBUG
 
 
 // ═══════════════════════════════════════════════════════════
@@ -2802,7 +2848,7 @@ app.post('/api/genesis/:jobId/upload-pricing', requireAuth, (req, res) => {
     res.json({ ok: true, item_count: items.length, summary, project_info, cost_codes });
   } catch (err) {
     console.error('Pricing parse error:', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: safeError(err) });
   }
 });
 
@@ -3034,7 +3080,7 @@ app.post('/api/genesis/:jobId/push-to-plexxis', requireAuth, async (req, res) =>
     res.json({ ok: true, budget_id: budgetId, lines_pushed: lines.length, mode: wsItems.length > 0 ? 'worksheet' : 'estimates' });
   } catch (err) {
     console.error('Push to Plexxis error:', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: safeError(err) });
   }
 });
 
