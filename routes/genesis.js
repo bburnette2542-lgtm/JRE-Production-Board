@@ -280,6 +280,7 @@ Job context: ${jobName}`;
       ? pricingTemplates.detectDivisionFromCostCodes(costCodes.material, costCodes.equipment)
       : null;
     const division = divisionHint || detectedDivision;
+    const freightCodeGlobal = (divCodes && divCodes.freight) || costCodes.material;
 
     // ── MATERIAL CALC sheet ──
     const matSheet = wb.Sheets['Material Calc'];
@@ -309,7 +310,7 @@ Job context: ${jobName}`;
         });
       }
 
-      // Freight row
+      // Freight row — uses freight-specific cost code (e.g. 07.20.02 for EIFS)
       for (const row of rows) {
         if (!row) continue;
         const col1 = String(row[1] || '').trim();
@@ -320,7 +321,7 @@ Job context: ${jobName}`;
               source: 'Material Calc', category: 'Freight', description: col1,
               qty: null, unit: 'ls', unit_cost: null,
               extended_cost: ext, cost_with_tax: ext,
-              cost_code: costCodes.material, tab: 'MAT', expense_type: 'Material',
+              cost_code: freightCodeGlobal, tab: 'MAT', expense_type: 'Material',
               sort_order: sort++,
             });
           }
@@ -458,12 +459,12 @@ Job context: ${jobName}`;
             sort_order: sort++,
           });
         } else if (/freight|delivery|shipping/i.test(label)) {
-          // Freight → MAT
+          // Freight → MAT with freight-specific cost code
           items.push({
             source: 'Pricing Summary', category: 'Freight', description: label,
             qty: 1, unit: 'LS', unit_cost: amt,
             extended_cost: amt, cost_with_tax: amt,
-            cost_code: costCodes.material, tab: 'MAT', expense_type: 'Material',
+            cost_code: freightCodeGlobal, tab: 'MAT', expense_type: 'Material',
             sort_order: sort++,
           });
         }
