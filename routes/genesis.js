@@ -800,11 +800,11 @@ Job context: ${jobName}`;
         });
       } else {
         const cv   = contractValue;
-        const base = job.division === 'Siding & Trim' ? '07.46' : '07.20';
+        const codes = pricingTemplates.getCostCodes(job.division || 'EIFS/Stucco');
         lines = [
-          { budget_id: budgetId, cost_code: `${base}.02`, description: 'Material',  tab: 'Other Costs', expense_type: 'Material',     cost: Math.round(cv * 0.44) },
-          { budget_id: budgetId, cost_code: `${base}.00`, description: 'Equipment', tab: 'Other Costs', expense_type: 'Equipment',    cost: Math.round(cv * 0.05) },
-          { budget_id: budgetId, cost_code: `${base}.04`, description: 'S&T Labor', tab: 'SUB',         expense_type: 'Sub-Contract', quantity: 1, unit_cost: Math.round(cv * 0.32) },
+          { budget_id: budgetId, cost_code: codes.material,  description: 'Material',  tab: 'Other Costs', expense_type: 'Material',     cost: Math.round(cv * 0.44) },
+          { budget_id: budgetId, cost_code: codes.equipment, description: 'Equipment', tab: 'Other Costs', expense_type: 'Equipment',    cost: Math.round(cv * 0.05) },
+          { budget_id: budgetId, cost_code: codes.labor,     description: 'S&T Labor', tab: 'SUB',         expense_type: 'Sub-Contract', quantity: 1, unit_cost: Math.round(cv * 0.32) },
         ];
       }
 
@@ -846,11 +846,23 @@ Job context: ${jobName}`;
       let contractId = intake?.plexxis_contract_id ? parseInt(intake.plexxis_contract_id) : null;
       if (!contractId) {
         try {
-          // Resolve customer_id (contract_upsert requires numeric customer_id, not customer_code)
+          // contract_upsert requires numeric job_id and customer_id — resolve both
           const customerId = customerCode ? await plexxis.resolveCustomerId(customerCode) : null;
+          // Look up the Plexxis job_id for the job we just created
+          let plexxisJobId = null;
+          try {
+            const plexxisJob = await plexxis.getJobByNumber(jobNumber);
+            if (plexxisJob) plexxisJobId = plexxisJob.job_id;
+          } catch (e) {
+            console.warn('[Genesis] job_id lookup failed:', e.message);
+          }
+          if (!plexxisJobId) {
+            console.warn('[Genesis] Could not resolve job_id for', jobNumber, '— skipping contract creation');
+            throw new Error('Could not resolve Plexxis job_id for contract creation');
+          }
 
           const contractPayload = {
-            job_number:       jobNumber,
+            job_id:           plexxisJobId,
             contract_name:    `${jobNumber} - ${job.name}`,
             contract_type:    'FIXED_PRICE',
             contract_amount:  contractValue,
@@ -864,7 +876,7 @@ Job context: ${jobName}`;
             console.log('[Genesis] Contract created:', contractId);
             // Attach as main contract on the job
             try {
-              await plexxis.jobAttachMainContract({ job_number: jobNumber, contract_id: contractId });
+              await plexxis.jobAttachMainContract({ job_id: plexxisJobId, contract_id: contractId });
               console.log('[Genesis] Main contract attached to job', jobNumber);
             } catch (attachErr) {
               console.warn('[Genesis] jobAttachMainContract failed (non-fatal):', attachErr.message);
