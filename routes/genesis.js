@@ -981,6 +981,16 @@ Job context: ${jobName}`;
     }
   });
 
+  // GET /api/pricing/overview — All jobs with worksheet data (for standalone Pricing view)
+  router.get('/api/pricing/overview', requireAuth, (req, res) => {
+    try {
+      const overview = stmts.getWorksheetOverview.all();
+      res.json({ jobs: overview });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
   return router;
 };
 
