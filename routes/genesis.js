@@ -410,34 +410,35 @@ Job context: ${jobName}`;
 
       console.log('Pricing Summary detected line items:', Object.keys(psAmounts).join(', '));
 
-      // S&T Labor + Burden → SUB (combined into one line)
+      // S&T Labor → SUB (Labor Burden is overhead, not included in budget)
       const stLabor = psAmounts['S&T Labor'] || 0;
-      const laborBurden = psAmounts['Labor Burden'] || 0;
       if (stLabor > 0) {
-        const total = stLabor + laborBurden;
         items.push({
-          source: 'Pricing Summary', category: 'Labor', description: `S&T Labor + Burden${laborBurden > 0 ? ` (burden: $${laborBurden.toLocaleString()})` : ''}`,
-          qty: null, unit: null, unit_cost: null,
-          extended_cost: total, cost_with_tax: total,
+          source: 'Pricing Summary', category: 'Labor', description: 'S&T Labor',
+          qty: 1, unit: 'LS', unit_cost: stLabor,
+          extended_cost: stLabor, cost_with_tax: stLabor,
           cost_code: laborCode, tab: 'SUB', expense_type: 'Sub-Contract',
           sort_order: sort++,
         });
       }
 
-      // Skip labels that are headers, totals, or already handled above
-      const skipLabels = /^(category|direct\s*costs?|subtotal|total|markup|overhead|profit|contract\s*price|key\s*metrics|scenario|rounded|price\s*\/|gross\s*margin|material\s*%|labor\s*%|contingency|subtotal\s*\+|s&t labor|labor burden)$/i;
-      // Also skip the material line since that's parsed from Material Calc sheet
-      const skipMaterial = /materials?\s*\(w\/?\s*tax\)|^materials?$/i;
-
+      // Only import specific direct-cost line items from Pricing Summary.
+      // Skip: headers, totals, subtotals, markup rows, metrics, scenarios,
+      //        Labor Burden (GL/WC overhead), materials (from Material Calc sheet)
       for (const [label, amt] of Object.entries(psAmounts)) {
-        if (skipLabels.test(label)) continue;
-        if (skipMaterial.test(label)) continue;
-        if (label === 'S&T Labor' || label === 'Labor Burden') continue;
         if (amt <= 0) continue;
+        // Skip anything that's a total, subtotal, metric, scenario, or markup row
+        if (/subtotal|total|markup|overhead|profit|contract\s*price|contingency|rounded/i.test(label)) continue;
+        if (/key\s*metrics|scenario|price\s*\/|gross\s*margin|%\s*of\s*direct|labor\s*increase|material.*labor/i.test(label)) continue;
+        // Skip materials (parsed from Material Calc), Labor Burden (overhead), S&T Labor (handled above)
+        if (/materials?\s*\(w\/?\s*tax\)|^materials?$/i.test(label)) continue;
+        if (/^(S&T Labor|Labor Burden|DEFS Labor)$/i.test(label)) continue;
+        // Skip rows that start with + (scenario rows like "+5% Labor Increase")
+        if (label.startsWith('+')) continue;
 
-        // Classify each line by its label
+        // Classify remaining direct-cost line items
         if (/labor/i.test(label)) {
-          // Any labor line → SUB (EIFS Labor, DEFS Labor, Unit Masonry Sub Labor, Stone Veneer Sub Labor, etc.)
+          // Division labor → SUB (EIFS Labor, Unit Masonry Sub Labor, Stone Veneer Sub Labor, etc.)
           items.push({
             source: 'Pricing Summary', category: 'Sub-Labor', description: label,
             qty: 1, unit: 'LS', unit_cost: amt,
@@ -445,8 +446,8 @@ Job context: ${jobName}`;
             cost_code: laborCode, tab: 'SUB', expense_type: 'Sub-Contract',
             sort_order: sort++,
           });
-        } else if (/sub|caulk|sealant|waterproof|barrier/i.test(label)) {
-          // Subcontract work (Caulking Sub, Joint Sealant Sub, etc.) → SUB
+        } else if (/caulk|sealant/i.test(label)) {
+          // Caulking Sub, Joint Sealant Sub → SUB
           items.push({
             source: 'Pricing Summary', category: 'Sub-Labor', description: label,
             qty: 1, unit: 'LS', unit_cost: amt,
