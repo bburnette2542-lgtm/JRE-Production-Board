@@ -1087,6 +1087,91 @@ async function equipmentLogsUpsert(payload) {
 }
 
 // ═══════════════════════════════════════════════════════
+// INVENTORY FUNCTIONS
+// ═══════════════════════════════════════════════════════
+
+// Create an inventory adjustment record.
+// Required: warehouse_code
+// Optional: date (defaults to current date)
+async function invAdjustmentCreate(payload) {
+  return plexxisPost('/inv_adjustment_create', payload);
+}
+
+// Create/update inventory adjustment detail lines (single or batch).
+// Required for insert: inv_adjustment_id, item_id, dimension_id, package_id, qty
+// Required for update: inv_adjustment_detail_id
+// Optional: unit_cost, amount
+async function invAdjustmentDetailsUpsert(payload) {
+  return plexxisPost('/inv_adjustment_details_upsert', payload);
+}
+
+// Change inventory adjustment status: LOCK, UNLOCK, POST, or UNPOST.
+// Required: inv_adjustment_id, action
+// LOCK creates inventory transactions; POST creates GL transactions.
+// Must unpost before unlocking; posting requires GL batch + warehouse.
+async function invAdjustmentChangeStatus(payload) {
+  return plexxisPost('/inv_adjustment_change_status', payload);
+}
+
+// Create/update inventory signout records (single or batch).
+// Required for insert: signout_type (SIGNOUT|JOBRET|CREW), warehouse_id
+// Required for update: inv_signout_id
+// Optional: job_id (for SIGNOUT/JOBRET), crew_id (for CREW),
+//   signout_date, reference, notes
+async function invSignoutUpsert(payload) {
+  return plexxisPost('/inv_signout_upsert', payload);
+}
+
+// Create/update inventory signout detail lines (single or batch).
+// Required for insert: inv_signout_id, item_id, dimension_id, qty
+// Required for update: inv_signout_detail_id
+// Optional: package_id, cost_code, subsection_code, unit_cost
+// Signout must be unlocked to modify details.
+async function invSignoutDetailsUpsert(payload) {
+  return plexxisPost('/inv_signout_details_upsert', payload);
+}
+
+// Change inventory signout status: LOCK, UNLOCK, POST, or UNPOST.
+// Required: inv_signout_id, action
+// Works with signouts, job returns, and crew signouts.
+// Voided documents cannot be modified; must unpost before unlocking.
+async function invSignoutChangeStatus(payload) {
+  return plexxisPost('/inv_signout_change_status', payload);
+}
+
+// Upload a document to an inventory signout (base64, max 10 MB).
+// Required: inv_signout_id, file_data, reference_date
+// Optional: file_name, description, document_type, ref_doc_type_id, date
+async function invSignoutDocumentUpload(payload) {
+  return plexxisPost('/inv_signout_document_upload', payload);
+}
+
+// Create/update item master records (single or batch).
+async function itemsUpsert(payload) {
+  return plexxisPost('/items_upsert', payload);
+}
+
+// Create/update item dimension records (single or batch).
+async function itemDimensionsUpsert(payload) {
+  return plexxisPost('/item_dimensions_upsert', payload);
+}
+
+// Create/update item dimension package records (single or batch).
+async function itemDimensionPackagesUpsert(payload) {
+  return plexxisPost('/item_dimension_packages_upsert', payload);
+}
+
+// Create/update item custom info fields (single or batch).
+async function itemCustomInfoUpsert(payload) {
+  return plexxisPost('/item_custom_info_upsert', payload);
+}
+
+// Create/update vendor item pricing records (single or batch).
+async function vendorItemPricingUpsert(payload) {
+  return plexxisPost('/vendor_item_pricing_upsert', payload);
+}
+
+// ═══════════════════════════════════════════════════════
 // ACCOUNTING FUNCTIONS — GL entry upserts
 // ═══════════════════════════════════════════════════════
 
@@ -1261,6 +1346,12 @@ module.exports = {
   poUpsert, poDetailsUpsert, poChangeStatus,
   poDocumentUpload, poReceiptCreate, poReceiptChangeStatus,
   poReceiptUpdateReceivedQty, vendorsUpsert,
+  // Inventory Functions
+  invAdjustmentCreate, invAdjustmentDetailsUpsert, invAdjustmentChangeStatus,
+  invSignoutUpsert, invSignoutDetailsUpsert, invSignoutChangeStatus,
+  invSignoutDocumentUpload,
+  itemsUpsert, itemDimensionsUpsert, itemDimensionPackagesUpsert,
+  itemCustomInfoUpsert, vendorItemPricingUpsert,
   // Accounting Functions — GL entry upserts
   glEntryUpsert, glEntryDetailsUpsert,
   // Billing — trade-scoped cost
