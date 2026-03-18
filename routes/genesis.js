@@ -654,11 +654,21 @@ Job context: ${jobName}`;
         const gcLabel = intake?.gc_name ? ` for GC "${intake.gc_name}"` : '';
         throw new Error(`Cannot push to Plexxis: no customer match found${gcLabel}. Please set the GC/Owner in Genesis intake.`);
       }
+      // Look up the default branch from Plexxis (hardcoded 'GENERAL' doesn't match)
+      let branchCode = null;
+      try {
+        const branches = await plexxis.getBranches();
+        const items = Array.isArray(branches) ? branches : (branches?.items || []);
+        if (items.length > 0) branchCode = items[0].code || items[0].name;
+      } catch (e) {
+        console.warn('Branch lookup failed:', e.message);
+      }
+      if (!branchCode) throw new Error('Cannot push to Plexxis: no branch found in Plexxis system');
       const jobUpsertPayload = {
         job_number:          jobNumber,
         job_name:            job.name,
         job_type:            'Commercial',
-        branch_name:         'GENERAL',
+        branch:              branchCode,
         customer_code:       customerCode,
         // project_manager intentionally omitted — Plexxis requires exact PM username, not display name
         address1:            intake ? (intake.location || null) : null,
