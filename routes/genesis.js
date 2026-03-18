@@ -353,7 +353,7 @@ Job context: ${jobName}`;
           source: 'Equipment Calc', category: 'Equipment', description,
           qty, unit, unit_cost: unitCost,
           extended_cost: extended, cost_with_tax: extended,
-          cost_code: costCodes.equipment, tab: 'EQP', expense_type: 'Equipment',
+          cost_code: costCodes.equipment, tab: 'EQUIP', expense_type: 'Equipment',
           sort_order: sort++,
         });
       }
@@ -455,7 +455,7 @@ Job context: ${jobName}`;
             source: 'Pricing Summary', category: 'Equipment', description: label,
             qty: 1, unit: 'LS', unit_cost: amt,
             extended_cost: amt, cost_with_tax: amt,
-            cost_code: eqpCode, tab: 'EQP', expense_type: 'Equipment',
+            cost_code: eqpCode, tab: 'EQUIP', expense_type: 'Equipment',
             sort_order: sort++,
           });
         } else if (/freight|delivery|shipping/i.test(label)) {
@@ -680,7 +680,7 @@ Job context: ${jobName}`;
         original_estimate:   contractValue,
       };
 
-      const jobUpsertResp = await plexxis.plexxisPost('/jobs_upsert', jobUpsertPayload);
+      const jobUpsertResp = await plexxis.plexxisPost('/jobs_upsert', { data: [jobUpsertPayload] });
       console.log('[Genesis] jobs_upsert response:', JSON.stringify(jobUpsertResp));
       // Plexxis returns success as string "false", not boolean — check both
       if (jobUpsertResp && (jobUpsertResp.success === false || jobUpsertResp.success === 'false')) {
@@ -737,7 +737,7 @@ Job context: ${jobName}`;
       //   SUB         → quantity + unit_cost
       //   LAB         → quantity + unit_cost
       //   Other Costs → cost (lump sum only — no quantity/unit_cost)
-      //   EQP         → INVALID (use Other Costs with expense_type: 'Equipment')
+      //   EQUIP       → Equipment tab (qty + unit_cost)
 
       // 4. Build detail lines array
       let lines = [];
@@ -747,7 +747,7 @@ Job context: ${jobName}`;
           const isMaterial = expType.toLowerCase() === 'material' ||
                              item.tab === 'MAT' || item.tab === 'Material';
           const isEquip    = expType.toLowerCase() === 'equipment' ||
-                             item.tab === 'EQP' || item.tab === 'EGP' || item.tab === 'Equipment';
+                             item.tab === 'EQP' || item.tab === 'EGP' || item.tab === 'EQUIP' || item.tab === 'Equipment';
           const isSub      = expType.toLowerCase().includes('sub') ||
                              item.tab === 'SUB' || item.tab === 'Sub Trades';
           const isLab      = expType.toLowerCase() === 'labor' || expType.toLowerCase() === 'labour' ||
@@ -765,26 +765,32 @@ Job context: ${jobName}`;
           };
 
           if (isMaterial) {
-            // Try to match against Plexxis inventory for native MAT tab (qty + rate display)
+            // Try to match against Plexxis inventory for enriched MAT tab fields
             const invMatch = itemLookup[item.description.toUpperCase()];
+            const line = {
+              ...base,
+              tab:       'MAT',
+              quantity:  Number(item.qty) > 0 ? Number(item.qty) : 1,
+              unit_cost: Number(item.unit_cost) > 0 ? Number(item.unit_cost) : extCost,
+            };
             if (invMatch) {
-              return {
-                ...base,
-                tab:            'MAT',
-                item_code:      invMatch.item_code,
-                dimension_code: invMatch.dimension_code,
-                uom:            invMatch.uom,
-                quantity:       Number(item.qty) > 0 ? Number(item.qty) : 1,
-                unit_cost:      Number(item.unit_cost) > 0 ? Number(item.unit_cost) : extCost,
-              };
+              line.item_code      = invMatch.item_code;
+              line.dimension_code = invMatch.dimension_code;
+              line.uom            = invMatch.uom;
+            } else {
+              line.uom = item.unit || 'EA';
             }
-            // No inventory match — fall back to Other Costs lump sum
-            return { ...base, tab: 'Other Costs', cost: Math.round(extCost * 100) / 100 };
+            return line;
           }
 
           if (isEquip) {
-            // Equipment always uses Other Costs (EQP tab is invalid in Plexxis)
-            return { ...base, tab: 'Other Costs', cost: Math.round(extCost * 100) / 100 };
+            return {
+              ...base,
+              tab:       'EQUIP',
+              quantity:  Number(item.qty) > 0 ? Number(item.qty) : 1,
+              unit_cost: Number(item.unit_cost) > 0 ? Number(item.unit_cost) : extCost,
+              uom:       item.unit || 'EA',
+            };
           }
 
           if (isSub || isLab) {
@@ -797,16 +803,16 @@ Job context: ${jobName}`;
             };
           }
 
-          // Unknown type — Other Costs fallback
-          return { ...base, tab: 'Other Costs', cost: Math.round(extCost * 100) / 100 };
+          // Unknown type — MAT fallback with quantity/unit_cost
+          return { ...base, tab: 'MAT', quantity: 1, unit_cost: Math.round(extCost * 100) / 100, uom: item.unit || 'EA' };
         });
       } else {
         const cv   = contractValue;
         const codes = pricingTemplates.getCostCodes(job.division || 'EIFS/Stucco');
         lines = [
-          { budget_id: budgetId, cost_code: codes.material,  description: 'Material',  tab: 'Other Costs', expense_type: 'Material',     cost: Math.round(cv * 0.44) },
-          { budget_id: budgetId, cost_code: codes.equipment, description: 'Equipment', tab: 'Other Costs', expense_type: 'Equipment',    cost: Math.round(cv * 0.05) },
-          { budget_id: budgetId, cost_code: codes.labor,     description: 'S&T Labor', tab: 'SUB',         expense_type: 'Sub-Contract', quantity: 1, unit_cost: Math.round(cv * 0.32) },
+          { budget_id: budgetId, cost_code: codes.material,  description: 'Material',  tab: 'MAT',   expense_type: 'Material',     quantity: 1, unit_cost: Math.round(cv * 0.44) },
+          { budget_id: budgetId, cost_code: codes.equipment, description: 'Equipment', tab: 'EQUIP', expense_type: 'Equipment',    quantity: 1, unit_cost: Math.round(cv * 0.05) },
+          { budget_id: budgetId, cost_code: codes.labor,     description: 'S&T Labor', tab: 'SUB',   expense_type: 'Sub-Contract', quantity: 1, unit_cost: Math.round(cv * 0.32) },
         ];
       }
 
@@ -863,17 +869,25 @@ Job context: ${jobName}`;
             throw new Error('Could not resolve Plexxis job_id for contract creation');
           }
 
+          if (!customerId) {
+            console.warn('[Genesis] Could not resolve customer_id for', customerCode, '— skipping contract creation');
+            throw new Error('customer_id is required for contract_upsert');
+          }
+
           const contractPayload = {
             job_id:           plexxisJobId,
+            customer_id:      customerId,
             contract_name:    `${jobNumber} - ${job.name}`,
             contract_type:    'FIXED_PRICE',
             contract_amount:  contractValue,
             status:           'DRAFT',
           };
-          if (customerId) contractPayload.customer_id = customerId;
 
-          const contractResp = await plexxis.contractUpsert(contractPayload);
-          contractId = contractResp?.contract_id || contractResp?.items?.[0]?.contract_id || contractResp?.id;
+          const contractResp = await plexxis.contractUpsert({ data: [contractPayload] });
+          contractId = contractResp?.contract_id
+            || contractResp?.result?.contract_id
+            || contractResp?.items?.[0]?.contract_id
+            || contractResp?.id;
           if (contractId) {
             console.log('[Genesis] Contract created:', contractId);
             // Attach as main contract on the job
