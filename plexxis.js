@@ -423,6 +423,46 @@ const getVendors = cached('vendors', async function () {
 });
 
 // ═══════════════════════════════════════════════════════
+// GENERAL LEDGER / ACCOUNTING
+// ═══════════════════════════════════════════════════════
+
+const getBranchGroups = cached('branch-groups', async function () {
+  return plexxisFetch('/branch_groups');
+});
+
+const getBranches = cached('branches', async function () {
+  return plexxisFetch('/branches');
+});
+
+const getGLAccounts = cached('gl-accounts', async function () {
+  return plexxisFetch('/gl_accounts');
+});
+
+const getGLAccountBalances = cached('gl-account-balances', async function () {
+  return plexxisFetch('/gl_account_balances');
+});
+
+const getGLBalanceByFiscalPeriod = cached('gl-balance-fiscal-period', async function () {
+  return plexxisFetch('/gl_balance_by_fiscal_period');
+});
+
+const getGLTransactions = cached('gl-transactions', async function (filters = {}) {
+  return plexxisFetch('/gl_transactions', filters);
+});
+
+const getGLTransactionsWithPayroll = cached('gl-transactions-payroll', async function (filters = {}) {
+  return plexxisFetch('/gl_transactions_w_payroll', filters);
+});
+
+const getTaxCodes = cached('tax-codes', async function () {
+  return plexxisFetch('/tax_codes');
+});
+
+const getTaxRates = cached('tax-rates', async function () {
+  return plexxisFetch('/tax_rates');
+});
+
+// ═══════════════════════════════════════════════════════
 // PAYROLL
 // ═══════════════════════════════════════════════════════
 
@@ -851,6 +891,24 @@ async function resolveCustomerId(customerCode) {
   return null;
 }
 
+// ═══════════════════════════════════════════════════════
+// ACCOUNTING FUNCTIONS — GL entry upserts
+// ═══════════════════════════════════════════════════════
+
+// Create/update GL entry headers.
+// Required for insert: transaction_date, description
+// Required for update: gl_entry_id
+async function glEntryUpsert(payload) {
+  return plexxisPost('/gl_entry_upsert', payload);
+}
+
+// Create/update GL entry detail lines.
+// Required for insert: gl_entry_id, description, account (gl_account/account_number/account_id), debit_amount or credit_amount
+// Required for update: gl_entry_id + gl_entry_detail_id
+async function glEntryDetailsUpsert(payload) {
+  return plexxisPost('/gl_entry_details_upsert', payload);
+}
+
 // Generate the next sequential job number for a given trade prefix
 // Standard format: {prefix}{YY}-{NNN}  e.g.  526-001
 // T&M format:      {prefix}{YY}T-{NNN} e.g.  526T-001
@@ -967,6 +1025,11 @@ module.exports = {
   getARInvoices, getARInvoiceDetails,
   getARPayments, getARPaymentDetails,
   getCustomers, getARProgressBillings,
+  // General Ledger / Accounting
+  getBranchGroups, getBranches,
+  getGLAccounts, getGLAccountBalances, getGLBalanceByFiscalPeriod,
+  getGLTransactions, getGLTransactionsWithPayroll,
+  getTaxCodes, getTaxRates,
   // Accounts Payable
   getAPInvoices, getAPPayments, getVendors,
   // Payroll
@@ -987,6 +1050,8 @@ module.exports = {
   jobCustomInfoUpsert, jobDocRequirementsUpsert,
   jobReferenceDocumentUpload, jobSpecialPricingUpsert,
   getJobSummary, resolveCustomerId,
+  // Accounting Functions — GL entry upserts
+  glEntryUpsert, glEntryDetailsUpsert,
   // Billing — trade-scoped cost
   getTradeMatCost, getDivisionCostCodePrefixes, DIVISION_COST_CODE_MAP,
 };
