@@ -293,7 +293,7 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 
 
 app.post('/api/inbox/webhook', upload.any(), async (req, res) => {
   const webhookSecret = process.env.INBOX_WEBHOOK_SECRET;
-  if (webhookSecret && req.query.secret !== webhookSecret) {
+  if (webhookSecret && req.query.secret !== webhookSecret && req.headers['x-webhook-secret'] !== webhookSecret) {
     return res.status(403).json({ error: 'Invalid webhook secret' });
   }
   try {
@@ -640,7 +640,7 @@ app.get('/api/plexxis/raw-invoice-billings/:jobNumber', requireAuth, async (req,
     const results = {};
     for (const ep of endpoints) {
       try {
-        const data = await plexxisFetch(ep, { job_number: { $eq: jobNumber } });
+        const data = await plexxisFetch(ep, { job_number: { $eq: req.params.jobNumber } });
         results[ep] = { count: data.length, sample: data[0] || null };
       } catch (e) {
         results[ep] = { error: e.message };
@@ -826,19 +826,6 @@ app.get('/api/plexxis/budget-vs-actual/:jobNumber', requireAuth, async (req, res
   try {
     const bva = await plexxis.getJobBudgetVsActual(req.params.jobNumber);
     res.json(bva);
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-// ── Full financial summary for a single job ──
-// Returns: contract, changes, budget, actual, committed, billed, outstanding,
-//   by_expense_type breakdown, latest billing header info
-app.get('/api/plexxis/job-financial/:jobNumber', requireAuth, async (req, res) => {
-  if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
-  try {
-    const summary = await plexxis.getJobFinancialSummary(req.params.jobNumber);
-    res.json(summary);
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -1097,12 +1084,16 @@ app.post('/api/inventory/counts', requireAuth, (req, res) => {
 });
 
 app.post('/api/inventory/counts/:id/approve', requireAuth, (req, res) => {
-  try { stmts.updateCountStatus.run('approved', req.user.id, req.params.id); res.json({ success: true }); }
+  const id = parseInt(req.params.id);
+  if (isNaN(id)) return res.status(400).json({ error: 'Invalid count id' });
+  try { stmts.updateCountStatus.run('approved', req.user.id, id); res.json({ success: true }); }
   catch (err) { res.status(500).json({ error: 'Failed to approve count' }); }
 });
 
 app.post('/api/inventory/counts/:id/reject', requireAuth, (req, res) => {
-  try { stmts.updateCountStatus.run('rejected', req.user.id, req.params.id); res.json({ success: true }); }
+  const id = parseInt(req.params.id);
+  if (isNaN(id)) return res.status(400).json({ error: 'Invalid count id' });
+  try { stmts.updateCountStatus.run('rejected', req.user.id, id); res.json({ success: true }); }
   catch (err) { res.status(500).json({ error: 'Failed to reject count' }); }
 });
 
@@ -2276,10 +2267,13 @@ app.post('/api/bids/:eventId/promote', requireAuth, async (req, res) => {
 
     _initGenesisSteps(newJobId);
 
+    // Preserve existing co_estimators when promoting (upsertBid would otherwise null them out)
+    const existingBid = stmts.getBid.get(eventId);
     stmts.upsertBid.run({
       event_id:         eventId,
       result:           'Win',
       estimator:        estimator || null,
+      co_estimators:    existingBid ? existingBid.co_estimators : null,
       division:         division || null,
       estimated_amount: estimated_amount || null,
       board_notes:      null,
@@ -2456,9 +2450,10 @@ app.post('/api/genesis/:jobId/init', requireAuth, (req, res) => {
 
 // Helper: call Claude API to extract contract fields from PDF
 async function parseDocumentWithClaude(base64Data, mimeType, jobName) {
-  const fetch = (await import('node-fetch')).default;
-  const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) throw new Error('ANTHROPIC_API_KEY not set');
+  if (!process.env.ANTHROPIC_API_KEY) throw new Error('ANTHROPIC_API_KEY not set');
+
+  const Anthropic = require('@anthropic-ai/sdk');
+  const client = new Anthropic();
 
   const prompt = `You are reviewing a construction subcontract document for James River Exteriors.
 Extract the following fields and return ONLY valid JSON (no markdown, no preamble):
@@ -2485,29 +2480,19 @@ Extract the following fields and return ONLY valid JSON (no markdown, no preambl
 
 Job context: ${jobName}`;
 
-  const response = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-    },
-    body: JSON.stringify({
-      model: 'claude-opus-4-5',
-      max_tokens: 1000,
-      messages: [{
-        role: 'user',
-        content: [
-          { type: 'document', source: { type: 'base64', media_type: mimeType, data: base64Data } },
-          { type: 'text', text: prompt },
-        ],
-      }],
-    }),
+  const response = await client.messages.create({
+    model: 'claude-sonnet-4-20250514',
+    max_tokens: 1000,
+    messages: [{
+      role: 'user',
+      content: [
+        { type: 'document', source: { type: 'base64', media_type: mimeType, data: base64Data } },
+        { type: 'text', text: prompt },
+      ],
+    }],
   });
 
-  if (!response.ok) throw new Error(`Anthropic API error: ${response.status}`);
-  const data = await response.json();
-  const text = data.content.map(b => b.text || '').join('');
+  const text = response.content.map(b => b.text || '').join('');
   const clean = text.replace(/```json|```/g, '').trim();
   return JSON.parse(clean);
 }
@@ -2616,7 +2601,9 @@ app.put('/api/genesis/:jobId/intake', requireAuth, (req, res) => {
 
 // DELETE /api/genesis/:jobId/document/:docId
 app.delete('/api/genesis/:jobId/document/:docId', requireAuth, (req, res) => {
-  stmts.deleteDocument.run(parseInt(req.params.docId));
+  const docId = parseInt(req.params.docId);
+  if (isNaN(docId)) return res.status(400).json({ error: 'Invalid document id' });
+  stmts.deleteDocument.run(docId);
   res.json({ ok: true });
 });
 
