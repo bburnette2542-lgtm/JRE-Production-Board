@@ -8,9 +8,10 @@ const PLEXXIS_BASE = 'https://jre.plexxis.software/ords/db1/dataverse';
 let _token = null;
 let _tokenExpiry = 0;
 
-// ── Response cache (5 min TTL) ──
+// ── Response cache (5 min TTL, max 200 entries) ──
 const _cache = {};
 const CACHE_TTL = 5 * 60 * 1000;
+const CACHE_MAX_SIZE = 200;
 
 function cached(key, fn) {
   return async function (...args) {
@@ -18,6 +19,22 @@ function cached(key, fn) {
     const hit = _cache[cacheKey];
     if (hit && Date.now() < hit.expiry) return hit.data;
     const data = await fn(...args);
+    // Evict oldest entries if cache is full
+    const keys = Object.keys(_cache);
+    if (keys.length >= CACHE_MAX_SIZE) {
+      const now = Date.now();
+      // First pass: remove expired entries
+      for (const k of keys) {
+        if (now >= _cache[k].expiry) delete _cache[k];
+      }
+      // If still over limit, remove oldest by expiry
+      const remaining = Object.keys(_cache);
+      if (remaining.length >= CACHE_MAX_SIZE) {
+        remaining.sort((a, b) => _cache[a].expiry - _cache[b].expiry);
+        const toRemove = remaining.slice(0, remaining.length - CACHE_MAX_SIZE + 1);
+        for (const k of toRemove) delete _cache[k];
+      }
+    }
     _cache[cacheKey] = { data, expiry: Date.now() + CACHE_TTL };
     return data;
   };
@@ -261,6 +278,91 @@ const getContacts = cached('contacts', async function () {
   return plexxisFetch('/contacts');
 });
 
+// GET /bid_invitations
+// Fields: active_flag, address, architect, architect_email, bid_invitation_id,
+//   bid_invitation_status, building_type, category, city, confidential_flag,
+//   contract_valid_days, country, create_date, drawing_date, estimator,
+//   estimator_email, finish_date, high_risk_flag, hours_type, modified_date,
+//   name, notes, physical_size, postal_code, private_flag, profit_percent,
+//   projected_start_date, province, record_type, reference, related_bid_status,
+//   start_date, stories, structures, suite, union_flag, units
+const getBidInvitations = cached('bid-invitations', async function (filters = {}) {
+  return plexxisFetch('/bid_invitations', filters);
+});
+
+// GET /contact_types
+// Fields: contact_type, contact_type_id, create_date, modified_date
+const getContactTypes = cached('contact-types', async function () {
+  return plexxisFetch('/contact_types');
+});
+
+// GET /contract_statuses
+// Fields: code, contract_status_id, is_allowed_to_be_invoiced,
+//   is_considered_on_hold, is_considered_void, is_included_in_budgets,
+//   is_included_in_open_contracts, name, notes
+const getContractStatuses = cached('contract-statuses', async function () {
+  return plexxisFetch('/contract_statuses');
+});
+
+// GET /job_codes_setup
+const getJobCodesSetup = cached('job-codes-setup', async function () {
+  return plexxisFetch('/job_codes_setup');
+});
+
+// GET /job_contacts
+const getJobContacts = cached('job-contacts', async function (jobNumber = null) {
+  const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
+  return plexxisFetch('/job_contacts', params);
+});
+
+// GET /job_custom_info
+const getJobCustomInfo = cached('job-custom-info', async function (jobNumber = null) {
+  const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
+  return plexxisFetch('/job_custom_info', params);
+});
+
+// GET /reference_document_types
+// Fields: allowed_for_employee_documents, allowed_for_job_documents,
+//   allowed_for_paperfree, description, ref_doc_type_id
+const getReferenceDocumentTypes = cached('reference-document-types', async function () {
+  return plexxisFetch('/reference_document_types');
+});
+
+// GET /system_util — labor activity codes for time tracking & job costing
+// Fields: active_flag, code, cost_code, create_date, description, modified_date, sequence
+const getSystemUtil = cached('system-util', async function () {
+  return plexxisFetch('/system_util');
+});
+
+// GET /job_tax_settings
+// Fields: active_flag, default_ar_invoice_tax1_code, default_ar_invoice_tax2_code,
+//   default_purchasing_tax1_code, default_purchasing_tax2_code, default_signout_tax_code,
+//   job_id, job_number, purchasing_*_tax_codes, tax_exempt_flag, use_expense_type_specific_code
+const getJobTaxSettings = cached('job-tax-settings', async function (jobNumber = null) {
+  const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
+  return plexxisFetch('/job_tax_settings', params);
+});
+
+// GET /job_reference_documents
+// Fields: create_date, description, document_type, job_active_flag, job_doc_id,
+//   job_id, job_name, job_number, modified_date, ref_doc_id, ref_doc_type_id, reference_date
+const getJobReferenceDocuments = cached('job-reference-documents', async function (jobNumber = null) {
+  const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
+  return plexxisFetch('/job_reference_documents', params);
+});
+
+// GET /job_pm_doc_attachments
+const getJobPMDocAttachments = cached('job-pm-doc-attachments', async function (jobNumber = null) {
+  const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
+  return plexxisFetch('/job_pm_doc_attachments', params);
+});
+
+// GET /job_pm_doc_responses
+const getJobPMDocResponses = cached('job-pm-doc-responses', async function (jobNumber = null) {
+  const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
+  return plexxisFetch('/job_pm_doc_responses', params);
+});
+
 // ═══════════════════════════════════════════════════════
 // ACCOUNTS RECEIVABLE
 // ═══════════════════════════════════════════════════════
@@ -298,13 +400,18 @@ const getCustomers = cached('customers', async function () {
   return Array.from(seen.values()).sort((a, b) => a.name.localeCompare(b.name));
 });
 
+// Customer address records.
+const getCustomerAddresses = cached('customer-addresses', async function (params = {}) {
+  return plexxisFetch('/customer_addresses', params);
+});
+
 const getARProgressBillings = cached('ar-progress-billings', async function (jobNumber = null) {
   const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
   return plexxisFetch('/ar_progress_billings', params);
 });
 
 // ═══════════════════════════════════════════════════════
-// ACCOUNTS PAYABLE
+// ACCOUNTS PAYABLE — Views
 // ═══════════════════════════════════════════════════════
 
 const getAPInvoices = cached('ap-invoices', async function (jobNumber = null) {
@@ -312,34 +419,322 @@ const getAPInvoices = cached('ap-invoices', async function (jobNumber = null) {
   return plexxisFetch('/ap_invoices', params);
 });
 
+// AP bill headers — vendor invoices, credits, holdbacks with tax/payment status.
+const getAPBills = cached('ap-bills', async function (params = {}) {
+  return plexxisFetch('/ap_bills', params);
+});
+
+// AP bill detail lines — expenses, items, labor, inventory, burden allocations.
+const getAPBillDetails = cached('ap-bill-details', async function (params = {}) {
+  return plexxisFetch('/ap_bill_details', params);
+});
+
 const getAPPayments = cached('ap-payments', async function () {
   return plexxisFetch('/ap_payments');
+});
+
+// AP payment detail line items.
+const getAPPaymentDetails = cached('ap-payment-details', async function (params = {}) {
+  return plexxisFetch('/ap_payment_details', params);
+});
+
+// Expense type classifications.
+const getExpenseTypes = cached('expense-types', async function () {
+  return plexxisFetch('/expense_types');
 });
 
 const getVendors = cached('vendors', async function () {
   return plexxisFetch('/vendors');
 });
 
-// ═══════════════════════════════════════════════════════
-// PAYROLL
-// ═══════════════════════════════════════════════════════
-
-const getEmployees = cached('employees', async function () {
-  return plexxisFetch('/employees');
+// Vendor address records.
+const getVendorAddresses = cached('vendor-addresses', async function (params = {}) {
+  return plexxisFetch('/vendor_addresses', params);
 });
 
+// Purchase orders (AP view — /pos endpoint).
+const getPOs = cached('pos', async function (params = {}) {
+  return plexxisFetch('/pos', params);
+});
+
+// PO detail line items (AP view — /po_details endpoint).
+const getPODetails = cached('po-details', async function (params = {}) {
+  return plexxisFetch('/po_details', params);
+});
+
+// ═══════════════════════════════════════════════════════
+// GENERAL LEDGER / ACCOUNTING
+// ═══════════════════════════════════════════════════════
+
+const getBranchGroups = cached('branch-groups', async function () {
+  return plexxisFetch('/branch_groups');
+});
+
+const getBranches = cached('branches', async function () {
+  return plexxisFetch('/branches');
+});
+
+const getGLAccounts = cached('gl-accounts', async function () {
+  return plexxisFetch('/gl_accounts');
+});
+
+const getGLAccountBalances = cached('gl-account-balances', async function () {
+  return plexxisFetch('/gl_account_balances');
+});
+
+const getGLBalanceByFiscalPeriod = cached('gl-balance-fiscal-period', async function () {
+  return plexxisFetch('/gl_balance_by_fiscal_period');
+});
+
+const getGLTransactions = cached('gl-transactions', async function (filters = {}) {
+  return plexxisFetch('/gl_transactions', filters);
+});
+
+const getGLTransactionsWithPayroll = cached('gl-transactions-payroll', async function (filters = {}) {
+  return plexxisFetch('/gl_transactions_w_payroll', filters);
+});
+
+const getTaxCodes = cached('tax-codes', async function () {
+  return plexxisFetch('/tax_codes');
+});
+
+const getTaxRates = cached('tax-rates', async function () {
+  return plexxisFetch('/tax_rates');
+});
+
+// ═══════════════════════════════════════════════════════
+// PAYROLL — Views
+// ═══════════════════════════════════════════════════════
+
+// Master list of labor activity codes for time tracking and job costing.
+const getActivityCodes = cached('activity-codes', async function (params = {}) {
+  return plexxisFetch('/activity_codes', params);
+});
+
+// Employee records with personal, contact, and payroll information.
+const getEmployees = cached('employees', async function (params = {}) {
+  return plexxisFetch('/employees', params);
+});
+
+// Employee mobile records.
+const getEmployeesMb = cached('employees-mb', async function (params = {}) {
+  return plexxisFetch('/employees_mb', params);
+});
+
+// Employee address records.
+const getEmployeeAddresses = cached('employee-addresses', async function (params = {}) {
+  return plexxisFetch('/employee_addresses', params);
+});
+
+// Employee confidential info (SIN, tax details).
+const getEmployeeConfidentialInfo = cached('employee-confidential-info', async function (params = {}) {
+  return plexxisFetch('/employee_confidential_info', params);
+});
+
+// Employee custom field values.
+const getEmployeeCustomInfo = cached('employee-custom-info', async function (params = {}) {
+  return plexxisFetch('/employee_custom_info', params);
+});
+
+// Employee direct deposit bank account records.
+const getEmployeeDdInfo = cached('employee-dd-info', async function (params = {}) {
+  return plexxisFetch('/employee_dd_info', params);
+});
+
+// Employee document records.
+const getEmployeeDocuments = cached('employee-documents', async function (params = {}) {
+  return plexxisFetch('/employee_documents', params);
+});
+
+// Employee employment history records.
+const getEmployeeEmploymentHistory = cached('employee-employment-history', async function (params = {}) {
+  return plexxisFetch('/employee_employment_history', params);
+});
+
+// Employee payroll item assignments (deductions, benefits, etc.).
+const getEmployeePayrollItems = cached('employee-payroll-items', async function (params = {}) {
+  return plexxisFetch('/employee_payroll_items', params);
+});
+
+// Employee payroll settings (US).
+const getEmployeePayrollSettingUs = cached('employee-payroll-setting-us', async function (params = {}) {
+  return plexxisFetch('/employee_payroll_setting_us', params);
+});
+
+// Employee payroll settings.
+const getEmployeePayrollSettings = cached('employee-payroll-settings', async function (params = {}) {
+  return plexxisFetch('/employee_payroll_settings', params);
+});
+
+// Employee PTO transaction history.
+const getEmployeePtoTransactions = cached('employee-pto-transactions', async function (params = {}) {
+  return plexxisFetch('/employee_pto_transactions', params);
+});
+
+// Employee rate records (hourly/salary, overtime, job cost).
+const getEmployeeRates = cached('employee-rates', async function (params = {}) {
+  return plexxisFetch('/employee_rates', params);
+});
+
+// Job-specific activity codes.
+const getJobActivityCodes = cached('job-activity-codes', async function (params = {}) {
+  return plexxisFetch('/job_activity_codes', params);
+});
+
+// Job certified payroll rates.
+const getJobCprRates = cached('job-cpr-rates', async function (params = {}) {
+  return plexxisFetch('/job_cpr_rates', params);
+});
+
+// Labor expense logs (payroll item expenses — allowances, deductions, etc.).
+const getLaborExpenseLogs = cached('labor-expense-logs', async function (params = {}) {
+  return plexxisFetch('/labor_expense_logs', params);
+});
+
+// Labor time logs (hours, piecework).
+const getLaborTimeLogs = cached('labor-time-logs', async function (params = {}) {
+  return plexxisFetch('/labor_time_logs', params);
+});
+
+// Payroll departments.
+const getPayrollDepartments = cached('payroll-departments', async function (params = {}) {
+  return plexxisFetch('/payroll_departments', params);
+});
+
+// Payroll items (earnings, deductions, benefits).
+const getPayrollItems = cached('payroll-items', async function (params = {}) {
+  return plexxisFetch('/payroll_items', params);
+});
+
+// Time card detail line items.
+const getTimeCardDetails = cached('time-card-details', async function (params = {}) {
+  return plexxisFetch('/time_card_details', params);
+});
+
+// Time card payroll detail records.
+const getTimeCardPayrollDetails = cached('time-card-payroll-details', async function (params = {}) {
+  return plexxisFetch('/time_card_payroll_details', params);
+});
+
+// Time card payroll item records.
+const getTimeCardPayrollItems = cached('time-card-payroll-items', async function (params = {}) {
+  return plexxisFetch('/time_card_payroll_items', params);
+});
+
+// Time card headers.
+const getTimeCards = cached('time-cards', async function (params = {}) {
+  return plexxisFetch('/time_cards', params);
+});
+
+// Legacy alias — kept for backward compat.
 const getTimecards = cached('timecards', async function (jobNumber = null) {
   const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
   return plexxisFetch('/timecards', params);
 });
 
 // ═══════════════════════════════════════════════════════
-// INVENTORY
+// EQUIPMENT — Views
 // ═══════════════════════════════════════════════════════
 
+// Equipment/asset registry — machinery, vehicles, tools, capital assets.
+const getEquipment = cached('equipment', async function (params = {}) {
+  return plexxisFetch('/equipment', params);
+});
+
+// Equipment activity codes.
+const getEquipmentActivityCodes = cached('equipment-activity-codes', async function () {
+  return plexxisFetch('/equipment_activity_codes');
+});
+
+// Equipment custom information fields.
+const getEquipmentCustomInfo = cached('equipment-custom-info', async function (params = {}) {
+  return plexxisFetch('/equipment_custom_info', params);
+});
+
+// Equipment daily work hours by day of week.
+const getEquipmentDailyWorkHours = cached('equipment-daily-work-hours', async function (params = {}) {
+  return plexxisFetch('/equipment_daily_work_hours', params);
+});
+
+// Equipment usage logs — hours, operators, jobs, rates.
+const getEquipmentLogs = cached('equipment-logs', async function (params = {}) {
+  return plexxisFetch('/equipment_logs', params);
+});
+
+// Equipment property key/value pairs.
+const getEquipmentProperties = cached('equipment-properties', async function (params = {}) {
+  return plexxisFetch('/equipment_properties', params);
+});
+
+// Equipment hourly rates and pricing schedules.
+const getEquipmentRates = cached('equipment-rates', async function (params = {}) {
+  return plexxisFetch('/equipment_rates', params);
+});
+
+// ═══════════════════════════════════════════════════════
+// INVENTORY — Views
+// ═══════════════════════════════════════════════════════
+
+// Master item catalog — materials, supplies, parts, consumables.
 const getInventoryItems = cached('inventory-items', async function () {
   // Endpoint is /items (dataverse.items view) — /inventory_items returns 404
   return plexxisFetch('/items');
+});
+
+// Item dimension records (sizes, lengths, etc.).
+const getItemDimensions = cached('item-dimensions', async function (params = {}) {
+  return plexxisFetch('/item_dimensions', params);
+});
+
+// Item dimension package records (packaging UOMs, pieces per package).
+const getItemDimensionPackages = cached('item-dimension-packages', async function (params = {}) {
+  return plexxisFetch('/item_dimension_packages', params);
+});
+
+// Item custom information fields.
+const getItemCustomInfo = cached('item-custom-info', async function (params = {}) {
+  return plexxisFetch('/item_custom_info', params);
+});
+
+// Item property values for assignment via property_id1-6.
+// Filter by type_code to see properties for a specific item type.
+const getItemProperties = cached('item-properties', async function (params = {}) {
+  return plexxisFetch('/item_properties', params);
+});
+
+// Property slot definitions per item type (which slots 1-6 are configured).
+const getItemTypeProperties = cached('item-type-properties', async function (params = {}) {
+  return plexxisFetch('/item_type_properties', params);
+});
+
+// Current inventory levels by item, dimension, warehouse, and section.
+const getInventoryLevels = cached('inventory-levels', async function (params = {}) {
+  return plexxisFetch('/inventory_levels', params);
+});
+
+// Inventory transaction log — receipts, issues, transfers, adjustments, returns.
+const getInventoryTransactions = cached('inventory-transactions', async function (params = {}) {
+  return plexxisFetch('/inventory_transactions', params);
+});
+
+// Inventory signout headers — material signouts, job returns, crew signouts.
+const getInvSignouts = cached('inv-signouts', async function (params = {}) {
+  return plexxisFetch('/inv_signouts', params);
+});
+
+// Inventory signout detail line items.
+const getInvSignoutDetails = cached('inv-signout-details', async function (params = {}) {
+  return plexxisFetch('/inv_signout_details', params);
+});
+
+// Job-specific item pricing with vendor and pricing details.
+const getJobSpecialPricing = cached('job-special-pricing', async function (params = {}) {
+  return plexxisFetch('/job_special_pricing', params);
+});
+
+// Vendor item pricing with discounts and ratings.
+const getVendorItemPricing = cached('vendor-item-pricing', async function (params = {}) {
+  return plexxisFetch('/vendor_item_pricing', params);
 });
 
 const getPurchaseOrders = cached('purchase-orders', async function (jobNumber = null) {
@@ -649,6 +1044,432 @@ async function plexxisPost(endpoint, payload) {
   return resp.json();
 }
 
+// ═══════════════════════════════════════════════════════
+// PM FUNCTION WRAPPERS — named helpers around plexxisPost
+// Docs: DataVerse Project Management - Functions module
+// ═══════════════════════════════════════════════════════
+
+// Create/update job records.  Accepts single object or { data: [...] } for batch.
+async function jobsUpsert(payload) {
+  return plexxisPost('/jobs_upsert', payload);
+}
+
+// Create/update budget headers.
+// Required for insert: budget_type, job_id (or job_number), description
+// Required for update: budget_id (only changed fields needed)
+async function budgetUpsert(payload) {
+  return plexxisPost('/budget_upsert', payload);
+}
+
+// Create/update budget detail lines.
+// Required for insert: budget_id  |  Required for update: budget_detail_id
+// Wrap multiple lines as { data: [...] } for batch.
+async function budgetDetailsUpsert(payload) {
+  return plexxisPost('/budget_details_upsert', payload);
+}
+
+// Create/update contract records.
+// Required for insert: contract_name, job_id, customer_id, contract_amount
+// Required for update: contract_id (only changed fields needed)
+// contract_type: FIXED_PRICE | TIME_MATERIAL | UNIT_PRICE | COST_PLUS
+// status:        DRAFT | PENDING | ACTIVE | COMPLETED | CANCELLED
+async function contractUpsert(payload) {
+  return plexxisPost('/contract_upsert', payload);
+}
+
+// Create/update contract detail lines.
+// Required for insert: contract_id  |  Required for update: contract_detail_id
+// Style-dependent params — Expense Items: limited set; Classic: full set (costs, charges, production).
+// tab: LAB | MAT | EQUIP | DISP | SUB | MISC | OTHER COSTS
+async function contractDetailsUpsert(payload) {
+  return plexxisPost('/contract_details_upsert', payload);
+}
+
+// Change contract status (e.g. DRAFT → ACTIVE).
+async function contractChangeStatus(payload) {
+  return plexxisPost('/contract_change_status', payload);
+}
+
+// Attach a main contract to a job.
+async function jobAttachMainContract(payload) {
+  return plexxisPost('/job_attach_main_contract', payload);
+}
+
+// Create/update contact records.
+// Required for insert: first_name (or name)  |  Required for update: contact_id
+async function contactsUpsert(payload) {
+  return plexxisPost('/contacts_upsert', payload);
+}
+
+// Create/update custom job info fields.
+async function jobCustomInfoUpsert(payload) {
+  return plexxisPost('/job_custom_info_upsert', payload);
+}
+
+// Create/update document requirement tracking records.
+async function jobDocRequirementsUpsert(payload) {
+  return plexxisPost('/job_doc_requirements_upsert', payload);
+}
+
+// Upload a reference document to a job.
+async function jobReferenceDocumentUpload(payload) {
+  return plexxisPost('/job_reference_document_upload', payload);
+}
+
+// Create/update job special pricing records (single or batch).
+// Required for insert: item_id, job_id, vendor_code, pricing_date
+// Required for update: job_special_price_id
+// Optional: unit_cost (default 1), cost_uom, date_based_on (PO_DATE|EST_DELIVERY_DATE)
+async function jobSpecialPricingUpsert(payload) {
+  return plexxisPost('/job_special_pricing_upsert', payload);
+}
+
+// Get job summary (POST endpoint — requires job identification in body).
+async function getJobSummary(payload) {
+  return plexxisPost('/get_job_summary', payload);
+}
+
+// Resolve a customer_code (from /jobs) to a customer_id (required by contract_upsert).
+// Falls back to null if no customer endpoint is available.
+async function resolveCustomerId(customerCode) {
+  if (!customerCode) return null;
+  try {
+    // Try AR customers endpoint first (has customer_id)
+    const customers = await plexxisFetch('/customers', { customer_code: { $eq: customerCode } });
+    if (customers.length > 0) return customers[0].customer_id;
+  } catch (_) {
+    // AR module not in scope — fall back to jobs lookup
+  }
+  try {
+    const jobs = await plexxisFetch('/jobs', { customer_code: { $eq: customerCode } });
+    if (jobs.length > 0) return jobs[0].customer_id || null;
+  } catch (_) {}
+  return null;
+}
+
+// ═══════════════════════════════════════════════════════
+// ACCOUNTS RECEIVABLE FUNCTIONS
+// ═══════════════════════════════════════════════════════
+
+// Create/update customer records (single or batch).
+// Required for insert: code, name
+// Required for update: code (only changed fields needed)
+// Optional: account_status, active_flag, customer_group, default_currency,
+//   holdback_application, holdback_percent, keywords, payment_discount_percent,
+//   payment_method, payment_terms, tax_reg_number
+async function customersUpsert(payload) {
+  return plexxisPost('/customers_upsert', payload);
+}
+
+// Create/update customer address records (single or batch).
+// Required: customer_code, address_type
+// Optional: address1, address2, city, province/state, postal_code/zip_code,
+//   country, phone1, phone2, fax, email, website, intersection, address_notes,
+//   billing_flag, shipping_flag, active_flag
+// Boolean fields accept true/false or "Y"/"N"/"TRUE"/"FALSE"/"1"/"0"
+async function customerAddressesUpsert(payload) {
+  return plexxisPost('/customer_addresses_upsert', payload);
+}
+
+// ═══════════════════════════════════════════════════════
+// ACCOUNTS PAYABLE FUNCTIONS
+// ═══════════════════════════════════════════════════════
+
+// Create/update AP bill headers.
+// Required for insert: vendor, vendor_ref, invoice_date
+// Required for update: ap_bill_id
+// type: BILL | CREDIT | CARD | CHEQUE (default BILL)
+async function apBillUpsert(payload) {
+  return plexxisPost('/ap_bill_upsert', payload);
+}
+
+// Create/update AP bill detail lines.
+// Required for insert: ap_bill_id, tab ('EXP'), amount
+// Required for update: ap_bill_detail_id
+async function apBillDetailsUpsert(payload) {
+  return plexxisPost('/ap_bill_details_upsert', payload);
+}
+
+// Create/update purchase orders.
+// Required for insert: vendor_code, and either job_id OR warehouse_code (not both)
+// Required for update: po_id
+// Optional: po_date, po_delivery_date, po_type (PO|PO_EQUIP|PO_CLEAN|PO_SUB|PO_MISC),
+//   purchaser_emp_code, requestor_emp_code
+async function poUpsert(payload) {
+  return plexxisPost('/po_upsert', payload);
+}
+
+// Create/update PO detail line items.
+// Required for insert: po_id, item_id, dimension_id, qty
+// Required for update: po_detail_id
+async function poDetailsUpsert(payload) {
+  return plexxisPost('/po_details_upsert', payload);
+}
+
+// Change PO status: LOCK, UNLOCK, or CLOSE.
+// Required: po_id, action
+// PO must be locked before it can be closed.
+async function poChangeStatus(payload) {
+  return plexxisPost('/po_change_status', payload);
+}
+
+// Upload a document to a purchase order.
+// Required: po_id, file_data (base64, max 10 MB), reference_date
+// Optional: file_name, description, document_type, ref_doc_type_id, date (alias for reference_date)
+async function poDocumentUpload(payload) {
+  return plexxisPost('/po_document_upload', payload);
+}
+
+// Create a PO receipt.
+// Required: po_id
+// Optional: date (defaults to current date)
+async function poReceiptCreate(payload) {
+  return plexxisPost('/po_receipt_create', payload);
+}
+
+// Change PO receipt status: POST, UNPOST, LOCK, or UNLOCK.
+// Required: porct_id, action
+// POST/UNPOST for receipts that create GL transactions;
+// LOCK/UNLOCK for receipts that don't.
+async function poReceiptChangeStatus(payload) {
+  return plexxisPost('/po_receipt_change_status', payload);
+}
+
+// Update received quantity on PO receipt items (single or batch).
+// Required: porct_id, qty, and either porct_detail_id OR po_detail_id
+async function poReceiptUpdateReceivedQty(payload) {
+  return plexxisPost('/po_receipt_update_received_qty', payload);
+}
+
+// Create/update vendor records (single or batch).
+// Required for insert: code, name
+// Required for update: code (only changed fields needed)
+// Boolean fields accept true/false or "Y"/"N"/"TRUE"/"FALSE"/"1"/"0"
+async function vendorsUpsert(payload) {
+  return plexxisPost('/vendors_upsert', payload);
+}
+
+// ═══════════════════════════════════════════════════════
+// EQUIPMENT FUNCTIONS
+// ═══════════════════════════════════════════════════════
+
+// Create/update equipment time log records (single or batch).
+// Required for insert: log_date, eqp_id, quantity
+// Required for update: time_log_id
+// Optional: job_id/job_number, operator_code/employee_code,
+//   activity_code/labor_code/labour_code, cost_code, rate,
+//   floor_id, subsection_code
+async function equipmentLogsUpsert(payload) {
+  return plexxisPost('/equipment_logs_upsert', payload);
+}
+
+// ═══════════════════════════════════════════════════════
+// INVENTORY FUNCTIONS
+// ═══════════════════════════════════════════════════════
+
+// Create an inventory adjustment record.
+// Required: warehouse_code
+// Optional: date (defaults to current date)
+async function invAdjustmentCreate(payload) {
+  return plexxisPost('/inv_adjustment_create', payload);
+}
+
+// Create/update inventory adjustment detail lines (single or batch).
+// Required for insert: inv_adjustment_id, item_id, dimension_id, package_id, qty
+// Required for update: inv_adjustment_detail_id
+// Optional: unit_cost, amount
+async function invAdjustmentDetailsUpsert(payload) {
+  return plexxisPost('/inv_adjustment_details_upsert', payload);
+}
+
+// Change inventory adjustment status: LOCK, UNLOCK, POST, or UNPOST.
+// Required: inv_adjustment_id, action
+// LOCK creates inventory transactions; POST creates GL transactions.
+// Must unpost before unlocking; posting requires GL batch + warehouse.
+async function invAdjustmentChangeStatus(payload) {
+  return plexxisPost('/inv_adjustment_change_status', payload);
+}
+
+// Create/update inventory signout records (single or batch).
+// Required for insert: signout_type (SIGNOUT|JOBRET|CREW), warehouse_id
+// Required for update: inv_signout_id
+// Optional: job_id (for SIGNOUT/JOBRET), crew_id (for CREW),
+//   signout_date, reference, notes
+async function invSignoutUpsert(payload) {
+  return plexxisPost('/inv_signout_upsert', payload);
+}
+
+// Create/update inventory signout detail lines (single or batch).
+// Required for insert: inv_signout_id, item_id, dimension_id, qty
+// Required for update: inv_signout_detail_id
+// Optional: package_id, cost_code, subsection_code, unit_cost
+// Signout must be unlocked to modify details.
+async function invSignoutDetailsUpsert(payload) {
+  return plexxisPost('/inv_signout_details_upsert', payload);
+}
+
+// Change inventory signout status: LOCK, UNLOCK, POST, or UNPOST.
+// Required: inv_signout_id, action
+// Works with signouts, job returns, and crew signouts.
+// Voided documents cannot be modified; must unpost before unlocking.
+async function invSignoutChangeStatus(payload) {
+  return plexxisPost('/inv_signout_change_status', payload);
+}
+
+// Upload a document to an inventory signout (base64, max 10 MB).
+// Required: inv_signout_id, file_data, reference_date
+// Optional: file_name, description, document_type, ref_doc_type_id, date
+async function invSignoutDocumentUpload(payload) {
+  return plexxisPost('/inv_signout_document_upload', payload);
+}
+
+// Create/update material item master records (single or batch).
+// Required for insert: code, description, type_code, main_uom (or order_unit_of_measure)
+// Required for update: item_id or code
+// Items always created with record_type 'MAT'.
+// Optional: supplier_code, unit_cost, default_cost_code/cost_code, estimating_uom,
+//   manufacturer, notes, is_active, is_non_stock_item, inactive_date, property_id1-6
+async function itemsUpsert(payload) {
+  return plexxisPost('/items_upsert', payload);
+}
+
+// Create/update item dimension records (single or batch).
+// Required for insert: item_id, code (or dimension_code), dimension (or unit),
+//   dimension_uom (or uom)
+// Required for update: dimension_id
+// item_id is immutable after creation.
+// Optional: default_package_uom, default_units_per_pkg, is_active
+async function itemDimensionsUpsert(payload) {
+  return plexxisPost('/item_dimensions_upsert', payload);
+}
+
+// Create/update item dimension package records (single or batch).
+// Required for insert: dimension_id, package_uom, pieces_per_package (>0), is_default
+// Required for update: package_id
+// dimension_id is immutable after creation.
+// Boolean flags (active_flag, default_flag, po_flag, inventory_flag) accept Y/N/1/0/TRUE/FALSE.
+async function itemDimensionPackagesUpsert(payload) {
+  return plexxisPost('/item_dimension_packages_upsert', payload);
+}
+
+// Create/update item custom info fields (single or batch).
+// Required: item identifier (item_id, item_code, or item), field_name, field_value
+// field_name must be defined in Custom_Columns.
+async function itemCustomInfoUpsert(payload) {
+  return plexxisPost('/item_custom_info_upsert', payload);
+}
+
+// Create/update vendor item pricing records (single or batch).
+// Required for insert: item_id, vendor_code, pricing_date
+// Required for update: vendor_item_id
+// Optional: unit_cost (default 1), cost_uom, discount_percent,
+//   rating (A|B|C|D), vendor_item_code
+async function vendorItemPricingUpsert(payload) {
+  return plexxisPost('/vendor_item_pricing_upsert', payload);
+}
+
+// ═══════════════════════════════════════════════════════
+// PAYROLL FUNCTIONS
+// ═══════════════════════════════════════════════════════
+
+// Insert/update activity codes.
+// Required for insert: code, description
+// Required for update: code
+async function activityCodesUpsert(payload) {
+  return plexxisPost('/activity_codes_upsert', payload);
+}
+
+// Insert/update employee records.
+// Required for insert: code, first_name, employee_type, payroll_department
+// Required for update: code
+async function employeesUpsert(payload) {
+  return plexxisPost('/employees_upsert', payload);
+}
+
+// Insert/update employee custom info fields.
+// Required: employee_code (or employee), field_name, field_value
+async function employeeCustomInfoUpsert(payload) {
+  return plexxisPost('/employee_custom_info_upsert', payload);
+}
+
+// Insert/update employee direct deposit bank account records.
+// Required for insert: employee_code, transfer_amount (when FLAT/PERCENT)
+// Required for update: employee_dd_account_id
+async function employeeDdInfoUpsert(payload) {
+  return plexxisPost('/employee_dd_info_upsert', payload);
+}
+
+// Upload a document for an employee (base64-encoded, max 10 MB).
+// Required: employee_code, file_data
+async function employeeDocumentUpload(payload) {
+  return plexxisPost('/employee_document_upload', payload);
+}
+
+// Insert/update employee payroll items (deductions, benefits, etc.).
+// Required for insert: employee_code, payroll_item_id
+// Required for update: employee_payroll_item_id
+async function employeePayrollItemsUpsert(payload) {
+  return plexxisPost('/employee_payroll_items_upsert', payload);
+}
+
+// Insert/update employee rate records (hourly/salary).
+// Required for insert: employee_code, effective_date, one of hourly_rate/annual_salary/use_union_hourly_rate
+// Required for update: uuid OR (employee_code + effective_date + rate type)
+async function employeeRatesUpsert(payload) {
+  return plexxisPost('/employee_rates_upsert', payload);
+}
+
+// Insert/update employee state tax withholding setup.
+// Required for insert: employee_code, state, effective_date
+// Required for update: uuid OR (employee_code + state + effective_date)
+async function employeeTaxSetupUpsert(payload) {
+  return plexxisPost('/employee_tax_setup_upsert', payload);
+}
+
+// Add a manual PTO adjustment for an employee.
+// Required: date, employee_code, hours, and a payroll item field
+async function addEmployeePtoAdjustment(payload) {
+  return plexxisPost('/add_employee_pto_adjustment', payload);
+}
+
+// Retrieve PTO balances for employees as of a specific date.
+// Optional: date, employee_code/employee_codes, payroll_item_id/payroll_item
+async function getEmployeePtoBalances(payload) {
+  return plexxisPost('/get_employee_pto_balances', payload);
+}
+
+// Insert/update labor expense logs (payroll item expenses).
+// Required for insert: log_date, employee_code, payroll_item_code, quantity
+// Required for update: expense_log_id
+async function laborExpenseLogsUpsert(payload) {
+  return plexxisPost('/labor_expense_logs_upsert', payload);
+}
+
+// Insert/update labor time logs (hours/piecework).
+// Required for insert: log_date, employee_code, quantity
+// Required for update: time_log_id
+async function laborTimeLogsUpsert(payload) {
+  return plexxisPost('/labor_time_logs_upsert', payload);
+}
+
+// ═══════════════════════════════════════════════════════
+// ACCOUNTING FUNCTIONS — GL entry upserts
+// ═══════════════════════════════════════════════════════
+
+// Create/update GL entry headers.
+// Required for insert: transaction_date, description
+// Required for update: gl_entry_id
+async function glEntryUpsert(payload) {
+  return plexxisPost('/gl_entry_upsert', payload);
+}
+
+// Create/update GL entry detail lines.
+// Required for insert: gl_entry_id, description, account (gl_account/account_number/account_id), debit_amount or credit_amount
+// Required for update: gl_entry_id + gl_entry_detail_id
+async function glEntryDetailsUpsert(payload) {
+  return plexxisPost('/gl_entry_details_upsert', payload);
+}
+
 // Generate the next sequential job number for a given trade prefix
 // Standard format: {prefix}{YY}-{NNN}  e.g.  526-001
 // T&M format:      {prefix}{YY}T-{NNN} e.g.  526T-001
@@ -756,16 +1577,58 @@ module.exports = {
   getJobSubsections, getJobCodes,
   getJobPMDocs, getJobDocumentRequirements,
   getDivisions, getCostCodes, getContacts,
+  getBidInvitations, getContactTypes, getContractStatuses,
+  getJobCodesSetup, getJobContacts, getJobCustomInfo,
+  getReferenceDocumentTypes, getSystemUtil,
+  getJobTaxSettings, getJobReferenceDocuments,
+  getJobPMDocAttachments, getJobPMDocResponses,
   // Accounts Receivable
   getARInvoices, getARInvoiceDetails,
   getARPayments, getARPaymentDetails,
-  getCustomers, getARProgressBillings,
-  // Accounts Payable
-  getAPInvoices, getAPPayments, getVendors,
-  // Payroll
-  getEmployees, getTimecards,
-  // Inventory
-  getInventoryItems, getPurchaseOrders,
+  getCustomers, getCustomerAddresses, getARProgressBillings,
+  // General Ledger / Accounting
+  getBranchGroups, getBranches,
+  getGLAccounts, getGLAccountBalances, getGLBalanceByFiscalPeriod,
+  getGLTransactions, getGLTransactionsWithPayroll,
+  getTaxCodes, getTaxRates,
+  // Accounts Payable — Views
+  getAPInvoices, getAPBills, getAPBillDetails,
+  getAPPayments, getAPPaymentDetails,
+  getExpenseTypes, getVendors, getVendorAddresses,
+  getPOs, getPODetails,
+  // Payroll — Views
+  getActivityCodes, getEmployees, getEmployeesMb,
+  getEmployeeAddresses, getEmployeeConfidentialInfo,
+  getEmployeeCustomInfo, getEmployeeDdInfo,
+  getEmployeeDocuments, getEmployeeEmploymentHistory,
+  getEmployeePayrollItems, getEmployeePayrollSettingUs,
+  getEmployeePayrollSettings, getEmployeePtoTransactions,
+  getEmployeeRates, getJobActivityCodes, getJobCprRates,
+  getLaborExpenseLogs, getLaborTimeLogs,
+  getPayrollDepartments, getPayrollItems,
+  getTimeCardDetails, getTimeCardPayrollDetails,
+  getTimeCardPayrollItems, getTimeCards,
+  getTimecards,
+  // Payroll — Functions
+  activityCodesUpsert, employeesUpsert,
+  employeeCustomInfoUpsert, employeeDdInfoUpsert,
+  employeeDocumentUpload, employeePayrollItemsUpsert,
+  employeeRatesUpsert, employeeTaxSetupUpsert,
+  addEmployeePtoAdjustment, getEmployeePtoBalances,
+  laborExpenseLogsUpsert, laborTimeLogsUpsert,
+  // Equipment — Views
+  getEquipment, getEquipmentActivityCodes, getEquipmentCustomInfo,
+  getEquipmentDailyWorkHours, getEquipmentLogs,
+  getEquipmentProperties, getEquipmentRates,
+  // Equipment — Functions
+  equipmentLogsUpsert,
+  // Inventory — Views
+  getInventoryItems, getItemDimensions, getItemDimensionPackages,
+  getItemCustomInfo, getItemProperties, getItemTypeProperties,
+  getInventoryLevels, getInventoryTransactions,
+  getInvSignouts, getInvSignoutDetails,
+  getJobSpecialPricing, getVendorItemPricing,
+  getPurchaseOrders,
   // Composite
   getUnderperformers, getJobFinancialSummary,
   getUnbilledLots, getStoneSummary,
@@ -773,6 +1636,28 @@ module.exports = {
   clearCache,
   // Write / Job Creation
   plexxisPost, getNextJobNumber, getJobByNumber, detectTrackFromJobType,
+  // PM Functions — named upsert wrappers
+  jobsUpsert, budgetUpsert, budgetDetailsUpsert,
+  contractUpsert, contractDetailsUpsert, contractChangeStatus,
+  jobAttachMainContract, contactsUpsert,
+  jobCustomInfoUpsert, jobDocRequirementsUpsert,
+  jobReferenceDocumentUpload, jobSpecialPricingUpsert,
+  getJobSummary, resolveCustomerId,
+  // AR Functions
+  customersUpsert, customerAddressesUpsert,
+  // AP Functions
+  apBillUpsert, apBillDetailsUpsert,
+  poUpsert, poDetailsUpsert, poChangeStatus,
+  poDocumentUpload, poReceiptCreate, poReceiptChangeStatus,
+  poReceiptUpdateReceivedQty, vendorsUpsert,
+  // Inventory Functions
+  invAdjustmentCreate, invAdjustmentDetailsUpsert, invAdjustmentChangeStatus,
+  invSignoutUpsert, invSignoutDetailsUpsert, invSignoutChangeStatus,
+  invSignoutDocumentUpload,
+  itemsUpsert, itemDimensionsUpsert, itemDimensionPackagesUpsert,
+  itemCustomInfoUpsert, vendorItemPricingUpsert,
+  // Accounting Functions — GL entry upserts
+  glEntryUpsert, glEntryDetailsUpsert,
   // Billing — trade-scoped cost
   getTradeMatCost, getDivisionCostCodePrefixes, DIVISION_COST_CODE_MAP,
 };

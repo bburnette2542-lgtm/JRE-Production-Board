@@ -289,6 +289,28 @@ db.exec(`
     created_at TEXT DEFAULT (datetime('now'))
   );
 
+  -- ═══════════════════════════════════════════
+  -- BILLING SOV LINE DETAIL
+  -- ═══════════════════════════════════════════
+
+  CREATE TABLE IF NOT EXISTS billing_sov_lines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    cycle_id INTEGER NOT NULL REFERENCES billing_cycles(id) ON DELETE CASCADE,
+    item_id INTEGER NOT NULL REFERENCES billing_items(id) ON DELETE CASCADE,
+    job_id INTEGER NOT NULL REFERENCES jobs(id),
+    job_number TEXT,
+    pb_detail_id INTEGER,
+    seq INTEGER,
+    group_name TEXT,
+    description TEXT,
+    contract_ref TEXT,
+    contract_type TEXT,
+    total_subcontract REAL DEFAULT 0,
+    total_approved REAL DEFAULT 0,
+    outstanding_amount REAL DEFAULT 0,
+    billable_amount REAL DEFAULT 0
+  );
+
   -- Sync log -- tracks when data was last pulled from Fishbowl
   CREATE TABLE IF NOT EXISTS fb_sync_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -329,14 +351,9 @@ addCol('genesis_intake','plexxis_budget_id','TEXT');
 addCol('genesis_intake','pushed_at','TEXT');
 addCol('genesis_intake','pushed_by','TEXT');
 addCol('genesis_intake','updated_at',"TEXT DEFAULT (datetime('now'))");
+addCol('genesis_intake','plexxis_contract_id','TEXT');
 addCol('job_worksheet_items','cost_with_tax','REAL');
 addCol('job_worksheet_items','created_at',"TEXT DEFAULT (datetime('now'))");
-
-// ═══════════════════════════════════════════
-// TRACK B: TIME & MATERIAL TICKET SYSTEM — MIGRATIONS
-// ═══════════════════════════════════════════
-addCol('tm_ticket_labor', 'labor_type', "TEXT DEFAULT 'jre'");   // 'jre' (17.00.01) | 'sub' (17.00.04)
-addCol('tm_tickets', 'work_description', 'TEXT');                  // explicit work description (separate from notes)
 
 // ═══════════════════════════════════════════
 // TRACK B: TIME & MATERIAL TICKET SYSTEM
@@ -387,6 +404,10 @@ db.exec(`
     notes TEXT
   );
 `);
+
+// T&M migrations — must run AFTER the CREATE TABLE block above
+addCol('tm_ticket_labor', 'labor_type', "TEXT DEFAULT 'jre'");   // 'jre' (17.00.01) | 'sub' (17.00.04)
+addCol('tm_tickets', 'work_description', 'TEXT');                  // explicit work description (separate from notes)
 
 // Stone lot billing tracking (invoice billing not exposed via Plexxis DataVerse API)
 db.exec(`CREATE TABLE IF NOT EXISTS stone_lot_billing (
@@ -537,6 +558,13 @@ const stmts = {
   getBillingItem: db.prepare('SELECT * FROM billing_items WHERE id = ?'),
   deleteBillingItemsByCycle: db.prepare('DELETE FROM billing_items WHERE cycle_id = ?'),
 
+  // Billing SOV Lines
+  createBillingSovLine: db.prepare(`INSERT INTO billing_sov_lines (cycle_id, item_id, job_id, job_number, pb_detail_id, seq, group_name, description, contract_ref, contract_type, total_subcontract, total_approved, outstanding_amount, billable_amount)
+    VALUES (@cycle_id, @item_id, @job_id, @job_number, @pb_detail_id, @seq, @group_name, @description, @contract_ref, @contract_type, @total_subcontract, @total_approved, @outstanding_amount, @billable_amount)`),
+  getBillingSovLinesByItem: db.prepare('SELECT * FROM billing_sov_lines WHERE item_id = ? ORDER BY seq, id'),
+  updateBillingSovLine: db.prepare('UPDATE billing_sov_lines SET billable_amount = @billable_amount WHERE id = @id'),
+  deleteBillingSovLinesByCycle: db.prepare('DELETE FROM billing_sov_lines WHERE cycle_id = ?'),
+
   // ═══ BIDS ═══
   getBid: db.prepare('SELECT * FROM bids WHERE event_id = ?'),
   getAllBids: db.prepare('SELECT * FROM bids ORDER BY created_at DESC'),
@@ -591,7 +619,7 @@ const stmts = {
       doc_id=@doc_id, contract_value=@contract_value, gc_name=@gc_name, gc_contact_name=@gc_contact_name,
       gc_contact_email=@gc_contact_email, location=@location, scope_notes=@scope_notes,
       start_date=@start_date, end_date=@end_date, confidence=@confidence, status=@status, updated_at=datetime('now')`),
-  markIntakePushed: db.prepare(`UPDATE genesis_intake SET plexxis_budget_id=@plexxis_budget_id, pushed_at=datetime('now'), pushed_by=@pushed_by, status='pushed', updated_at=datetime('now') WHERE job_id=@job_id`),
+  markIntakePushed: db.prepare(`UPDATE genesis_intake SET plexxis_budget_id=@plexxis_budget_id, plexxis_contract_id=@plexxis_contract_id, pushed_at=datetime('now'), pushed_by=@pushed_by, status='pushed', updated_at=datetime('now') WHERE job_id=@job_id`),
 
   // ═══ JOB WORKSHEET ITEMS ═══
   insertWorksheetItem: db.prepare(`INSERT INTO job_worksheet_items (job_id, source, category, description, qty, unit, unit_cost, extended_cost, cost_with_tax, cost_code, tab, expense_type, sort_order)
@@ -599,6 +627,7 @@ const stmts = {
   getWorksheetItems: db.prepare('SELECT * FROM job_worksheet_items WHERE job_id = ? ORDER BY sort_order, id'),
   deleteWorksheetItems: db.prepare('DELETE FROM job_worksheet_items WHERE job_id = ?'),
   getWorksheetSummary: db.prepare(`SELECT cost_code, tab, expense_type, COUNT(*) as line_count, SUM(extended_cost) as total_cost, SUM(COALESCE(cost_with_tax, extended_cost)) as total_with_tax FROM job_worksheet_items WHERE job_id = ? GROUP BY cost_code ORDER BY cost_code`),
+  getWorksheetOverview: db.prepare(`SELECT w.job_id, j.name as job_name, j.division, j.pm, j.status, j.job_number, b.event_id as bid_event_id, b.result as bid_result, COUNT(*) as line_count, SUM(w.extended_cost) as total_cost, MAX(w.created_at) as last_updated FROM job_worksheet_items w JOIN jobs j ON w.job_id=j.id LEFT JOIN bids b ON b.linked_job_id=j.id GROUP BY w.job_id ORDER BY MAX(w.created_at) DESC`),
 
   getStagedJobs: db.prepare(`SELECT * FROM jobs WHERE material_status IN ('staged','received','ordered') AND status IN ('active','pending','delayed','demobilizing') ORDER BY division, name`),
   // Billing engine gate: only jobs where material is physically ordered, received, or staged at Sky.

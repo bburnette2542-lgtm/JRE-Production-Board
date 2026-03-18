@@ -1,0 +1,233 @@
+const express = require('express');
+const router = express.Router();
+
+module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, getPlexxis }) {
+
+  router.get('/api/jobs', requireAuth, (req, res) => {
+    const jobs = stmts.getAllJobs.all();
+    const result = jobs.map(j => {
+      if (j.division === 'Package Project') {
+        const scopes = stmts.getJobScopes.all(j.id);
+        return { ...j, scopes };
+      }
+      return { ...j, scopes: [] };
+    });
+    res.json(result);
+  });
+
+  router.get('/api/jobs/flat', requireAuth, (req, res) => {
+    res.json(stmts.getAllJobsFlat.all());
+  });
+
+  router.get('/api/jobs/:id', requireAuth, (req, res) => {
+    const job = stmts.getJobById.get(req.params.id);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+    if (job.division === 'Package Project') {
+      job.scopes = stmts.getJobScopes.all(job.id);
+    }
+    res.json(job);
+  });
+
+  router.post('/api/jobs', requireAuth, (req, res) => {
+    const { name, location, division, crew, labor_type, pm, site_super, status, start_date, end_date, progress, notes, next_milestone, parent_id, job_number, material_status, material_path, job_track } = req.body;
+    if (!name || !division || !pm || !start_date || !end_date) return res.status(400).json({ error: 'Name, division, PM, start and end date required' });
+    try {
+      const result = stmts.createJob.run({
+        name, location: location||null, division, crew: crew||null, labor_type: labor_type||null,
+        pm, site_super: site_super||null, status: status||'pending', start_date, end_date,
+        progress: progress||0, notes: notes||null, next_milestone: next_milestone||null,
+        parent_id: parent_id||null, created_by: req.user.id, job_number: job_number||null,
+        material_status: material_status||'not_started', material_path: material_path||null,
+        job_track: job_track||'A',
+      });
+      const job = stmts.getJobById.get(result.lastInsertRowid);
+      res.json(job);
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to create job' });
+    }
+  });
+
+  router.put('/api/jobs/:id', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    const existing = stmts.getJobById.get(req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Job not found' });
+    if (req.user.role !== 'admin' && existing.pm !== req.user.display_name)
+      return res.status(403).json({ error: 'You can only edit jobs assigned to you' });
+
+    const { name, location, division, crew, labor_type, pm, site_super, status, start_date, end_date, progress, notes, next_milestone, job_number, material_status, material_path } = req.body;
+
+    const fields = { name, location, division, crew, labor_type, pm, site_super, status, start_date, end_date, progress: String(progress), notes, next_milestone, job_number, material_status, material_path };
+    const existingF = { name:existing.name, location:existing.location, division:existing.division, crew:existing.crew, labor_type:existing.labor_type, pm:existing.pm, site_super:existing.site_super, status:existing.status, start_date:existing.start_date, end_date:existing.end_date, progress:String(existing.progress), notes:existing.notes, next_milestone:existing.next_milestone, job_number:existing.job_number, material_status:existing.material_status, material_path:existing.material_path };
+
+    db.transaction(() => {
+      for (const [f, nv] of Object.entries(fields)) {
+        if (String(nv||'') !== String(existingF[f]||''))
+          stmts.logChange.run(existing.id, req.user.id, f, existingF[f]||null, nv||null);
+      }
+    })();
+
+    // Auto-detect track from Plexxis when job_number is newly set or changed
+    let job_track = existing.job_track || 'A';
+    const jobNumberChanged = job_number && job_number !== existing.job_number;
+    if (jobNumberChanged && plexxis) {
+      try {
+        const plexxisJob = await plexxis.getJobByNumber(job_number);
+        if (plexxisJob) {
+          job_track = plexxis.detectTrackFromJobType(plexxisJob.job_type);
+          console.log(`Track auto-detected for ${job_number}: ${plexxisJob.job_type} → Track ${job_track}`);
+        }
+      } catch (e) {
+        console.warn(`Track detection failed for ${job_number}: ${e.message}`);
+      }
+    }
+
+    try {
+      stmts.updateJob.run({
+        id: parseInt(req.params.id), name, location: location||null, division, crew: crew||null,
+        labor_type: labor_type||null, pm, site_super: site_super||null, status, start_date, end_date,
+        progress: progress||0, notes: notes||null, next_milestone: next_milestone||null, job_number: job_number||null,
+        material_status: material_status||existing.material_status||'not_started', material_path: material_path||existing.material_path||null,
+        job_track,
+      });
+      res.json(stmts.getJobById.get(req.params.id));
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to update job' });
+    }
+  });
+
+  router.delete('/api/jobs/:id', requireAuth, requireAdmin, (req, res) => {
+    const job = stmts.getJobById.get(req.params.id);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+
+    function cleanJobRefs(jobId) {
+      const tickets = db.prepare('SELECT id FROM tm_tickets WHERE job_id = ?').all(jobId);
+      for (const t of tickets) {
+        db.prepare('DELETE FROM tm_ticket_labor    WHERE ticket_id = ?').run(t.id);
+        db.prepare('DELETE FROM tm_ticket_materials WHERE ticket_id = ?').run(t.id);
+      }
+      db.prepare('DELETE FROM tm_tickets          WHERE job_id = ?').run(jobId);
+      db.prepare('DELETE FROM tm_settings         WHERE job_id = ?').run(jobId);
+      db.prepare('DELETE FROM genesis_steps        WHERE job_id = ?').run(jobId);
+      db.prepare('DELETE FROM job_worksheet_items  WHERE job_id = ?').run(jobId);
+      db.prepare('DELETE FROM genesis_intake       WHERE job_id = ?').run(jobId);
+      db.prepare('DELETE FROM job_documents        WHERE job_id = ?').run(jobId);
+      db.prepare('DELETE FROM billing_items        WHERE job_id = ?').run(jobId);
+      db.prepare('DELETE FROM job_history          WHERE job_id = ?').run(jobId);
+      db.prepare('DELETE FROM inbox_suggestions    WHERE job_id = ?').run(jobId);
+      db.prepare('UPDATE bids SET linked_job_id = NULL WHERE linked_job_id = ?').run(jobId);
+    }
+
+    try {
+      db.transaction(() => {
+        const children = db.prepare('SELECT id FROM jobs WHERE parent_id = ?').all(req.params.id);
+        for (const child of children) {
+          cleanJobRefs(child.id);
+        }
+        db.prepare('DELETE FROM jobs WHERE parent_id = ?').run(req.params.id);
+        cleanJobRefs(req.params.id);
+        stmts.deleteJob.run(req.params.id);
+      })();
+      res.json({ success: true });
+    } catch (err) {
+      console.error('Job delete error (id=%s):', req.params.id, err.message);
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  router.get('/api/jobs/:id/history', requireAuth, (req, res) => res.json(stmts.getJobHistory.all(req.params.id)));
+
+  // ── MATERIAL PIPELINE ──
+  router.put('/api/jobs/:id/material', requireAuth, (req, res) => {
+    const job = stmts.getJobById.get(req.params.id);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+    if (req.user.role !== 'admin' && job.pm !== req.user.display_name)
+      return res.status(403).json({ error: 'You can only update jobs assigned to you' });
+
+    const { material_status, material_path } = req.body;
+    const now = new Date().toISOString().split('T')[0];
+
+    const dates = {
+      submittal_sent_date: job.submittal_sent_date,
+      submittal_approved_date: job.submittal_approved_date,
+      queued_date: job.queued_date,
+      released_date: job.released_date,
+    };
+
+    if (material_status === 'submittals_sent' && !dates.submittal_sent_date) dates.submittal_sent_date = now;
+    if (material_status === 'approved' && !dates.submittal_approved_date) dates.submittal_approved_date = now;
+    if (material_status === 'queued' && !dates.queued_date) dates.queued_date = now;
+    if (material_status === 'released' && !dates.released_date) dates.released_date = now;
+
+    try {
+      if (material_status && material_status !== job.material_status) {
+        stmts.logChange.run(job.id, req.user.id, 'material_status', job.material_status || 'not_started', material_status);
+      }
+      if (material_path && material_path !== job.material_path) {
+        stmts.logChange.run(job.id, req.user.id, 'material_path', job.material_path || null, material_path);
+      }
+
+      stmts.updateMaterialStatus.run({
+        id: job.id,
+        material_status: material_status || job.material_status || 'not_started',
+        submittal_sent_date: dates.submittal_sent_date || null,
+        submittal_approved_date: dates.submittal_approved_date || null,
+        queued_date: dates.queued_date || null,
+        released_date: dates.released_date || null,
+      });
+
+      if (material_path && material_path !== job.material_path) {
+        db.prepare('UPDATE jobs SET material_path = ? WHERE id = ?').run(material_path, job.id);
+      }
+
+      res.json(stmts.getJobById.get(job.id));
+    } catch (err) {
+      console.error('Material update error:', err);
+      res.status(500).json({ error: 'Failed to update material status' });
+    }
+  });
+
+  router.get('/api/pipeline', requireAuth, (req, res) => {
+    try {
+      const allJobs = stmts.getAllJobs.all();
+      const jobs = allJobs.map(j => {
+        if (j.division === 'Package Project') {
+          const scopes = stmts.getJobScopes.all(j.id);
+          return { ...j, scopes };
+        }
+        return { ...j, scopes: [] };
+      });
+
+      const activeJobs = jobs.filter(j => j.status !== 'done');
+      const summary = stmts.getPipelineSummary.all();
+      res.json({ jobs: activeJobs, summary });
+    } catch (err) {
+      console.error('Pipeline error:', err);
+      res.status(500).json({ error: 'Failed to load pipeline data' });
+    }
+  });
+
+  // ── REFERENCE DATA ──
+  router.get('/api/reference', requireAuth, (req, res) => {
+    res.json({
+      divisions: {
+        "Unit Masonry": ["K. Harper", "M. Hennig", "D. Johnson", "J. Thomas", "B. Zhe"],
+        "EIFS/Stucco": ["MC Stucco"],
+        "Siding & Trim": ["S Trim", "ML Exteriors"],
+        "Joint Sealants": ["MC Stucco", "Bankston"],
+        "Stone": ["Stone Quality", "J&J Stoneworks"],
+        "Comm/Res Repairs": ["MC Stucco", "Bankston"],
+        "Air & Water Barrier": ["MC Stucco", "Bankston"],
+        "Package Project": ["K. Harper", "M. Hennig", "D. Johnson", "J. Thomas", "B. Zhe", "MC Stucco", "Bankston", "S Trim", "ML Exteriors", "Stone Quality", "J&J Stoneworks"],
+      },
+      scope_divisions: ["Unit Masonry", "EIFS/Stucco", "Siding & Trim", "Joint Sealants", "Stone", "Comm/Res Repairs", "Air & Water Barrier"],
+      pms: ["Gladwell", "Weaver", "Butner", "Castellanos", "Bankston", "Hunter"],
+      statuses: ["active", "pending", "demobilizing", "delayed", "done"],
+      jre_masonry_crews: ["K. Harper", "M. Hennig", "D. Johnson", "J. Thomas", "B. Zhe"],
+      thomas_labor_types: ["JRE", "MMA"],
+    });
+  });
+
+  return router;
+};

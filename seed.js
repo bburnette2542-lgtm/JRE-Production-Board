@@ -28,7 +28,7 @@ if (count > 0) { console.log(`\n  ${count} jobs exist — skipping.\n`); process
 const jobs = [
   { name:"Kinsale Insurance HQ", location:"Richmond", division:"EIFS/Stucco", crew:"MC Stucco", labor_type:null, pm:"Weaver", site_super:"R. Dawson", status:"active", start_date:"2026-01-05", end_date:"2026-05-20", progress:45, notes:"Scaffolding Phase 2 complete", next_milestone:"Base coat 2/24", parent_id:null },
   { name:"Short Pump Town Center", location:"Short Pump", division:"Comm/Res Repairs", crew:"Bankston", labor_type:null, pm:"Bankston", site_super:"T. Lane", status:"active", start_date:"2026-02-01", end_date:"2026-03-15", progress:55, notes:"Storefront facade on track", next_milestone:"Punch list 3/10", parent_id:null },
-  { name:"VCU Health Parking Deck", location:"Richmond", division:"Joint Sealants", crew:"MC Stucco", labor_type:null, pm:"Castellanos", site_super:"P. Webb", status:"completing", start_date:"2025-11-15", end_date:"2026-02-28", progress:92, notes:"Final inspections next week", next_milestone:"Final inspection 2/24", parent_id:null },
+  { name:"VCU Health Parking Deck", location:"Richmond", division:"Joint Sealants", crew:"MC Stucco", labor_type:null, pm:"Castellanos", site_super:"P. Webb", status:"demobilizing", start_date:"2025-11-15", end_date:"2026-02-28", progress:92, notes:"Final inspections next week", next_milestone:"Final inspection 2/24", parent_id:null },
   { name:"Libbie Mill Midtown Ph. 3", location:"Henrico", division:"EIFS/Stucco", crew:"MC Stucco", labor_type:null, pm:"Weaver", site_super:"R. Dawson", status:"active", start_date:"2026-01-20", end_date:"2026-06-30", progress:28, notes:"Material delivery on schedule", next_milestone:"Scaffold erect 3/2", parent_id:null },
   { name:"Stony Point Residences", location:"Richmond", division:"Stone", crew:null, labor_type:null, pm:"Gladwell", site_super:null, status:"pending", start_date:"2026-04-01", end_date:"2026-08-15", progress:0, notes:"Waiting on GC schedule", next_milestone:"GC kickoff TBD", parent_id:null },
   { name:"Bon Secours Training Fac.", location:"Richmond", division:"EIFS/Stucco", crew:null, labor_type:null, pm:"Castellanos", site_super:null, status:"pending", start_date:"2026-03-01", end_date:"2026-06-15", progress:0, notes:"Pre-con meeting scheduled", next_milestone:"Pre-con 2/20", parent_id:null },
@@ -40,16 +40,18 @@ const jobs = [
   { name:"Courthouse Commons", location:"Chesterfield", division:"Unit Masonry", crew:"J. Thomas", labor_type:"MMA", pm:"Butner", site_super:"C. Fields", status:"active", start_date:"2026-01-26", end_date:"2026-06-10", progress:15, notes:"Block walls Phase 1", next_milestone:"Phase 1 pour 2/28", parent_id:null },
 ];
 
+const seedDefaults = { job_number: null, material_status: 'not_started', material_path: null, job_track: 'A' };
+
 db.transaction(() => {
   for (const j of jobs) {
-    stmts.createJob.run({ ...j, created_by: uid });
+    stmts.createJob.run({ ...seedDefaults, ...j, created_by: uid });
     console.log(`  Job: ${j.name}`);
   }
 })();
 
 // ── PACKAGE PROJECT: The Virginia Home ──
 const pkg1 = stmts.createJob.run({
-  name:"The Virginia Home", location:"Mechanicsville", division:"Package Project", crew:null, labor_type:null,
+  ...seedDefaults, name:"The Virginia Home", location:"Mechanicsville", division:"Package Project", crew:null, labor_type:null,
   pm:"Gladwell", site_super:"M. Perry", status:"active", start_date:"2026-01-12", end_date:"2026-07-30",
   progress:35, notes:"Multi-trade package — masonry, EIFS, siding", next_milestone:"See scopes",
   parent_id:null, created_by:uid
@@ -64,14 +66,14 @@ const scopes1 = [
 ];
 db.transaction(() => {
   for (const s of scopes1) {
-    stmts.createJob.run({ ...s, parent_id: pkg1Id, created_by: uid });
+    stmts.createJob.run({ ...seedDefaults, ...s, parent_id: pkg1Id, created_by: uid });
     console.log(`    Scope: ${s.division}`);
   }
 })();
 
 // ── PACKAGE PROJECT: Dominion Energy ──
 const pkg2 = stmts.createJob.run({
-  name:"Dominion Energy West Creek", location:"Goochland", division:"Package Project", crew:null, labor_type:null,
+  ...seedDefaults, name:"Dominion Energy West Creek", location:"Goochland", division:"Package Project", crew:null, labor_type:null,
   pm:"Hunter", site_super:null, status:"pending", start_date:"2026-03-15", end_date:"2026-07-10",
   progress:0, notes:"Submittals in review", next_milestone:"Submittal approval 2/28",
   parent_id:null, created_by:uid
@@ -85,14 +87,14 @@ const scopes2 = [
 ];
 db.transaction(() => {
   for (const s of scopes2) {
-    stmts.createJob.run({ ...s, parent_id: pkg2Id, created_by: uid });
+    stmts.createJob.run({ ...seedDefaults, ...s, parent_id: pkg2Id, created_by: uid });
     console.log(`    Scope: ${s.division}`);
   }
 })();
 
 // ── PACKAGE PROJECT: Brandermill ──
 const pkg3 = stmts.createJob.run({
-  name:"Brandermill Clubhouse", location:"Midlothian", division:"Package Project", crew:null, labor_type:null,
+  ...seedDefaults, name:"Brandermill Clubhouse", location:"Midlothian", division:"Package Project", crew:null, labor_type:null,
   pm:"Hunter", site_super:"J. Vega", status:"active", start_date:"2025-12-15", end_date:"2026-04-30",
   progress:42, notes:"Masonry + sealants scope", next_milestone:"Sealant phase 3/5",
   parent_id:null, created_by:uid
@@ -106,7 +108,7 @@ const scopes3 = [
 ];
 db.transaction(() => {
   for (const s of scopes3) {
-    stmts.createJob.run({ ...s, parent_id: pkg3Id, created_by: uid });
+    stmts.createJob.run({ ...seedDefaults, ...s, parent_id: pkg3Id, created_by: uid });
     console.log(`    Scope: ${s.division}`);
   }
 })();
