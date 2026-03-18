@@ -117,7 +117,7 @@ function scopeToDivision(scope = '') {
 // ═══════════════════════════════════════════════════════════
 
 // GET /api/bids — Merge M365 calendar events with local bid metadata
-router.get('/', requireAuth, async (req, res) => {
+router.get('/api/bids', requireAuth, async (req, res) => {
   try {
     const localBids = stmts.getAllBids.all();
     const localByEventId = {};
@@ -212,7 +212,7 @@ router.get('/', requireAuth, async (req, res) => {
 });
 
 // PUT /api/bids/:eventId — Update local metadata for a bid (result, estimator, division, notes, amount)
-router.put('/:eventId', requireAuth, (req, res) => {
+router.put('/api/bids/:eventId', requireAuth, (req, res) => {
   const { eventId } = req.params;
   const { result, estimator, co_estimators, division, estimated_amount, board_notes } = req.body;
   try {
@@ -238,7 +238,7 @@ router.put('/:eventId', requireAuth, (req, res) => {
 //   2. If match found → create job in Plexxis, generate job number, create board job
 //   3. If no match → create board job only (job_number null), flag needs_customer_match
 //      Frontend shows banner: "Plexxis setup needed — customer not found"
-router.post('/:eventId/promote', requireAuth, async (req, res) => {
+router.post('/api/bids/:eventId/promote', requireAuth, async (req, res) => {
   const { eventId } = req.params;
   const {
     project_name, gc_name, location, division, pm, estimator,
@@ -386,7 +386,7 @@ router.post('/:eventId/promote', requireAuth, async (req, res) => {
 });
 
 // Force-clear the cached calendar ID (useful if calendar was recreated)
-router.post('/refresh-calendar', requireAuth, (req, res) => {
+router.post('/api/bids/refresh-calendar', requireAuth, (req, res) => {
   _bidCalendarId = null;
   _graphToken = null;
   _graphTokenExpiry = 0;
@@ -395,7 +395,7 @@ router.post('/refresh-calendar', requireAuth, (req, res) => {
 
 // DEBUG: Inspect raw Graph responses to diagnose empty calendar
 if (!IS_PROD) {
-router.get('/debug', requireAuth, async (req, res) => {
+router.get('/api/bids/debug', requireAuth, async (req, res) => {
   if (!MS_GRAPH_ENABLED) return res.json({ error: 'Graph not configured' });
   try {
     const token = await getGraphToken();
