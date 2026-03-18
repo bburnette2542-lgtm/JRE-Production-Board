@@ -670,7 +670,8 @@ Job context: ${jobName}`;
 
       const jobUpsertResp = await plexxis.plexxisPost('/jobs_upsert', jobUpsertPayload);
       console.log('[Genesis] jobs_upsert response:', JSON.stringify(jobUpsertResp));
-      if (jobUpsertResp && jobUpsertResp.success === false) {
+      // Plexxis returns success as string "false", not boolean — check both
+      if (jobUpsertResp && (jobUpsertResp.success === false || jobUpsertResp.success === 'false')) {
         throw new Error('jobs_upsert failed: ' + (jobUpsertResp.error || JSON.stringify(jobUpsertResp)));
       }
 
