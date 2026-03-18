@@ -1464,7 +1464,9 @@ function GenesisPanel({jobId,apiFetch}){
                               {worksheetItems.map((item,i)=>{
                                 const isEdit=editingLine===('ws-'+item.id);
                                 return React.createElement('tr',{key:item.id,style:{borderTop:'1px solid #f3f4f6',backgroundColor:isEdit?'#fffbeb':i%2===0?'white':'#fafafa'}},
-                                  React.createElement('td',{style:{padding:'2px 5px',color:'#374151',maxWidth:140,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',cursor:'pointer'},onClick:()=>setEditingLine(isEdit?null:'ws-'+item.id)},item.description),
+                                  React.createElement('td',{style:{padding:'2px 5px',color:'#374151',maxWidth:140,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',cursor:'pointer'},onClick:()=>setEditingLine(isEdit?null:'ws-'+item.id)},
+                                    isEdit?React.createElement('input',{defaultValue:item.description||'',autoFocus:true,style:{width:'100%',fontSize:9,padding:'1px 3px',border:'1px solid #d1d5db',borderRadius:3},onBlur:e=>updateSingleLine(item.id,{description:e.target.value}),onClick:e=>e.stopPropagation()}):item.description
+                                  ),
                                   React.createElement('td',{style:{padding:'2px 5px',textAlign:'right',color:'#6b7280'}},
                                     isEdit?React.createElement('input',{type:'number',defaultValue:item.qty||'',style:{width:40,fontSize:9,padding:'1px 3px',border:'1px solid #d1d5db',borderRadius:3,textAlign:'right'},onBlur:e=>updateSingleLine(item.id,{qty:Number(e.target.value)||0})}):
                                     (item.qty||'-')
@@ -3512,7 +3514,7 @@ function PricingView({apiFetch,user}){
                           <tbody>{worksheetItems.map((item,i)=>{
                             const isEdit=editingLine===('ws-'+item.id);
                             return React.createElement('tr',{key:item.id,style:{borderTop:'1px solid #f3f4f6',backgroundColor:isEdit?'#fffbeb':i%2===0?'white':'#fafafa'}},
-                              React.createElement('td',{style:{padding:'2px 5px',color:'#374151',maxWidth:140,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',cursor:'pointer'},onClick:()=>setEditingLine(isEdit?null:'ws-'+item.id)},item.description),
+                              React.createElement('td',{style:{padding:'2px 5px',color:'#374151',maxWidth:140,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',cursor:'pointer'},onClick:()=>setEditingLine(isEdit?null:'ws-'+item.id)},isEdit?React.createElement('input',{defaultValue:item.description||'',autoFocus:true,style:{width:'100%',fontSize:9,padding:'1px 3px',border:'1px solid #d1d5db',borderRadius:3},onBlur:e=>updateSingleLine(item.id,{description:e.target.value}),onClick:e=>e.stopPropagation()}):item.description),
                               React.createElement('td',{style:{padding:'2px 5px',textAlign:'right',color:'#6b7280'}},isEdit?React.createElement('input',{type:'number',defaultValue:item.qty||'',style:{width:40,fontSize:9,padding:'1px 3px',border:'1px solid #d1d5db',borderRadius:3,textAlign:'right'},onBlur:e=>updateSingleLine(item.id,{qty:Number(e.target.value)||0})}):(item.qty||'-')),
                               React.createElement('td',{style:{padding:'2px 5px',textAlign:'right',color:'#6b7280'}},isEdit?React.createElement('input',{type:'number',defaultValue:item.unit_cost||'',style:{width:50,fontSize:9,padding:'1px 3px',border:'1px solid #d1d5db',borderRadius:3,textAlign:'right'},step:'0.01',onBlur:e=>updateSingleLine(item.id,{unit_cost:Number(e.target.value)||0})}):(item.unit_cost?'$'+Number(item.unit_cost).toLocaleString('en-US',{maximumFractionDigits:2}):'-')),
                               React.createElement('td',{style:{padding:'2px 5px',fontFamily:'monospace',color:'#1d4ed8',fontSize:8}},item.cost_code),

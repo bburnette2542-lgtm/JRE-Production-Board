@@ -357,19 +357,26 @@ Job context: ${jobName}`;
       }
     }
 
-    // ── PRICING SUMMARY: Labor + Burden → Sub Trades ──
+    // ── PRICING SUMMARY: Labor, Sub-Labor, Scaffolding, Freight ──
     const psSheet = wb.Sheets['Pricing Summary'];
     if (psSheet) {
       const rows = XLSX.utils.sheet_to_json(psSheet, { header: 1, defval: null });
       let stLabor = 0, laborBurden = 0;
       const laborCode = costCodes.material.replace('.02', '.04');
+      const eqpCode = costCodes.equipment;
+
+      // Collect all named amounts from Pricing Summary
+      const psAmounts = {};
       for (const row of rows) {
         if (!row) continue;
         const label = String(row[1] || '').trim();
         const amt   = row[2] != null ? Number(row[2]) : 0;
+        if (label && amt > 0) psAmounts[label] = amt;
         if (/S&T Labor/i.test(label) && amt > 0) stLabor = amt;
         if (/Labor Burden/i.test(label) && amt > 0) laborBurden = amt;
       }
+
+      // S&T Labor + Burden → SUB
       if (stLabor > 0) {
         const total = stLabor + laborBurden;
         items.push({
@@ -379,6 +386,45 @@ Job context: ${jobName}`;
           cost_code: laborCode, tab: 'SUB', expense_type: 'Sub-Contract',
           sort_order: sort++,
         });
+      }
+
+      // Sub-labor lines (caulking sub labor, etc.) → SUB
+      for (const [label, amt] of Object.entries(psAmounts)) {
+        if (/sub.?labor|sub.?contract.?labor/i.test(label) && amt > 0) {
+          items.push({
+            source: 'Pricing Summary', category: 'Sub-Labor', description: label,
+            qty: 1, unit: 'LS', unit_cost: amt,
+            extended_cost: amt, cost_with_tax: amt,
+            cost_code: laborCode, tab: 'SUB', expense_type: 'Sub-Contract',
+            sort_order: sort++,
+          });
+        }
+      }
+
+      // Scaffolding → EQP
+      for (const [label, amt] of Object.entries(psAmounts)) {
+        if (/scaffold/i.test(label) && amt > 0) {
+          items.push({
+            source: 'Pricing Summary', category: 'Equipment', description: label,
+            qty: 1, unit: 'LS', unit_cost: amt,
+            extended_cost: amt, cost_with_tax: amt,
+            cost_code: eqpCode, tab: 'EQP', expense_type: 'Equipment',
+            sort_order: sort++,
+          });
+        }
+      }
+
+      // Freight → MAT
+      for (const [label, amt] of Object.entries(psAmounts)) {
+        if (/freight/i.test(label) && amt > 0) {
+          items.push({
+            source: 'Pricing Summary', category: 'Freight', description: label,
+            qty: 1, unit: 'LS', unit_cost: amt,
+            extended_cost: amt, cost_with_tax: amt,
+            cost_code: costCodes.material, tab: 'MAT', expense_type: 'Material',
+            sort_order: sort++,
+          });
+        }
       }
     }
 
