@@ -198,7 +198,7 @@ Rules:
       res.json({ success: true });
     } catch (err) {
       console.error('Approve error:', err);
-      res.status(500).json({ error: 'Failed to apply update' });
+      res.status(500).json({ error: 'Failed to apply update: ' + (err.message || 'unknown error') });
     }
   });
 
