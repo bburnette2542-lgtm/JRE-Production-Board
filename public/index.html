@@ -833,6 +833,12 @@ function GenesisPanel({jobId,apiFetch}){
   const[pushResult,setPushResult]=useState(null);
   const[dragOver,setDragOver]=useState(false);
   const[dragOverPricing,setDragOverPricing]=useState(false);
+  // Customer autocomplete for GC name
+  const[gcCustomers,setGcCustomers]=useState([]);
+  const[gcFilter,setGcFilter]=useState('');
+  const[gcDropdownOpen,setGcDropdownOpen]=useState(false);
+  React.useEffect(()=>{apiFetch('/api/plexxis/customers').then(c=>setGcCustomers(Array.isArray(c)?c:[])).catch(()=>{});},[]);
+  const filteredGcCustomers=gcFilter.length>=1?gcCustomers.filter(c=>(c.name||'').toLowerCase().includes(gcFilter.toLowerCase())).slice(0,8):[];
   // Worksheet state
   const[worksheetItems,setWorksheetItems]=useState([]);
   const[worksheetSummary,setWorksheetSummary]=useState([]);
@@ -1160,12 +1166,17 @@ function GenesisPanel({jobId,apiFetch}){
                       </div>
                       <input style={S.inp} type="number" value={intake.contract_value} onChange={e=>setIntake({...intake,contract_value:e.target.value})} placeholder="$"/>
                     </div>
-                    <div>
+                    <div style={{position:'relative'}}>
                       <div style={{...S.lbl,display:'flex',justifyContent:'space-between'}}>
                         GC / Owner
                         {confidence.gc_name&&<span style={{color:confColor('gc_name'),fontSize:10}}>{confLabel('gc_name')}</span>}
                       </div>
-                      <input style={S.inp} value={intake.gc_name} onChange={e=>setIntake({...intake,gc_name:e.target.value})} placeholder="General Contractor"/>
+                      <input style={S.inp} value={intake.gc_name} onChange={e=>{setIntake({...intake,gc_name:e.target.value});setGcFilter(e.target.value);setGcDropdownOpen(true);}} onFocus={()=>{if(intake.gc_name)setGcFilter(intake.gc_name);setGcDropdownOpen(true);}} onBlur={()=>setTimeout(()=>setGcDropdownOpen(false),150)} placeholder="General Contractor" autoComplete="off"/>
+                      {gcDropdownOpen&&filteredGcCustomers.length>0&&(
+                        <div style={{position:'absolute',top:'100%',left:0,right:0,background:'white',border:'1px solid #d1d5db',borderRadius:4,zIndex:100,maxHeight:150,overflowY:'auto',boxShadow:'0 4px 12px rgba(0,0,0,0.1)'}}>
+                          {filteredGcCustomers.map(c=><div key={c.code||c.name} onMouseDown={e=>{e.preventDefault();setIntake({...intake,gc_name:c.name});setGcDropdownOpen(false);setGcFilter('');}} style={{padding:'5px 8px',fontSize:11,cursor:'pointer',borderBottom:'1px solid #f3f4f6'}}>{c.name} <span style={{color:'#9ca3af',fontSize:9}}>({c.code})</span></div>)}
+                        </div>
+                      )}
                     </div>
                     <div>
                       <div style={{...S.lbl,display:'flex',justifyContent:'space-between'}}>
@@ -3849,7 +3860,7 @@ function BidCalendarView({apiFetch,user,refData,setView}){
             {selected.linked_job_id&&(
               <div style={{padding:"8px 12px",borderRadius:6,backgroundColor:"#f0fdf4",border:"1px solid #bbf7d0",fontSize:11,color:"#16a34a",fontWeight:600,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
                 <span>✓ Job #{selected.linked_job_id} created</span>
-                <button onClick={()=>{setSelected(null);if(setView)setView('pricing');}} style={{fontSize:10,color:"#059669",background:"none",border:"none",cursor:"pointer",fontWeight:700,textDecoration:"underline"}}>View Pricing →</button>
+                <button onClick={e=>{e.stopPropagation();e.preventDefault();setView('pricing');setSelected(null);}} style={{fontSize:10,color:"#059669",background:"none",border:"none",cursor:"pointer",fontWeight:700,textDecoration:"underline"}}>View Pricing →</button>
               </div>
             )}
             <div style={{display:"flex",flexDirection:"column",gap:8,marginTop:"auto"}}>

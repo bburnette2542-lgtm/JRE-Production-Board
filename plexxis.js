@@ -388,8 +388,22 @@ const getARPaymentDetails = cached('ar-payment-details', async function (jobNumb
 });
 
 const getCustomers = cached('customers', async function () {
-  // /customers requires AR module permissions not in standard OAuth scope.
-  // Extract unique customers from /jobs instead — same data, always accessible.
+  // Try /customers endpoint directly first (has all customers including new ones with no jobs)
+  try {
+    const customers = await plexxisFetch('/customers', {});
+    if (Array.isArray(customers) && customers.length > 0) {
+      const seen = new Map();
+      for (const c of customers) {
+        const name = c.customer_name || c.name;
+        const code = c.customer_code || c.code;
+        if (name && code && !seen.has(code)) seen.set(code, { name, code });
+      }
+      return Array.from(seen.values()).sort((a, b) => a.name.localeCompare(b.name));
+    }
+  } catch (e) {
+    console.warn('Plexxis /customers endpoint failed, falling back to /jobs:', e.message);
+  }
+  // Fallback: extract unique customers from /jobs
   const jobs = await plexxisFetch('/jobs', {});
   const seen = new Map();
   for (const j of jobs) {

@@ -266,18 +266,10 @@ router.post('/api/bids/:eventId/promote', requireAuth, async (req, res) => {
 
   if (plexxis && gc_name && !resolvedCustomerCode) {
     try {
-      // /customers requires AR permissions — use /jobs to extract customer name+code pairs instead
-      const jobs    = await plexxis.getJobs();
+      // Use getCustomers() which tries /customers endpoint first (includes new customers),
+      // then falls back to extracting from /jobs
+      const customers = await plexxis.getCustomers();
       const gcLower = gc_name.toLowerCase().trim();
-
-      // Build deduplicated customer list from jobs
-      const custMap = {};
-      for (const j of jobs) {
-        if (j.customer_name && j.customer_code) {
-          custMap[j.customer_code] = j.customer_name;
-        }
-      }
-      const customers = Object.entries(custMap).map(([code, name]) => ({ code, name }));
 
       // Try exact match first, then starts-with, then includes
       const exact      = customers.find(c => c.name.toLowerCase() === gcLower);
