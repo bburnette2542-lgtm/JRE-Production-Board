@@ -516,6 +516,45 @@ const getTimecards = cached('timecards', async function (jobNumber = null) {
 });
 
 // ═══════════════════════════════════════════════════════
+// EQUIPMENT — Views
+// ═══════════════════════════════════════════════════════
+
+// Equipment/asset registry — machinery, vehicles, tools, capital assets.
+const getEquipment = cached('equipment', async function (params = {}) {
+  return plexxisFetch('/equipment', params);
+});
+
+// Equipment activity codes.
+const getEquipmentActivityCodes = cached('equipment-activity-codes', async function () {
+  return plexxisFetch('/equipment_activity_codes');
+});
+
+// Equipment custom information fields.
+const getEquipmentCustomInfo = cached('equipment-custom-info', async function (params = {}) {
+  return plexxisFetch('/equipment_custom_info', params);
+});
+
+// Equipment daily work hours by day of week.
+const getEquipmentDailyWorkHours = cached('equipment-daily-work-hours', async function (params = {}) {
+  return plexxisFetch('/equipment_daily_work_hours', params);
+});
+
+// Equipment usage logs — hours, operators, jobs, rates.
+const getEquipmentLogs = cached('equipment-logs', async function (params = {}) {
+  return plexxisFetch('/equipment_logs', params);
+});
+
+// Equipment property key/value pairs.
+const getEquipmentProperties = cached('equipment-properties', async function (params = {}) {
+  return plexxisFetch('/equipment_properties', params);
+});
+
+// Equipment hourly rates and pricing schedules.
+const getEquipmentRates = cached('equipment-rates', async function (params = {}) {
+  return plexxisFetch('/equipment_rates', params);
+});
+
+// ═══════════════════════════════════════════════════════
 // INVENTORY
 // ═══════════════════════════════════════════════════════
 
@@ -1034,6 +1073,20 @@ async function vendorsUpsert(payload) {
 }
 
 // ═══════════════════════════════════════════════════════
+// EQUIPMENT FUNCTIONS
+// ═══════════════════════════════════════════════════════
+
+// Create/update equipment time log records (single or batch).
+// Required for insert: log_date, eqp_id, quantity
+// Required for update: time_log_id
+// Optional: job_id/job_number, operator_code/employee_code,
+//   activity_code/labor_code/labour_code, cost_code, rate,
+//   floor_id, subsection_code
+async function equipmentLogsUpsert(payload) {
+  return plexxisPost('/equipment_logs_upsert', payload);
+}
+
+// ═══════════════════════════════════════════════════════
 // ACCOUNTING FUNCTIONS — GL entry upserts
 // ═══════════════════════════════════════════════════════
 
@@ -1179,6 +1232,12 @@ module.exports = {
   getPOs, getPODetails,
   // Payroll
   getEmployees, getTimecards,
+  // Equipment — Views
+  getEquipment, getEquipmentActivityCodes, getEquipmentCustomInfo,
+  getEquipmentDailyWorkHours, getEquipmentLogs,
+  getEquipmentProperties, getEquipmentRates,
+  // Equipment — Functions
+  equipmentLogsUpsert,
   // Inventory
   getInventoryItems, getPurchaseOrders,
   // Composite
