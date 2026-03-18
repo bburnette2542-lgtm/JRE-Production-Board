@@ -503,13 +503,130 @@ const getTaxRates = cached('tax-rates', async function () {
 });
 
 // ═══════════════════════════════════════════════════════
-// PAYROLL
+// PAYROLL — Views
 // ═══════════════════════════════════════════════════════
 
-const getEmployees = cached('employees', async function () {
-  return plexxisFetch('/employees');
+// Master list of labor activity codes for time tracking and job costing.
+const getActivityCodes = cached('activity-codes', async function (params = {}) {
+  return plexxisFetch('/activity_codes', params);
 });
 
+// Employee records with personal, contact, and payroll information.
+const getEmployees = cached('employees', async function (params = {}) {
+  return plexxisFetch('/employees', params);
+});
+
+// Employee mobile records.
+const getEmployeesMb = cached('employees-mb', async function (params = {}) {
+  return plexxisFetch('/employees_mb', params);
+});
+
+// Employee address records.
+const getEmployeeAddresses = cached('employee-addresses', async function (params = {}) {
+  return plexxisFetch('/employee_addresses', params);
+});
+
+// Employee confidential info (SIN, tax details).
+const getEmployeeConfidentialInfo = cached('employee-confidential-info', async function (params = {}) {
+  return plexxisFetch('/employee_confidential_info', params);
+});
+
+// Employee custom field values.
+const getEmployeeCustomInfo = cached('employee-custom-info', async function (params = {}) {
+  return plexxisFetch('/employee_custom_info', params);
+});
+
+// Employee direct deposit bank account records.
+const getEmployeeDdInfo = cached('employee-dd-info', async function (params = {}) {
+  return plexxisFetch('/employee_dd_info', params);
+});
+
+// Employee document records.
+const getEmployeeDocuments = cached('employee-documents', async function (params = {}) {
+  return plexxisFetch('/employee_documents', params);
+});
+
+// Employee employment history records.
+const getEmployeeEmploymentHistory = cached('employee-employment-history', async function (params = {}) {
+  return plexxisFetch('/employee_employment_history', params);
+});
+
+// Employee payroll item assignments (deductions, benefits, etc.).
+const getEmployeePayrollItems = cached('employee-payroll-items', async function (params = {}) {
+  return plexxisFetch('/employee_payroll_items', params);
+});
+
+// Employee payroll settings (US).
+const getEmployeePayrollSettingUs = cached('employee-payroll-setting-us', async function (params = {}) {
+  return plexxisFetch('/employee_payroll_setting_us', params);
+});
+
+// Employee payroll settings.
+const getEmployeePayrollSettings = cached('employee-payroll-settings', async function (params = {}) {
+  return plexxisFetch('/employee_payroll_settings', params);
+});
+
+// Employee PTO transaction history.
+const getEmployeePtoTransactions = cached('employee-pto-transactions', async function (params = {}) {
+  return plexxisFetch('/employee_pto_transactions', params);
+});
+
+// Employee rate records (hourly/salary, overtime, job cost).
+const getEmployeeRates = cached('employee-rates', async function (params = {}) {
+  return plexxisFetch('/employee_rates', params);
+});
+
+// Job-specific activity codes.
+const getJobActivityCodes = cached('job-activity-codes', async function (params = {}) {
+  return plexxisFetch('/job_activity_codes', params);
+});
+
+// Job certified payroll rates.
+const getJobCprRates = cached('job-cpr-rates', async function (params = {}) {
+  return plexxisFetch('/job_cpr_rates', params);
+});
+
+// Labor expense logs (payroll item expenses — allowances, deductions, etc.).
+const getLaborExpenseLogs = cached('labor-expense-logs', async function (params = {}) {
+  return plexxisFetch('/labor_expense_logs', params);
+});
+
+// Labor time logs (hours, piecework).
+const getLaborTimeLogs = cached('labor-time-logs', async function (params = {}) {
+  return plexxisFetch('/labor_time_logs', params);
+});
+
+// Payroll departments.
+const getPayrollDepartments = cached('payroll-departments', async function (params = {}) {
+  return plexxisFetch('/payroll_departments', params);
+});
+
+// Payroll items (earnings, deductions, benefits).
+const getPayrollItems = cached('payroll-items', async function (params = {}) {
+  return plexxisFetch('/payroll_items', params);
+});
+
+// Time card detail line items.
+const getTimeCardDetails = cached('time-card-details', async function (params = {}) {
+  return plexxisFetch('/time_card_details', params);
+});
+
+// Time card payroll detail records.
+const getTimeCardPayrollDetails = cached('time-card-payroll-details', async function (params = {}) {
+  return plexxisFetch('/time_card_payroll_details', params);
+});
+
+// Time card payroll item records.
+const getTimeCardPayrollItems = cached('time-card-payroll-items', async function (params = {}) {
+  return plexxisFetch('/time_card_payroll_items', params);
+});
+
+// Time card headers.
+const getTimeCards = cached('time-cards', async function (params = {}) {
+  return plexxisFetch('/time_cards', params);
+});
+
+// Legacy alias — kept for backward compat.
 const getTimecards = cached('timecards', async function (jobNumber = null) {
   const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
   return plexxisFetch('/timecards', params);
@@ -1252,6 +1369,90 @@ async function vendorItemPricingUpsert(payload) {
 }
 
 // ═══════════════════════════════════════════════════════
+// PAYROLL FUNCTIONS
+// ═══════════════════════════════════════════════════════
+
+// Insert/update activity codes.
+// Required for insert: code, description
+// Required for update: code
+async function activityCodesUpsert(payload) {
+  return plexxisPost('/activity_codes_upsert', payload);
+}
+
+// Insert/update employee records.
+// Required for insert: code, first_name, employee_type, payroll_department
+// Required for update: code
+async function employeesUpsert(payload) {
+  return plexxisPost('/employees_upsert', payload);
+}
+
+// Insert/update employee custom info fields.
+// Required: employee_code (or employee), field_name, field_value
+async function employeeCustomInfoUpsert(payload) {
+  return plexxisPost('/employee_custom_info_upsert', payload);
+}
+
+// Insert/update employee direct deposit bank account records.
+// Required for insert: employee_code, transfer_amount (when FLAT/PERCENT)
+// Required for update: employee_dd_account_id
+async function employeeDdInfoUpsert(payload) {
+  return plexxisPost('/employee_dd_info_upsert', payload);
+}
+
+// Upload a document for an employee (base64-encoded, max 10 MB).
+// Required: employee_code, file_data
+async function employeeDocumentUpload(payload) {
+  return plexxisPost('/employee_document_upload', payload);
+}
+
+// Insert/update employee payroll items (deductions, benefits, etc.).
+// Required for insert: employee_code, payroll_item_id
+// Required for update: employee_payroll_item_id
+async function employeePayrollItemsUpsert(payload) {
+  return plexxisPost('/employee_payroll_items_upsert', payload);
+}
+
+// Insert/update employee rate records (hourly/salary).
+// Required for insert: employee_code, effective_date, one of hourly_rate/annual_salary/use_union_hourly_rate
+// Required for update: uuid OR (employee_code + effective_date + rate type)
+async function employeeRatesUpsert(payload) {
+  return plexxisPost('/employee_rates_upsert', payload);
+}
+
+// Insert/update employee state tax withholding setup.
+// Required for insert: employee_code, state, effective_date
+// Required for update: uuid OR (employee_code + state + effective_date)
+async function employeeTaxSetupUpsert(payload) {
+  return plexxisPost('/employee_tax_setup_upsert', payload);
+}
+
+// Add a manual PTO adjustment for an employee.
+// Required: date, employee_code, hours, and a payroll item field
+async function addEmployeePtoAdjustment(payload) {
+  return plexxisPost('/add_employee_pto_adjustment', payload);
+}
+
+// Retrieve PTO balances for employees as of a specific date.
+// Optional: date, employee_code/employee_codes, payroll_item_id/payroll_item
+async function getEmployeePtoBalances(payload) {
+  return plexxisPost('/get_employee_pto_balances', payload);
+}
+
+// Insert/update labor expense logs (payroll item expenses).
+// Required for insert: log_date, employee_code, payroll_item_code, quantity
+// Required for update: expense_log_id
+async function laborExpenseLogsUpsert(payload) {
+  return plexxisPost('/labor_expense_logs_upsert', payload);
+}
+
+// Insert/update labor time logs (hours/piecework).
+// Required for insert: log_date, employee_code, quantity
+// Required for update: time_log_id
+async function laborTimeLogsUpsert(payload) {
+  return plexxisPost('/labor_time_logs_upsert', payload);
+}
+
+// ═══════════════════════════════════════════════════════
 // ACCOUNTING FUNCTIONS — GL entry upserts
 // ═══════════════════════════════════════════════════════
 
@@ -1395,8 +1596,26 @@ module.exports = {
   getAPPayments, getAPPaymentDetails,
   getExpenseTypes, getVendors, getVendorAddresses,
   getPOs, getPODetails,
-  // Payroll
-  getEmployees, getTimecards,
+  // Payroll — Views
+  getActivityCodes, getEmployees, getEmployeesMb,
+  getEmployeeAddresses, getEmployeeConfidentialInfo,
+  getEmployeeCustomInfo, getEmployeeDdInfo,
+  getEmployeeDocuments, getEmployeeEmploymentHistory,
+  getEmployeePayrollItems, getEmployeePayrollSettingUs,
+  getEmployeePayrollSettings, getEmployeePtoTransactions,
+  getEmployeeRates, getJobActivityCodes, getJobCprRates,
+  getLaborExpenseLogs, getLaborTimeLogs,
+  getPayrollDepartments, getPayrollItems,
+  getTimeCardDetails, getTimeCardPayrollDetails,
+  getTimeCardPayrollItems, getTimeCards,
+  getTimecards,
+  // Payroll — Functions
+  activityCodesUpsert, employeesUpsert,
+  employeeCustomInfoUpsert, employeeDdInfoUpsert,
+  employeeDocumentUpload, employeePayrollItemsUpsert,
+  employeeRatesUpsert, employeeTaxSetupUpsert,
+  addEmployeePtoAdjustment, getEmployeePtoBalances,
+  laborExpenseLogsUpsert, laborTimeLogsUpsert,
   // Equipment — Views
   getEquipment, getEquipmentActivityCodes, getEquipmentCustomInfo,
   getEquipmentDailyWorkHours, getEquipmentLogs,
