@@ -12,7 +12,7 @@
 
 const DIVISION_COST_CODE_MAP = {
   'Unit Masonry':        { base: '04.20', material: '04.20.02', equipment: '04.20.00', labor: '04.20.04' },
-  'EIFS/Stucco':         { base: '07.20', material: '07.20.00', equipment: '07.20.00', labor: '07.20.04', secondary: '09.24' },
+  'EIFS/Stucco':         { base: '07.20', material: '07.20.00', equipment: '07.20.00', labor: '07.20.04', freight: '07.20.02', secondary: '09.24' },
   'Siding & Trim':       { base: '07.46', material: '07.46.02', equipment: '07.46.00', labor: '07.46.04' },
   'Stone':               { base: '04.72', material: '04.72.02', equipment: '04.72.00', labor: '04.72.04' },
   'Air & Water Barrier': { base: '07.27', material: '07.27.02', equipment: '07.27.00', labor: '07.27.04' },
