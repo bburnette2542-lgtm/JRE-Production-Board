@@ -406,7 +406,7 @@ const getARProgressBillings = cached('ar-progress-billings', async function (job
 });
 
 // ═══════════════════════════════════════════════════════
-// ACCOUNTS PAYABLE
+// ACCOUNTS PAYABLE — Views
 // ═══════════════════════════════════════════════════════
 
 const getAPInvoices = cached('ap-invoices', async function (jobNumber = null) {
@@ -414,12 +414,47 @@ const getAPInvoices = cached('ap-invoices', async function (jobNumber = null) {
   return plexxisFetch('/ap_invoices', params);
 });
 
+// AP bill headers — vendor invoices, credits, holdbacks with tax/payment status.
+const getAPBills = cached('ap-bills', async function (params = {}) {
+  return plexxisFetch('/ap_bills', params);
+});
+
+// AP bill detail lines — expenses, items, labor, inventory, burden allocations.
+const getAPBillDetails = cached('ap-bill-details', async function (params = {}) {
+  return plexxisFetch('/ap_bill_details', params);
+});
+
 const getAPPayments = cached('ap-payments', async function () {
   return plexxisFetch('/ap_payments');
 });
 
+// AP payment detail line items.
+const getAPPaymentDetails = cached('ap-payment-details', async function (params = {}) {
+  return plexxisFetch('/ap_payment_details', params);
+});
+
+// Expense type classifications.
+const getExpenseTypes = cached('expense-types', async function () {
+  return plexxisFetch('/expense_types');
+});
+
 const getVendors = cached('vendors', async function () {
   return plexxisFetch('/vendors');
+});
+
+// Vendor address records.
+const getVendorAddresses = cached('vendor-addresses', async function (params = {}) {
+  return plexxisFetch('/vendor_addresses', params);
+});
+
+// Purchase orders (AP view — /pos endpoint).
+const getPOs = cached('pos', async function (params = {}) {
+  return plexxisFetch('/pos', params);
+});
+
+// PO detail line items (AP view — /po_details endpoint).
+const getPODetails = cached('po-details', async function (params = {}) {
+  return plexxisFetch('/po_details', params);
 });
 
 // ═══════════════════════════════════════════════════════
@@ -1108,8 +1143,11 @@ module.exports = {
   getGLAccounts, getGLAccountBalances, getGLBalanceByFiscalPeriod,
   getGLTransactions, getGLTransactionsWithPayroll,
   getTaxCodes, getTaxRates,
-  // Accounts Payable
-  getAPInvoices, getAPPayments, getVendors,
+  // Accounts Payable — Views
+  getAPInvoices, getAPBills, getAPBillDetails,
+  getAPPayments, getAPPaymentDetails,
+  getExpenseTypes, getVendors, getVendorAddresses,
+  getPOs, getPODetails,
   // Payroll
   getEmployees, getTimecards,
   // Inventory
