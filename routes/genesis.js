@@ -659,7 +659,7 @@ Job context: ${jobName}`;
       try {
         const branches = await plexxis.getBranches();
         const items = Array.isArray(branches) ? branches : (branches?.items || []);
-        if (items.length > 0) branchCode = items[0].code || items[0].name;
+        if (items.length > 0) branchCode = items[0].name || items[0].code;
       } catch (e) {
         console.warn('Branch lookup failed:', e.message);
       }
@@ -668,7 +668,7 @@ Job context: ${jobName}`;
         job_number:          jobNumber,
         job_name:            job.name,
         job_type:            'Commercial',
-        branch:              branchCode,
+        branch_name:         branchCode,
         customer_code:       customerCode,
         // project_manager intentionally omitted — Plexxis requires exact PM username, not display name
         address1:            intake ? (intake.location || null) : null,

@@ -300,13 +300,13 @@ router.post('/api/bids/:eventId/promote', requireAuth, async (req, res) => {
       let branchCode = null;
       const branches = await plexxis.getBranches();
       const brItems = Array.isArray(branches) ? branches : (branches?.items || []);
-      if (brItems.length > 0) branchCode = brItems[0].code || brItems[0].name;
+      if (brItems.length > 0) branchCode = brItems[0].name || brItems[0].code;
 
       await plexxis.plexxisPost('/jobs_upsert', {
         job_number:           plexxisJobNumber,
         job_name:             project_name,
         job_type:             'Commercial',
-        branch:               branchCode || 'GENERAL',
+        branch_name:          branchCode || 'GENERAL',
         customer_code:        resolvedCustomerCode,
         project_manager:      pm || null,
         address1:             location || null,
