@@ -81,12 +81,17 @@ module.exports = function({ db, stmts, safeError, requireAuth, getPlexxis }) {
       // 1 ── Generate job number (T&M gets 526T-XXX format)
       const job_number = await plexxis.getNextJobNumber(prefix, isTM);
 
-      // 2 ── Create job in Plexxis
+      // 2 ── Create job in Plexxis — look up default branch dynamically
+      let branchCode = null;
+      const branches = await plexxis.getBranches();
+      const brItems = Array.isArray(branches) ? branches : (branches?.items || []);
+      if (brItems.length > 0) branchCode = brItems[0].code || brItems[0].name;
+
       await plexxis.plexxisPost('/jobs_upsert', {
         job_number,
         job_name:             name,
         job_type:             job_type || 'Commercial',
-        branch_name:          'GENERAL',
+        branch:               branchCode || 'GENERAL',
         customer_code:        plexxisCustomer,
         project_manager:      pm   || null,
         address1:             location || null,
