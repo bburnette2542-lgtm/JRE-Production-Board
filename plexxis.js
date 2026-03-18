@@ -927,6 +927,30 @@ async function resolveCustomerId(customerCode) {
 }
 
 // ═══════════════════════════════════════════════════════
+// ACCOUNTS RECEIVABLE FUNCTIONS
+// ═══════════════════════════════════════════════════════
+
+// Create/update customer records (single or batch).
+// Required for insert: code, name
+// Required for update: code (only changed fields needed)
+// Optional: account_status, active_flag, customer_group, default_currency,
+//   holdback_application, holdback_percent, keywords, payment_discount_percent,
+//   payment_method, payment_terms, tax_reg_number
+async function customersUpsert(payload) {
+  return plexxisPost('/customers_upsert', payload);
+}
+
+// Create/update customer address records (single or batch).
+// Required: customer_code, address_type
+// Optional: address1, address2, city, province/state, postal_code/zip_code,
+//   country, phone1, phone2, fax, email, website, intersection, address_notes,
+//   billing_flag, shipping_flag, active_flag
+// Boolean fields accept true/false or "Y"/"N"/"TRUE"/"FALSE"/"1"/"0"
+async function customerAddressesUpsert(payload) {
+  return plexxisPost('/customer_addresses_upsert', payload);
+}
+
+// ═══════════════════════════════════════════════════════
 // ACCOUNTS PAYABLE FUNCTIONS
 // ═══════════════════════════════════════════════════════
 
@@ -1166,6 +1190,8 @@ module.exports = {
   jobCustomInfoUpsert, jobDocRequirementsUpsert,
   jobReferenceDocumentUpload, jobSpecialPricingUpsert,
   getJobSummary, resolveCustomerId,
+  // AR Functions
+  customersUpsert, customerAddressesUpsert,
   // AP Functions
   apBillUpsert, apBillDetailsUpsert,
   poUpsert, poDetailsUpsert, poChangeStatus,
