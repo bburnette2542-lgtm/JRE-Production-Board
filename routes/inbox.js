@@ -181,6 +181,7 @@ Rules:
         progress: job.progress, notes: job.notes, next_milestone: job.next_milestone,
         job_number: job.job_number,
         material_status: job.material_status || 'not_started', material_path: job.material_path || null,
+        job_track: job.job_track || 'A',
       };
 
       if (suggestion.field_name === 'progress') {
