@@ -1186,6 +1186,10 @@ async function itemCustomInfoUpsert(payload) {
 }
 
 // Create/update vendor item pricing records (single or batch).
+// Required for insert: item_id, vendor_code, pricing_date
+// Required for update: vendor_item_id
+// Optional: unit_cost (default 1), cost_uom, discount_percent,
+//   rating (A|B|C|D), vendor_item_code
 async function vendorItemPricingUpsert(payload) {
   return plexxisPost('/vendor_item_pricing_upsert', payload);
 }
