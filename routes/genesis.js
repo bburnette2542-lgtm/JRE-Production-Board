@@ -388,9 +388,10 @@ Job context: ${jobName}`;
         });
       }
 
-      // Sub-labor lines (caulking sub labor, etc.) → SUB
+      // Division labor lines (EIFS Sub Labor, DEFS Sub Labor, Unit Masonry Sub Labor, etc.) → SUB
+      // Matches any line containing "labor" that isn't already captured as S&T Labor or Labor Burden
       for (const [label, amt] of Object.entries(psAmounts)) {
-        if (/sub.?labor|sub.?contract.?labor/i.test(label) && amt > 0) {
+        if (/labor/i.test(label) && amt > 0 && !/^S&T Labor$/i.test(label) && !/^Labor Burden$/i.test(label)) {
           items.push({
             source: 'Pricing Summary', category: 'Sub-Labor', description: label,
             qty: 1, unit: 'LS', unit_cost: amt,
