@@ -892,6 +892,70 @@ async function resolveCustomerId(customerCode) {
 }
 
 // ═══════════════════════════════════════════════════════
+// ACCOUNTS PAYABLE FUNCTIONS
+// ═══════════════════════════════════════════════════════
+
+// Create/update AP bill headers.
+// Required for insert: vendor, vendor_ref, invoice_date
+// Required for update: ap_bill_id
+// type: BILL | CREDIT | CARD | CHEQUE (default BILL)
+async function apBillUpsert(payload) {
+  return plexxisPost('/ap_bill_upsert', payload);
+}
+
+// Create/update AP bill detail lines.
+// Required for insert: ap_bill_id, tab ('EXP'), amount
+// Required for update: ap_bill_detail_id
+async function apBillDetailsUpsert(payload) {
+  return plexxisPost('/ap_bill_details_upsert', payload);
+}
+
+// Create/update purchase orders.
+// See po_upsert docs for required fields.
+async function poUpsert(payload) {
+  return plexxisPost('/po_upsert', payload);
+}
+
+// Create/update PO detail line items.
+// Required for insert: po_id, item_id, dimension_id, qty
+// Required for update: po_detail_id
+async function poDetailsUpsert(payload) {
+  return plexxisPost('/po_details_upsert', payload);
+}
+
+// Change PO status: LOCK, UNLOCK, or CLOSE.
+// Required: po_id, action
+// PO must be locked before it can be closed.
+async function poChangeStatus(payload) {
+  return plexxisPost('/po_change_status', payload);
+}
+
+// Upload a document to a purchase order.
+async function poDocumentUpload(payload) {
+  return plexxisPost('/po_document_upload', payload);
+}
+
+// Create a PO receipt.
+async function poReceiptCreate(payload) {
+  return plexxisPost('/po_receipt_create', payload);
+}
+
+// Change PO receipt status.
+async function poReceiptChangeStatus(payload) {
+  return plexxisPost('/po_receipt_change_status', payload);
+}
+
+// Update received quantity on a PO receipt.
+async function poReceiptUpdateReceivedQty(payload) {
+  return plexxisPost('/po_receipt_update_received_qty', payload);
+}
+
+// Create/update vendor records.
+async function vendorsUpsert(payload) {
+  return plexxisPost('/vendors_upsert', payload);
+}
+
+// ═══════════════════════════════════════════════════════
 // ACCOUNTING FUNCTIONS — GL entry upserts
 // ═══════════════════════════════════════════════════════
 
@@ -1050,6 +1114,11 @@ module.exports = {
   jobCustomInfoUpsert, jobDocRequirementsUpsert,
   jobReferenceDocumentUpload, jobSpecialPricingUpsert,
   getJobSummary, resolveCustomerId,
+  // AP Functions
+  apBillUpsert, apBillDetailsUpsert,
+  poUpsert, poDetailsUpsert, poChangeStatus,
+  poDocumentUpload, poReceiptCreate, poReceiptChangeStatus,
+  poReceiptUpdateReceivedQty, vendorsUpsert,
   // Accounting Functions — GL entry upserts
   glEntryUpsert, glEntryDetailsUpsert,
   // Billing — trade-scoped cost
