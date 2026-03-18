@@ -36,21 +36,12 @@ module.exports = function({ db, stmts, safeError, requireAuth, getPlexxis }) {
   const router = express.Router();
 
   // GET /api/plexxis/customers — autocomplete list
-  // Derived from /jobs (customer_name + customer_code) — /customers requires AR permissions
+  // Tries /customers endpoint first (includes new customers), falls back to /jobs extraction
   router.get('/api/plexxis/customers', requireAuth, async (req, res) => {
     const plexxis = getPlexxis();
     if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
     try {
-      const jobs = await plexxis.getJobs();
-      const custMap = {};
-      for (const j of jobs) {
-        if (j.customer_name && j.customer_code) {
-          custMap[j.customer_code] = j.customer_name;
-        }
-      }
-      const customers = Object.entries(custMap)
-        .map(([code, name]) => ({ code, name }))
-        .sort((a, b) => a.name.localeCompare(b.name));
+      const customers = await plexxis.getCustomers();
       res.json(customers);
     } catch (e) {
       console.error('Customers fetch error:', e.message);

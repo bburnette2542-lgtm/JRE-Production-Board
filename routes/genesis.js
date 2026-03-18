@@ -357,19 +357,62 @@ Job context: ${jobName}`;
       }
     }
 
-    // ── PRICING SUMMARY: Labor + Burden → Sub Trades ──
-    const psSheet = wb.Sheets['Pricing Summary'];
+    // ── PRICING SUMMARY: Labor, Sub-Labor, Scaffolding, Freight ──
+    // Find the Pricing Summary sheet — name varies by division (e.g. "EIFS Pricing Summary", "Pricing Summary")
+    const psSheetName = wb.SheetNames.find(n => /pricing\s*summary/i.test(n));
+    const psSheet = psSheetName ? wb.Sheets[psSheetName] : null;
     if (psSheet) {
       const rows = XLSX.utils.sheet_to_json(psSheet, { header: 1, defval: null });
-      let stLabor = 0, laborBurden = 0;
       const laborCode = costCodes.material.replace('.02', '.04');
+      const eqpCode = costCodes.equipment;
+
+      // Auto-detect column layout: find the header row with "Category" and "Amount"
+      let labelCol = -1, amtCol = -1;
       for (const row of rows) {
         if (!row) continue;
-        const label = String(row[1] || '').trim();
-        const amt   = row[2] != null ? Number(row[2]) : 0;
-        if (/S&T Labor/i.test(label) && amt > 0) stLabor = amt;
-        if (/Labor Burden/i.test(label) && amt > 0) laborBurden = amt;
+        for (let c = 0; c < row.length; c++) {
+          const cell = String(row[c] || '').trim().toLowerCase();
+          if (cell === 'category') labelCol = c;
+          if (cell === 'amount') amtCol = c;
+        }
+        if (labelCol >= 0 && amtCol >= 0) break;
       }
+      // Fallback: try label in col 0 + amount in col 1, or col 1 + col 2
+      if (labelCol < 0 || amtCol < 0) {
+        // Heuristic: scan for first row where col 0 or 1 is text and the next col is a number
+        for (const row of rows) {
+          if (!row) continue;
+          for (let c = 0; c < Math.min(row.length - 1, 3); c++) {
+            const maybeLabel = String(row[c] || '').trim();
+            const maybeAmt = row[c + 1];
+            if (maybeLabel && isNaN(Number(maybeLabel)) && maybeAmt != null && !isNaN(Number(maybeAmt)) && Number(maybeAmt) > 0) {
+              if (/labor|sub|scaffold|freight|material|equipment/i.test(maybeLabel)) {
+                labelCol = c; amtCol = c + 1; break;
+              }
+            }
+          }
+          if (labelCol >= 0) break;
+        }
+      }
+      if (labelCol < 0) labelCol = 1;
+      if (amtCol < 0) amtCol = 2;
+
+      console.log(`Pricing Summary: detected sheet="${psSheetName}" labelCol=${labelCol} amtCol=${amtCol}`);
+
+      // Collect all named amounts from Pricing Summary using detected columns
+      const psAmounts = {};
+      for (const row of rows) {
+        if (!row) continue;
+        const label = String(row[labelCol] || '').trim();
+        const amt   = row[amtCol] != null ? Number(row[amtCol]) : 0;
+        if (label && !isNaN(amt) && amt > 0) psAmounts[label] = amt;
+      }
+
+      console.log('Pricing Summary detected line items:', Object.keys(psAmounts).join(', '));
+
+      // S&T Labor + Burden → SUB (combined into one line)
+      const stLabor = psAmounts['S&T Labor'] || 0;
+      const laborBurden = psAmounts['Labor Burden'] || 0;
       if (stLabor > 0) {
         const total = stLabor + laborBurden;
         items.push({
@@ -379,6 +422,57 @@ Job context: ${jobName}`;
           cost_code: laborCode, tab: 'SUB', expense_type: 'Sub-Contract',
           sort_order: sort++,
         });
+      }
+
+      // Skip labels that are headers, totals, or already handled above
+      const skipLabels = /^(category|direct\s*costs?|subtotal|total|markup|overhead|profit|contract\s*price|key\s*metrics|scenario|rounded|price\s*\/|gross\s*margin|material\s*%|labor\s*%|contingency|subtotal\s*\+|s&t labor|labor burden)$/i;
+      // Also skip the material line since that's parsed from Material Calc sheet
+      const skipMaterial = /materials?\s*\(w\/?\s*tax\)|^materials?$/i;
+
+      for (const [label, amt] of Object.entries(psAmounts)) {
+        if (skipLabels.test(label)) continue;
+        if (skipMaterial.test(label)) continue;
+        if (label === 'S&T Labor' || label === 'Labor Burden') continue;
+        if (amt <= 0) continue;
+
+        // Classify each line by its label
+        if (/labor/i.test(label)) {
+          // Any labor line → SUB (EIFS Labor, DEFS Labor, Unit Masonry Sub Labor, Stone Veneer Sub Labor, etc.)
+          items.push({
+            source: 'Pricing Summary', category: 'Sub-Labor', description: label,
+            qty: 1, unit: 'LS', unit_cost: amt,
+            extended_cost: amt, cost_with_tax: amt,
+            cost_code: laborCode, tab: 'SUB', expense_type: 'Sub-Contract',
+            sort_order: sort++,
+          });
+        } else if (/sub|caulk|sealant|waterproof|barrier/i.test(label)) {
+          // Subcontract work (Caulking Sub, Joint Sealant Sub, etc.) → SUB
+          items.push({
+            source: 'Pricing Summary', category: 'Sub-Labor', description: label,
+            qty: 1, unit: 'LS', unit_cost: amt,
+            extended_cost: amt, cost_with_tax: amt,
+            cost_code: laborCode, tab: 'SUB', expense_type: 'Sub-Contract',
+            sort_order: sort++,
+          });
+        } else if (/scaffold|equipment|boom|lift|rental|misc/i.test(label)) {
+          // Equipment → EQP
+          items.push({
+            source: 'Pricing Summary', category: 'Equipment', description: label,
+            qty: 1, unit: 'LS', unit_cost: amt,
+            extended_cost: amt, cost_with_tax: amt,
+            cost_code: eqpCode, tab: 'EQP', expense_type: 'Equipment',
+            sort_order: sort++,
+          });
+        } else if (/freight|delivery|shipping/i.test(label)) {
+          // Freight → MAT
+          items.push({
+            source: 'Pricing Summary', category: 'Freight', description: label,
+            qty: 1, unit: 'LS', unit_cost: amt,
+            extended_cost: amt, cost_with_tax: amt,
+            cost_code: costCodes.material, tab: 'MAT', expense_type: 'Material',
+            sort_order: sort++,
+          });
+        }
       }
     }
 

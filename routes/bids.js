@@ -266,18 +266,10 @@ router.post('/api/bids/:eventId/promote', requireAuth, async (req, res) => {
 
   if (plexxis && gc_name && !resolvedCustomerCode) {
     try {
-      // /customers requires AR permissions — use /jobs to extract customer name+code pairs instead
-      const jobs    = await plexxis.getJobs();
+      // Use getCustomers() which tries /customers endpoint first (includes new customers),
+      // then falls back to extracting from /jobs
+      const customers = await plexxis.getCustomers();
       const gcLower = gc_name.toLowerCase().trim();
-
-      // Build deduplicated customer list from jobs
-      const custMap = {};
-      for (const j of jobs) {
-        if (j.customer_name && j.customer_code) {
-          custMap[j.customer_code] = j.customer_name;
-        }
-      }
-      const customers = Object.entries(custMap).map(([code, name]) => ({ code, name }));
 
       // Try exact match first, then starts-with, then includes
       const exact      = customers.find(c => c.name.toLowerCase() === gcLower);
@@ -354,6 +346,22 @@ router.post('/api/bids/:eventId/promote', requireAuth, async (req, res) => {
     const newJobId = jobResult.lastInsertRowid;
 
     initGenesisSteps(newJobId);
+
+    // Pre-populate genesis intake with bid data so customer name links up
+    stmts.upsertIntake.run({
+      job_id:           newJobId,
+      doc_id:           null,
+      contract_value:   Number(estimated_amount) || null,
+      gc_name:          gc_name || null,
+      gc_contact_name:  null,
+      gc_contact_email: null,
+      location:         location || null,
+      scope_notes:      null,
+      start_date:       start_date || null,
+      end_date:         end_date || null,
+      confidence:       null,
+      status:           'pending',
+    });
 
     // Preserve existing co_estimators when promoting (upsertBid would otherwise null them out)
     const existingBid = stmts.getBid.get(eventId);

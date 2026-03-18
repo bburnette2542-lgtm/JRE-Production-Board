@@ -833,6 +833,12 @@ function GenesisPanel({jobId,apiFetch}){
   const[pushResult,setPushResult]=useState(null);
   const[dragOver,setDragOver]=useState(false);
   const[dragOverPricing,setDragOverPricing]=useState(false);
+  // Customer autocomplete for GC name
+  const[gcCustomers,setGcCustomers]=useState([]);
+  const[gcFilter,setGcFilter]=useState('');
+  const[gcDropdownOpen,setGcDropdownOpen]=useState(false);
+  React.useEffect(()=>{apiFetch('/api/plexxis/customers').then(c=>setGcCustomers(Array.isArray(c)?c:[])).catch(()=>{});},[]);
+  const filteredGcCustomers=gcFilter.length>=1?gcCustomers.filter(c=>(c.name||'').toLowerCase().includes(gcFilter.toLowerCase())).slice(0,8):[];
   // Worksheet state
   const[worksheetItems,setWorksheetItems]=useState([]);
   const[worksheetSummary,setWorksheetSummary]=useState([]);
@@ -1160,12 +1166,17 @@ function GenesisPanel({jobId,apiFetch}){
                       </div>
                       <input style={S.inp} type="number" value={intake.contract_value} onChange={e=>setIntake({...intake,contract_value:e.target.value})} placeholder="$"/>
                     </div>
-                    <div>
+                    <div style={{position:'relative'}}>
                       <div style={{...S.lbl,display:'flex',justifyContent:'space-between'}}>
                         GC / Owner
                         {confidence.gc_name&&<span style={{color:confColor('gc_name'),fontSize:10}}>{confLabel('gc_name')}</span>}
                       </div>
-                      <input style={S.inp} value={intake.gc_name} onChange={e=>setIntake({...intake,gc_name:e.target.value})} placeholder="General Contractor"/>
+                      <input style={S.inp} value={intake.gc_name} onChange={e=>{setIntake({...intake,gc_name:e.target.value});setGcFilter(e.target.value);setGcDropdownOpen(true);}} onFocus={()=>{if(intake.gc_name)setGcFilter(intake.gc_name);setGcDropdownOpen(true);}} onBlur={()=>setTimeout(()=>setGcDropdownOpen(false),150)} placeholder="General Contractor" autoComplete="off"/>
+                      {gcDropdownOpen&&filteredGcCustomers.length>0&&(
+                        <div style={{position:'absolute',top:'100%',left:0,right:0,background:'white',border:'1px solid #d1d5db',borderRadius:4,zIndex:100,maxHeight:150,overflowY:'auto',boxShadow:'0 4px 12px rgba(0,0,0,0.1)'}}>
+                          {filteredGcCustomers.map(c=><div key={c.code||c.name} onMouseDown={e=>{e.preventDefault();setIntake({...intake,gc_name:c.name});setGcDropdownOpen(false);setGcFilter('');}} style={{padding:'5px 8px',fontSize:11,cursor:'pointer',borderBottom:'1px solid #f3f4f6'}}>{c.name} <span style={{color:'#9ca3af',fontSize:9}}>({c.code})</span></div>)}
+                        </div>
+                      )}
                     </div>
                     <div>
                       <div style={{...S.lbl,display:'flex',justifyContent:'space-between'}}>
@@ -1464,7 +1475,9 @@ function GenesisPanel({jobId,apiFetch}){
                               {worksheetItems.map((item,i)=>{
                                 const isEdit=editingLine===('ws-'+item.id);
                                 return React.createElement('tr',{key:item.id,style:{borderTop:'1px solid #f3f4f6',backgroundColor:isEdit?'#fffbeb':i%2===0?'white':'#fafafa'}},
-                                  React.createElement('td',{style:{padding:'2px 5px',color:'#374151',maxWidth:140,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',cursor:'pointer'},onClick:()=>setEditingLine(isEdit?null:'ws-'+item.id)},item.description),
+                                  React.createElement('td',{style:{padding:'2px 5px',color:'#374151',maxWidth:140,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',cursor:'pointer'},onClick:()=>setEditingLine(isEdit?null:'ws-'+item.id)},
+                                    isEdit?React.createElement('input',{defaultValue:item.description||'',autoFocus:true,style:{width:'100%',fontSize:9,padding:'1px 3px',border:'1px solid #d1d5db',borderRadius:3},onBlur:e=>updateSingleLine(item.id,{description:e.target.value}),onClick:e=>e.stopPropagation()}):item.description
+                                  ),
                                   React.createElement('td',{style:{padding:'2px 5px',textAlign:'right',color:'#6b7280'}},
                                     isEdit?React.createElement('input',{type:'number',defaultValue:item.qty||'',style:{width:40,fontSize:9,padding:'1px 3px',border:'1px solid #d1d5db',borderRadius:3,textAlign:'right'},onBlur:e=>updateSingleLine(item.id,{qty:Number(e.target.value)||0})}):
                                     (item.qty||'-')
@@ -3158,7 +3171,7 @@ function Dashboard(){
       {view==="billing"&&<BillingView apiFetch={apiFetch} user={user}/>}
       {view==="sky"&&<SkyQueueView apiFetch={apiFetch} user={user} refreshJobs={refreshJobs}/>}
       {view==="pricing"&&<PricingView apiFetch={apiFetch} user={user}/>}
-      {view==="bids"&&<BidCalendarView apiFetch={apiFetch} user={user} refData={refData}/>}
+      {view==="bids"&&<BidCalendarView apiFetch={apiFetch} user={user} refData={refData} setView={setView}/>}
       {view==="users"&&user&&user.role==='admin'&&<UserManagementView apiFetch={apiFetch} user={user}/>}
     </div>
 
@@ -3512,7 +3525,7 @@ function PricingView({apiFetch,user}){
                           <tbody>{worksheetItems.map((item,i)=>{
                             const isEdit=editingLine===('ws-'+item.id);
                             return React.createElement('tr',{key:item.id,style:{borderTop:'1px solid #f3f4f6',backgroundColor:isEdit?'#fffbeb':i%2===0?'white':'#fafafa'}},
-                              React.createElement('td',{style:{padding:'2px 5px',color:'#374151',maxWidth:140,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',cursor:'pointer'},onClick:()=>setEditingLine(isEdit?null:'ws-'+item.id)},item.description),
+                              React.createElement('td',{style:{padding:'2px 5px',color:'#374151',maxWidth:140,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',cursor:'pointer'},onClick:()=>setEditingLine(isEdit?null:'ws-'+item.id)},isEdit?React.createElement('input',{defaultValue:item.description||'',autoFocus:true,style:{width:'100%',fontSize:9,padding:'1px 3px',border:'1px solid #d1d5db',borderRadius:3},onBlur:e=>updateSingleLine(item.id,{description:e.target.value}),onClick:e=>e.stopPropagation()}):item.description),
                               React.createElement('td',{style:{padding:'2px 5px',textAlign:'right',color:'#6b7280'}},isEdit?React.createElement('input',{type:'number',defaultValue:item.qty||'',style:{width:40,fontSize:9,padding:'1px 3px',border:'1px solid #d1d5db',borderRadius:3,textAlign:'right'},onBlur:e=>updateSingleLine(item.id,{qty:Number(e.target.value)||0})}):(item.qty||'-')),
                               React.createElement('td',{style:{padding:'2px 5px',textAlign:'right',color:'#6b7280'}},isEdit?React.createElement('input',{type:'number',defaultValue:item.unit_cost||'',style:{width:50,fontSize:9,padding:'1px 3px',border:'1px solid #d1d5db',borderRadius:3,textAlign:'right'},step:'0.01',onBlur:e=>updateSingleLine(item.id,{unit_cost:Number(e.target.value)||0})}):(item.unit_cost?'$'+Number(item.unit_cost).toLocaleString('en-US',{maximumFractionDigits:2}):'-')),
                               React.createElement('td',{style:{padding:'2px 5px',fontFamily:'monospace',color:'#1d4ed8',fontSize:8}},item.cost_code),
@@ -3538,7 +3551,7 @@ function PricingView({apiFetch,user}){
 }
 
 // ── Bid Calendar View ──
-function BidCalendarView({apiFetch,user,refData}){
+function BidCalendarView({apiFetch,user,refData,setView}){
   const[bids,setBids]=useState([]);
   const[loading,setLoading]=useState(true);
   const[graphOk,setGraphOk]=useState(false);
@@ -3847,7 +3860,7 @@ function BidCalendarView({apiFetch,user,refData}){
             {selected.linked_job_id&&(
               <div style={{padding:"8px 12px",borderRadius:6,backgroundColor:"#f0fdf4",border:"1px solid #bbf7d0",fontSize:11,color:"#16a34a",fontWeight:600,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
                 <span>✓ Job #{selected.linked_job_id} created</span>
-                <button onClick={()=>{setSelected(null);/* navigate to pricing tab externally not possible, but link to standalone */}} style={{fontSize:10,color:"#059669",background:"none",border:"none",cursor:"pointer",fontWeight:700,textDecoration:"underline"}}>View Pricing →</button>
+                <button onClick={e=>{e.stopPropagation();e.preventDefault();setView('pricing');setSelected(null);}} style={{fontSize:10,color:"#059669",background:"none",border:"none",cursor:"pointer",fontWeight:700,textDecoration:"underline"}}>View Pricing →</button>
               </div>
             )}
             <div style={{display:"flex",flexDirection:"column",gap:8,marginTop:"auto"}}>
