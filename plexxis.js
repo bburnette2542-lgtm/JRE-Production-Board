@@ -942,7 +942,10 @@ async function jobReferenceDocumentUpload(payload) {
   return plexxisPost('/job_reference_document_upload', payload);
 }
 
-// Create/update special pricing rules for a job.
+// Create/update job special pricing records (single or batch).
+// Required for insert: item_id, job_id, vendor_code, pricing_date
+// Required for update: job_special_price_id
+// Optional: unit_cost (default 1), cost_uom, date_based_on (PO_DATE|EST_DELIVERY_DATE)
 async function jobSpecialPricingUpsert(payload) {
   return plexxisPost('/job_special_pricing_upsert', payload);
 }
@@ -1146,22 +1149,38 @@ async function invSignoutDocumentUpload(payload) {
   return plexxisPost('/inv_signout_document_upload', payload);
 }
 
-// Create/update item master records (single or batch).
+// Create/update material item master records (single or batch).
+// Required for insert: code, description, type_code, main_uom (or order_unit_of_measure)
+// Required for update: item_id or code
+// Items always created with record_type 'MAT'.
+// Optional: supplier_code, unit_cost, default_cost_code/cost_code, estimating_uom,
+//   manufacturer, notes, is_active, is_non_stock_item, inactive_date, property_id1-6
 async function itemsUpsert(payload) {
   return plexxisPost('/items_upsert', payload);
 }
 
 // Create/update item dimension records (single or batch).
+// Required for insert: item_id, code (or dimension_code), dimension (or unit),
+//   dimension_uom (or uom)
+// Required for update: dimension_id
+// item_id is immutable after creation.
+// Optional: default_package_uom, default_units_per_pkg, is_active
 async function itemDimensionsUpsert(payload) {
   return plexxisPost('/item_dimensions_upsert', payload);
 }
 
 // Create/update item dimension package records (single or batch).
+// Required for insert: dimension_id, package_uom, pieces_per_package (>0), is_default
+// Required for update: package_id
+// dimension_id is immutable after creation.
+// Boolean flags (active_flag, default_flag, po_flag, inventory_flag) accept Y/N/1/0/TRUE/FALSE.
 async function itemDimensionPackagesUpsert(payload) {
   return plexxisPost('/item_dimension_packages_upsert', payload);
 }
 
 // Create/update item custom info fields (single or batch).
+// Required: item identifier (item_id, item_code, or item), field_name, field_value
+// field_name must be defined in Custom_Columns.
 async function itemCustomInfoUpsert(payload) {
   return plexxisPost('/item_custom_info_upsert', payload);
 }
