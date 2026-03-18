@@ -1,0 +1,493 @@
+// ═══════════════════════════════════════════════════════════
+// JRE PRICING TEMPLATES — Standard templates per division
+// ═══════════════════════════════════════════════════════════
+//
+// Each template provides:
+//   - Division-specific cost codes from DIVISION_COST_CODE_MAP
+//   - Standard line items (materials, equipment, labor)
+//   - Default markup rates and typical quantities
+//   - Plexxis tab mapping (MAT, SUB, Other Costs)
+//
+// PMs can: start from a template and customize, or build from scratch.
+
+const DIVISION_COST_CODE_MAP = {
+  'Unit Masonry':        { base: '04.20', material: '04.20.02', equipment: '04.20.00', labor: '04.20.04' },
+  'EIFS/Stucco':         { base: '07.20', material: '07.20.02', equipment: '07.20.00', labor: '07.20.04', secondary: '09.24' },
+  'Siding & Trim':       { base: '07.46', material: '07.46.02', equipment: '07.46.00', labor: '07.46.04' },
+  'Stone':               { base: '04.72', material: '04.72.02', equipment: '04.72.00', labor: '04.72.04' },
+  'Air & Water Barrier': { base: '07.27', material: '07.27.02', equipment: '07.27.00', labor: '07.27.04' },
+  'Joint Sealants':      { base: '07.92', material: '07.92.02', equipment: '07.92.00', labor: '07.92.04' },
+  'Waterproofing':       { base: '07.10', material: '07.10.02', equipment: '07.10.00', labor: '07.10.04' },
+  'Coatings':            { base: '09.96', material: '09.96.02', equipment: '09.96.00', labor: '09.96.04' },
+};
+
+// Default cost split ratios (% of contract value)
+const DEFAULT_SPLITS = {
+  material: 0.44,
+  equipment: 0.05,
+  labor: 0.32,
+};
+
+// ═══════════════════════════════════════════════════════════
+// TEMPLATE DEFINITIONS
+// ═══════════════════════════════════════════════════════════
+
+const TEMPLATES = {
+
+  'Siding & Trim': {
+    name: 'Siding & Trim',
+    description: 'LP SmartSide, fiber cement, vinyl siding and trim packages',
+    categories: [
+      {
+        name: 'Panels',
+        items: [
+          { description: 'LP SmartSide Panel 4x8', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'LP SmartSide Panel 4x9', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'LP SmartSide Panel 4x10', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'HardiePlank Lap Siding', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Trim',
+        items: [
+          { description: 'LP SmartSide Trim 1x4', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'LP SmartSide Trim 1x6', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'LP SmartSide Trim 1x8', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'LP SmartSide Trim 1x12', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Azek PVC Trim Board', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Accessories',
+        items: [
+          { description: 'Fasteners (nails/screws)', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Caulk / Sealant', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Flashing - Z/L/J Channel', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Starter Strip', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'House Wrap / WRB', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Freight',
+        items: [
+          { description: 'Freight / Delivery', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Equipment',
+        items: [
+          { description: 'Scaffolding Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Boom Lift Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Consumables (blades, bits)', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+        ],
+      },
+      {
+        name: 'Labor',
+        items: [
+          { description: 'S&T Labor + Burden', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
+        ],
+      },
+    ],
+  },
+
+  'EIFS/Stucco': {
+    name: 'EIFS/Stucco',
+    description: 'Exterior Insulation Finish System and traditional stucco',
+    categories: [
+      {
+        name: 'EIFS Materials',
+        items: [
+          { description: 'EPS Insulation Board', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Base Coat Adhesive', unit: 'BAG', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Fiberglass Mesh', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Finish Coat', unit: 'PAIL', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Primer', unit: 'GAL', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Stucco Materials',
+        items: [
+          { description: 'Portland Cement', unit: 'BAG', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Sand / Aggregate', unit: 'TON', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Metal Lath', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Control Joints', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Weep Screed', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Accessories',
+        items: [
+          { description: 'Corner Bead / J-Bead', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Expansion Joints', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Sealant / Caulk', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Fasteners', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Freight',
+        items: [
+          { description: 'Freight / Delivery', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Equipment',
+        items: [
+          { description: 'Scaffolding Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Boom Lift Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Mixer Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Consumables', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+        ],
+      },
+      {
+        name: 'Labor',
+        items: [
+          { description: 'S&T Labor + Burden', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
+        ],
+      },
+    ],
+  },
+
+  'Unit Masonry': {
+    name: 'Unit Masonry',
+    description: 'CMU block, brick veneer, and masonry construction',
+    categories: [
+      {
+        name: 'Masonry Units',
+        items: [
+          { description: 'CMU Block 8x8x16', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'CMU Block 12x8x16', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Brick Veneer', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Split Face Block', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Mortar & Grout',
+        items: [
+          { description: 'Mortar Mix (Type S)', unit: 'BAG', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Grout', unit: 'CY', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Sand', unit: 'TON', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Reinforcement',
+        items: [
+          { description: 'Rebar #4', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Rebar #5', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Wire Ties', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Horizontal Joint Reinforcement', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Masonry Anchors', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Accessories',
+        items: [
+          { description: 'Flashing', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Lintels', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Wall Ties', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Weep Holes / Vents', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Freight',
+        items: [
+          { description: 'Freight / Delivery', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Equipment',
+        items: [
+          { description: 'Scaffolding Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Forklift Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Mortar Mixer', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Consumables', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+        ],
+      },
+      {
+        name: 'Labor',
+        items: [
+          { description: 'S&T Labor + Burden', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
+        ],
+      },
+    ],
+  },
+
+  'Stone': {
+    name: 'Stone',
+    description: 'Natural and manufactured stone veneer installation',
+    categories: [
+      {
+        name: 'Stone Material',
+        items: [
+          { description: 'Natural Stone Veneer', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Manufactured Stone Veneer', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Stone Corners', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Stone Sills / Caps', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Mortar & Adhesive',
+        items: [
+          { description: 'Thin-Set Mortar', unit: 'BAG', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Type S Mortar', unit: 'BAG', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Grout', unit: 'BAG', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Substrate & Accessories',
+        items: [
+          { description: 'Metal Lath / Scratch Coat', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'WRB / Weather Barrier', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Weep Screed', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Stone Sealer', unit: 'GAL', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Freight',
+        items: [
+          { description: 'Freight / Delivery', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Equipment',
+        items: [
+          { description: 'Scaffolding Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Saw / Wet Saw Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Consumables', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+        ],
+      },
+      {
+        name: 'Labor',
+        items: [
+          { description: 'S&T Labor + Burden', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
+        ],
+      },
+    ],
+  },
+
+  'Air & Water Barrier': {
+    name: 'Air & Water Barrier',
+    description: 'Fluid-applied and sheet air/water barrier systems',
+    categories: [
+      {
+        name: 'Barrier Materials',
+        items: [
+          { description: 'Fluid-Applied Air Barrier', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Sheet Membrane', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Primer / Adhesive', unit: 'GAL', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Detail Membrane / Flashing', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Accessories',
+        items: [
+          { description: 'Transition Strips', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Termination Bars', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Sealant / Mastic', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Fasteners', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Freight',
+        items: [
+          { description: 'Freight / Delivery', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Equipment',
+        items: [
+          { description: 'Sprayer / Pump Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Boom Lift Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Consumables', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+        ],
+      },
+      {
+        name: 'Labor',
+        items: [
+          { description: 'S&T Labor + Burden', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
+        ],
+      },
+    ],
+  },
+
+  'Joint Sealants': {
+    name: 'Joint Sealants',
+    description: 'Caulking, joint sealants, and weatherproofing',
+    categories: [
+      {
+        name: 'Sealant Materials',
+        items: [
+          { description: 'Silicone Sealant', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Urethane Sealant', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Hybrid Sealant', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Backer Rod', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Primer', unit: 'QT', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Bond Breaker Tape', unit: 'RL', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Freight',
+        items: [
+          { description: 'Freight / Delivery', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Equipment',
+        items: [
+          { description: 'Boom Lift Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Swing Stage Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Consumables (guns, tips)', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+        ],
+      },
+      {
+        name: 'Labor',
+        items: [
+          { description: 'S&T Labor + Burden', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
+        ],
+      },
+    ],
+  },
+
+  'Waterproofing': {
+    name: 'Waterproofing',
+    description: 'Below-grade and above-grade waterproofing systems',
+    categories: [
+      {
+        name: 'Waterproofing Materials',
+        items: [
+          { description: 'Sheet Waterproofing Membrane', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Fluid-Applied Waterproofing', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Drainage Board', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Primer', unit: 'GAL', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Detail Membrane / Flashing', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Accessories',
+        items: [
+          { description: 'Termination Bars', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Sealant / Mastic', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Protection Board', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Freight',
+        items: [
+          { description: 'Freight / Delivery', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Equipment',
+        items: [
+          { description: 'Sprayer / Pump Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Consumables', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+        ],
+      },
+      {
+        name: 'Labor',
+        items: [
+          { description: 'S&T Labor + Burden', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
+        ],
+      },
+    ],
+  },
+
+};
+
+// ═══════════════════════════════════════════════════════════
+// HELPERS
+// ═══════════════════════════════════════════════════════════
+
+/**
+ * Get a template for a division. Falls back to closest match or generic.
+ */
+function getTemplate(division) {
+  if (!division) return null;
+  // Exact match
+  if (TEMPLATES[division]) return TEMPLATES[division];
+  // Fuzzy match
+  const key = Object.keys(TEMPLATES).find(k =>
+    k.toLowerCase().includes(division.toLowerCase()) ||
+    division.toLowerCase().includes(k.toLowerCase())
+  );
+  return key ? TEMPLATES[key] : null;
+}
+
+/**
+ * Get cost codes for a division.
+ */
+function getCostCodes(division) {
+  if (!division) return DIVISION_COST_CODE_MAP['Siding & Trim'];
+  const key = Object.keys(DIVISION_COST_CODE_MAP).find(k =>
+    k.toLowerCase() === division.toLowerCase() ||
+    k.toLowerCase().includes(division.toLowerCase()) ||
+    division.toLowerCase().includes(k.toLowerCase())
+  );
+  return key ? DIVISION_COST_CODE_MAP[key] : DIVISION_COST_CODE_MAP['Siding & Trim'];
+}
+
+/**
+ * Generate worksheet items from a template + user overrides.
+ * @param {string} division - Division name
+ * @param {Array} lineItems - Array of { description, qty, unit, unitCost, tab, expenseType, costCodeOverride }
+ * @returns {Array} - Worksheet items ready for DB insert
+ */
+function buildWorksheetFromTemplate(division, lineItems) {
+  const codes = getCostCodes(division);
+  let sort = 0;
+
+  return lineItems
+    .filter(item => {
+      const ext = (item.qty || 0) * (item.unitCost || 0);
+      return ext > 0 || (item.extendedCost && item.extendedCost > 0);
+    })
+    .map(item => {
+      const ext = item.extendedCost || (item.qty || 0) * (item.unitCost || 0);
+      let costCode;
+      if (item.costCodeOverride) {
+        costCode = item.costCodeOverride;
+      } else if (item.expenseType === 'Equipment') {
+        costCode = codes.equipment;
+      } else if (item.expenseType === 'Sub-Contract') {
+        costCode = codes.labor;
+      } else {
+        costCode = codes.material;
+      }
+
+      return {
+        source: 'Builder',
+        category: item.category || 'General',
+        description: item.description,
+        qty: item.qty || null,
+        unit: item.unit || null,
+        unit_cost: item.unitCost || null,
+        extended_cost: ext,
+        cost_with_tax: item.costWithTax || ext,
+        cost_code: costCode,
+        tab: item.tab || 'MAT',
+        expense_type: item.expenseType || 'Material',
+        sort_order: sort++,
+      };
+    });
+}
+
+/**
+ * Auto-detect division from Excel cost codes.
+ */
+function detectDivisionFromCostCodes(materialCode, equipmentCode) {
+  const code = materialCode || equipmentCode || '';
+  const prefix = code.split('.').slice(0, 2).join('.');
+  for (const [div, codes] of Object.entries(DIVISION_COST_CODE_MAP)) {
+    if (codes.base === prefix) return div;
+  }
+  return null;
+}
+
+module.exports = {
+  TEMPLATES,
+  DIVISION_COST_CODE_MAP,
+  DEFAULT_SPLITS,
+  getTemplate,
+  getCostCodes,
+  buildWorksheetFromTemplate,
+  detectDivisionFromCostCodes,
+};

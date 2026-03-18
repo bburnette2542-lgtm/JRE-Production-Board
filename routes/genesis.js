@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const multer = require('multer');
 const XLSX = require('xlsx');
+const pricingTemplates = require('../pricing-templates');
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
 
@@ -249,7 +250,7 @@ Job context: ${jobName}`;
   // GENESIS PRICING MODULE — EXCEL PARSE + STORE
   // ══════════════════════════════════════════════════
 
-  function parsePricingModuleExcel(base64Data) {
+  function parsePricingModuleExcel(base64Data, divisionHint) {
     const buf  = Buffer.from(base64Data, 'base64');
     const wb   = XLSX.read(buf, { type: 'buffer', cellDates: true });
     const items = [];
@@ -267,6 +268,16 @@ Job context: ${jobName}`;
         if (label === 'Material Cost Code' && val) costCodes.material = val;
         if (label === 'Equipment Cost Code' && val) costCodes.equipment = val;
       }
+    }
+
+    // ── Auto-detect division from cost codes and apply correct defaults ──
+    const detectedDivision = pricingTemplates.detectDivisionFromCostCodes(costCodes.material, costCodes.equipment);
+    const division = divisionHint || detectedDivision;
+    if (division && !qrSheet) {
+      // No Quick Reference sheet — apply division defaults
+      const divCodes = pricingTemplates.getCostCodes(division);
+      costCodes.material = divCodes.material;
+      costCodes.equipment = divCodes.equipment;
     }
 
     // ── MATERIAL CALC sheet ──
@@ -390,7 +401,70 @@ Job context: ${jobName}`;
       }
     }
 
-    return { items, cost_codes: costCodes, project_info: projectInfo };
+    // ── Fallback: try generic sheet format (single sheet with rows of data) ──
+    if (items.length === 0) {
+      const sheetNames = wb.SheetNames.filter(n => !/Quick Reference|Project Info/i.test(n));
+      for (const sn of sheetNames) {
+        const sheet = wb.Sheets[sn];
+        if (!sheet) continue;
+        const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: null });
+        // Look for header row with common column names
+        let headerIdx = -1;
+        let colMap = {};
+        for (let i = 0; i < Math.min(rows.length, 15); i++) {
+          const row = rows[i];
+          if (!row) continue;
+          const cells = row.map(c => String(c || '').toLowerCase().trim());
+          const descCol = cells.findIndex(c => /description|item|material/i.test(c));
+          const qtyCol = cells.findIndex(c => /qty|quantity|count/i.test(c));
+          const costCol = cells.findIndex(c => /cost|amount|total|extended|price/i.test(c));
+          if (descCol >= 0 && costCol >= 0) {
+            headerIdx = i;
+            colMap = {
+              desc: descCol,
+              qty: qtyCol >= 0 ? qtyCol : -1,
+              unit: cells.findIndex(c => /unit|uom|measure/i.test(c)),
+              unitCost: cells.findIndex(c => /unit.?cost|rate|unit.?price/i.test(c)),
+              extended: costCol,
+              tax: cells.findIndex(c => /tax|with.?tax/i.test(c)),
+              code: cells.findIndex(c => /cost.?code|code/i.test(c)),
+            };
+            break;
+          }
+        }
+        if (headerIdx < 0) continue;
+
+        let category = sn;
+        for (let i = headerIdx + 1; i < rows.length; i++) {
+          const row = rows[i];
+          if (!row) continue;
+          const desc = row[colMap.desc] ? String(row[colMap.desc]).trim() : '';
+          if (!desc) continue;
+          if (/subtotal|total|grand total/i.test(desc)) continue;
+          const extended = colMap.extended >= 0 && row[colMap.extended] != null ? Number(row[colMap.extended]) : null;
+          if (!extended || extended === 0 || isNaN(extended)) continue;
+
+          const codeVal = colMap.code >= 0 && row[colMap.code] ? String(row[colMap.code]).trim() : costCodes.material;
+
+          items.push({
+            source: sn,
+            category,
+            description: desc,
+            qty: colMap.qty >= 0 && row[colMap.qty] != null ? Number(row[colMap.qty]) : null,
+            unit: colMap.unit >= 0 && row[colMap.unit] ? String(row[colMap.unit]).trim() : null,
+            unit_cost: colMap.unitCost >= 0 && row[colMap.unitCost] != null ? Number(row[colMap.unitCost]) : null,
+            extended_cost: extended,
+            cost_with_tax: colMap.tax >= 0 && row[colMap.tax] != null ? Number(row[colMap.tax]) : extended,
+            cost_code: codeVal,
+            tab: 'MAT',
+            expense_type: 'Material',
+            sort_order: sort++,
+          });
+        }
+      }
+    }
+
+    return { items, cost_codes: costCodes, project_info: projectInfo, detected_division: detectedDivision || null };
   }
 
   // POST /api/genesis/:jobId/upload-pricing — Parse pricing module Excel, store line items
@@ -403,7 +477,7 @@ Job context: ${jobName}`;
     if (!file_data) return res.status(400).json({ error: 'file_data required' });
 
     try {
-      const { items, cost_codes, project_info } = parsePricingModuleExcel(file_data);
+      const { items, cost_codes, project_info, detected_division } = parsePricingModuleExcel(file_data, job.division);
 
       // Clear existing worksheet items for this job
       stmts.deleteWorksheetItems.run(jobId);
@@ -437,7 +511,7 @@ Job context: ${jobName}`;
       }
 
       const summary = stmts.getWorksheetSummary.all(jobId);
-      res.json({ ok: true, item_count: items.length, summary, project_info, cost_codes });
+      res.json({ ok: true, item_count: items.length, summary, project_info, cost_codes, detected_division });
     } catch (err) {
       console.error('Pricing parse error:', err);
       res.status(500).json({ error: safeError(err) });
@@ -722,6 +796,189 @@ Job context: ${jobName}`;
     if (!jobId) return res.status(400).json({ error: 'Invalid job id' });
     db.prepare(`UPDATE genesis_intake SET plexxis_budget_id = NULL, plexxis_contract_id = NULL, status = 'pending', pushed_at = NULL, pushed_by = NULL WHERE job_id = ?`).run(jobId);
     res.json({ ok: true, job_id: jobId, message: 'Push state cleared — next push will create a new Plexxis budget and contract' });
+  });
+
+  // ══════════════════════════════════════════════════════════════
+  // PRICING TEMPLATES & INTERACTIVE BUILDER API
+  // ══════════════════════════════════════════════════════════════
+
+  // GET /api/pricing/templates — List all available templates
+  router.get('/api/pricing/templates', requireAuth, (req, res) => {
+    const templates = Object.entries(pricingTemplates.TEMPLATES).map(([key, tmpl]) => ({
+      id: key,
+      name: tmpl.name,
+      description: tmpl.description,
+      costCodes: pricingTemplates.getCostCodes(key),
+      categoryCount: tmpl.categories.length,
+      itemCount: tmpl.categories.reduce((sum, c) => sum + c.items.length, 0),
+    }));
+    res.json({ templates, divisions: Object.keys(pricingTemplates.DIVISION_COST_CODE_MAP) });
+  });
+
+  // GET /api/pricing/templates/:division — Get full template for a division
+  router.get('/api/pricing/templates/:division', requireAuth, (req, res) => {
+    const division = decodeURIComponent(req.params.division);
+    const tmpl = pricingTemplates.getTemplate(division);
+    if (!tmpl) return res.status(404).json({ error: 'No template found for division: ' + division });
+    const codes = pricingTemplates.getCostCodes(division);
+    res.json({ template: tmpl, costCodes: codes, defaultSplits: pricingTemplates.DEFAULT_SPLITS });
+  });
+
+  // POST /api/genesis/:jobId/builder-save — Save interactive builder lines to worksheet
+  router.post('/api/genesis/:jobId/builder-save', requireAuth, (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    const job = stmts.getJobById.get(jobId);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+
+    const { lines, mode } = req.body; // lines: [{description, qty, unit, unitCost, tab, expenseType, costCode, category}], mode: 'replace'|'append'
+    if (!lines || !Array.isArray(lines)) return res.status(400).json({ error: 'lines array required' });
+
+    try {
+      const division = job.division || 'Siding & Trim';
+      const codes = pricingTemplates.getCostCodes(division);
+
+      // Build worksheet items
+      let sort = 0;
+      if (mode !== 'replace') {
+        // Get current max sort_order for append mode
+        const existing = stmts.getWorksheetItems.all(jobId);
+        sort = existing.length > 0 ? Math.max(...existing.map(i => i.sort_order || 0)) + 1 : 0;
+      } else {
+        stmts.deleteWorksheetItems.run(jobId);
+      }
+
+      const wsItems = lines
+        .filter(item => {
+          const ext = item.extendedCost || (Number(item.qty) || 0) * (Number(item.unitCost) || 0);
+          return ext > 0;
+        })
+        .map(item => {
+          const ext = item.extendedCost || (Number(item.qty) || 0) * (Number(item.unitCost) || 0);
+          let costCode = item.costCode;
+          if (!costCode) {
+            if (item.expenseType === 'Equipment') costCode = codes.equipment;
+            else if (item.expenseType === 'Sub-Contract') costCode = codes.labor;
+            else costCode = codes.material;
+          }
+          return {
+            job_id: jobId,
+            source: 'Builder',
+            category: item.category || 'General',
+            description: item.description || 'Unnamed Item',
+            qty: Number(item.qty) || null,
+            unit: item.unit || null,
+            unit_cost: Number(item.unitCost) || null,
+            extended_cost: ext,
+            cost_with_tax: item.costWithTax || ext,
+            cost_code: costCode,
+            tab: item.tab || 'MAT',
+            expense_type: item.expenseType || 'Material',
+            sort_order: sort++,
+          };
+        });
+
+      const insertMany = db.transaction((rows) => {
+        for (const item of rows) stmts.insertWorksheetItem.run(item);
+      });
+      insertMany(wsItems);
+
+      const allItems = stmts.getWorksheetItems.all(jobId);
+      const summary = stmts.getWorksheetSummary.all(jobId);
+      res.json({ ok: true, item_count: allItems.length, items: allItems, summary });
+    } catch (err) {
+      console.error('Builder save error:', err);
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // PUT /api/genesis/:jobId/worksheet/:itemId — Update a single worksheet line item
+  router.put('/api/genesis/:jobId/worksheet/:itemId', requireAuth, (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    const itemId = parseInt(req.params.itemId);
+    const { description, qty, unit, unit_cost, cost_code, tab, expense_type, category } = req.body;
+
+    try {
+      const existing = db.prepare('SELECT * FROM job_worksheet_items WHERE id = ? AND job_id = ?').get(itemId, jobId);
+      if (!existing) return res.status(404).json({ error: 'Item not found' });
+
+      const newQty = qty !== undefined ? Number(qty) : existing.qty;
+      const newUnitCost = unit_cost !== undefined ? Number(unit_cost) : existing.unit_cost;
+      const extended = (newQty || 0) * (newUnitCost || 0) || existing.extended_cost;
+
+      db.prepare(`UPDATE job_worksheet_items SET description=?, qty=?, unit=?, unit_cost=?, extended_cost=?, cost_code=?, tab=?, expense_type=?, category=? WHERE id=? AND job_id=?`).run(
+        description !== undefined ? description : existing.description,
+        newQty, unit !== undefined ? unit : existing.unit, newUnitCost, extended,
+        cost_code || existing.cost_code, tab || existing.tab,
+        expense_type || existing.expense_type, category !== undefined ? category : existing.category,
+        itemId, jobId
+      );
+
+      const items = stmts.getWorksheetItems.all(jobId);
+      const summary = stmts.getWorksheetSummary.all(jobId);
+      res.json({ ok: true, items, summary });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // DELETE /api/genesis/:jobId/worksheet/:itemId — Delete a single worksheet line item
+  router.delete('/api/genesis/:jobId/worksheet/:itemId', requireAuth, (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    const itemId = parseInt(req.params.itemId);
+    try {
+      db.prepare('DELETE FROM job_worksheet_items WHERE id = ? AND job_id = ?').run(itemId, jobId);
+      const items = stmts.getWorksheetItems.all(jobId);
+      const summary = stmts.getWorksheetSummary.all(jobId);
+      res.json({ ok: true, items, summary });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // POST /api/genesis/:jobId/worksheet/add — Add a single line item
+  router.post('/api/genesis/:jobId/worksheet/add', requireAuth, (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    const job = stmts.getJobById.get(jobId);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+
+    const { description, qty, unit, unitCost, costCode, tab, expenseType, category } = req.body;
+    if (!description) return res.status(400).json({ error: 'description required' });
+
+    try {
+      const codes = pricingTemplates.getCostCodes(job.division || 'Siding & Trim');
+      const existing = stmts.getWorksheetItems.all(jobId);
+      const sortOrder = existing.length > 0 ? Math.max(...existing.map(i => i.sort_order || 0)) + 1 : 0;
+      const ext = (Number(qty) || 0) * (Number(unitCost) || 0);
+
+      let code = costCode;
+      if (!code) {
+        if (expenseType === 'Equipment') code = codes.equipment;
+        else if (expenseType === 'Sub-Contract') code = codes.labor;
+        else code = codes.material;
+      }
+
+      stmts.insertWorksheetItem.run({
+        job_id: jobId,
+        source: 'Builder',
+        category: category || 'General',
+        description,
+        qty: Number(qty) || null,
+        unit: unit || null,
+        unit_cost: Number(unitCost) || null,
+        extended_cost: ext > 0 ? ext : 0,
+        cost_with_tax: ext > 0 ? ext : 0,
+        cost_code: code,
+        tab: tab || 'MAT',
+        expense_type: expenseType || 'Material',
+        sort_order: sortOrder,
+      });
+
+      const items = stmts.getWorksheetItems.all(jobId);
+      const summary = stmts.getWorksheetSummary.all(jobId);
+      res.json({ ok: true, items, summary });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
   });
 
   return router;
