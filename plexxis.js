@@ -666,6 +666,106 @@ async function plexxisPost(endpoint, payload) {
   return resp.json();
 }
 
+// ═══════════════════════════════════════════════════════
+// PM FUNCTION WRAPPERS — named helpers around plexxisPost
+// Docs: DataVerse Project Management - Functions module
+// ═══════════════════════════════════════════════════════
+
+// Create/update job records.  Accepts single object or { data: [...] } for batch.
+async function jobsUpsert(payload) {
+  return plexxisPost('/jobs_upsert', payload);
+}
+
+// Create/update budget headers.
+// Required for insert: budget_type, job_id (or job_number), description
+// Required for update: budget_id (only changed fields needed)
+async function budgetUpsert(payload) {
+  return plexxisPost('/budget_upsert', payload);
+}
+
+// Create/update budget detail lines.
+// Required for insert: budget_id  |  Required for update: budget_detail_id
+// Wrap multiple lines as { data: [...] } for batch.
+async function budgetDetailsUpsert(payload) {
+  return plexxisPost('/budget_details_upsert', payload);
+}
+
+// Create/update contract records.
+// Required for insert: contract_name, job_id, customer_id, contract_amount
+// Required for update: contract_id (only changed fields needed)
+// contract_type: FIXED_PRICE | TIME_MATERIAL | UNIT_PRICE | COST_PLUS
+// status:        DRAFT | PENDING | ACTIVE | COMPLETED | CANCELLED
+async function contractUpsert(payload) {
+  return plexxisPost('/contract_upsert', payload);
+}
+
+// Create/update contract detail lines.
+// Required for insert: contract_id  |  Required for update: contract_detail_id
+// Style-dependent params — Expense Items: limited set; Classic: full set (costs, charges, production).
+// tab: LAB | MAT | EQUIP | DISP | SUB | MISC | OTHER COSTS
+async function contractDetailsUpsert(payload) {
+  return plexxisPost('/contract_details_upsert', payload);
+}
+
+// Change contract status (e.g. DRAFT → ACTIVE).
+async function contractChangeStatus(payload) {
+  return plexxisPost('/contract_change_status', payload);
+}
+
+// Attach a main contract to a job.
+async function jobAttachMainContract(payload) {
+  return plexxisPost('/job_attach_main_contract', payload);
+}
+
+// Create/update contact records.
+// Required for insert: first_name (or name)  |  Required for update: contact_id
+async function contactsUpsert(payload) {
+  return plexxisPost('/contacts_upsert', payload);
+}
+
+// Create/update custom job info fields.
+async function jobCustomInfoUpsert(payload) {
+  return plexxisPost('/job_custom_info_upsert', payload);
+}
+
+// Create/update document requirement tracking records.
+async function jobDocRequirementsUpsert(payload) {
+  return plexxisPost('/job_doc_requirements_upsert', payload);
+}
+
+// Upload a reference document to a job.
+async function jobReferenceDocumentUpload(payload) {
+  return plexxisPost('/job_reference_document_upload', payload);
+}
+
+// Create/update special pricing rules for a job.
+async function jobSpecialPricingUpsert(payload) {
+  return plexxisPost('/job_special_pricing_upsert', payload);
+}
+
+// Get job summary (POST endpoint — requires job identification in body).
+async function getJobSummary(payload) {
+  return plexxisPost('/get_job_summary', payload);
+}
+
+// Resolve a customer_code (from /jobs) to a customer_id (required by contract_upsert).
+// Falls back to null if no customer endpoint is available.
+async function resolveCustomerId(customerCode) {
+  if (!customerCode) return null;
+  try {
+    // Try AR customers endpoint first (has customer_id)
+    const customers = await plexxisFetch('/customers', { customer_code: { $eq: customerCode } });
+    if (customers.length > 0) return customers[0].customer_id;
+  } catch (_) {
+    // AR module not in scope — fall back to jobs lookup
+  }
+  try {
+    const jobs = await plexxisFetch('/jobs', { customer_code: { $eq: customerCode } });
+    if (jobs.length > 0) return jobs[0].customer_id || null;
+  } catch (_) {}
+  return null;
+}
+
 // Generate the next sequential job number for a given trade prefix
 // Standard format: {prefix}{YY}-{NNN}  e.g.  526-001
 // T&M format:      {prefix}{YY}T-{NNN} e.g.  526T-001
@@ -790,6 +890,13 @@ module.exports = {
   clearCache,
   // Write / Job Creation
   plexxisPost, getNextJobNumber, getJobByNumber, detectTrackFromJobType,
+  // PM Functions — named upsert wrappers
+  jobsUpsert, budgetUpsert, budgetDetailsUpsert,
+  contractUpsert, contractDetailsUpsert, contractChangeStatus,
+  jobAttachMainContract, contactsUpsert,
+  jobCustomInfoUpsert, jobDocRequirementsUpsert,
+  jobReferenceDocumentUpload, jobSpecialPricingUpsert,
+  getJobSummary, resolveCustomerId,
   // Billing — trade-scoped cost
   getTradeMatCost, getDivisionCostCodePrefixes, DIVISION_COST_CODE_MAP,
 };
