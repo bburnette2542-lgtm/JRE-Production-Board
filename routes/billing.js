@@ -1,0 +1,616 @@
+const express = require('express');
+const router = express.Router();
+
+function isMaterialSovLine(line) {
+  const desc = (line.description || '').toLowerCase();
+  const type = (line.contract_type || '').toLowerCase();
+  if (desc.includes('labor'))           return false;
+  if (desc.includes('mobilization'))    return false;
+  if (desc.includes('preconstruction')) return false;
+  if (desc.includes('material'))        return true;
+  if (type === 'change order')          return true;
+  return false;
+}
+
+module.exports = function({ db, stmts, safeError, requireAuth, getPlexxis }) {
+
+// ── MATERIAL INTELLIGENCE ──
+// Overview: all active cost projections
+router.get('/api/plexxis/intel/overview', requireAuth, async (req, res) => {
+  const plexxis = getPlexxis();
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+  try {
+    const [allBVA, projections] = await Promise.all([
+  plexxis.getAllBudgetVsActual(),
+  plexxis.getAllCostProjections()
+]);
+
+// Use board's active jobs as the filter — Plexxis status is unreliable for commercial jobs
+const boardActiveJobs = stmts.getAllJobsFlat.all()
+  .filter(j => j.status !== 'done' && j.job_number);
+const activeJobNumbers = new Set(boardActiveJobs.map(j => j.job_number));
+
+    // Projection lookup for enrichment (job_name, estimator, job_group)
+    const projMap = {};
+    for (const p of projections) projMap[p.job_number] = p;
+
+    // Material line identification
+    function isMaterial(row) {
+      const et = (row.expense_type || '').toLowerCase();
+      const cc = (row.cost_code || '');
+      return et.includes('material') || cc.endsWith('.02');
+    }
+
+    const byJob = {};
+    for (const row of allBVA) {
+      const jn = row.job_number;
+      if (!jn) continue;
+      if (!byJob[jn]) {
+        byJob[jn] = {
+          job_number:         jn,
+          material_budget:    0,
+          material_posted:    0,
+          material_committed: 0,
+        };
+      }
+      if (isMaterial(row)) {
+        byJob[jn].material_budget    += row.cost_budget_revised || row.cost_budget_original || 0;
+        byJob[jn].material_posted    += row.cost_actual_posted  || 0;
+        byJob[jn].material_committed += row.cost_actual_committed || 0;
+      }
+    }
+
+    const jobs = [];
+    for (const [jn, j] of Object.entries(byJob)) {
+      if (!activeJobNumbers.has(jn)) continue;
+      if (j.material_budget <= 0) continue;
+
+      const proj = projMap[jn] || {};
+      const pct_used          = j.material_budget > 0 ? Math.round((j.material_posted / j.material_budget) * 100) : 0;
+      const pct_with_committed = j.material_budget > 0 ? Math.round(((j.material_posted + j.material_committed) / j.material_budget) * 100) : 0;
+      const variance          = j.material_budget - j.material_posted - j.material_committed;
+
+      let status = 'ok';
+      if (pct_with_committed > 100) status = 'overrun';
+      else if (pct_with_committed > 90) status = 'warning';
+
+      jobs.push({
+        job_number:                    jn,
+        job_name:                      proj.job_name    || jn,
+        pm:                            proj.estimator   || '',
+        division:                      proj.job_group   || '',
+        material_budget:               j.material_budget,
+        material_posted:               j.material_posted,
+        material_committed:            j.material_committed,
+        material_variance_with_committed: variance,
+        material_pct_used:             pct_used,
+        material_pct_with_committed:   pct_with_committed,
+        status
+      });
+    }
+
+    // Sort: overruns first, then warnings, then by job_number
+    const statusOrder = { overrun: 0, warning: 1, ok: 2 };
+    jobs.sort((a, b) => (statusOrder[a.status] - statusOrder[b.status]) || a.job_number.localeCompare(b.job_number));
+
+    const overruns = jobs.filter(j => j.status === 'overrun').length;
+    const warnings = jobs.filter(j => j.status === 'warning').length;
+
+    res.json({
+      total_jobs:               jobs.length,
+      overruns,
+      warnings,
+      total_material_budget:    jobs.reduce((s, j) => s + j.material_budget,    0),
+      total_material_posted:    jobs.reduce((s, j) => s + j.material_posted,    0),
+      total_material_committed: jobs.reduce((s, j) => s + j.material_committed, 0),
+      jobs
+    });
+  } catch (err) {
+    console.error('Intel overview error:', err.message);
+    res.status(500).json({ error: 'Failed to fetch material intelligence data' });
+  }
+});
+
+// Per-job: budget vs actual detail broken out by cost code / expense type
+router.get('/api/plexxis/intel/job/:jobNumber', requireAuth, async (req, res) => {
+  const plexxis = getPlexxis();
+  if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+  try {
+    const jobNumber = req.params.jobNumber;
+    const [bvaRows, projections] = await Promise.all([
+      plexxis.getJobBudgetVsActual(jobNumber),
+      plexxis.getJobCostProjections(jobNumber)
+    ]);
+
+    const proj = projections[0] || {};
+
+    function isMaterial(row) {
+      const et = (row.expense_type || '').toLowerCase();
+      const cc = (row.cost_code || '');
+      return et.includes('material') || cc.endsWith('.02');
+    }
+
+    const lines = bvaRows.map(row => {
+      const budget_revised    = row.cost_budget_revised || row.cost_budget_original || 0;
+      const actual_total      = row.cost_actual_total   || 0;
+      const actual_committed  = row.cost_actual_committed || 0;
+      const variance          = budget_revised - actual_total - actual_committed;
+      return {
+        cost_code:        row.cost_code      || '',
+        division:         row.division       || '',
+        expense_type:     row.expense_type   || '',
+        budget_revised,
+        actual_total,
+        actual_committed,
+        variance,
+        is_material:      isMaterial(row)
+      };
+    });
+
+    const totals = {
+      budget_revised:   lines.reduce((s, l) => s + l.budget_revised,   0),
+      actual_total:     lines.reduce((s, l) => s + l.actual_total,     0),
+      actual_committed: lines.reduce((s, l) => s + l.actual_committed, 0),
+      variance:         lines.reduce((s, l) => s + l.variance,         0),
+    };
+
+    res.json({
+      bva: {
+        job_name: proj.job_name || jobNumber,
+        lines,
+        totals
+      }
+    });
+  } catch (err) {
+    console.error('Intel job error:', err.message);
+    res.status(500).json({ error: 'Failed to fetch job intel' });
+  }
+});
+
+// ─────────────────────────────────────────────────────────────
+// BILLING ENGINE — SOV LINE MODEL
+//
+// Source of truth: Plexxis /progress_billing_details
+// Each SOV line has:
+//   total_subcontract  — Scheduled Value (G703 Col C)
+//   total_approved     — Billed to Date cumulative (G703 Col G)
+//   outstanding_amount — Balance remaining, pre-calculated by Plexxis
+//
+// Formula:  billable = outstanding_amount × aggressiveness%
+//
+// Cost to Release = BVA material actual_posted + actual_committed
+//   What Sky actually paid / committed at vendors for this job's material.
+//   Source: /job_budget_vs_actual, lines where expense_type includes "material"
+//
+// Margin = billable − cost_to_release
+//
+// Material SOV line filter (isMaterialSovLine):
+//   INCLUDE: description contains "material" (case-insensitive)
+//   INCLUDE: contract_type === "Change Order"
+//   EXCLUDE: description contains "labor", "mobilization", "preconstruction"
+// ─────────────────────────────────────────────────────────────
+
+// Create new billing cycle
+router.post('/api/billing/cycles', requireAuth, async (req, res) => {
+  const plexxis = getPlexxis();
+  try {
+    const { cycle_month, cycle_year, aggressiveness = 100, notes } = req.body;
+    if (!cycle_month || !cycle_year) return res.status(400).json({ error: 'cycle_month and cycle_year required' });
+
+    const existing = stmts.getBillingCycleByMonth.get(cycle_month, cycle_year);
+    if (existing) return res.status(409).json({ error: 'A cycle already exists for this month', cycle: existing });
+
+    const target_date = `${cycle_year}-${String(cycle_month).padStart(2,'0')}-19`;
+    const aggPct = Math.min(100, Math.max(0, Number(aggressiveness))) / 100;
+
+    const allEligibleJobs = stmts.getBillableJobs.all();
+
+    // Deduplicate by job_number|division.
+    // Key includes division so Package Project children (each a different trade on the same
+    // job_number) each get their own billing item. Without the division suffix, only the first
+    // qualifying child would be kept and the rest silently dropped (e.g. VA Home Masonry lost).
+    // Simple standalone jobs have a unique job_number so the key is effectively just job_number.
+    const jobsByKey = new Map();
+    for (const job of allEligibleJobs) {
+      if (!job.job_number) {
+        // No job_number → include as-is (board-only job, won't call Plexxis)
+        jobsByKey.set(`__id_${job.id}`, job);
+        continue;
+      }
+      const key = `${job.job_number}|${job.division}`;
+      if (!jobsByKey.has(key)) {
+        jobsByKey.set(key, job);
+      }
+    }
+    const eligibleJobs = Array.from(jobsByKey.values());
+    if (allEligibleJobs.length !== eligibleJobs.length) {
+      console.log(`Billing: deduped ${allEligibleJobs.length} eligible rows → ${eligibleJobs.length} unique job+trade combos (${allEligibleJobs.length - eligibleJobs.length} true duplicates removed)`);
+    }
+
+    const cycleResult = stmts.createBillingCycle.run({
+      cycle_month, cycle_year, target_date,
+      aggressiveness: Math.round(aggPct * 100),
+      status: 'draft',
+      generated_by: req.user.id
+    });
+    const cycleId = cycleResult.lastInsertRowid;
+
+    const BATCH = 8;
+    let totalBillable = 0, totalCost = 0, totalMargin = 0;
+    const items = [];
+
+    for (let i = 0; i < eligibleJobs.length; i += BATCH) {
+      const batch = eligibleJobs.slice(i, i + BATCH);
+      await Promise.all(batch.map(async (job) => {
+        let materialLines = [];
+        let totalOutstanding = 0;
+        let costToRelease = 0;
+        let neverBilled = false;
+
+        if (job.job_number && plexxis) {
+          try {
+            // SOV lines → billable amount
+            // CRITICAL: filter to latest revision only. /progress_billing_details returns one row
+            // per billing application per SOV line. Jobs billed multiple times (e.g. Seminole) will
+            // have duplicate lines — summing all of them inflates outstanding amounts by Nx.
+            const details = await plexxis.getJobProgressBillingDetails(job.job_number);
+
+            if (details.length > 0) {
+              // Normal path: job has at least one billing application — deduplicate to latest revision
+              const latestDetails = details.filter(d => d.pb_detail_id === d.latest_rev_pb_detail_id);
+              materialLines = latestDetails.filter(isMaterialSovLine);
+              totalOutstanding = materialLines.reduce((s, l) => s + (l.outstanding_amount || 0), 0);
+            } else {
+              // Never-billed fallback: /progress_billing_details returns zero rows when no billing
+              // application has ever been created for this job in Plexxis.
+              // Fall back to /contracts scheduled values — since nothing has been billed yet,
+              // outstanding = full contract_value.
+              neverBilled = true;
+              const contracts = await plexxis.getJobContracts(job.job_number);
+              const contractLines = contracts.map(c => ({
+                description:        c.description         || c.contract_description || c.subsection_name || '',
+                contract_type:      c.contract_type       || c.contract_style       || '',
+                outstanding_amount: c.contract_value      || c.total_subcontract    || 0,
+              }));
+              materialLines = contractLines.filter(isMaterialSovLine);
+              totalOutstanding = materialLines.reduce((s, l) => s + (l.outstanding_amount || 0), 0);
+              if (totalOutstanding > 0) {
+                console.log(`Billing: never-billed fallback OK for ${job.job_number} — ${materialLines.length} contract line(s), $${Math.round(totalOutstanding).toLocaleString()} billable`);
+              } else {
+                console.log(`Billing: never-billed fallback for ${job.job_number} — no material contract lines matched (${contracts.length} total contracts)`);
+              }
+            }
+          } catch (e) {
+            console.warn(`Billing: skipped SOV fetch for ${job.job_number}: ${e.message}`);
+          }
+
+          try {
+            // BVA material lines → cost to release (what Sky paid/committed at vendors)
+            // Trade-scoped: only includes cost codes matching this job's division
+            // (e.g. Cedarfield EIFS billing sees 07.20/09.24 lines only, not Windows/other trades)
+            // Package Project and other unmapped divisions fall back to all material lines.
+            costToRelease = await plexxis.getTradeMatCost(job.job_number, job.division);
+          } catch (e) {
+            console.warn(`Billing: skipped BVA fetch for ${job.job_number}: ${e.message}`);
+          }
+        }
+
+        if (totalOutstanding <= 0) return;
+
+        const billableAmount = totalOutstanding * aggPct;
+        const costAmount     = costToRelease    * aggPct;
+        const marginAmount   = billableAmount   - costAmount;
+        const marginPct      = billableAmount > 0 ? (marginAmount / billableAmount) * 100 : 0;
+
+        items.push({ job, materialLines, totalOutstanding, costToRelease, billableAmount, costAmount, marginAmount, marginPct, neverBilled });
+        totalBillable += billableAmount;
+        totalCost     += costAmount;
+        totalMargin   += marginAmount;
+      }));
+    }
+
+    // Insert job-level items and their SOV lines
+    for (const { job, materialLines, totalOutstanding, costToRelease, billableAmount, costAmount, marginAmount, marginPct, neverBilled } of items) {
+      const itemResult = stmts.createBillingItem.run({
+        cycle_id:        cycleId,
+        job_id:          job.id,
+        job_name:        job.name,
+        job_number:      job.job_number || null,
+        division:        job.division,
+        pm:              job.pm,
+        material_status: job.material_status,
+        contract_value:  totalOutstanding,  // SOV outstanding — the billable base (stored at 100% for recalc)
+        material_cost:   costToRelease,     // BVA actual+committed material cost (stored at 100% for recalc)
+        billable_amount: billableAmount,
+        margin_amount:   marginAmount,
+        margin_pct:      marginPct,
+        item_status:     'pending',
+        notes:           neverBilled ? '\u26a0\ufe0f No prior pay app in Plexxis \u2014 amounts from contract scheduled values' : null
+      });
+      const itemId = itemResult.lastInsertRowid;
+
+      // SOV line detail — skipped for never-billed jobs (no pb_detail_id available from contracts)
+      if (!neverBilled && stmts.createBillingSovLine) {
+        try {
+          for (const line of materialLines) {
+            stmts.createBillingSovLine.run({
+              cycle_id:           cycleId,
+              item_id:            itemId,
+              job_id:             job.id,
+              job_number:         job.job_number || null,
+              pb_detail_id:       line.pb_detail_id       || null,
+              seq:                line.seq                 || null,
+              group_name:         line.group_name          || null,
+              description:        line.description         || null,
+              contract_ref:       line.contract_ref        || null,
+              contract_type:      line.contract_type       || null,
+              total_subcontract:  line.total_subcontract   || 0,
+              total_approved:     line.total_approved      || 0,
+              outstanding_amount: line.outstanding_amount  || 0,
+              billable_amount:    (line.outstanding_amount || 0) * aggPct,
+            });
+          }
+        } catch (sovErr) {
+          console.warn(`SOV line insert skipped for ${job.job_number}: ${sovErr.message}`);
+        }
+      }
+    }
+
+    stmts.updateBillingCycle.run({
+      id:             cycleId,
+      status:         'draft',
+      total_billable: totalBillable,
+      total_cost:     totalCost,
+      total_margin:   totalMargin,
+      items_count:    items.length,
+      aggressiveness: Math.round(aggPct * 100),
+      notes:          notes || null
+    });
+
+    const cycle     = stmts.getBillingCycle.get(cycleId);
+    const lineItems = stmts.getBillingItemsByCycle.all(cycleId);
+    res.json({ cycle, items: lineItems });
+  } catch (err) {
+    console.error('Create billing cycle error:', err.message);
+    res.status(500).json({ error: safeError(err) });
+  }
+});
+
+// List all billing cycles
+router.get('/api/billing/cycles', requireAuth, (req, res) => {
+  try {
+    const cycles = stmts.getAllBillingCycles.all();
+    res.json(cycles);
+  } catch (err) {
+    res.status(500).json({ error: safeError(err) });
+  }
+});
+
+// Get single cycle with line items
+router.get('/api/billing/cycles/:id', requireAuth, (req, res) => {
+  try {
+    const cycle = stmts.getBillingCycle.get(Number(req.params.id));
+    if (!cycle) return res.status(404).json({ error: 'Cycle not found' });
+    const items = stmts.getBillingItemsByCycle.all(cycle.id);
+    res.json({ cycle, items });
+  } catch (err) {
+    res.status(500).json({ error: safeError(err) });
+  }
+});
+
+// Update cycle aggressiveness / notes — recalculates billable amounts from stored SOV outstanding_amount
+router.put('/api/billing/cycles/:id', requireAuth, (req, res) => {
+  try {
+    const cycle = stmts.getBillingCycle.get(Number(req.params.id));
+    if (!cycle) return res.status(404).json({ error: 'Cycle not found' });
+    if (cycle.status === 'submitted') return res.status(400).json({ error: 'Cannot edit a submitted cycle' });
+
+    const { aggressiveness, notes, status } = req.body;
+    const aggPct = Math.min(100, Math.max(0, Number(aggressiveness ?? cycle.aggressiveness))) / 100;
+
+    const items = stmts.getBillingItemsByCycle.all(cycle.id);
+    let totalBillable = 0, totalCost = 0, totalMargin = 0;
+
+    for (const item of items) {
+      const sovLines = stmts.getBillingSovLinesByItem.all(item.id);
+      let itemBillable = 0;
+
+      if (sovLines.length > 0) {
+        // SOV-based recalc: outstanding_amount is the immutable snapshot from cycle creation
+        for (const line of sovLines) {
+          const lineBillable = (line.outstanding_amount || 0) * aggPct;
+          stmts.updateBillingSovLine.run({ id: line.id, billable_amount: lineBillable });
+          itemBillable += lineBillable;
+        }
+      } else {
+        // Fallback for pre-rebuild cycles: contract_value stored the full outstanding base
+        itemBillable = item.contract_value * aggPct;
+      }
+
+      stmts.updateBillingItem.run({
+        id:               item.id,
+        has_photos:       item.has_photos,
+        has_bill_of_sale: item.has_bill_of_sale,
+        has_coi:          item.has_coi,
+        doc_complete:     item.doc_complete,
+        item_status:      item.item_status,
+        notes:            item.notes,
+        billable_amount:  itemBillable,
+        margin_amount:    itemBillable - (item.material_cost * aggPct),
+        margin_pct:       itemBillable > 0 ? ((itemBillable - (item.material_cost * aggPct)) / itemBillable) * 100 : 0
+      });
+
+      totalBillable += itemBillable;
+      totalCost     += item.material_cost * aggPct;
+      totalMargin   += itemBillable - (item.material_cost * aggPct);
+    }
+
+    stmts.updateBillingCycle.run({
+      id:             cycle.id,
+      status:         status || cycle.status,
+      total_billable: totalBillable,
+      total_cost:     totalCost,
+      total_margin:   totalMargin,
+      items_count:    items.length,
+      aggressiveness: Math.round(aggPct * 100),
+      notes:          notes !== undefined ? notes : cycle.notes
+    });
+
+    const updated      = stmts.getBillingCycle.get(cycle.id);
+    const updatedItems = stmts.getBillingItemsByCycle.all(cycle.id);
+    res.json({ cycle: updated, items: updatedItems });
+  } catch (err) {
+    res.status(500).json({ error: safeError(err) });
+  }
+});
+
+// Submit cycle (lock it)
+router.post('/api/billing/cycles/:id/submit', requireAuth, (req, res) => {
+  try {
+    const cycle = stmts.getBillingCycle.get(Number(req.params.id));
+    if (!cycle) return res.status(404).json({ error: 'Cycle not found' });
+    stmts.submitBillingCycle.run(req.user.id, cycle.id);
+
+    // Auto-advance jobs to 'billed' if all 3 docs are complete and item is not excluded
+    const items = stmts.getBillingItemsByCycle.all(cycle.id);
+    const advanceStmt = db.prepare(`UPDATE jobs SET material_status='billed', updated_at=datetime('now') WHERE id=?`);
+    let advancedCount = 0;
+    for (const item of items) {
+      if (item.doc_complete && item.item_status !== 'excluded') {
+        advanceStmt.run(item.job_id);
+        advancedCount++;
+      }
+    }
+    console.log(`Billing cycle ${cycle.id} submitted — ${advancedCount} jobs advanced to 'billed'`);
+    res.json({ success: true, cycle: stmts.getBillingCycle.get(cycle.id), advanced_count: advancedCount });
+  } catch (err) {
+    res.status(500).json({ error: safeError(err) });
+  }
+});
+
+// Delete cycle (draft only)
+router.delete('/api/billing/cycles/:id', requireAuth, (req, res) => {
+  try {
+    const cycle = stmts.getBillingCycle.get(Number(req.params.id));
+    if (!cycle) return res.status(404).json({ error: 'Cycle not found' });
+    if (cycle.status === 'submitted') return res.status(400).json({ error: 'Cannot delete a submitted cycle' });
+    stmts.deleteBillingCycle.run(cycle.id);
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: safeError(err) });
+  }
+});
+
+// Update individual billing line item (docs, override amount, status, notes)
+router.put('/api/billing/items/:id', requireAuth, (req, res) => {
+  try {
+    const item = stmts.getBillingItem.get(Number(req.params.id));
+    if (!item) return res.status(404).json({ error: 'Item not found' });
+    const { has_photos, has_bill_of_sale, has_coi, item_status, notes, billable_amount } = req.body;
+
+    const newPhotos = has_photos       !== undefined ? has_photos       : item.has_photos;
+    const newBos    = has_bill_of_sale !== undefined ? has_bill_of_sale : item.has_bill_of_sale;
+    const newCoi    = has_coi          !== undefined ? has_coi          : item.has_coi;
+    const autoDocComplete = (newPhotos && newBos && newCoi) ? 1 : 0;
+
+    const newBillable = billable_amount !== undefined ? billable_amount : item.billable_amount;
+    const cycle = stmts.getBillingCycle.get(item.cycle_id);
+    const aggPct = cycle ? (cycle.aggressiveness / 100) : 1;
+    const newCost = item.material_cost * aggPct;
+    const newMargin = newBillable - newCost;
+    const newMarginPct = newBillable > 0 ? (newMargin / newBillable) * 100 : 0;
+
+    stmts.updateBillingItem.run({
+      id:               item.id,
+      has_photos:       newPhotos,
+      has_bill_of_sale: newBos,
+      has_coi:          newCoi,
+      doc_complete:     autoDocComplete,
+      item_status:      item_status !== undefined ? item_status : item.item_status,
+      notes:            notes       !== undefined ? notes       : item.notes,
+      billable_amount:  newBillable,
+      margin_amount:    newMargin,
+      margin_pct:       newMarginPct
+    });
+    res.json({ success: true, item: stmts.getBillingItem.get(item.id) });
+  } catch (err) {
+    res.status(500).json({ error: safeError(err) });
+  }
+});
+
+// Get SOV line detail for a billing item (drill-down view)
+router.get('/api/billing/items/:id/sov-lines', requireAuth, (req, res) => {
+  try {
+    const item = stmts.getBillingItem.get(Number(req.params.id));
+    if (!item) return res.status(404).json({ error: 'Item not found' });
+    const lines = stmts.getBillingSovLinesByItem.all(item.id);
+    res.json({ item_id: item.id, job_name: item.job_name, job_number: item.job_number, lines });
+  } catch (err) {
+    res.status(500).json({ error: safeError(err) });
+  }
+});
+
+// ── SKY ORDERING QUEUE ──
+// Jobs at approved → received stages — Erin's daily ordering view
+router.get('/api/sky/queue', requireAuth, (req, res) => {
+  try {
+    const jobs = db.prepare(`
+      SELECT j.*, CAST((julianday(j.start_date) - julianday('now')) AS INTEGER) as days_to_start
+      FROM jobs j
+      WHERE j.material_status IN ('approved','queued','released','ordered','received')
+        AND j.status IN ('active','pending','delayed','demobilizing')
+        AND j.division != 'Comm/Res Repairs'
+        AND j.parent_id IS NULL
+      ORDER BY j.start_date ASC, j.division
+    `).all();
+
+    const scopes = db.prepare(`
+      SELECT j.*, CAST((julianday(j.start_date) - julianday('now')) AS INTEGER) as days_to_start,
+        p.name as parent_name, p.job_number as parent_job_number
+      FROM jobs j JOIN jobs p ON j.parent_id = p.id
+      WHERE j.material_status IN ('approved','queued','released','ordered','received')
+        AND j.status IN ('active','pending','delayed','demobilizing')
+        AND j.division != 'Comm/Res Repairs'
+        AND j.parent_id IS NOT NULL
+      ORDER BY j.start_date ASC
+    `).all();
+
+    const allItems = [...jobs, ...scopes];
+    res.json({
+      jobs: allItems,
+      summary: {
+        needs_order: allItems.filter(j => ['approved','queued'].includes(j.material_status)).length,
+        in_progress: allItems.filter(j => j.material_status === 'released').length,
+        ordered: allItems.filter(j => j.material_status === 'ordered').length,
+        received: allItems.filter(j => j.material_status === 'received').length,
+        urgent: allItems.filter(j => j.days_to_start !== null && j.days_to_start >= 0 && j.days_to_start < 12).length,
+      }
+    });
+  } catch (e) {
+    res.status(500).json({ error: safeError(e) });
+  }
+});
+
+// ── REFERENCE DATA ──
+router.get('/api/reference', requireAuth, (req, res) => {
+  res.json({
+    divisions: {
+      "Unit Masonry": ["K. Harper", "M. Hennig", "D. Johnson", "J. Thomas", "B. Zhe"],
+      "EIFS/Stucco": ["MC Stucco"],
+      "Siding & Trim": ["S Trim", "ML Exteriors"],
+      "Joint Sealants": ["MC Stucco", "Bankston"],
+      "Stone": ["Stone Quality", "J&J Stoneworks"],
+      "Comm/Res Repairs": ["MC Stucco", "Bankston"],
+      "Air & Water Barrier": ["MC Stucco", "Bankston"],
+      "Package Project": ["K. Harper", "M. Hennig", "D. Johnson", "J. Thomas", "B. Zhe", "MC Stucco", "Bankston", "S Trim", "ML Exteriors", "Stone Quality", "J&J Stoneworks"],
+    },
+    scope_divisions: ["Unit Masonry", "EIFS/Stucco", "Siding & Trim", "Joint Sealants", "Stone", "Comm/Res Repairs", "Air & Water Barrier"],
+    pms: ["Gladwell", "Weaver", "Butner", "Castellanos", "Bankston", "Hunter"],
+    statuses: ["active", "pending", "demobilizing", "delayed", "done"],
+    jre_masonry_crews: ["K. Harper", "M. Hennig", "D. Johnson", "J. Thomas", "B. Zhe"],
+    thomas_labor_types: ["JRE", "MMA"],
+  });
+});
+
+return router;
+};

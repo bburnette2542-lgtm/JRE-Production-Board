@@ -1,0 +1,402 @@
+const express = require('express');
+const router = express.Router();
+
+module.exports = function ({ db, stmts, safeError, requireAuth, IS_PROD, getPlexxis }) {
+
+  // ── Stone: Unbilled lots for a specific neighborhood ──
+  router.get('/api/plexxis/stone-lots/:jobNumber', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+    try {
+      const lots = await plexxis.getUnbilledLots(req.params.jobNumber);
+      res.json({ job_number: req.params.jobNumber, lots });
+    } catch (err) {
+      console.error('Plexxis lots error:', err.message);
+      res.status(500).json({ error: 'Failed to fetch Plexxis data' });
+    }
+  });
+
+  // ── Stone: ALL neighborhoods with unbilled lots ──
+  router.get('/api/plexxis/stone-summary', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+    try {
+      const summary = await plexxis.getStoneSummary();
+      res.json(summary);
+    } catch (err) {
+      console.error('Plexxis summary error:', err.message);
+      res.status(500).json({ error: 'Failed to fetch Plexxis data' });
+    }
+  });
+
+  // DEBUG routes — only registered in non-production environments
+  if (!IS_PROD) {
+
+  router.get('/api/plexxis/raw-billing-details/:jobNumber', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const data = await plexxis.getJobProgressBillingDetails(req.params.jobNumber);
+      res.json({ count: data.length, first: data[0] || null, all_keys: data[0] ? Object.keys(data[0]) : [] });
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  router.get('/api/plexxis/raw-stone-debug/:jobNumber', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const [subs, details] = await Promise.all([
+        plexxis.getJobSubsections(req.params.jobNumber),
+        plexxis.getJobProgressBillingDetails(req.params.jobNumber)
+      ]);
+      const latestDetails = details.filter(b => b.pb_detail_id === b.latest_rev_pb_detail_id);
+      res.json({
+        subsections_count: subs.length,
+        subsections_sample: subs.slice(0, 3),
+        billing_details_total: details.length,
+        billing_details_latest: latestDetails.length,
+        billing_sample: latestDetails.slice(0, 3).map(b => ({
+          pb_detail_id: b.pb_detail_id,
+          code: b.code,
+          contract_ref: b.contract_ref,
+          description: b.description,
+          total_subcontract: b.total_subcontract,
+          outstanding_amount: b.outstanding_amount,
+          invoice_amount: b.invoice_amount
+        }))
+      });
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  router.post('/api/stone/lots/:jobNumber/:contractRef/billed', requireAuth, (req, res) => {
+    try {
+      const user = req.user?.display_name || req.user?.username || 'Unknown';
+      stmts.markStoneLotBilled.run(user, req.params.jobNumber, decodeURIComponent(req.params.contractRef));
+      res.json({ ok: true });
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  router.post('/api/stone/lots/:jobNumber/:contractRef/unbilled', requireAuth, (req, res) => {
+    try {
+      stmts.markStoneLotUnbilled.run(req.params.jobNumber, decodeURIComponent(req.params.contractRef));
+      res.json({ ok: true });
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  router.get('/api/plexxis/raw-invoice-details/:jobNumber', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const data = await plexxis.getARInvoiceDetails(req.params.jobNumber);
+      const byRef = {};
+      data.forEach(d => {
+        const ref = d.contract_ref || d.contract_reference || d.ref || '__no_ref__';
+        byRef[ref] = (byRef[ref] || 0) + (d.line_amount || 0);
+      });
+      res.json({
+        count: data.length,
+        all_keys: data[0] ? Object.keys(data[0]) : [],
+        sample: data.slice(0, 5),
+        totals_by_ref: byRef
+      });
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  router.get('/api/plexxis/raw-contracts/:jobNumber', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const data = await plexxis.getJobContracts(req.params.jobNumber);
+      res.json({ count: data.length, all_keys: data[0] ? Object.keys(data[0]) : [], items: data });
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  router.get('/api/plexxis/raw-invoice-billings/:jobNumber', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const { plexxisFetch } = require('../plexxis');
+      const endpoints = ['/invoice_billings', '/invoice_billing_details', '/lot_billings', '/lot_billing_details'];
+      const results = {};
+      for (const ep of endpoints) {
+        try {
+          const data = await plexxisFetch(ep, { job_number: { $eq: req.params.jobNumber } });
+          results[ep] = { count: data.length, sample: data[0] || null };
+        } catch (e) {
+          results[ep] = { error: e.message };
+        }
+      }
+      res.json(results);
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  router.get('/api/plexxis/raw-projections/:jobNumber', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const data = await plexxis.getJobCostProjections(req.params.jobNumber);
+      res.json({ count: data.length, first: data[0] || null, all_keys: data[0] ? Object.keys(data[0]) : [] });
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  } // end DEBUG routes
+
+  router.get('/api/plexxis/job-financials/:jobNumber', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+    try {
+      const financials = await plexxis.getJobFinancialSummary(req.params.jobNumber);
+      res.json(financials);
+    } catch (err) {
+      console.error('Plexxis financials error:', err.message);
+      res.status(500).json({ error: 'Failed to fetch financial data' });
+    }
+  });
+
+  // ── Reconciliation — Plexxis vs Board ──
+  router.get('/api/plexxis/reconciliation', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+    try {
+      const plexxisJobs = await plexxis.getActiveJobs();
+      const boardJobs = stmts.getAllJobsFlat.all();
+
+      const boardByNumber = {};
+      const boardWithoutNumber = [];
+      boardJobs.forEach(j => {
+        if (j.job_number) {
+          boardByNumber[j.job_number] = j;
+        } else if (j.status !== 'done') {
+          boardWithoutNumber.push(j);
+        }
+      });
+
+      const plexxisByNumber = {};
+      plexxisJobs.forEach(j => {
+        plexxisByNumber[j.job_number] = j;
+      });
+
+      const isTMNumber = (num) => /^\d{3}T-/.test(num || '');
+
+      const missingFromBoard = plexxisJobs.filter(pj => {
+        if (boardByNumber[pj.job_number]) return false;
+        if (pj.job_type === 'Time & Material') return false;
+        return true;
+      });
+
+      const matched = [];
+      Object.entries(boardByNumber).forEach(([num, bj]) => {
+        if (bj.job_track === 'B' || isTMNumber(num)) return;
+        const pj = plexxisByNumber[num];
+        if (pj) {
+          matched.push({
+            job_number: num,
+            board_name: bj.name,
+            plexxis_name: pj.job_name,
+            board_status: bj.status,
+            plexxis_status: pj.status,
+            board_pm: bj.pm,
+            plexxis_pm: pj.pm,
+            board_division: bj.division,
+            plexxis_division: pj.division,
+          });
+        }
+      });
+
+      const notInPlexxis = Object.entries(boardByNumber)
+        .filter(([num, bj]) => {
+          if (bj.status === 'done') return false;
+          if (bj.job_track === 'B' || isTMNumber(num)) return false;
+          return !plexxisByNumber[num];
+        })
+        .map(([num, bj]) => ({ job_number: num, name: bj.name, status: bj.status, pm: bj.pm, division: bj.division }));
+
+      res.json({
+        summary: {
+          plexxis_active: plexxisJobs.length,
+          board_total: boardJobs.filter(j => j.status !== 'done').length,
+          matched: matched.length,
+          missing_from_board: missingFromBoard.length,
+          board_without_number: boardWithoutNumber.length,
+          board_not_in_plexxis: notInPlexxis.length,
+        },
+        missing_from_board: missingFromBoard,
+        board_without_number: boardWithoutNumber.map(j => ({ id: j.id, name: j.name, status: j.status, pm: j.pm, division: j.division })),
+        board_not_in_plexxis: notInPlexxis,
+        matched,
+      });
+    } catch (err) {
+      console.error('Reconciliation error:', err.message);
+      res.status(500).json({ error: 'Failed to run reconciliation' });
+    }
+  });
+
+  router.post('/api/plexxis/refresh', requireAuth, (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+    plexxis.clearCache();
+    res.json({ success: true, message: 'Plexxis cache cleared' });
+  });
+
+  router.get('/api/plexxis/job-statuses', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const statuses = await plexxis.getJobStatuses();
+      res.json(statuses);
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  router.get('/api/plexxis/jobs', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const jobs = await plexxis.getJobs();
+      res.json(jobs);
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  router.get('/api/plexxis/cost-projections', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const projections = await plexxis.getAllCostProjections();
+      res.json(projections);
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  router.get('/api/plexxis/cost-projections/:jobNumber', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const projections = await plexxis.getJobCostProjections(req.params.jobNumber);
+      res.json(projections);
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  router.get('/api/plexxis/budget-vs-actual', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const bva = await plexxis.getAllBudgetVsActual();
+      res.json(bva);
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  router.get('/api/plexxis/budget-vs-actual/:jobNumber', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const bva = await plexxis.getJobBudgetVsActual(req.params.jobNumber);
+      res.json(bva);
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  router.get('/api/plexxis/underperformers', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const threshold = parseFloat(req.query.threshold) || 5;
+      const jobs = await plexxis.getUnderperformers(threshold);
+      res.json({ threshold_pct: threshold, count: jobs.length, jobs });
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  router.get('/api/plexxis/progress-billings/:jobNumber', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const billings = await plexxis.getJobProgressBillings(req.params.jobNumber);
+      res.json(billings);
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  router.get('/api/plexxis/progress-billing-details/:jobNumber', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const details = await plexxis.getJobProgressBillingDetails(req.params.jobNumber);
+      res.json(details);
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  router.get('/api/plexxis/job-subsections/:jobNumber', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const subsections = await plexxis.getJobSubsections(req.params.jobNumber);
+      res.json(subsections);
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  router.get('/api/plexxis/pm-docs/:jobNumber', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const docs = await plexxis.getJobPMDocs(req.params.jobNumber);
+      res.json(docs);
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  router.get('/api/plexxis/ar-invoices', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const invoices = await plexxis.getARInvoices(req.query.jobNumber || null);
+      res.json(invoices);
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  router.get('/api/plexxis/divisions', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const divisions = await plexxis.getDivisions();
+      res.json(divisions);
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  return router;
+};

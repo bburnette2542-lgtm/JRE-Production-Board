@@ -1,0 +1,730 @@
+const express = require('express');
+const router = express.Router();
+const multer = require('multer');
+const XLSX = require('xlsx');
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
+
+// ═══════════════════════════════════════════════════════════
+// GENESIS STEPS CONSTANT
+// ═══════════════════════════════════════════════════════════
+
+const GENESIS_STEPS = [
+  { num: 1,  name: 'Subcontract received from GC',            owner: 'PM' },
+  { num: 2,  name: 'Legal review (if needed)',                owner: 'Michelle / Erin / Mike / Brian' },
+  { num: 3,  name: 'Addendum drafted & sent to GC',           owner: 'Michelle' },
+  { num: 4,  name: 'Subcontract executed (signed)',           owner: 'Mike / Brian' },
+  { num: 5,  name: 'COI issued',                              owner: 'Michelle' },
+  { num: 6,  name: 'W-9 / GC paperwork submitted',           owner: 'Michelle' },
+  { num: 7,  name: 'Job set up in Plexxis',                   owner: 'Michelle / Brian' },
+  { num: 8,  name: 'Submittal log started & submittals sent', owner: 'PM' },
+  { num: 9,  name: 'Material orders placed',                  owner: 'PM' },
+  { num: 10, name: 'Crew assigned',                           owner: 'PM' },
+];
+
+module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis, initGenesisSteps }) {
+
+  // ═══════════════════════════════════════════════════════════
+  // PHASE 3A: JOB GENESIS / ONBOARDING CHECKLIST
+  // ═══════════════════════════════════════════════════════════
+
+  // GET /api/genesis/:jobId — Fetch Genesis checklist for a job (auto-inits if any steps missing)
+  router.get('/api/genesis/:jobId', requireAuth, (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    const job = stmts.getJobById.get(jobId);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+
+    let steps = stmts.getGenesisSteps.all(jobId);
+    // Always run initGenesisStep — INSERT OR IGNORE means it only creates missing rows
+    if (steps.length < GENESIS_STEPS.length) {
+      initGenesisSteps(jobId);
+      steps = stmts.getGenesisSteps.all(jobId);
+    }
+
+    const completed = steps.filter(s => s.completed).length;
+    res.json({ job_id: jobId, steps, completed, total: steps.length, pct: Math.round((completed / steps.length) * 100) });
+  });
+
+  // PUT /api/genesis/:jobId/steps/:stepNum — Toggle a step complete / incomplete
+  router.put('/api/genesis/:jobId/steps/:stepNum', requireAuth, (req, res) => {
+    const jobId   = parseInt(req.params.jobId);
+    const stepNum = parseInt(req.params.stepNum);
+    const { completed, notes } = req.body;
+
+    const step = stmts.getGenesisStep.get(jobId, stepNum);
+    if (!step) return res.status(404).json({ error: 'Step not found' });
+
+    stmts.updateGenesisStep.run({
+      job_id:       jobId,
+      step_num:     stepNum,
+      completed:    completed ? 1 : 0,
+      completed_by: completed ? req.user.display_name : null,
+      completed_at: completed ? new Date().toISOString() : null,
+      notes:        notes !== undefined ? notes : step.notes,
+    });
+
+    const updated = stmts.getGenesisStep.get(jobId, stepNum);
+    const all     = stmts.getGenesisSteps.all(jobId);
+    const done    = all.filter(s => s.completed).length;
+    res.json({ step: updated, completed: done, total: all.length, pct: Math.round((done / all.length) * 100) });
+  });
+
+  // POST /api/genesis/:jobId/init — Manually initialize Genesis for an existing job
+  router.post('/api/genesis/:jobId/init', requireAuth, (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    const job   = stmts.getJobById.get(jobId);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+
+    const existing = stmts.getGenesisSteps.all(jobId);
+    if (existing.length) return res.json({ steps: existing, already_initialized: true });
+
+    initGenesisSteps(jobId);
+    res.json({ steps: stmts.getGenesisSteps.all(jobId), initialized: true });
+  });
+
+  // ══════════════════════════════════════════════════
+  // GENESIS INTAKE — CONTRACT DOCUMENT + AI PARSE
+  // ══════════════════════════════════════════════════
+
+  // Helper: call Claude API to extract contract fields from PDF
+  async function parseDocumentWithClaude(base64Data, mimeType, jobName) {
+    if (!process.env.ANTHROPIC_API_KEY) throw new Error('ANTHROPIC_API_KEY not set');
+
+    const Anthropic = require('@anthropic-ai/sdk');
+    const client = new Anthropic();
+
+    const prompt = `You are reviewing a construction subcontract document for James River Exteriors.
+Extract the following fields and return ONLY valid JSON (no markdown, no preamble):
+
+{
+  "contract_value": <number or null>,
+  "gc_name": <string or null>,
+  "gc_contact_name": <string or null>,
+  "gc_contact_email": <string or null>,
+  "location": <full project address as string or null>,
+  "scope_notes": <2-3 sentence summary of scope or null>,
+  "start_date": <ISO date YYYY-MM-DD or null>,
+  "end_date": <ISO date YYYY-MM-DD or null>,
+  "confidence": {
+    "contract_value": <"high"|"medium"|"low">,
+    "gc_name": <"high"|"medium"|"low">,
+    "gc_contact_name": <"high"|"medium"|"low">,
+    "gc_contact_email": <"high"|"medium"|"low">,
+    "location": <"high"|"medium"|"low">,
+    "start_date": <"high"|"medium"|"low">,
+    "end_date": <"high"|"medium"|"low">
+  }
+}
+
+Job context: ${jobName}`;
+
+    const response = await client.messages.create({
+      model: 'claude-sonnet-4-20250514',
+      max_tokens: 1000,
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'document', source: { type: 'base64', media_type: mimeType, data: base64Data } },
+          { type: 'text', text: prompt },
+        ],
+      }],
+    });
+
+    const text = response.content.map(b => b.text || '').join('');
+    const clean = text.replace(/```json|```/g, '').trim();
+    return JSON.parse(clean);
+  }
+
+  // POST /api/genesis/:jobId/upload — Upload contract PDF, fire Claude parse in background
+  router.post('/api/genesis/:jobId/upload', requireAuth, async (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    const job   = stmts.getJobById.get(jobId);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+
+    const { file_name, mime_type, file_data, file_size } = req.body;
+    if (!file_data) return res.status(400).json({ error: 'file_data required' });
+
+    const docId = stmts.createDocument.run({
+      job_id:       jobId,
+      doc_type:     'contract',
+      file_name:    file_name || 'contract.pdf',
+      file_data:    file_data,
+      mime_type:    mime_type || 'application/pdf',
+      file_size:    file_size || 0,
+      uploaded_by:  req.user.display_name,
+      parse_status: 'pending',
+    }).lastInsertRowid;
+
+    // Upsert intake record as 'parsing'
+    stmts.upsertIntake.run({
+      job_id: jobId, doc_id: docId,
+      contract_value: null, gc_name: null, gc_contact_name: null,
+      gc_contact_email: null, location: null, scope_notes: null,
+      start_date: null, end_date: null, confidence: null, status: 'parsing',
+    });
+
+    res.json({ doc_id: docId, status: 'parsing' });
+
+    // Background parse
+    parseDocumentWithClaude(file_data, mime_type || 'application/pdf', job.name)
+      .then(parsed => {
+        stmts.updateDocumentParse.run({
+          id: docId,
+          parse_status: 'complete',
+          parsed_data:  JSON.stringify(parsed),
+          parse_error:  null,
+        });
+        stmts.upsertIntake.run({
+          job_id:           jobId,
+          doc_id:           docId,
+          contract_value:   parsed.contract_value || null,
+          gc_name:          parsed.gc_name || null,
+          gc_contact_name:  parsed.gc_contact_name || null,
+          gc_contact_email: parsed.gc_contact_email || null,
+          location:         parsed.location || null,
+          scope_notes:      parsed.scope_notes || null,
+          start_date:       parsed.start_date || null,
+          end_date:         parsed.end_date || null,
+          confidence:       JSON.stringify(parsed.confidence || {}),
+          status:           'review',
+        });
+      })
+      .catch(err => {
+        stmts.updateDocumentParse.run({ id: docId, parse_status: 'error', parsed_data: null, parse_error: err.message });
+        stmts.upsertIntake.run({
+          job_id: jobId, doc_id: docId,
+          contract_value: null, gc_name: null, gc_contact_name: null,
+          gc_contact_email: null, location: null, scope_notes: null,
+          start_date: null, end_date: null, confidence: null, status: 'error',
+        });
+      });
+  });
+
+  // GET /api/genesis/:jobId/intake — Return intake record + document list
+  router.get('/api/genesis/:jobId/intake', requireAuth, (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    const intake = stmts.getIntake.get(jobId) || null;
+    const docs   = stmts.getDocumentsByJob.all(jobId);
+    const worksheetItems = stmts.getWorksheetItems.all(jobId);
+    const worksheetSummary = stmts.getWorksheetSummary.all(jobId);
+    res.json({ intake, docs, worksheet_items: worksheetItems, worksheet_summary: worksheetSummary });
+  });
+
+  // PUT /api/genesis/:jobId/intake — Save manually edited intake fields
+  router.put('/api/genesis/:jobId/intake', requireAuth, (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    const job   = stmts.getJobById.get(jobId);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+
+    const { contract_value, gc_name, gc_contact_name, gc_contact_email, location, scope_notes, start_date, end_date } = req.body;
+    const existing = stmts.getIntake.get(jobId);
+
+    stmts.upsertIntake.run({
+      job_id:           jobId,
+      doc_id:           existing ? existing.doc_id : null,
+      contract_value:   contract_value || null,
+      gc_name:          gc_name || null,
+      gc_contact_name:  gc_contact_name || null,
+      gc_contact_email: gc_contact_email || null,
+      location:         location || null,
+      scope_notes:      scope_notes || null,
+      start_date:       start_date || null,
+      end_date:         end_date || null,
+      confidence:       existing ? existing.confidence : null,
+      status:           'review',
+    });
+
+    res.json({ intake: stmts.getIntake.get(jobId) });
+  });
+
+  // DELETE /api/genesis/:jobId/document/:docId
+  router.delete('/api/genesis/:jobId/document/:docId', requireAuth, (req, res) => {
+    const docId = parseInt(req.params.docId);
+    if (isNaN(docId)) return res.status(400).json({ error: 'Invalid document id' });
+    stmts.deleteDocument.run(docId);
+    res.json({ ok: true });
+  });
+
+  // ══════════════════════════════════════════════════
+  // GENESIS PRICING MODULE — EXCEL PARSE + STORE
+  // ══════════════════════════════════════════════════
+
+  function parsePricingModuleExcel(base64Data) {
+    const buf  = Buffer.from(base64Data, 'base64');
+    const wb   = XLSX.read(buf, { type: 'buffer', cellDates: true });
+    const items = [];
+    let sort = 0;
+
+    // ── Read cost codes from Quick Reference sheet ──
+    const costCodes = { material: '07.46.02', equipment: '07.46.00' };
+    const qrSheet = wb.Sheets['Quick Reference'];
+    if (qrSheet) {
+      const qrRows = XLSX.utils.sheet_to_json(qrSheet, { header: 1, defval: null });
+      for (const row of qrRows) {
+        if (!row) continue;
+        const label = String(row[1] || '').trim();
+        const val   = String(row[2] || '').trim();
+        if (label === 'Material Cost Code' && val) costCodes.material = val;
+        if (label === 'Equipment Cost Code' && val) costCodes.equipment = val;
+      }
+    }
+
+    // ── MATERIAL CALC sheet ──
+    const matSheet = wb.Sheets['Material Calc'];
+    if (matSheet) {
+      const rows = XLSX.utils.sheet_to_json(matSheet, { header: 1, defval: null });
+      let category = 'Materials';
+      for (const row of rows) {
+        if (!row || !row[1]) continue;
+        const col1 = String(row[1]).trim();
+        // Category headers (contain a number and a dot, e.g. "1. PANELS")
+        if (/^\d+\./.test(col1) && !row[2]) { category = col1.replace(/^\d+\.\s*/, '').split('—')[0].trim(); continue; }
+        // Subtotal/total rows — skip
+        if (/SUBTOTAL|TOTAL|Sales Tax|Freight|EQUIPMENT/i.test(col1)) continue;
+        // Data rows: col1=description, col2=qty, col3=unit, col4=unit$, col5=extended, col6=w/tax
+        const qty      = row[2] != null ? Number(row[2]) : null;
+        const unit     = row[3] ? String(row[3]).trim() : null;
+        const unitCost = row[4] != null ? Number(row[4]) : null;
+        const extended = row[5] != null ? Number(row[5]) : null;
+        const withTax  = row[6] != null ? Number(row[6]) : null;
+        if (extended == null || extended === 0 || isNaN(extended)) continue;
+        items.push({
+          source: 'Material Calc', category, description: col1,
+          qty, unit, unit_cost: unitCost,
+          extended_cost: extended, cost_with_tax: withTax,
+          cost_code: costCodes.material, tab: 'MAT', expense_type: 'Material',
+          sort_order: sort++,
+        });
+      }
+
+      // Freight row
+      for (const row of rows) {
+        if (!row) continue;
+        const col1 = String(row[1] || '').trim();
+        if (/^Freight/i.test(col1)) {
+          const ext = row[5] != null ? Number(row[5]) : null;
+          if (ext && ext > 0) {
+            items.push({
+              source: 'Material Calc', category: 'Freight', description: col1,
+              qty: null, unit: 'ls', unit_cost: null,
+              extended_cost: ext, cost_with_tax: ext,
+              cost_code: costCodes.material, tab: 'MAT', expense_type: 'Material',
+              sort_order: sort++,
+            });
+          }
+          break;
+        }
+      }
+    }
+
+    // ── EQUIPMENT CALC sheet ──
+    const eqSheet = wb.Sheets['Equipment Calc'];
+    if (eqSheet) {
+      const rows = XLSX.utils.sheet_to_json(eqSheet, { header: 1, defval: null });
+      let inData = false;
+      for (const row of rows) {
+        if (!row) continue;
+        const col1 = String(row[1] || '').trim();
+        if (/RENTAL EQUIPMENT|CONSUMABLES/i.test(col1)) { inData = true; continue; }
+        if (/^EQUIPMENT TOTAL$|^PLEXXIS BUDGET/i.test(col1)) break;
+        if (!inData || !col1) continue;
+        // col1=item, col2=qty, col3=unit, col4=unit_cost, col5=duration, col6=extended
+        const qty      = row[2] != null ? Number(row[2]) : null;
+        const unit     = row[3] ? String(row[3]).trim() : null;
+        const unitCost = row[4] != null ? Number(row[4]) : null;
+        const duration = row[5] != null ? Number(row[5]) : null;
+        const extended = row[6] != null ? Number(row[6]) : null;
+        if (!extended || extended === 0) continue;
+        const description = duration && duration > 1 ? `${col1} × ${duration} mo` : col1;
+        items.push({
+          source: 'Equipment Calc', category: 'Equipment', description,
+          qty, unit, unit_cost: unitCost,
+          extended_cost: extended, cost_with_tax: extended,
+          cost_code: costCodes.equipment, tab: 'EQP', expense_type: 'Equipment',
+          sort_order: sort++,
+        });
+      }
+    }
+
+    // ── PRICING SUMMARY: Labor + Burden → Sub Trades ──
+    const psSheet = wb.Sheets['Pricing Summary'];
+    if (psSheet) {
+      const rows = XLSX.utils.sheet_to_json(psSheet, { header: 1, defval: null });
+      let stLabor = 0, laborBurden = 0;
+      const laborCode = costCodes.material.replace('.02', '.04');
+      for (const row of rows) {
+        if (!row) continue;
+        const label = String(row[1] || '').trim();
+        const amt   = row[2] != null ? Number(row[2]) : 0;
+        if (/S&T Labor/i.test(label) && amt > 0) stLabor = amt;
+        if (/Labor Burden/i.test(label) && amt > 0) laborBurden = amt;
+      }
+      if (stLabor > 0) {
+        const total = stLabor + laborBurden;
+        items.push({
+          source: 'Pricing Summary', category: 'Labor', description: `S&T Labor + Burden${laborBurden > 0 ? ` (burden: $${laborBurden.toLocaleString()})` : ''}`,
+          qty: null, unit: null, unit_cost: null,
+          extended_cost: total, cost_with_tax: total,
+          cost_code: laborCode, tab: 'SUB', expense_type: 'Sub-Contract',
+          sort_order: sort++,
+        });
+      }
+    }
+
+    // ── Read project info ──
+    let projectInfo = {};
+    const piSheet = wb.Sheets['Project Info'];
+    if (piSheet) {
+      const rows = XLSX.utils.sheet_to_json(piSheet, { header: 1, defval: null });
+      for (const row of rows) {
+        if (!row) continue;
+        const lbl = String(row[1] || '').replace(':', '').trim();
+        const val = row[2];
+        if (lbl === 'Job Number')        projectInfo.job_number = val;
+        if (lbl === 'Project Name')      projectInfo.project_name = val;
+        if (lbl === 'General Contractor') projectInfo.gc_name = val;
+        if (lbl === 'Attn')              projectInfo.gc_contact_name = val;
+        if (lbl === 'Email')             projectInfo.gc_contact_email = val;
+        if (lbl === 'Address')           projectInfo.address = val;
+        if (lbl === 'City / State')      projectInfo.city_state = val;
+      }
+    }
+
+    return { items, cost_codes: costCodes, project_info: projectInfo };
+  }
+
+  // POST /api/genesis/:jobId/upload-pricing — Parse pricing module Excel, store line items
+  router.post('/api/genesis/:jobId/upload-pricing', requireAuth, (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    const job   = stmts.getJobById.get(jobId);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+
+    const { file_data, file_name } = req.body;
+    if (!file_data) return res.status(400).json({ error: 'file_data required' });
+
+    try {
+      const { items, cost_codes, project_info } = parsePricingModuleExcel(file_data);
+
+      // Clear existing worksheet items for this job
+      stmts.deleteWorksheetItems.run(jobId);
+
+      // Insert all line items
+      const insertMany = db.transaction((rows) => {
+        for (const item of rows) {
+          if (item.extended_cost == null || isNaN(item.extended_cost)) continue;
+          stmts.insertWorksheetItem.run({ job_id: jobId, ...item });
+        }
+      });
+      insertMany(items);
+
+      // Auto-fill intake gc fields if intake is empty
+      const existing = stmts.getIntake.get(jobId);
+      if (project_info.gc_name && (!existing || !existing.gc_name)) {
+        stmts.upsertIntake.run({
+          job_id:           jobId,
+          doc_id:           existing ? existing.doc_id : null,
+          contract_value:   existing ? existing.contract_value : null,
+          gc_name:          project_info.gc_name,
+          gc_contact_name:  project_info.gc_contact_name || (existing ? existing.gc_contact_name : null),
+          gc_contact_email: project_info.gc_contact_email || (existing ? existing.gc_contact_email : null),
+          location:         project_info.address ? `${project_info.address}, ${project_info.city_state || ''}`.trim() : (existing ? existing.location : null),
+          scope_notes:      existing ? existing.scope_notes : null,
+          start_date:       existing ? existing.start_date : null,
+          end_date:         existing ? existing.end_date : null,
+          confidence:       existing ? existing.confidence : null,
+          status:           existing ? existing.status : 'review',
+        });
+      }
+
+      const summary = stmts.getWorksheetSummary.all(jobId);
+      res.json({ ok: true, item_count: items.length, summary, project_info, cost_codes });
+    } catch (err) {
+      console.error('Pricing parse error:', err);
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // GET /api/genesis/:jobId/worksheet — Return worksheet items + summary
+  router.get('/api/genesis/:jobId/worksheet', requireAuth, (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    res.json({
+      items:   stmts.getWorksheetItems.all(jobId),
+      summary: stmts.getWorksheetSummary.all(jobId),
+    });
+  });
+
+  // POST /api/genesis/:jobId/push-to-plexxis — Push budget lines to Plexxis
+  router.post('/api/genesis/:jobId/push-to-plexxis', requireAuth, async (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    const job   = stmts.getJobById.get(jobId);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+
+    const plexxis = getPlexxis();
+
+    const intake    = stmts.getIntake.get(jobId);
+    const wsItems   = stmts.getWorksheetItems.all(jobId);
+    const jobNumber = job.job_number;
+    if (!jobNumber) return res.status(400).json({ error: 'Job has no Plexxis job number' });
+    if (!plexxis)   return res.status(503).json({ error: 'Plexxis not configured' });
+
+    try {
+      const contractValue = intake ? (intake.contract_value || 0) : 0;
+      const today = new Date().toISOString().split('T')[0];
+
+      // 1. Ensure job exists in Plexxis — resolve customer code from gc_name
+      const gcName = intake ? (intake.gc_name || null) : null;
+      let customerCode = null;
+      if (plexxis && gcName) {
+        try {
+          const jobs    = await plexxis.getJobs();
+          const gcLower = gcName.toLowerCase().trim();
+          const custMap = {};
+          for (const j of jobs) {
+            if (j.customer_name && j.customer_code) custMap[j.customer_code] = j.customer_name;
+          }
+          const customers  = Object.entries(custMap).map(([code, name]) => ({ code, name }));
+          const exact      = customers.find(c => c.name.toLowerCase() === gcLower);
+          const startsWith = customers.find(c => c.name.toLowerCase().startsWith(gcLower) || gcLower.startsWith(c.name.toLowerCase()));
+          const includes   = customers.find(c => c.name.toLowerCase().includes(gcLower) || gcLower.includes(c.name.toLowerCase()));
+          const match      = exact || startsWith || includes;
+          if (match) customerCode = match.code;
+        } catch (e) {
+          console.warn('Customer lookup failed (non-fatal):', e.message);
+        }
+      }
+      // Only pass customer if we resolved a confirmed Plexxis code — display name causes silent failure
+      const jobUpsertPayload = {
+        job_number:          jobNumber,
+        job_name:            job.name,
+        job_type:            'Commercial',
+        branch:              'GENERAL',
+        // project_manager intentionally omitted — Plexxis requires exact PM username, not display name
+        address1:            intake ? (intake.location || null) : null,
+        start_date:          job.start_date || null,
+        est_completion_date: job.end_date   || null,
+        original_contract:   contractValue,
+        original_estimate:   contractValue,
+      };
+      if (customerCode) jobUpsertPayload.customer = customerCode;
+
+      const jobUpsertResp = await plexxis.plexxisPost('/jobs_upsert', jobUpsertPayload);
+      console.log('[Genesis] jobs_upsert response:', JSON.stringify(jobUpsertResp));
+      if (jobUpsertResp && jobUpsertResp.success === false) {
+        throw new Error('jobs_upsert failed: ' + (jobUpsertResp.error || JSON.stringify(jobUpsertResp)));
+      }
+
+      // 2. Create budget header — reuse stored budget_id if already pushed; never create duplicates
+      let budgetId = intake?.plexxis_budget_id ? parseInt(intake.plexxis_budget_id) : null;
+      if (!budgetId) {
+        const budgetData = await plexxis.plexxisPost('/budget_upsert', {
+          budget_type:       'Contract Budget',
+          job_number:        jobNumber,
+          description:       job.name,
+          reference_date:    today,
+          original_estimate: contractValue,
+        });
+        budgetId = budgetData?.budget_id || budgetData?.items?.[0]?.budget_id || budgetData?.id;
+        if (!budgetId) throw new Error(`Budget upsert returned no budget_id: ${JSON.stringify(budgetData)}`);
+        console.log('[Genesis] New budget created:', budgetId);
+      } else {
+        console.log('[Genesis] Reusing existing budget_id:', budgetId);
+      }
+
+      // 3. Fetch active Plexxis inventory items and build lookup map
+      // MAT tab requires item_code + dimension_code from Plexxis inventory.
+      // We fetch all inventory items, then match worksheet lines by description (uppercase).
+      // Confirmed via SQL: dimension_code === main_uom for all SIDING items (SQFT, LF, EA).
+      // Items not found in inventory fall back to 'Other Costs' tab (lump sum, no item lookup).
+      let itemLookup = {}; // key: CODE_UPPERCASE → { item_code, dimension_code, uom }
+      try {
+        const inventoryItems = await plexxis.getInventoryItems();
+        for (const inv of (inventoryItems || [])) {
+          // Field names from /inventory_items endpoint
+          const code    = inv.code || inv.item_code || inv.CODE;
+          const uom     = inv.main_uom || inv.uom || inv.MAIN_UOM || 'EA';
+          const active  = inv.is_active !== undefined ? inv.is_active : inv.IS_ACTIVE;
+          if (code && (active === 1 || active === true || active === '1')) {
+            // dimension_code = main_uom (confirmed for all JRE siding items via SQL)
+            itemLookup[code.toUpperCase()] = {
+              item_code:      code,
+              dimension_code: uom,
+              uom:            uom,
+            };
+          }
+        }
+        console.log(`[Genesis] Item lookup built: ${Object.keys(itemLookup).length} active items`);
+      } catch (e) {
+        // Non-fatal — if item lookup fails, all MAT lines fall back to Other Costs
+        console.warn('[Genesis] Item lookup failed (non-fatal), falling back to Other Costs:', e.message);
+      }
+
+      // Valid Plexxis tab values confirmed via live testing:
+      //   MAT         → item_code + dimension_code + quantity + unit_cost + uom  (inventory match required)
+      //   SUB         → quantity + unit_cost
+      //   LAB         → quantity + unit_cost
+      //   Other Costs → cost (lump sum only — no quantity/unit_cost)
+      //   EQP         → INVALID (use Other Costs with expense_type: 'Equipment')
+
+      // 4. Build detail lines array
+      let lines = [];
+      if (wsItems.length > 0) {
+        lines = wsItems.map(item => {
+          const expType    = item.expense_type || '';
+          const isMaterial = expType.toLowerCase() === 'material' ||
+                             item.tab === 'MAT' || item.tab === 'Material';
+          const isEquip    = expType.toLowerCase() === 'equipment' ||
+                             item.tab === 'EQP' || item.tab === 'EGP' || item.tab === 'Equipment';
+          const isSub      = expType.toLowerCase().includes('sub') ||
+                             item.tab === 'SUB' || item.tab === 'Sub Trades';
+          const isLab      = expType.toLowerCase() === 'labor' || expType.toLowerCase() === 'labour' ||
+                             item.tab === 'LAB';
+
+          const extCost = Number(item.extended_cost) > 0
+            ? Number(item.extended_cost)
+            : (Number(item.qty) || 1) * (Number(item.unit_cost) || 0);
+
+          const base = {
+            budget_id:    budgetId,
+            cost_code:    item.cost_code,
+            description:  item.description,
+            expense_type: expType,
+          };
+
+          if (isMaterial) {
+            // Try to match against Plexxis inventory for native MAT tab (qty + rate display)
+            const invMatch = itemLookup[item.description.toUpperCase()];
+            if (invMatch) {
+              return {
+                ...base,
+                tab:            'MAT',
+                item_code:      invMatch.item_code,
+                dimension_code: invMatch.dimension_code,
+                uom:            invMatch.uom,
+                quantity:       Number(item.qty) > 0 ? Number(item.qty) : 1,
+                unit_cost:      Number(item.unit_cost) > 0 ? Number(item.unit_cost) : extCost,
+              };
+            }
+            // No inventory match — fall back to Other Costs lump sum
+            return { ...base, tab: 'Other Costs', cost: Math.round(extCost * 100) / 100 };
+          }
+
+          if (isEquip) {
+            // Equipment always uses Other Costs (EQP tab is invalid in Plexxis)
+            return { ...base, tab: 'Other Costs', cost: Math.round(extCost * 100) / 100 };
+          }
+
+          if (isSub || isLab) {
+            const tabCode = isSub ? 'SUB' : 'LAB';
+            return {
+              ...base,
+              tab:       tabCode,
+              quantity:  Number(item.qty) > 0 ? Number(item.qty) : 1,
+              unit_cost: Number(item.unit_cost) > 0 ? Number(item.unit_cost) : extCost,
+            };
+          }
+
+          // Unknown type — Other Costs fallback
+          return { ...base, tab: 'Other Costs', cost: Math.round(extCost * 100) / 100 };
+        });
+      } else {
+        const cv   = contractValue;
+        const base = job.division === 'Siding & Trim' ? '07.46' : '07.20';
+        lines = [
+          { budget_id: budgetId, cost_code: `${base}.02`, description: 'Material',  tab: 'Other Costs', expense_type: 'Material',     cost: Math.round(cv * 0.44) },
+          { budget_id: budgetId, cost_code: `${base}.00`, description: 'Equipment', tab: 'Other Costs', expense_type: 'Equipment',    cost: Math.round(cv * 0.05) },
+          { budget_id: budgetId, cost_code: `${base}.04`, description: 'S&T Labor', tab: 'SUB',         expense_type: 'Sub-Contract', quantity: 1, unit_cost: Math.round(cv * 0.32) },
+        ];
+      }
+
+      // 5. Push all lines — with self-healing retry if stored budget_id is stale
+      console.log('[Genesis] budget_details_upsert lines sample:', JSON.stringify(lines.slice(0, 2)));
+
+      async function pushLines(bId, lineData) {
+        return await plexxis.plexxisPost('/budget_details_upsert', { data: lineData.map(l => ({ ...l, budget_id: bId })) });
+      }
+
+      let detailsResp = await pushLines(budgetId, lines);
+      console.log('[Genesis] budget_details_upsert response:', JSON.stringify(detailsResp));
+
+      // Self-healing: if ALL lines fail with budget-related errors, the stored budget_id is stale.
+      // Create a fresh budget and retry once.
+      const allFailed = detailsResp?.successful === 0 && detailsResp?.errors > 0;
+      const budgetError = allFailed && detailsResp?.results?.every(r =>
+        r.error && (r.error.includes('Budget ID does not exist') || r.error.includes('Budget is locked'))
+      );
+
+      if (budgetError) {
+        console.warn('[Genesis] Stale budget_id detected — creating fresh budget and retrying');
+        const freshBudgetData = await plexxis.plexxisPost('/budget_upsert', {
+          budget_type:       'Contract Budget',
+          job_number:        jobNumber,
+          description:       job.name,
+          reference_date:    today,
+          original_estimate: contractValue,
+        });
+        const freshBudgetId = freshBudgetData?.budget_id || freshBudgetData?.items?.[0]?.budget_id || freshBudgetData?.id;
+        if (!freshBudgetId) throw new Error(`Fresh budget upsert returned no budget_id: ${JSON.stringify(freshBudgetData)}`);
+        console.log('[Genesis] Fresh budget created:', freshBudgetId);
+        budgetId = freshBudgetId;
+        detailsResp = await pushLines(budgetId, lines);
+        console.log('[Genesis] Retry budget_details_upsert response:', JSON.stringify(detailsResp));
+      }
+
+      // 6. Create contract and attach to job — reuse stored contract_id if already pushed
+      let contractId = intake?.plexxis_contract_id ? parseInt(intake.plexxis_contract_id) : null;
+      if (!contractId) {
+        try {
+          // Resolve customer_id (contract_upsert requires numeric customer_id, not customer_code)
+          const customerId = customerCode ? await plexxis.resolveCustomerId(customerCode) : null;
+
+          const contractPayload = {
+            job_number:       jobNumber,
+            contract_name:    `${jobNumber} - ${job.name}`,
+            contract_type:    'FIXED_PRICE',
+            contract_amount:  contractValue,
+            status:           'DRAFT',
+          };
+          if (customerId) contractPayload.customer_id = customerId;
+
+          const contractResp = await plexxis.contractUpsert(contractPayload);
+          contractId = contractResp?.contract_id || contractResp?.items?.[0]?.contract_id || contractResp?.id;
+          if (contractId) {
+            console.log('[Genesis] Contract created:', contractId);
+            // Attach as main contract on the job
+            try {
+              await plexxis.jobAttachMainContract({ job_number: jobNumber, contract_id: contractId });
+              console.log('[Genesis] Main contract attached to job', jobNumber);
+            } catch (attachErr) {
+              console.warn('[Genesis] jobAttachMainContract failed (non-fatal):', attachErr.message);
+            }
+          } else {
+            console.warn('[Genesis] contract_upsert returned no contract_id:', JSON.stringify(contractResp));
+          }
+        } catch (contractErr) {
+          // Non-fatal — budget + details already pushed successfully
+          console.warn('[Genesis] Contract creation failed (non-fatal):', contractErr.message);
+        }
+      } else {
+        console.log('[Genesis] Reusing existing contract_id:', contractId);
+      }
+
+      stmts.markIntakePushed.run({ plexxis_budget_id: String(budgetId), plexxis_contract_id: contractId ? String(contractId) : null, pushed_by: req.user.display_name, job_id: jobId });
+      res.json({ ok: true, budget_id: budgetId, contract_id: contractId || null, lines_pushed: lines.length, mode: wsItems.length > 0 ? 'worksheet' : 'estimates' });
+    } catch (err) {
+      console.error('Push to Plexxis error:', err);
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // POST /api/genesis/:jobId/reset-push-state — Clear stored budget_id so next push creates fresh
+  router.post('/api/genesis/:jobId/reset-push-state', requireAuth, (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    if (!jobId) return res.status(400).json({ error: 'Invalid job id' });
+    db.prepare(`UPDATE genesis_intake SET plexxis_budget_id = NULL, plexxis_contract_id = NULL, status = 'pending', pushed_at = NULL, pushed_by = NULL WHERE job_id = ?`).run(jobId);
+    res.json({ ok: true, job_id: jobId, message: 'Push state cleared — next push will create a new Plexxis budget and contract' });
+  });
+
+  return router;
+};
+
+module.exports.GENESIS_STEPS = GENESIS_STEPS;

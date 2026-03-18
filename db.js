@@ -351,6 +351,7 @@ addCol('genesis_intake','plexxis_budget_id','TEXT');
 addCol('genesis_intake','pushed_at','TEXT');
 addCol('genesis_intake','pushed_by','TEXT');
 addCol('genesis_intake','updated_at',"TEXT DEFAULT (datetime('now'))");
+addCol('genesis_intake','plexxis_contract_id','TEXT');
 addCol('job_worksheet_items','cost_with_tax','REAL');
 addCol('job_worksheet_items','created_at',"TEXT DEFAULT (datetime('now'))");
 
@@ -620,7 +621,7 @@ const stmts = {
       doc_id=@doc_id, contract_value=@contract_value, gc_name=@gc_name, gc_contact_name=@gc_contact_name,
       gc_contact_email=@gc_contact_email, location=@location, scope_notes=@scope_notes,
       start_date=@start_date, end_date=@end_date, confidence=@confidence, status=@status, updated_at=datetime('now')`),
-  markIntakePushed: db.prepare(`UPDATE genesis_intake SET plexxis_budget_id=@plexxis_budget_id, pushed_at=datetime('now'), pushed_by=@pushed_by, status='pushed', updated_at=datetime('now') WHERE job_id=@job_id`),
+  markIntakePushed: db.prepare(`UPDATE genesis_intake SET plexxis_budget_id=@plexxis_budget_id, plexxis_contract_id=@plexxis_contract_id, pushed_at=datetime('now'), pushed_by=@pushed_by, status='pushed', updated_at=datetime('now') WHERE job_id=@job_id`),
 
   // ═══ JOB WORKSHEET ITEMS ═══
   insertWorksheetItem: db.prepare(`INSERT INTO job_worksheet_items (job_id, source, category, description, qty, unit, unit_cost, extended_cost, cost_with_tax, cost_code, tab, expense_type, sort_order)
