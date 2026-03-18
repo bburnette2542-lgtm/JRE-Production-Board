@@ -321,6 +321,19 @@ const getJobCustomInfo = cached('job-custom-info', async function (jobNumber = n
   return plexxisFetch('/job_custom_info', params);
 });
 
+// GET /reference_document_types
+// Fields: allowed_for_employee_documents, allowed_for_job_documents,
+//   allowed_for_paperfree, description, ref_doc_type_id
+const getReferenceDocumentTypes = cached('reference-document-types', async function () {
+  return plexxisFetch('/reference_document_types');
+});
+
+// GET /system_util — labor activity codes for time tracking & job costing
+// Fields: active_flag, code, cost_code, create_date, description, modified_date, sequence
+const getSystemUtil = cached('system-util', async function () {
+  return plexxisFetch('/system_util');
+});
+
 // GET /job_tax_settings
 // Fields: active_flag, default_ar_invoice_tax1_code, default_ar_invoice_tax2_code,
 //   default_purchasing_tax1_code, default_purchasing_tax2_code, default_signout_tax_code,
@@ -947,6 +960,7 @@ module.exports = {
   getDivisions, getCostCodes, getContacts,
   getBidInvitations, getContactTypes, getContractStatuses,
   getJobCodesSetup, getJobContacts, getJobCustomInfo,
+  getReferenceDocumentTypes, getSystemUtil,
   getJobTaxSettings, getJobReferenceDocuments,
   getJobPMDocAttachments, getJobPMDocResponses,
   // Accounts Receivable
