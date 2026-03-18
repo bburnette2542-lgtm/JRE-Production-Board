@@ -637,13 +637,9 @@ Job context: ${jobName}`;
       let customerCode = null;
       if (plexxis && gcName) {
         try {
-          const jobs    = await plexxis.getJobs();
+          // Use getCustomers() which includes newly added customers (not just those with existing jobs)
+          const customers = await plexxis.getCustomers();
           const gcLower = gcName.toLowerCase().trim();
-          const custMap = {};
-          for (const j of jobs) {
-            if (j.customer_name && j.customer_code) custMap[j.customer_code] = j.customer_name;
-          }
-          const customers  = Object.entries(custMap).map(([code, name]) => ({ code, name }));
           const exact      = customers.find(c => c.name.toLowerCase() === gcLower);
           const startsWith = customers.find(c => c.name.toLowerCase().startsWith(gcLower) || gcLower.startsWith(c.name.toLowerCase()));
           const includes   = customers.find(c => c.name.toLowerCase().includes(gcLower) || gcLower.includes(c.name.toLowerCase()));
@@ -653,12 +649,17 @@ Job context: ${jobName}`;
           console.warn('Customer lookup failed (non-fatal):', e.message);
         }
       }
-      // Only pass customer if we resolved a confirmed Plexxis code — display name causes silent failure
+      // customer_code is required by Plexxis for job insert — fail early if not resolved
+      if (!customerCode) {
+        const gcLabel = intake?.gc_name ? ` for GC "${intake.gc_name}"` : '';
+        throw new Error(`Cannot push to Plexxis: no customer match found${gcLabel}. Please set the GC/Owner in Genesis intake.`);
+      }
       const jobUpsertPayload = {
         job_number:          jobNumber,
         job_name:            job.name,
         job_type:            'Commercial',
-        branch:              'GENERAL',
+        branch_name:         'GENERAL',
+        customer_code:       customerCode,
         // project_manager intentionally omitted — Plexxis requires exact PM username, not display name
         address1:            intake ? (intake.location || null) : null,
         start_date:          job.start_date || null,
@@ -666,7 +667,6 @@ Job context: ${jobName}`;
         original_contract:   contractValue,
         original_estimate:   contractValue,
       };
-      if (customerCode) jobUpsertPayload.customer = customerCode;
 
       const jobUpsertResp = await plexxis.plexxisPost('/jobs_upsert', jobUpsertPayload);
       console.log('[Genesis] jobs_upsert response:', JSON.stringify(jobUpsertResp));
