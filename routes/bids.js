@@ -355,6 +355,22 @@ router.post('/api/bids/:eventId/promote', requireAuth, async (req, res) => {
 
     initGenesisSteps(newJobId);
 
+    // Pre-populate genesis intake with bid data so customer name links up
+    stmts.upsertIntake.run({
+      job_id:           newJobId,
+      doc_id:           null,
+      contract_value:   Number(estimated_amount) || null,
+      gc_name:          gc_name || null,
+      gc_contact_name:  null,
+      gc_contact_email: null,
+      location:         location || null,
+      scope_notes:      null,
+      start_date:       start_date || null,
+      end_date:         end_date || null,
+      confidence:       null,
+      status:           'pending',
+    });
+
     // Preserve existing co_estimators when promoting (upsertBid would otherwise null them out)
     const existingBid = stmts.getBid.get(eventId);
     stmts.upsertBid.run({

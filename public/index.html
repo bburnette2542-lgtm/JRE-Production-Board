@@ -3158,7 +3158,7 @@ function Dashboard(){
       {view==="billing"&&<BillingView apiFetch={apiFetch} user={user}/>}
       {view==="sky"&&<SkyQueueView apiFetch={apiFetch} user={user} refreshJobs={refreshJobs}/>}
       {view==="pricing"&&<PricingView apiFetch={apiFetch} user={user}/>}
-      {view==="bids"&&<BidCalendarView apiFetch={apiFetch} user={user} refData={refData}/>}
+      {view==="bids"&&<BidCalendarView apiFetch={apiFetch} user={user} refData={refData} setView={setView}/>}
       {view==="users"&&user&&user.role==='admin'&&<UserManagementView apiFetch={apiFetch} user={user}/>}
     </div>
 
@@ -3538,7 +3538,7 @@ function PricingView({apiFetch,user}){
 }
 
 // ── Bid Calendar View ──
-function BidCalendarView({apiFetch,user,refData}){
+function BidCalendarView({apiFetch,user,refData,setView}){
   const[bids,setBids]=useState([]);
   const[loading,setLoading]=useState(true);
   const[graphOk,setGraphOk]=useState(false);
@@ -3847,7 +3847,7 @@ function BidCalendarView({apiFetch,user,refData}){
             {selected.linked_job_id&&(
               <div style={{padding:"8px 12px",borderRadius:6,backgroundColor:"#f0fdf4",border:"1px solid #bbf7d0",fontSize:11,color:"#16a34a",fontWeight:600,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
                 <span>✓ Job #{selected.linked_job_id} created</span>
-                <button onClick={()=>{setSelected(null);/* navigate to pricing tab externally not possible, but link to standalone */}} style={{fontSize:10,color:"#059669",background:"none",border:"none",cursor:"pointer",fontWeight:700,textDecoration:"underline"}}>View Pricing →</button>
+                <button onClick={()=>{setSelected(null);if(setView)setView('pricing');}} style={{fontSize:10,color:"#059669",background:"none",border:"none",cursor:"pointer",fontWeight:700,textDecoration:"underline"}}>View Pricing →</button>
               </div>
             )}
             <div style={{display:"flex",flexDirection:"column",gap:8,marginTop:"auto"}}>
