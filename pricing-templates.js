@@ -82,9 +82,9 @@ const TEMPLATES = {
         ],
       },
       {
-        name: 'Labor',
+        name: 'Subcontract',
         items: [
-          { description: 'S&T Labor + Burden', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
+          { description: 'Sub Labor (by the piece)', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
         ],
       },
     ],
@@ -139,9 +139,9 @@ const TEMPLATES = {
         ],
       },
       {
-        name: 'Labor',
+        name: 'Subcontract',
         items: [
-          { description: 'S&T Labor + Burden', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
+          { description: 'Sub Labor (by the piece)', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
         ],
       },
     ],
@@ -203,9 +203,9 @@ const TEMPLATES = {
         ],
       },
       {
-        name: 'Labor',
+        name: 'Subcontract',
         items: [
-          { description: 'S&T Labor + Burden', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
+          { description: 'Sub Labor (by the piece)', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
         ],
       },
     ],
@@ -256,9 +256,9 @@ const TEMPLATES = {
         ],
       },
       {
-        name: 'Labor',
+        name: 'Subcontract',
         items: [
-          { description: 'S&T Labor + Burden', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
+          { description: 'Sub Labor (by the piece)', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
         ],
       },
     ],
@@ -301,9 +301,9 @@ const TEMPLATES = {
         ],
       },
       {
-        name: 'Labor',
+        name: 'Subcontract',
         items: [
-          { description: 'S&T Labor + Burden', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
+          { description: 'Sub Labor (by the piece)', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
         ],
       },
     ],
@@ -339,9 +339,9 @@ const TEMPLATES = {
         ],
       },
       {
-        name: 'Labor',
+        name: 'Subcontract',
         items: [
-          { description: 'S&T Labor + Burden', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
+          { description: 'Sub Labor (by the piece)', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
         ],
       },
     ],
@@ -383,15 +383,76 @@ const TEMPLATES = {
         ],
       },
       {
-        name: 'Labor',
+        name: 'Subcontract',
         items: [
-          { description: 'S&T Labor + Burden', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
+          { description: 'Sub Labor (by the piece)', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
+        ],
+      },
+    ],
+  },
+
+  'Coatings': {
+    name: 'Coatings',
+    description: 'Elastomeric, acrylic, and specialty coating systems',
+    categories: [
+      {
+        name: 'Coating Materials',
+        items: [
+          { description: 'Elastomeric Coating', unit: 'GAL', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Acrylic Coating', unit: 'GAL', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Primer / Sealer', unit: 'GAL', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Patching Compound', unit: 'GAL', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Caulk / Sealant', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Accessories',
+        items: [
+          { description: 'Masking / Tape', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Drop Cloths / Protection', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Rollers / Brushes', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Freight',
+        items: [
+          { description: 'Freight / Delivery', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Equipment',
+        items: [
+          { description: 'Boom Lift Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Swing Stage Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Sprayer / Pump Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Consumables', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+        ],
+      },
+      {
+        name: 'Subcontract',
+        items: [
+          { description: 'Coatings Sub Labor', unit: 'SQFT', defaultQty: 0, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
         ],
       },
     ],
   },
 
 };
+
+// ═══════════════════════════════════════════════════════════
+// PLEXXIS EXPENSE TYPE SHORTCODE MAPPING
+// Maps our internal expense_type strings to Plexxis single-char codes
+// ═══════════════════════════════════════════════════════════
+const EXPENSE_TYPE_MAP = {
+  'Material':     'M',
+  'Equipment':    'E',
+  'Sub-Contract': 'S',
+  'Labor':        'L',
+};
+
+function toExpenseTypeCode(expenseType) {
+  return EXPENSE_TYPE_MAP[expenseType] || 'M';
+}
 
 // ═══════════════════════════════════════════════════════════
 // HELPERS
@@ -428,8 +489,9 @@ function getCostCodes(division) {
 /**
  * Generate worksheet items from a template + user overrides.
  * @param {string} division - Division name
- * @param {Array} lineItems - Array of { description, qty, unit, unitCost, tab, expenseType, costCodeOverride }
- * @returns {Array} - Worksheet items ready for DB insert
+ * @param {Array} lineItems - Array of { description, qty, unit, unitCost, tab, expenseType, costCodeOverride,
+ *                                        costUom, laborHours, plexxisItemCode, itemDimension, subsection }
+ * @returns {Array} - Worksheet items ready for DB insert (includes all 11 Plexxis columns)
  */
 function buildWorksheetFromTemplate(division, lineItems) {
   const codes = getCostCodes(division);
@@ -465,6 +527,11 @@ function buildWorksheetFromTemplate(division, lineItems) {
         cost_code: costCode,
         tab: item.tab || 'MAT',
         expense_type: item.expenseType || 'Material',
+        cost_uom: item.costUom || item.unit || null,
+        labor_hours: item.laborHours || null,
+        plexxis_item_code: item.plexxisItemCode || null,
+        item_dimension: item.itemDimension || null,
+        subsection: item.subsection || null,
         sort_order: sort++,
       };
     });
@@ -486,8 +553,10 @@ module.exports = {
   TEMPLATES,
   DIVISION_COST_CODE_MAP,
   DEFAULT_SPLITS,
+  EXPENSE_TYPE_MAP,
   getTemplate,
   getCostCodes,
   buildWorksheetFromTemplate,
   detectDivisionFromCostCodes,
+  toExpenseTypeCode,
 };

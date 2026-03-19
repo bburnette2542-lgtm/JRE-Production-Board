@@ -306,6 +306,8 @@ Job context: ${jobName}`;
           qty, unit, unit_cost: unitCost,
           extended_cost: extended, cost_with_tax: withTax,
           cost_code: costCodes.material, tab: 'MAT', expense_type: 'Material',
+          cost_uom: unit || null, labor_hours: null,
+          plexxis_item_code: null, item_dimension: null, subsection: null,
           sort_order: sort++,
         });
       }
@@ -319,9 +321,11 @@ Job context: ${jobName}`;
           if (ext && ext > 0) {
             items.push({
               source: 'Material Calc', category: 'Freight', description: col1,
-              qty: null, unit: 'ls', unit_cost: null,
+              qty: null, unit: 'LS', unit_cost: null,
               extended_cost: ext, cost_with_tax: ext,
               cost_code: freightCodeGlobal, tab: 'MAT', expense_type: 'Material',
+              cost_uom: null, labor_hours: null,
+              plexxis_item_code: null, item_dimension: null, subsection: null,
               sort_order: sort++,
             });
           }
@@ -354,6 +358,8 @@ Job context: ${jobName}`;
           qty, unit, unit_cost: unitCost,
           extended_cost: extended, cost_with_tax: extended,
           cost_code: costCodes.equipment, tab: 'EQUIP', expense_type: 'Equipment',
+          cost_uom: unit || null, labor_hours: null,
+          plexxis_item_code: null, item_dimension: null, subsection: null,
           sort_order: sort++,
         });
       }
@@ -438,6 +444,8 @@ Job context: ${jobName}`;
             qty: 1, unit: 'LS', unit_cost: amt,
             extended_cost: amt, cost_with_tax: amt,
             cost_code: laborCode, tab: 'SUB', expense_type: 'Sub-Contract',
+            cost_uom: null, labor_hours: null,
+            plexxis_item_code: null, item_dimension: null, subsection: null,
             sort_order: sort++,
           });
         // Caulking Sub, Joint Sealant Sub → SUB
@@ -447,6 +455,8 @@ Job context: ${jobName}`;
             qty: 1, unit: 'LS', unit_cost: amt,
             extended_cost: amt, cost_with_tax: amt,
             cost_code: laborCode, tab: 'SUB', expense_type: 'Sub-Contract',
+            cost_uom: null, labor_hours: null,
+            plexxis_item_code: null, item_dimension: null, subsection: null,
             sort_order: sort++,
           });
         } else if (/scaffold|equipment|boom|lift|rental|misc/i.test(label)) {
@@ -456,6 +466,8 @@ Job context: ${jobName}`;
             qty: 1, unit: 'LS', unit_cost: amt,
             extended_cost: amt, cost_with_tax: amt,
             cost_code: eqpCode, tab: 'EQUIP', expense_type: 'Equipment',
+            cost_uom: null, labor_hours: null,
+            plexxis_item_code: null, item_dimension: null, subsection: null,
             sort_order: sort++,
           });
         } else if (/freight|delivery|shipping/i.test(label)) {
@@ -465,6 +477,8 @@ Job context: ${jobName}`;
             qty: 1, unit: 'LS', unit_cost: amt,
             extended_cost: amt, cost_with_tax: amt,
             cost_code: freightCodeGlobal, tab: 'MAT', expense_type: 'Material',
+            cost_uom: null, labor_hours: null,
+            plexxis_item_code: null, item_dimension: null, subsection: null,
             sort_order: sort++,
           });
         }
@@ -547,6 +561,9 @@ Job context: ${jobName}`;
             cost_code: codeVal,
             tab: 'MAT',
             expense_type: 'Material',
+            cost_uom: colMap.unit >= 0 && row[colMap.unit] ? String(row[colMap.unit]).trim() : null,
+            labor_hours: null,
+            plexxis_item_code: null, item_dimension: null, subsection: null,
             sort_order: sort++,
           });
         }
@@ -739,7 +756,7 @@ Job context: ${jobName}`;
       //   Other Costs → cost (lump sum only — no quantity/unit_cost)
       //   EQUIP       → Equipment tab (qty + unit_cost)
 
-      // 4. Build detail lines array
+      // 4. Build detail lines array — uses stored Plexxis fields directly (1:1 mapping)
       let lines = [];
       if (wsItems.length > 0) {
         lines = wsItems.map(item => {
@@ -764,22 +781,35 @@ Job context: ${jobName}`;
             expense_type: expType,
           };
 
+          // Add subsection if stored on the item
+          if (item.subsection) base.subsection = item.subsection;
+
           if (isMaterial) {
-            // Try to match against Plexxis inventory for enriched MAT tab fields
-            const invMatch = itemLookup[item.description.toUpperCase()];
             const line = {
               ...base,
               tab:       'MAT',
               quantity:  Number(item.qty) > 0 ? Number(item.qty) : 1,
               unit_cost: Number(item.unit_cost) > 0 ? Number(item.unit_cost) : extCost,
             };
-            if (invMatch) {
-              line.item_code      = invMatch.item_code;
-              line.dimension_code = invMatch.dimension_code;
-              line.uom            = invMatch.uom;
+
+            // Use stored Plexxis item code if available, otherwise try inventory lookup
+            if (item.plexxis_item_code) {
+              line.item_code      = item.plexxis_item_code;
+              line.dimension_code = item.item_dimension || item.cost_uom || item.unit || 'EA';
+              line.uom            = item.cost_uom || item.unit || 'EA';
             } else {
-              line.uom = item.unit || 'EA';
+              // Fallback: try to match against Plexxis inventory by description
+              const invMatch = itemLookup[item.description.toUpperCase()];
+              if (invMatch) {
+                line.item_code      = invMatch.item_code;
+                line.dimension_code = invMatch.dimension_code;
+                line.uom            = invMatch.uom;
+              } else {
+                line.uom = item.cost_uom || item.unit || 'EA';
+              }
             }
+
+            if (item.cost_uom) line.cost_uom = item.cost_uom;
             return line;
           }
 
@@ -789,22 +819,33 @@ Job context: ${jobName}`;
               tab:       'EQUIP',
               quantity:  Number(item.qty) > 0 ? Number(item.qty) : 1,
               unit_cost: Number(item.unit_cost) > 0 ? Number(item.unit_cost) : extCost,
-              uom:       item.unit || 'EA',
+              uom:       item.cost_uom || item.unit || 'EA',
             };
           }
 
-          if (isSub || isLab) {
-            const tabCode = isSub ? 'SUB' : 'LAB';
+          if (isLab) {
+            // In-house labor — include labor_hours for Plexxis L-type lines
+            const line = {
+              ...base,
+              tab:       'LAB',
+              quantity:  Number(item.qty) > 0 ? Number(item.qty) : 1,
+              unit_cost: Number(item.unit_cost) > 0 ? Number(item.unit_cost) : extCost,
+            };
+            if (item.labor_hours) line.labor_hours = Number(item.labor_hours);
+            return line;
+          }
+
+          if (isSub) {
             return {
               ...base,
-              tab:       tabCode,
+              tab:       'SUB',
               quantity:  Number(item.qty) > 0 ? Number(item.qty) : 1,
               unit_cost: Number(item.unit_cost) > 0 ? Number(item.unit_cost) : extCost,
             };
           }
 
           // Unknown type — MAT fallback with quantity/unit_cost
-          return { ...base, tab: 'MAT', quantity: 1, unit_cost: Math.round(extCost * 100) / 100, uom: item.unit || 'EA' };
+          return { ...base, tab: 'MAT', quantity: 1, unit_cost: Math.round(extCost * 100) / 100, uom: item.cost_uom || item.unit || 'EA' };
         });
       } else {
         const cv   = contractValue;
@@ -1022,7 +1063,8 @@ Job context: ${jobName}`;
   router.put('/api/genesis/:jobId/worksheet/:itemId', requireAuth, (req, res) => {
     const jobId = parseInt(req.params.jobId);
     const itemId = parseInt(req.params.itemId);
-    const { description, qty, unit, unit_cost, cost_code, tab, expense_type, category } = req.body;
+    const { description, qty, unit, unit_cost, cost_code, tab, expense_type, category,
+            cost_uom, labor_hours, plexxis_item_code, item_dimension, subsection } = req.body;
 
     try {
       const existing = db.prepare('SELECT * FROM job_worksheet_items WHERE id = ? AND job_id = ?').get(itemId, jobId);
@@ -1032,11 +1074,16 @@ Job context: ${jobName}`;
       const newUnitCost = unit_cost !== undefined ? Number(unit_cost) : existing.unit_cost;
       const extended = (newQty || 0) * (newUnitCost || 0) || existing.extended_cost;
 
-      db.prepare(`UPDATE job_worksheet_items SET description=?, qty=?, unit=?, unit_cost=?, extended_cost=?, cost_code=?, tab=?, expense_type=?, category=? WHERE id=? AND job_id=?`).run(
+      db.prepare(`UPDATE job_worksheet_items SET description=?, qty=?, unit=?, unit_cost=?, extended_cost=?, cost_code=?, tab=?, expense_type=?, category=?, cost_uom=?, labor_hours=?, plexxis_item_code=?, item_dimension=?, subsection=? WHERE id=? AND job_id=?`).run(
         description !== undefined ? description : existing.description,
         newQty, unit !== undefined ? unit : existing.unit, newUnitCost, extended,
         cost_code || existing.cost_code, tab || existing.tab,
         expense_type || existing.expense_type, category !== undefined ? category : existing.category,
+        cost_uom !== undefined ? cost_uom : existing.cost_uom,
+        labor_hours !== undefined ? (labor_hours != null ? Number(labor_hours) : null) : existing.labor_hours,
+        plexxis_item_code !== undefined ? plexxis_item_code : existing.plexxis_item_code,
+        item_dimension !== undefined ? item_dimension : existing.item_dimension,
+        subsection !== undefined ? subsection : existing.subsection,
         itemId, jobId
       );
 
@@ -1068,7 +1115,8 @@ Job context: ${jobName}`;
     const job = stmts.getJobById.get(jobId);
     if (!job) return res.status(404).json({ error: 'Job not found' });
 
-    const { description, qty, unit, unitCost, costCode, tab, expenseType, category } = req.body;
+    const { description, qty, unit, unitCost, costCode, tab, expenseType, category,
+            costUom, laborHours, plexxisItemCode, itemDimension, subsection } = req.body;
     if (!description) return res.status(400).json({ error: 'description required' });
 
     try {
@@ -1097,6 +1145,11 @@ Job context: ${jobName}`;
         cost_code: code,
         tab: tab || 'MAT',
         expense_type: expenseType || 'Material',
+        cost_uom: costUom || null,
+        labor_hours: laborHours != null ? Number(laborHours) : null,
+        plexxis_item_code: plexxisItemCode || null,
+        item_dimension: itemDimension || null,
+        subsection: subsection || null,
         sort_order: sortOrder,
       });
 

@@ -285,6 +285,11 @@ db.exec(`
     cost_code TEXT NOT NULL,
     tab TEXT NOT NULL,
     expense_type TEXT NOT NULL,
+    cost_uom TEXT,
+    labor_hours REAL,
+    plexxis_item_code TEXT,
+    item_dimension TEXT,
+    subsection TEXT,
     sort_order INTEGER DEFAULT 0,
     created_at TEXT DEFAULT (datetime('now'))
   );
@@ -354,6 +359,12 @@ addCol('genesis_intake','updated_at',"TEXT DEFAULT (datetime('now'))");
 addCol('genesis_intake','plexxis_contract_id','TEXT');
 addCol('job_worksheet_items','cost_with_tax','REAL');
 addCol('job_worksheet_items','created_at',"TEXT DEFAULT (datetime('now'))");
+// Phase: Plexxis 1:1 column mapping (5 new fields for seamless budget import)
+addCol('job_worksheet_items','cost_uom','TEXT');
+addCol('job_worksheet_items','labor_hours','REAL');
+addCol('job_worksheet_items','plexxis_item_code','TEXT');
+addCol('job_worksheet_items','item_dimension','TEXT');
+addCol('job_worksheet_items','subsection','TEXT');
 
 // ═══════════════════════════════════════════
 // TRACK B: TIME & MATERIAL TICKET SYSTEM
@@ -622,8 +633,8 @@ const stmts = {
   markIntakePushed: db.prepare(`UPDATE genesis_intake SET plexxis_budget_id=@plexxis_budget_id, plexxis_contract_id=@plexxis_contract_id, pushed_at=datetime('now'), pushed_by=@pushed_by, status='pushed', updated_at=datetime('now') WHERE job_id=@job_id`),
 
   // ═══ JOB WORKSHEET ITEMS ═══
-  insertWorksheetItem: db.prepare(`INSERT INTO job_worksheet_items (job_id, source, category, description, qty, unit, unit_cost, extended_cost, cost_with_tax, cost_code, tab, expense_type, sort_order)
-    VALUES (@job_id, @source, @category, @description, @qty, @unit, @unit_cost, @extended_cost, @cost_with_tax, @cost_code, @tab, @expense_type, @sort_order)`),
+  insertWorksheetItem: db.prepare(`INSERT INTO job_worksheet_items (job_id, source, category, description, qty, unit, unit_cost, extended_cost, cost_with_tax, cost_code, tab, expense_type, cost_uom, labor_hours, plexxis_item_code, item_dimension, subsection, sort_order)
+    VALUES (@job_id, @source, @category, @description, @qty, @unit, @unit_cost, @extended_cost, @cost_with_tax, @cost_code, @tab, @expense_type, @cost_uom, @labor_hours, @plexxis_item_code, @item_dimension, @subsection, @sort_order)`),
   getWorksheetItems: db.prepare('SELECT * FROM job_worksheet_items WHERE job_id = ? ORDER BY sort_order, id'),
   deleteWorksheetItems: db.prepare('DELETE FROM job_worksheet_items WHERE job_id = ?'),
   getWorksheetSummary: db.prepare(`SELECT cost_code, tab, expense_type, COUNT(*) as line_count, SUM(extended_cost) as total_cost, SUM(COALESCE(cost_with_tax, extended_cost)) as total_with_tax FROM job_worksheet_items WHERE job_id = ? GROUP BY cost_code, tab ORDER BY cost_code, tab`),
