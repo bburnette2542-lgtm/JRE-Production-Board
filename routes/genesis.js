@@ -1041,6 +1041,11 @@ Job context: ${jobName}`;
             cost_code: costCode,
             tab: item.tab || 'MAT',
             expense_type: item.expenseType || 'Material',
+            cost_uom: item.costUom || item.unit || null,
+            labor_hours: item.laborHours != null ? Number(item.laborHours) : null,
+            plexxis_item_code: item.plexxisItemCode || null,
+            item_dimension: item.itemDimension || null,
+            subsection: item.subsection || null,
             sort_order: sort++,
           };
         });
@@ -1074,9 +1079,9 @@ Job context: ${jobName}`;
       const newUnitCost = unit_cost !== undefined ? Number(unit_cost) : existing.unit_cost;
       const extended = (newQty || 0) * (newUnitCost || 0) || existing.extended_cost;
 
-      db.prepare(`UPDATE job_worksheet_items SET description=?, qty=?, unit=?, unit_cost=?, extended_cost=?, cost_code=?, tab=?, expense_type=?, category=?, cost_uom=?, labor_hours=?, plexxis_item_code=?, item_dimension=?, subsection=? WHERE id=? AND job_id=?`).run(
+      db.prepare(`UPDATE job_worksheet_items SET description=?, qty=?, unit=?, unit_cost=?, extended_cost=?, cost_with_tax=?, cost_code=?, tab=?, expense_type=?, category=?, cost_uom=?, labor_hours=?, plexxis_item_code=?, item_dimension=?, subsection=? WHERE id=? AND job_id=?`).run(
         description !== undefined ? description : existing.description,
-        newQty, unit !== undefined ? unit : existing.unit, newUnitCost, extended,
+        newQty, unit !== undefined ? unit : existing.unit, newUnitCost, extended, extended,
         cost_code || existing.cost_code, tab || existing.tab,
         expense_type || existing.expense_type, category !== undefined ? category : existing.category,
         cost_uom !== undefined ? cost_uom : existing.cost_uom,
