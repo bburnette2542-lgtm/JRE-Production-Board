@@ -269,6 +269,211 @@ function calculateEIFS(takeoff) {
   return lines;
 }
 
+// ---------------------------------------------------------------------------
+//  MASONRY CALC
+//  Source: JRE Masonry Pricing Module.xlsx — Settings + Takeoff + Pricing
+//  Key rates from Settings sheet:
+//    Brick type lookup (Settings B5:K22) — brick/SF, mortar CF/1000 brick
+//    CMU: 1.125 block/SF (Settings C26:C35)
+//    Sub/Mat rate library (Settings B122:E183)
+//    Conversion rates (Settings C91:C104)
+//    Equipment (Settings C187:C189)
+// ---------------------------------------------------------------------------
+
+// Brick type lookup — { type: { brickPerSF, mortarCFPer1000, subRate, matRate } }
+// Source: Settings B5:E22 (brick counts) + B122:E139 (pricing)
+var BRICK_TYPES = {
+  'Modular':            { brickPerSF: 6.86, mortarCFPer1000: 8.06,  subRate: 1250, matRate: 530  },
+  'Standard':           { brickPerSF: 6.55, mortarCFPer1000: 8.36,  subRate: 1250, matRate: 530  },
+  'Roman':              { brickPerSF: 6.00, mortarCFPer1000: 10.72, subRate: 1250, matRate: 530  },
+  'Queen':              { brickPerSF: 5.76, mortarCFPer1000: 7.00,  subRate: 1250, matRate: 530  },
+  'Engineer Modular':   { brickPerSF: 5.76, mortarCFPer1000: 8.46,  subRate: 1250, matRate: 530  },
+  'Engineer Standard':  { brickPerSF: 5.50, mortarCFPer1000: 8.75,  subRate: 1250, matRate: 530  },
+  'Handmade Oversize':  { brickPerSF: 5.19, mortarCFPer1000: 10.09, subRate: 1250, matRate: 530  },
+  'King Narrow-Bed':    { brickPerSF: 4.61, mortarCFPer1000: 8.65,  subRate: 1250, matRate: 530  },
+  'King':               { brickPerSF: 4.61, mortarCFPer1000: 10.03, subRate: 1250, matRate: 530  },
+  'Norman':             { brickPerSF: 4.57, mortarCFPer1000: 11.21, subRate: 1250, matRate: 530  },
+  'Engineer King':      { brickPerSF: 4.52, mortarCFPer1000: 7.82,  subRate: 1250, matRate: 530  },
+  'Econo':              { brickPerSF: 4.50, mortarCFPer1000: 9.15,  subRate: 1250, matRate: 530  },
+  'Kingston':           { brickPerSF: 3.84, mortarCFPer1000: 11.60, subRate: 1250, matRate: 530  },
+  'Saxon':              { brickPerSF: 3.43, mortarCFPer1000: 14.36, subRate: 1250, matRate: 530  },
+  'Utility':            { brickPerSF: 3.00, mortarCFPer1000: 12.29, subRate: 1250, matRate: 2325 },
+  '8-Square':           { brickPerSF: 2.25, mortarCFPer1000: 12.29, subRate: 1250, matRate: 2325 },
+  'Titan':              { brickPerSF: 2.25, mortarCFPer1000: 15.44, subRate: 1250, matRate: 2325 },
+  'Double Utility':     { brickPerSF: 1.50, mortarCFPer1000: 15.44, subRate: 1250, matRate: 2325 },
+};
+
+var MASONRY_DEFAULTS = {
+  wasteFactorBrick:  0.05,    // Settings C102
+  mortarWasteAdj:    1.6,     // Settings C107
+  flashingAdj:       1.0,     // Settings C108
+  groutAdj:          1.0,     // Settings C109
+  rebarAdj:          1.0,     // Settings C110
+  sandPerMortarBag:  0.1429,  // Settings C91
+  sandWasteMult:     1.5,     // Settings C104
+  anchorsPerSF:      0.55,    // Settings C96
+  flashingLFPerSF:   0.15,    // Settings C98
+  weepsPerFlashLF:   0.35,    // Settings C97
+  salesTax:          0.06,    // Settings C114
+  materialFreight:   0.006,   // Settings C115
+  equipmentTax:      0.0685,  // Settings C116
+  laborBurden:       0.05,    // Project Info C21
+  complexity:        1.0,     // Project Info C20
+  // Material rates from Settings rate library
+  mortarBagPrice:    26,      // Settings D153 (brick mortar $/bag)
+  sandTonPrice:      55,      // Settings D156
+  rebarLFPrice:      1.25,    // Settings D157 (mat rate)
+  rebarSubRate:      0.50,    // Settings C157 (sub rate)
+  anchorPrice:       2.15,    // Settings D161
+  flashingPrice:     1.20,    // Settings D162 (permaflashing)
+  weepPrice:         0.75,    // Settings D167
+  // Equipment monthly rates — Settings C187:C189
+  forkliftMonthly:   2500,
+  mixerMonthly:      720,
+};
+
+/**
+ * calculateMasonry — produces MAT, LAB, EQP lines from masonry takeoff.
+ *
+ * Key formulas from Takeoff sheet rows 6-17 (brick veneer):
+ *   Brick M   = Net SF × brickPerSF / 1000 × (1 + waste 5%)     (Cell H6)
+ *   Mortar    = Brick M × mortarCFPer1000 × mortarWasteAdj(1.6)  (Cell J6)
+ *   Sand      = mortar bags × 0.1429 × 1.5                       (Cell K6)
+ *   Anchors   = Net SF × 0.55                                     (Cell L6)
+ *   Flashing  = Net SF × 0.15 × flashAdj(1.0)                    (Cell O6)
+ *   Rebar     = SF × rebarLFPerSF (default 0.75 for 16" spacing)  (Cell M22)
+ *
+ * Pricing sheet: sub rate and mat rate per M from Settings rate library.
+ *
+ * @param {Object} takeoff
+ * @returns {Object[]} raw line items
+ */
+function calculateMasonry(takeoff) {
+  var sf        = Number(takeoff.SF) || 0;
+  var height    = Number(takeoff.height) || 12;
+  var brickName = takeoff.brick_type || 'Modular';
+  var openings  = Number(takeoff.openings) || 0;
+  var corners   = Number(takeoff.corners) || 0;
+  var eqpMonths = Number(takeoff.equipment_months) || 2;
+
+  // Normalize brick type — capitalize first letter of each word
+  var brickKey = brickName.replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+  var brick = BRICK_TYPES[brickKey] || BRICK_TYPES['Modular'];
+  var d = MASONRY_DEFAULTS;
+  var tax = d.salesTax;
+  var lines = [];
+
+  // --- Derived quantities (Takeoff sheet formulas) ---
+
+  // Brick count in thousands (M) — Takeoff H6: SF × brickPerSF / 1000 × (1+waste)
+  var brickM = sf * brick.brickPerSF / 1000 * (1 + d.wasteFactorBrick);
+
+  // Mortar bags — Takeoff J6: brickM × mortarCFPer1000 × mortarWasteAdj
+  // Each "mortar bag" covers variable CF; the spreadsheet multiplies
+  // directly to get bag-equivalent count
+  var mortarBags = brickM * brick.mortarCFPer1000 * d.mortarWasteAdj;
+
+  // Sand tons — Takeoff K6: mortar bags × 0.1429 tons/bag × 1.5 waste
+  var sandTons = mortarBags * d.sandPerMortarBag * d.sandWasteMult;
+
+  // Anchors — Takeoff L6: SF × 0.55
+  var anchors = Math.ceil(sf * d.anchorsPerSF);
+
+  // Flashing LF — Takeoff O6: SF × 0.15 × flashAdj
+  var flashLF = sf * d.flashingLFPerSF * d.flashingAdj;
+
+  // Weeps — derived: flashing LF × 0.35
+  var weeps = Math.ceil(flashLF * d.weepsPerFlashLF);
+
+  // Rebar LF — default 16" spacing → 0.75 LF/SF (Settings C49)
+  var rebarLF = sf * 0.75 * d.rebarAdj;
+
+  // --- MATERIAL LINES (MAT) ---
+
+  // 1. Brick — mat rate per M
+  // Pricing sheet G5: brickM × matRate (Settings D122-D139)
+  lines.push({
+    description: brickKey + ' Brick',
+    cost_code: '04.20.02', tab: 'MAT', expense_type: 'Material',
+    quantity: round2(brickM), unit_cost: round2(brick.matRate * (1 + tax)),
+    uom: 'M', plexxis_item_code: 'MAS BRICK ' + brickKey.toUpperCase()
+  });
+
+  // 2. Brick Mortar — Settings D153: $26/bag
+  lines.push({
+    description: 'Brick Mortar',
+    cost_code: '04.20.02', tab: 'MAT', expense_type: 'Material',
+    quantity: round2(mortarBags), unit_cost: round2(d.mortarBagPrice * (1 + tax)),
+    uom: 'EA', plexxis_item_code: 'MAS BRICK MORTAR'
+  });
+
+  // 3. Masonry Sand — Settings D156: $55/ton
+  lines.push({
+    description: 'Masonry Sand',
+    cost_code: '04.20.02', tab: 'MAT', expense_type: 'Material',
+    quantity: round2(sandTons), unit_cost: round2(d.sandTonPrice * (1 + tax)),
+    uom: 'TON', plexxis_item_code: 'MAS SAND'
+  });
+
+  // 4. Rebar — Settings D157: $1.25/LF (mat)
+  lines.push({
+    description: 'Rebar (#4 Vert + Horiz)',
+    cost_code: '04.20.02', tab: 'MAT', expense_type: 'Material',
+    quantity: round2(rebarLF), unit_cost: round2(d.rebarLFPrice * (1 + tax)),
+    uom: 'LF', plexxis_item_code: 'MAS REBAR'
+  });
+
+  // 5. Veneer Anchors — Settings D161: $2.15/EA
+  lines.push({
+    description: 'Veneer Anchors',
+    cost_code: '04.20.02', tab: 'MAT', expense_type: 'Material',
+    quantity: anchors, unit_cost: round2(d.anchorPrice * (1 + tax)),
+    uom: 'EA', plexxis_item_code: 'MAS ANCHORS'
+  });
+
+  // 6. Permaflashing — Settings D162: $1.20/LF
+  lines.push({
+    description: 'Permaflashing',
+    cost_code: '04.20.02', tab: 'MAT', expense_type: 'Material',
+    quantity: round2(flashLF), unit_cost: round2(d.flashingPrice * (1 + tax)),
+    uom: 'LF', plexxis_item_code: 'MAS FLASHING'
+  });
+
+  // 7. Weeps — Settings D167: $0.75/EA
+  lines.push({
+    description: 'Weep Holes',
+    cost_code: '04.20.02', tab: 'MAT', expense_type: 'Material',
+    quantity: weeps, unit_cost: round2(d.weepPrice * (1 + tax)),
+    uom: 'EA', plexxis_item_code: 'MAS WEEPS'
+  });
+
+  // --- LABOR LINE (LAB) ---
+  // Pricing sheet C5/E5: brickM × subRate ($1,250/M) + rebar sub ($0.50/LF)
+  // Plus 5% labor burden
+  var brickLabor = brickM * brick.subRate;
+  var rebarLabor = rebarLF * d.rebarSubRate;
+  var totalLabor = (brickLabor + rebarLabor) * d.complexity;
+  var laborWithBurden = totalLabor * (1 + d.laborBurden);
+  lines.push({
+    description: 'Masonry Installation Labor (incl. 5% burden)',
+    cost_code: '04.20.01', tab: 'LAB', expense_type: 'Labor',
+    quantity: round2(brickM), unit_cost: round2(laborWithBurden / (brickM || 1)),
+    uom: 'M', plexxis_item_code: 'MAS INSTALL LABOR'
+  });
+
+  // --- EQUIPMENT LINE (EQP) ---
+  // Settings C187-C188: forklift $2,500/mo + mixer $720/mo × equipment tax 6.85%
+  var eqpCostPerMonth = (d.forkliftMonthly + d.mixerMonthly) * (1 + d.equipmentTax);
+  lines.push({
+    description: 'Equipment (Forklift + Mixer)',
+    cost_code: '04.20.00', tab: 'EQP', expense_type: 'Equipment',
+    quantity: eqpMonths, unit_cost: round2(eqpCostPerMonth),
+    uom: 'MTH', plexxis_item_code: 'MAS EQUIPMENT'
+  });
+
+  return lines;
+}
+
 /**
  * Main entry point.
  * @param {PricingInput} input
@@ -281,10 +486,12 @@ function calculateEstimate(input) {
 
   if (division === 'eifs') {
     rawLines = calculateEIFS(takeoff);
+  } else if (division === 'masonry') {
+    rawLines = calculateMasonry(takeoff);
   }
-  // masonry and siding modules — next commits
+  // siding module — next commit
 
   return formatForPlexxis(rawLines);
 }
 
-module.exports = { calculateEstimate, formatForPlexxis, calculateEIFS };
+module.exports = { calculateEstimate, formatForPlexxis, calculateEIFS, calculateMasonry };
