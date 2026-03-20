@@ -15,6 +15,7 @@
     ::-webkit-scrollbar{height:6px;width:6px}
     ::-webkit-scrollbar-track{background:#f1f5f9}
     ::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:3px}
+    @keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}
   </style>
 </head>
 <body>
@@ -115,12 +116,22 @@ function CrewTag({crew,laborType,compact}){
 }
 
 // ── Edit Modal ──
-function EditModal({job,refData,onSave,onDelete,onClose,isAdmin}){
+function EditModal({job,refData,onSave,onDelete,onClose,isAdmin,apiFetch,canAssign}){
   const[form,setForm]=useState({name:job.name,location:job.location||'',division:job.division,crew:job.crew||'',labor_type:job.labor_type||'',pm:job.pm,site_super:job.site_super||'',status:job.status,start_date:job.start_date,end_date:job.end_date,progress:job.progress,notes:job.notes||'',next_milestone:job.next_milestone||'',job_number:job.job_number||'',material_status:job.material_status||'not_started',material_path:job.material_path||'standard',job_track:job.job_track||'A'});
   const[saving,setSaving]=useState(false);const[confirmDel,setConfirmDel]=useState(false);const[deleting,setDeleting]=useState(false);
+  const[allUsers,setAllUsers]=useState([]);const[assignedIds,setAssignedIds]=useState([]);const[assignLoading,setAssignLoading]=useState(true);
+  useEffect(()=>{
+    if(!apiFetch)return;
+    Promise.all([apiFetch('/api/users'),apiFetch('/api/jobs/'+job.id+'/users')])
+      .then(([users,assigned])=>{setAllUsers(users);setAssignedIds(assigned.map(a=>a.user_id));setAssignLoading(false)})
+      .catch(()=>setAssignLoading(false));
+  },[job.id,apiFetch]);
   const crews=refData?.divisions?.[form.division]||[];const showLT=form.division==="Unit Masonry"&&form.crew;
   const S={inp:{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12},lbl:{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:2}};
-  async function handleSave(){setSaving(true);try{await onSave({...form,crew:form.crew||null,labor_type:(form.division==="Unit Masonry"&&form.crew)?(form.labor_type||"JRE"):null,site_super:form.site_super||null,progress:parseInt(form.progress)||0,job_number:form.job_number||null,material_status:form.material_status||'not_started',material_path:form.material_path||'standard',job_track:form.job_track||'A'});onClose()}catch(e){alert(e.message)}setSaving(false)}
+  async function handleSave(){setSaving(true);try{
+    await onSave({...form,crew:form.crew||null,labor_type:(form.division==="Unit Masonry"&&form.crew)?(form.labor_type||"JRE"):null,site_super:form.site_super||null,progress:parseInt(form.progress)||0,job_number:form.job_number||null,material_status:form.material_status||'not_started',material_path:form.material_path||'standard',job_track:form.job_track||'A'});
+    if(canAssign&&apiFetch){try{await apiFetch('/api/jobs/'+job.id+'/users',{method:'PUT',body:JSON.stringify({user_ids:assignedIds})})}catch(e){console.warn('Failed to update assignments:',e)}}
+    onClose()}catch(e){alert(e.message)}setSaving(false)}
   return(<div style={{position:"fixed",inset:0,zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center"}} onClick={onClose}>
     <div style={{position:"fixed",inset:0,backgroundColor:"rgba(0,0,0,0.5)"}}/>
     <div onClick={e=>e.stopPropagation()} style={{position:"relative",backgroundColor:"white",borderRadius:12,padding:24,width:520,maxHeight:"90vh",overflowY:"auto",boxShadow:"0 20px 60px rgba(0,0,0,0.3)"}}>
@@ -149,6 +160,19 @@ function EditModal({job,refData,onSave,onDelete,onClose,isAdmin}){
         <div><div style={S.lbl}>Material Status</div><select value={form.material_status} onChange={e=>setForm({...form,material_status:e.target.value})} style={S.inp}>{Object.entries(MAT_STAGES).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></div>
         <div style={{gridColumn:"1/3"}}><div style={S.lbl}>Next Milestone</div><input value={form.next_milestone} onChange={e=>setForm({...form,next_milestone:e.target.value})} style={S.inp}/></div>
         <div style={{gridColumn:"1/3"}}><div style={S.lbl}>Notes</div><textarea value={form.notes} onChange={e=>setForm({...form,notes:e.target.value})} rows={3} style={{...S.inp,resize:"vertical"}}/></div>
+        {canAssign&&<div style={{gridColumn:"1/3"}}>
+          <div style={S.lbl}>Assigned Users <span style={{fontWeight:400,color:"#9ca3af",textTransform:"none",letterSpacing:0}}>(PM/field users only see jobs they're assigned to)</span></div>
+          {assignLoading?<div style={{fontSize:11,color:"#9ca3af",padding:4}}>Loading users...</div>:(
+            <div style={{display:"flex",flexWrap:"wrap",gap:6,padding:"6px 0"}}>
+              {allUsers.map(u=>{const checked=assignedIds.includes(u.id);return<label key={u.id} style={{display:"inline-flex",alignItems:"center",gap:4,padding:"3px 8px",borderRadius:5,border:`1px solid ${checked?"#2563eb":"#d1d5db"}`,backgroundColor:checked?"#eff6ff":"white",cursor:"pointer",fontSize:11,fontWeight:checked?600:400,color:checked?"#2563eb":"#6b7280",transition:"all 0.15s"}}>
+                <input type="checkbox" checked={checked} onChange={()=>{setAssignedIds(prev=>checked?prev.filter(id=>id!==u.id):[...prev,u.id])}} style={{display:"none"}}/>
+                <span style={{width:14,height:14,borderRadius:3,border:`1.5px solid ${checked?"#2563eb":"#d1d5db"}`,display:"flex",alignItems:"center",justifyContent:"center",backgroundColor:checked?"#2563eb":"white",color:"white",fontSize:9,fontWeight:700}}>{checked?"✓":""}</span>
+                {u.display_name}
+                <span style={{fontSize:9,padding:"0 4px",borderRadius:3,backgroundColor:({admin:"#f5f3ff",pm:"#eff6ff",office:"#f0fdfa",field:"#fffbeb"})[u.role]||"#f9fafb",color:({admin:"#7c3aed",pm:"#2563eb",office:"#0d9488",field:"#d97706"})[u.role]||"#6b7280"}}>{u.role}</span>
+              </label>})}
+            </div>
+          )}
+        </div>}
       </div>
       <div style={{display:"flex",justifyContent:"space-between",gap:8,marginTop:16}}>
         <div>
@@ -280,20 +304,224 @@ function FinancialPanel({jobNumber}){
   </div>);
 }
 
-// ── Job Card ──
-function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user,apiFetch,refreshJobs}){
+// ── Job Drawer (right-side tabbed panel) ──
+function JobDrawer({job,onClose,onEdit,onAddScope,canEdit,refData,user,apiFetch,refreshJobs}){
+  const[tab,setTab]=useState("overview");
   const d=DIVISIONS[job.division]||{color:"#6b7280",bg:"#f9fafb"};
-  const now=today();
-  const dl=job.status==="pending"?diffDays(now,parseDate(job.start_date)):diffDays(now,parseDate(job.end_date));
-  const dur=diffDays(parseDate(job.start_date),parseDate(job.end_date));
   const isPkg=job.division==="Package Project";
   const isStone=job.division==="Stone";
   const scopes=job.scopes||[];
+  const dur=diffDays(parseDate(job.start_date),parseDate(job.end_date));
   const[matUpdating,setMatUpdating]=useState(false);
+  const[genesisData,setGenesisData]=useState(null);const[genesisLoading,setGenesisLoading]=useState(false);
 
-  return(<div style={{backgroundColor:"white",borderRadius:10,overflow:"hidden",cursor:"pointer",transition:"all 0.2s",boxShadow:expanded?"0 4px 20px rgba(0,0,0,0.1)":"0 1px 3px rgba(0,0,0,0.06)",border:`1px solid ${expanded?d.color+"44":"#e5e7eb"}`}}>
+  // Load genesis data (docs + contacts) when either tab is first opened
+  useEffect(()=>{
+    if((tab==='documents'||tab==='contacts')&&genesisData===null&&!genesisLoading){
+      setGenesisLoading(true);
+      apiFetch('/api/genesis/'+job.id+'/intake').then(d=>setGenesisData(d||{})).catch(()=>setGenesisData({})).finally(()=>setGenesisLoading(false));
+    }
+  },[tab,job.id]);
+  const docs=genesisData?.docs||[];
+  const contacts=genesisData?.intake||{};
+
+  const TABS=[
+    {id:"overview",label:"Overview"},
+    {id:"financials",label:"Financials"},
+    {id:"materials",label:"Materials"},
+    {id:"documents",label:"Documents"},
+    {id:"contacts",label:"Contacts"},
+  ];
+
+  return(<>
+    {/* Backdrop */}
+    <div onClick={onClose} style={{position:"fixed",inset:0,backgroundColor:"rgba(0,0,0,0.3)",zIndex:900,transition:"opacity 0.2s"}}/>
+    {/* Drawer */}
+    <div style={{position:"fixed",top:0,right:0,bottom:0,width:Math.min(520,window.innerWidth-40),backgroundColor:"white",zIndex:901,boxShadow:"-4px 0 24px rgba(0,0,0,0.12)",display:"flex",flexDirection:"column",animation:"slideIn 0.2s ease-out"}}>
+      {/* Header */}
+      <div style={{padding:"16px 20px 12px",borderBottom:"1px solid #e5e7eb",flexShrink:0}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:8}}>
+          <div style={{flex:1}}>
+            <div style={{display:"flex",gap:5,alignItems:"center",marginBottom:6}}>
+              <span style={{fontSize:9,fontWeight:700,padding:"2px 7px",borderRadius:4,backgroundColor:d.bg,color:d.color,textTransform:"uppercase",letterSpacing:"0.06em"}}>{job.division}</span>
+              {job.job_track==='B'&&<span style={{fontSize:9,fontWeight:700,padding:"2px 6px",borderRadius:4,backgroundColor:"#fffbeb",color:"#d97706",border:"1px solid #fde68a"}}>T&M</span>}
+              {job.job_track==='C'&&<span style={{fontSize:9,fontWeight:700,padding:"2px 6px",borderRadius:4,backgroundColor:"#eff6ff",color:"#2563eb",border:"1px solid #bfdbfe"}}>Builder PO</span>}
+              <span style={{fontSize:10,fontWeight:600,padding:"2px 6px",borderRadius:4,backgroundColor:STATUS_CFG[job.status]?.bg,color:STATUS_CFG[job.status]?.color,border:`1px solid ${STATUS_CFG[job.status]?.border}`}}>{STATUS_CFG[job.status]?.icon} {STATUS_CFG[job.status]?.label}</span>
+            </div>
+            <div style={{fontSize:16,fontWeight:700,color:"#111827",lineHeight:1.3}}>{job.name}</div>
+            <div style={{fontSize:12,color:"#9ca3af",marginTop:2}}>
+              {job.job_number&&<span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#6b7280",marginRight:8}}>{job.job_number}</span>}
+              {job.location}
+            </div>
+          </div>
+          <button onClick={onClose} style={{background:"none",border:"none",fontSize:22,cursor:"pointer",color:"#9ca3af",padding:"0 0 0 12px",lineHeight:1}}>×</button>
+        </div>
+        {/* Tabs */}
+        <div style={{display:"flex",gap:0,borderBottom:"none",marginTop:4}}>
+          {TABS.map(t=><button key={t.id} onClick={()=>setTab(t.id)} style={{padding:"6px 14px",fontSize:11,fontWeight:tab===t.id?700:500,color:tab===t.id?d.color:"#6b7280",borderBottom:tab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer",transition:"all 0.15s"}}>{t.label}</button>)}
+        </div>
+      </div>
+
+      {/* Tab Content */}
+      <div style={{flex:1,overflowY:"auto",padding:"16px 20px"}}>
+        {/* ── OVERVIEW TAB ── */}
+        {tab==="overview"&&<div>
+          {!isPkg&&<div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,fontSize:12,marginBottom:12}}>
+            <div style={{padding:"8px 10px",borderRadius:6,backgroundColor:"#f9fafb"}}><span style={{color:"#9ca3af",fontSize:10,display:"block"}}>Start</span><strong>{fmtDF(job.start_date)}</strong></div>
+            <div style={{padding:"8px 10px",borderRadius:6,backgroundColor:"#f9fafb"}}><span style={{color:"#9ca3af",fontSize:10,display:"block"}}>End</span><strong>{fmtDF(job.end_date)}</strong></div>
+            <div style={{padding:"8px 10px",borderRadius:6,backgroundColor:"#f9fafb"}}><span style={{color:"#9ca3af",fontSize:10,display:"block"}}>Duration</span><strong>{dur} days</strong></div>
+            <div style={{padding:"8px 10px",borderRadius:6,backgroundColor:"#f9fafb"}}><span style={{color:"#9ca3af",fontSize:10,display:"block"}}>Updated</span><strong>{job.updated_at?timeAgo(job.updated_at):'—'}</strong></div>
+          </div>}
+          {/* Progress */}
+          {job.status!=="pending"&&!isPkg&&<div style={{marginBottom:12}}>
+            <div style={{display:"flex",justifyContent:"space-between",marginBottom:4}}>
+              <span style={{fontSize:11,fontWeight:600,color:"#6b7280"}}>Progress</span>
+              <span style={{fontSize:13,fontWeight:700,color:d.color,fontFamily:"'IBM Plex Mono',monospace"}}>{job.progress}%</span>
+            </div>
+            <div style={{height:6,borderRadius:3,backgroundColor:"#f3f4f6",overflow:"hidden"}}><div style={{height:"100%",borderRadius:3,width:`${job.progress}%`,backgroundColor:d.color,transition:"width 0.4s"}}/></div>
+          </div>}
+          {/* Crew / PM / Super */}
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8,marginBottom:12,fontSize:12}}>
+            {!isPkg&&<div style={{padding:"8px 10px",borderRadius:6,border:"1px solid #e5e7eb"}}><span style={{color:"#9ca3af",fontSize:10,display:"block"}}>Crew</span><CrewTag crew={job.crew} laborType={job.labor_type}/></div>}
+            <div style={{padding:"8px 10px",borderRadius:6,border:"1px solid #e5e7eb"}}><span style={{color:"#9ca3af",fontSize:10,display:"block"}}>PM</span><strong>{job.pm}</strong></div>
+            <div style={{padding:"8px 10px",borderRadius:6,border:"1px solid #e5e7eb"}}><span style={{color:"#9ca3af",fontSize:10,display:"block"}}>Super</span><strong>{job.site_super||"TBD"}</strong></div>
+          </div>
+          {/* Next Milestone */}
+          {job.next_milestone&&<div style={{fontSize:12,padding:"8px 12px",borderRadius:6,backgroundColor:"#fffbeb",border:"1px solid #fde68a",color:"#92400e",marginBottom:12,display:"flex",alignItems:"center",gap:6}}>
+            <span style={{color:"#d97706",fontSize:14}}>→</span>{job.next_milestone}
+          </div>}
+          {job.notes&&<div style={{fontSize:12,color:"#6b7280",fontStyle:"italic",padding:"8px 12px",borderRadius:6,backgroundColor:"#f9fafb",marginBottom:12}}>{job.notes}</div>}
+          {/* Package Scopes */}
+          {isPkg&&scopes.length>0&&<div style={{marginBottom:12}}>
+            <div style={{fontSize:11,fontWeight:700,color:"#6b7280",textTransform:"uppercase",marginBottom:8}}>Trade Scopes ({scopes.length})</div>
+            {scopes.map(s=><ScopeCard key={s.id} scope={s} onEdit={onEdit} canEdit={canEdit||(user&&(user.role==='admin'||s.pm===user.display_name))}/>)}
+          </div>}
+          {/* Genesis Panel (Track A/C) */}
+          {job.status!=='done'&&job.job_track!=='B'&&<GenesisPanel jobId={job.id} apiFetch={apiFetch}/>}
+        </div>}
+
+        {/* ── FINANCIALS TAB ── */}
+        {tab==="financials"&&<div>
+          {job.job_number?<FinancialPanel jobNumber={job.job_number}/>:
+            <div style={{fontSize:12,color:"#d97706",fontStyle:"italic",padding:"16px 0"}}>Add a Plexxis job number to see financials</div>}
+          {isStone&&job.job_number&&<div style={{marginTop:12}}><StoneLotPanel jobNumber={job.job_number}/></div>}
+          {job.job_track==='B'&&<div style={{marginTop:12}}><TMPanel jobId={job.id} apiFetch={apiFetch} canEdit={canEdit}/></div>}
+        </div>}
+
+        {/* ── MATERIALS TAB ── */}
+        {tab==="materials"&&<div>
+          {job.job_track==='B'?
+            <div style={{padding:20,textAlign:"center",color:"#9ca3af",fontSize:12}}>Track B (T&M) jobs don't use the material pipeline</div>:
+            (()=>{
+              const ms=job.material_status||'not_started';
+              const mp=job.material_path||'standard';
+              const stage=MAT_STAGES[ms]||MAT_STAGES.not_started;
+              const nextSt=getNextStatus(ms,mp);
+              const prevSt=getPrevStatus(ms,mp);
+              const flow=mp==='residential_stone'?STONE_FLOW:mp==='no_submittals'?NO_SUB_FLOW:STANDARD_FLOW;
+              const currentIdx=flow.indexOf(ms);
+              async function advanceMat(){if(!nextSt||matUpdating)return;setMatUpdating(true);try{await apiFetch('/api/jobs/'+job.id+'/material',{method:'PUT',body:JSON.stringify({material_status:nextSt,material_path:mp})});if(refreshJobs)refreshJobs()}catch(e){alert(e.message)}setMatUpdating(false)}
+              async function revertMat(){if(!prevSt||matUpdating)return;setMatUpdating(true);try{await apiFetch('/api/jobs/'+job.id+'/material',{method:'PUT',body:JSON.stringify({material_status:prevSt,material_path:mp})});if(refreshJobs)refreshJobs()}catch(e){alert(e.message)}setMatUpdating(false)}
+              return<div>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+                  <div style={{fontSize:13,fontWeight:700,color:"#4338ca"}}>Material Pipeline</div>
+                  <span style={{fontSize:10,fontWeight:600,padding:"3px 8px",borderRadius:4,backgroundColor:"#f3f4f6",color:"#6b7280"}}>{MAT_PATHS[mp]?.label||'Standard'}</span>
+                </div>
+                {/* Progress dots */}
+                <div style={{display:"flex",gap:4,marginBottom:16,alignItems:"center",flexWrap:"wrap"}}>
+                  {flow.map((st,i)=>{const s=MAT_STAGES[st];const active=i<=currentIdx;return<div key={st} style={{display:"flex",alignItems:"center",gap:4}}>
+                    <div style={{display:"flex",flexDirection:"column",alignItems:"center",gap:2}}>
+                      <div title={s.label} style={{width:i===currentIdx?14:10,height:i===currentIdx?14:10,borderRadius:"50%",backgroundColor:active?s.color:"#e5e7eb",border:i===currentIdx?`2px solid ${s.color}`:"none",transition:"all 0.2s"}}/>
+                      <span style={{fontSize:8,color:active?s.color:"#d1d5db",fontWeight:i===currentIdx?700:400,maxWidth:50,textAlign:"center",lineHeight:1.1}}>{s.short||s.label}</span>
+                    </div>
+                    {i<flow.length-1&&<div style={{width:12,height:2,backgroundColor:active?"#a5b4fc":"#e5e7eb",alignSelf:"flex-start",marginTop:5}}/>}
+                  </div>})}
+                </div>
+                <div style={{padding:"12px 14px",borderRadius:8,border:"1px solid #e0e7ff",backgroundColor:"#fafbff",marginBottom:12}}>
+                  <div style={{fontSize:14,fontWeight:700,color:stage.color,marginBottom:4}}>{stage.label}</div>
+                  <div style={{display:"flex",gap:12,fontSize:11,color:"#6b7280",flexWrap:"wrap"}}>
+                    {job.submittal_sent_date&&<span>Sent: <strong>{fmtD(job.submittal_sent_date)}</strong></span>}
+                    {job.submittal_approved_date&&<span>Approved: <strong>{fmtD(job.submittal_approved_date)}</strong></span>}
+                    {job.queued_date&&<span>Queued: <strong>{fmtD(job.queued_date)}</strong></span>}
+                    {job.released_date&&<span>Released: <strong>{fmtD(job.released_date)}</strong></span>}
+                  </div>
+                </div>
+                {canEdit&&<div style={{display:"flex",gap:8}}>
+                  {prevSt&&<button onClick={revertMat} disabled={matUpdating} style={{flex:1,fontSize:12,padding:"8px 12px",borderRadius:6,border:"1px solid #d1d5db",background:"white",cursor:"pointer",color:"#6b7280",fontWeight:600,opacity:matUpdating?.5:1}}>← Back to {MAT_STAGES[prevSt]?.short}</button>}
+                  {nextSt&&<button onClick={advanceMat} disabled={matUpdating} style={{flex:1,fontSize:12,padding:"8px 12px",borderRadius:6,border:"none",background:MAT_STAGES[nextSt].color,color:"white",cursor:"pointer",fontWeight:600,opacity:matUpdating?.5:1}}>Advance to {MAT_STAGES[nextSt].short} →</button>}
+                </div>}
+              </div>})()
+          }
+        </div>}
+
+        {/* ── DOCUMENTS TAB ── */}
+        {tab==="documents"&&<div>
+          {genesisLoading?<div style={{padding:20,textAlign:"center",color:"#9ca3af",fontSize:12}}>Loading documents...</div>:
+          docs.length>0?<div>
+            {docs.map(doc=><div key={doc.id} style={{padding:"10px 12px",borderRadius:6,border:"1px solid #e5e7eb",marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+              <div>
+                <div style={{fontSize:12,fontWeight:600,color:"#111827"}}>{doc.file_name}</div>
+                <div style={{fontSize:10,color:"#9ca3af"}}>{doc.doc_type} · {doc.file_size?Math.round(doc.file_size/1024)+'KB':''} · {doc.parse_status}</div>
+              </div>
+              <span style={{fontSize:9,fontWeight:600,padding:"2px 6px",borderRadius:3,backgroundColor:doc.parse_status==='complete'?'#f0fdf4':doc.parse_status==='pending'?'#fffbeb':'#f9fafb',color:doc.parse_status==='complete'?'#16a34a':doc.parse_status==='pending'?'#d97706':'#6b7280'}}>{doc.parse_status}</span>
+            </div>)}
+          </div>:
+          <div style={{padding:20,textAlign:"center",color:"#9ca3af",fontSize:12}}>No documents uploaded yet</div>}
+        </div>}
+
+        {/* ── CONTACTS TAB ── */}
+        {tab==="contacts"&&<div>
+          {/* Job team */}
+          <div style={{fontSize:11,fontWeight:700,color:"#6b7280",textTransform:"uppercase",marginBottom:8}}>Job Team</div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:16}}>
+            <div style={{padding:"10px 12px",borderRadius:6,border:"1px solid #e5e7eb"}}>
+              <div style={{fontSize:10,color:"#9ca3af"}}>Project Manager</div>
+              <div style={{fontSize:13,fontWeight:600}}>{job.pm}</div>
+            </div>
+            <div style={{padding:"10px 12px",borderRadius:6,border:"1px solid #e5e7eb"}}>
+              <div style={{fontSize:10,color:"#9ca3af"}}>Site Super</div>
+              <div style={{fontSize:13,fontWeight:600}}>{job.site_super||"TBD"}</div>
+            </div>
+            {!isPkg&&job.crew&&<div style={{padding:"10px 12px",borderRadius:6,border:"1px solid #e5e7eb"}}>
+              <div style={{fontSize:10,color:"#9ca3af"}}>Crew</div>
+              <div style={{fontSize:13,fontWeight:600}}><CrewTag crew={job.crew} laborType={job.labor_type}/></div>
+            </div>}
+          </div>
+          {/* GC Contact from genesis intake */}
+          <div style={{fontSize:11,fontWeight:700,color:"#6b7280",textTransform:"uppercase",marginBottom:8}}>GC / Customer</div>
+          {genesisLoading?<div style={{fontSize:11,color:"#9ca3af"}}>Loading contacts...</div>:
+          (contacts.gc_name||contacts.gc_contact_name)?<div style={{padding:"12px 14px",borderRadius:8,border:"1px solid #e5e7eb",backgroundColor:"#f9fafb"}}>
+            {contacts.gc_name&&<div style={{fontSize:13,fontWeight:600,marginBottom:4}}>{contacts.gc_name}</div>}
+            {contacts.gc_contact_name&&<div style={{fontSize:12,color:"#374151"}}>{contacts.gc_contact_name}</div>}
+            {contacts.gc_contact_email&&<div style={{fontSize:12,color:"#2563eb"}}>{contacts.gc_contact_email}</div>}
+            {contacts.location&&<div style={{fontSize:11,color:"#6b7280",marginTop:4}}>{contacts.location}</div>}
+          </div>:
+          <div style={{padding:12,textAlign:"center",color:"#9ca3af",fontSize:12}}>No GC contact info — upload a contract in Genesis to populate</div>}
+        </div>}
+      </div>
+
+      {/* Footer actions */}
+      <div style={{padding:"12px 20px",borderTop:"1px solid #e5e7eb",display:"flex",gap:8,flexShrink:0}}>
+        {canEdit&&<button onClick={()=>onEdit(job)} style={{padding:"8px 16px",borderRadius:6,border:"1px solid #2563eb",background:"#eff6ff",color:"#2563eb",fontSize:12,fontWeight:600,cursor:"pointer"}}>Edit Job</button>}
+        {canEdit&&isPkg&&<button onClick={()=>onAddScope(job)} style={{padding:"8px 16px",borderRadius:6,border:"1px solid #ea580c",background:"#fff7ed",color:"#ea580c",fontSize:12,fontWeight:600,cursor:"pointer"}}>+ Add Scope</button>}
+        <div style={{flex:1}}/>
+        <button onClick={onClose} style={{padding:"8px 16px",borderRadius:6,border:"1px solid #d1d5db",background:"white",fontSize:12,fontWeight:600,cursor:"pointer",color:"#6b7280"}}>Close</button>
+      </div>
+    </div>
+  </>);
+}
+
+// ── Job Card ──
+function JobCard({job,onToggle,canEdit,refData}){
+  const d=DIVISIONS[job.division]||{color:"#6b7280",bg:"#f9fafb"};
+  const now=today();
+  const dl=job.status==="pending"?diffDays(now,parseDate(job.start_date)):diffDays(now,parseDate(job.end_date));
+  const isPkg=job.division==="Package Project";
+  const scopes=job.scopes||[];
+
+  return(<div style={{backgroundColor:"white",borderRadius:10,overflow:"hidden",cursor:"pointer",transition:"all 0.2s",boxShadow:"0 1px 3px rgba(0,0,0,0.06)",border:"1px solid #e5e7eb"}} onClick={onToggle}>
     <div style={{height:3,backgroundColor:d.color}}/>
-    <div style={{padding:"12px 14px"}} onClick={onToggle}>
+    <div style={{padding:"12px 14px"}}>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
         <div style={{display:"flex",gap:5,alignItems:"center"}}>
           <span style={{fontSize:9,fontWeight:700,padding:"2px 7px",borderRadius:4,backgroundColor:d.bg,color:d.color,textTransform:"uppercase",letterSpacing:"0.06em"}}>{job.division}</span>
@@ -324,76 +552,6 @@ function JobCard({job,expanded,onToggle,onEdit,onAddScope,canEdit,refData,user,a
       {job.next_milestone&&!isPkg&&(
         <div style={{fontSize:11,padding:"5px 8px",borderRadius:5,backgroundColor:"#fafafa",border:"1px solid #f0f0f0",color:"#4b5563",display:"flex",alignItems:"center",gap:4}}>
           <span style={{color:"#d97706",fontSize:12}}>→</span>{job.next_milestone}
-        </div>
-      )}
-      {/* ── EXPANDED SECTION ── */}
-      {expanded&&(
-        <div style={{marginTop:10,paddingTop:10,borderTop:"1px solid #f3f4f6"}}>
-          {!isPkg&&(
-            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:6,fontSize:12,marginBottom:8}}>
-              <div><span style={{color:"#9ca3af"}}>Start: </span><strong>{fmtDF(job.start_date)}</strong></div>
-              <div><span style={{color:"#9ca3af"}}>End: </span><strong>{fmtDF(job.end_date)}</strong></div>
-              <div><span style={{color:"#9ca3af"}}>Duration: </span><strong>{dur} days</strong></div>
-              <div><span style={{color:"#9ca3af"}}>Updated: </span><strong>{job.updated_at?new Date(job.updated_at).toLocaleDateString():'—'}</strong></div>
-            </div>
-          )}
-          {job.notes&&<div style={{fontSize:12,color:"#6b7280",fontStyle:"italic",marginBottom:8}}>{job.notes}</div>}
-          {/* FEATURE 1A: Financial panel for ANY job with a Plexxis number */}
-          {job.job_number&&<FinancialPanel jobNumber={job.job_number}/>}
-          {!job.job_number&&job.status!=='done'&&(
-            <div style={{fontSize:11,color:"#d97706",fontStyle:"italic",marginBottom:8}}>Add a Plexxis job number to see financials</div>
-          )}
-          {/* Package scopes */}
-          {isPkg&&scopes.length>0&&(
-            <div style={{marginBottom:8}}>
-              <div style={{fontSize:11,fontWeight:700,color:"#6b7280",textTransform:"uppercase",marginBottom:6}}>Trade Scopes</div>
-              {scopes.map(s=><ScopeCard key={s.id} scope={s} onEdit={onEdit} canEdit={canEdit||(user&&(user.role==='admin'||s.pm===user.display_name))}/>)}
-            </div>
-          )}
-          {/* Stone: unbilled lots */}
-          {isStone&&job.job_number&&(<div style={{marginBottom:8}}><StoneLotPanel jobNumber={job.job_number}/></div>)}
-          {/* Material Pipeline Status — Track A/C only */}
-          {!isPkg&&job.status!=='done'&&job.job_track!=='B'&&(()=>{
-            const ms=job.material_status||'not_started';
-            const mp=job.material_path||'standard';
-            const stage=MAT_STAGES[ms]||MAT_STAGES.not_started;
-            const nextSt=getNextStatus(ms,mp);
-            const prevSt=getPrevStatus(ms,mp);
-            const flow=mp==='residential_stone'?STONE_FLOW:mp==='no_submittals'?NO_SUB_FLOW:STANDARD_FLOW;
-            const currentIdx=flow.indexOf(ms);
-            async function advanceMat(){if(!nextSt||matUpdating)return;setMatUpdating(true);try{await apiFetch('/api/jobs/'+job.id+'/material',{method:'PUT',body:JSON.stringify({material_status:nextSt,material_path:mp})});if(refreshJobs)refreshJobs()}catch(e){alert(e.message)}setMatUpdating(false)}
-            async function revertMat(){if(!prevSt||matUpdating)return;setMatUpdating(true);try{await apiFetch('/api/jobs/'+job.id+'/material',{method:'PUT',body:JSON.stringify({material_status:prevSt,material_path:mp})});if(refreshJobs)refreshJobs()}catch(e){alert(e.message)}setMatUpdating(false)}
-            return<div style={{padding:"10px 12px",borderRadius:8,border:"1px solid #e0e7ff",backgroundColor:"#fafbff",marginBottom:8}}>
-              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
-                <div style={{fontSize:11,fontWeight:700,color:"#4338ca",textTransform:"uppercase"}}>Material Pipeline</div>
-                <span style={{fontSize:9,fontWeight:600,padding:"2px 6px",borderRadius:3,backgroundColor:"#f3f4f6",color:"#6b7280"}}>{MAT_PATHS[mp]?.label||'Standard'}</span>
-              </div>
-              {/* Progress dots */}
-              <div style={{display:"flex",gap:3,marginBottom:8,alignItems:"center"}}>
-                {flow.map((st,i)=>{const s=MAT_STAGES[st];const active=i<=currentIdx;return<div key={st} style={{display:"flex",alignItems:"center",gap:3}}>
-                  <div title={s.label} style={{width:i===currentIdx?10:7,height:i===currentIdx?10:7,borderRadius:"50%",backgroundColor:active?s.color:"#e5e7eb",border:i===currentIdx?`2px solid ${s.color}`:"none",transition:"all 0.2s"}}/>
-                  {i<flow.length-1&&<div style={{width:8,height:2,backgroundColor:active?"#a5b4fc":"#e5e7eb"}}/>}
-                </div>})}
-              </div>
-              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-                <div><span style={{fontSize:12,fontWeight:700,color:stage.color}}>{stage.label}</span>
-                  {job.submittal_sent_date&&<span style={{fontSize:10,color:"#9ca3af",marginLeft:8}}>Sent: {fmtD(job.submittal_sent_date)}</span>}
-                  {job.submittal_approved_date&&<span style={{fontSize:10,color:"#9ca3af",marginLeft:8}}>Appr: {fmtD(job.submittal_approved_date)}</span>}
-                  {job.released_date&&<span style={{fontSize:10,color:"#9ca3af",marginLeft:8}}>Rel: {fmtD(job.released_date)}</span>}
-                </div>
-                {canEdit&&<div style={{display:"flex",gap:4}}>
-                  {prevSt&&<button onClick={e=>{e.stopPropagation();revertMat()}} disabled={matUpdating} style={{fontSize:10,padding:"3px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",cursor:"pointer",color:"#6b7280",fontWeight:600,opacity:matUpdating?.5:1}}>← Back</button>}
-                  {nextSt&&<button onClick={e=>{e.stopPropagation();advanceMat()}} disabled={matUpdating} style={{fontSize:10,padding:"3px 10px",borderRadius:4,border:"none",background:MAT_STAGES[nextSt].color,color:"white",cursor:"pointer",fontWeight:600,opacity:matUpdating?.5:1}}>{MAT_STAGES[nextSt].short} →</button>}
-                </div>}
-              </div>
-            </div>})()}
-          {/* Genesis / T&M Panel based on track */}
-          {job.status!=='done'&&job.job_track==='B'&&<TMPanel jobId={job.id} apiFetch={apiFetch} canEdit={canEdit}/>}
-          {job.status!=='done'&&job.job_track!=='B'&&<GenesisPanel jobId={job.id} apiFetch={apiFetch}/>}
-          <div style={{display:"flex",gap:6}}>
-            {canEdit&&<button onClick={e=>{e.stopPropagation();onEdit(job)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #2563eb",background:"#eff6ff",color:"#2563eb",fontSize:11,fontWeight:600,cursor:"pointer"}}>Edit Job</button>}
-            {canEdit&&isPkg&&<button onClick={e=>{e.stopPropagation();onAddScope(job)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #ea580c",background:"#fff7ed",color:"#ea580c",fontSize:11,fontWeight:600,cursor:"pointer"}}>+ Add Scope</button>}
-          </div>
         </div>
       )}
     </div>
@@ -2847,7 +3005,7 @@ function UserManagementView({apiFetch,user}){
   }
 
   const S={inp:{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,boxSizing:"border-box"},lbl:{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}};
-  const roleColor={admin:"#7c3aed",pm:"#2563eb"};const roleBg={admin:"#f5f3ff",pm:"#eff6ff"};
+  const roleColor={admin:"#7c3aed",pm:"#2563eb",office:"#0d9488",field:"#d97706"};const roleBg={admin:"#f5f3ff",pm:"#eff6ff",office:"#f0fdfa",field:"#fffbeb"};
 
   return(<div>
     <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:16}}>
@@ -2864,7 +3022,7 @@ function UserManagementView({apiFetch,user}){
         <div><div style={S.lbl}>Display Name</div><input value={form.display_name} onChange={e=>setForm({...form,display_name:e.target.value})} placeholder="e.g. Erin Smith" style={S.inp} autoFocus/></div>
         <div><div style={S.lbl}>Username</div><input value={form.username} onChange={e=>setForm({...form,username:e.target.value})} placeholder="e.g. esmith" style={S.inp}/></div>
         <div><div style={S.lbl}>Password</div><input type="password" value={form.password} onChange={e=>setForm({...form,password:e.target.value})} placeholder="Temporary password" style={S.inp}/></div>
-        <div><div style={S.lbl}>Role</div><select value={form.role} onChange={e=>setForm({...form,role:e.target.value})} style={S.inp}><option value="pm">PM — edit assigned jobs</option><option value="admin">Admin — full access</option><option value="field">Field — T&amp;M ticket entry only</option></select></div>
+        <div><div style={S.lbl}>Role</div><select value={form.role} onChange={e=>setForm({...form,role:e.target.value})} style={S.inp}><option value="pm">PM — assigned jobs only</option><option value="admin">Admin — full access</option><option value="office">Office — sees all jobs</option><option value="field">Field — assigned jobs only</option></select></div>
       </div>
       <button onClick={handleAdd} disabled={saving} style={{padding:"8px 20px",borderRadius:6,border:"none",background:"#16a34a",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",opacity:saving?0.7:1}}>{saving?"Creating...":"Create User"}</button>
     </div>}
@@ -2889,7 +3047,7 @@ function UserManagementView({apiFetch,user}){
             {isEditing&&<div style={{padding:"12px 14px",backgroundColor:"#f0f9ff",borderBottom:"1px solid #bae6fd"}}>
               <div style={{display:"grid",gridTemplateColumns:"1fr 0.7fr 1fr",gap:10,alignItems:"end"}}>
                 <div><div style={S.lbl}>Display Name</div><input value={editForm.display_name} onChange={e=>setEditForm({...editForm,display_name:e.target.value})} style={S.inp}/></div>
-                <div><div style={S.lbl}>Role</div><select value={editForm.role} onChange={e=>setEditForm({...editForm,role:e.target.value})} style={S.inp}><option value="pm">PM</option><option value="admin">Admin</option><option value="field">Field</option></select></div>
+                <div><div style={S.lbl}>Role</div><select value={editForm.role} onChange={e=>setEditForm({...editForm,role:e.target.value})} style={S.inp}><option value="pm">PM</option><option value="admin">Admin</option><option value="office">Office</option><option value="field">Field</option></select></div>
                 <div><div style={S.lbl}>New Password (optional)</div><input type="password" value={editForm.password} onChange={e=>setEditForm({...editForm,password:e.target.value})} placeholder="Leave blank to keep" style={S.inp}/></div>
               </div>
               <button onClick={()=>handleEdit(u)} disabled={saving} style={{marginTop:10,padding:"6px 16px",borderRadius:5,border:"none",background:"#2563eb",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",opacity:saving?0.7:1}}>{saving?"Saving...":"Save Changes"}</button>
@@ -3110,7 +3268,7 @@ function Dashboard(){
   const[jobs,setJobs]=useState([]);const[refData,setRefData]=useState(null);
   const[view,setView]=useState("board");const[calMode,setCalMode]=useState("month");
   const[fDiv,setFDiv]=useState("All");const[fPM,setFPM]=useState("All");const[fCrew,setFCrew]=useState("All");const[search,setSearch]=useState("");const[fStatus,setFStatus]=useState("All");
-  const[expId,setExpId]=useState(null);const[editJob,setEditJob]=useState(null);
+  const[drawerJob,setDrawerJob]=useState(null);const[editJob,setEditJob]=useState(null);
   const[scopeParent,setScopeParent]=useState(null);
   const[showAdd,setShowAdd]=useState(false);const[loading,setLoading]=useState(true);
   const[addMode,setAddMode]=useState('plexxis'); // 'plexxis' | 'board-only'
@@ -3123,7 +3281,11 @@ function Dashboard(){
   const[nj,setNj]=useState(emptyJob);
 
   useEffect(()=>{Promise.all([apiFetch('/api/jobs'),apiFetch('/api/reference')]).then(([j,r])=>{setJobs(j);setRefData(r);setLoading(false)}).catch(e=>{console.error(e);setLoading(false)})},[apiFetch]);
-  const refreshJobs=useCallback(async()=>{setJobs(await apiFetch('/api/jobs'))},[apiFetch]);
+  const refreshJobs=useCallback(async()=>{
+    const newJobs=await apiFetch('/api/jobs');
+    setJobs(newJobs);
+    setDrawerJob(prev=>{if(!prev)return null;const updated=newJobs.find(j=>j.id===prev.id);return updated||null});
+  },[apiFetch]);
 
   // Load customer list when Plexxis mode opens
   useEffect(()=>{
@@ -3143,7 +3305,7 @@ function Dashboard(){
   const byCrew=useMemo(()=>{const g={};filtered.forEach(j=>{const k=j.crew||"Unassigned";(g[k]=g[k]||[]).push(j)});return g},[filtered]);
   const byDiv=useMemo(()=>{const g={};filtered.forEach(j=>(g[j.division]=g[j.division]||[]).push(j));return g},[filtered]);
 
-  function canEditJob(j){return user?.role==='admin'||j.pm===user?.display_name}
+  function canEditJob(j){return user?.role==='admin'||user?.role==='office'||j.pm===user?.display_name}
 
   async function handleAdd(){
     setAddError('');
@@ -3185,29 +3347,40 @@ function Dashboard(){
     ["board","Status Board"],["calendar","Calendar"],
     ["pipeline","Pipeline"],["stone","Stone"],["reconcile","Reconcile"],["inbox","Inbox"],["inventory","Inventory"],["intel","Intel"],["billing","Billing"],
     ["sky","📦 Sky Queue"],["pricing","Pricing"],["bids","🏷 Bids"],
-    ...(user&&user.role==='admin'?[["users","👤 Users"]]:[]),
+    ...(user&&(user.role==='admin'||user.role==='office')?[["users","👤 Users"]]:[]),
   ];
 
   return(<div style={{minHeight:"100vh"}}>
-    {editJob&&<EditModal job={editJob} refData={refData} onSave={handleSaveEdit} onDelete={handleDeleteJob} onClose={()=>setEditJob(null)} isAdmin={user?.role==='admin'}/>}
+    {editJob&&<EditModal job={editJob} refData={refData} onSave={handleSaveEdit} onDelete={handleDeleteJob} onClose={()=>setEditJob(null)} isAdmin={user?.role==='admin'} apiFetch={apiFetch} canAssign={user?.role==='admin'||user?.role==='office'||editJob.pm===user?.display_name}/>}
     {scopeParent&&<AddScopeModal parentJob={scopeParent} refData={refData} onSave={handleAddScope} onClose={()=>setScopeParent(null)}/>}
+    {drawerJob&&<JobDrawer job={drawerJob} onClose={()=>setDrawerJob(null)} onEdit={j=>{setDrawerJob(null);setEditJob(j)}} onAddScope={j=>{setDrawerJob(null);setScopeParent(j)}} canEdit={canEditJob(drawerJob)} refData={refData} user={user} apiFetch={apiFetch} refreshJobs={refreshJobs}/>}
 
     {/* HEADER */}
-    <div style={{background:"linear-gradient(135deg,#0f172a,#1e293b)",padding:"16px 24px 14px",color:"white"}}>
-      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
-        <div><div style={{fontSize:10,fontWeight:600,letterSpacing:"0.14em",color:"#64748b",textTransform:"uppercase",marginBottom:2}}>James River Exteriors</div><h1 style={{fontSize:22,fontWeight:700,letterSpacing:"-0.02em"}}>Production Board</h1></div>
+    <div style={{background:"linear-gradient(135deg,#0f172a 0%,#1e293b 60%,#334155 100%)",padding:"20px 24px 0",color:"white"}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+        <div><div style={{fontSize:9,fontWeight:700,letterSpacing:"0.16em",color:"#64748b",textTransform:"uppercase",marginBottom:3}}>James River Exteriors</div><h1 style={{fontSize:24,fontWeight:700,letterSpacing:"-0.03em"}}>Production Board</h1></div>
         <div style={{display:"flex",alignItems:"center",gap:12}}>
-          <span style={{fontSize:12,color:"#94a3b8"}}>{user?.display_name} {user?.role==='admin'&&<span style={{fontSize:9,padding:"1px 5px",borderRadius:3,backgroundColor:"rgba(255,255,255,0.15)",marginLeft:4}}>ADMIN</span>}</span>
+          <span style={{fontSize:12,color:"#94a3b8"}}>{user?.display_name} {(user?.role==='admin'||user?.role==='office')&&<span style={{fontSize:9,padding:"1px 5px",borderRadius:3,backgroundColor:"rgba(255,255,255,0.15)",marginLeft:4}}>{user.role.toUpperCase()}</span>}</span>
           <button onClick={logout} style={{padding:"5px 12px",borderRadius:5,border:"1px solid rgba(255,255,255,0.2)",background:"transparent",color:"#94a3b8",fontSize:11,fontWeight:600,cursor:"pointer"}}>Sign Out</button>
         </div>
       </div>
-      <div style={{display:"flex",gap:20,flexWrap:"wrap"}}>
-        {Object.entries(STATUS_CFG).map(([k,c])=><div key={k} style={{display:"flex",alignItems:"center",gap:6}}><div style={{width:8,height:8,borderRadius:"50%",backgroundColor:c.color}}/><span style={{fontSize:11,color:"#94a3b8"}}>{c.label}</span><span style={{fontSize:15,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>{byStatus[k]?.length||0}</span></div>)}
+      {/* Summary Cards Strip */}
+      <div style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:10,paddingBottom:16}}>
+        {Object.entries(STATUS_CFG).map(([k,c])=>{const count=byStatus[k]?.length||0;return<div key={k} style={{padding:"10px 14px",borderRadius:8,backgroundColor:"rgba(255,255,255,0.06)",border:"1px solid rgba(255,255,255,0.08)",backdropFilter:"blur(8px)"}}>
+          <div style={{display:"flex",alignItems:"center",gap:5,marginBottom:4}}>
+            <div style={{width:7,height:7,borderRadius:"50%",backgroundColor:c.color}}/>
+            <span style={{fontSize:10,color:"#94a3b8",fontWeight:600}}>{c.label}</span>
+          </div>
+          <div style={{fontSize:22,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"white"}}>{count}</div>
+          {k==='active'&&count>0&&<div style={{fontSize:9,color:"#64748b",marginTop:2}}>{jobs.filter(j=>j.status==='active'&&j.progress>=80).length} near completion</div>}
+          {k==='pending'&&count>0&&(()=>{const soon=jobs.filter(j=>j.status==='pending'&&diffDays(today(),parseDate(j.start_date))<=14).length;return soon>0?<div style={{fontSize:9,color:"#fbbf24",marginTop:2}}>{soon} mobilizing within 14d</div>:null})()}
+          {k==='delayed'&&count>0&&<div style={{fontSize:9,color:"#fca5a5",marginTop:2}}>Needs attention</div>}
+        </div>})}
       </div>
     </div>
 
     {/* CONTROLS */}
-    <div style={{padding:"10px 24px",display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",backgroundColor:"white",borderBottom:"1px solid #e5e7eb"}}>
+    <div style={{padding:"10px 24px",display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",backgroundColor:"white",borderBottom:"1px solid #e5e7eb",boxShadow:"0 1px 3px rgba(0,0,0,0.04)"}}>
       {NAV_VIEWS.map(([v,label])=><button key={v} onClick={()=>setView(v)} style={{padding:"5px 12px",borderRadius:6,border:view===v?"1px solid #2563eb":"1px solid #d1d5db",background:view===v?"#eff6ff":"white",color:view===v?"#2563eb":"#374151",fontSize:12,fontWeight:600,cursor:"pointer"}}>{label}</button>)}
       <div style={{width:1,height:24,backgroundColor:"#e5e7eb",margin:"0 4px"}}/>
       <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search jobs..." style={{padding:"5px 10px",borderRadius:6,border:"1px solid #d1d5db",fontSize:12,width:160}}/>
@@ -3254,10 +3427,10 @@ function Dashboard(){
 
     {/* ═══════ VIEWS ═══════ */}
     <div style={{padding:"16px 24px 32px"}}>
-      {view==="board"&&<div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:12,alignItems:"start"}}>
+      {view==="board"&&<div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:14,alignItems:"start"}}>
         {BOARD_COLUMNS.map((statuses,ci)=>{const primary=STATUS_CFG[statuses[0]];const colJobs=statuses.flatMap(s=>byStatus[s]||[]);const colLabel=statuses.length>1?statuses.map(s=>STATUS_CFG[s].label).join(" / "):primary.label;
-          return<div key={ci}><div style={{display:"flex",alignItems:"center",gap:6,marginBottom:10,padding:"8px 10px",backgroundColor:primary.bg,borderRadius:8,border:`1px solid ${primary.border}`}}><span style={{fontSize:14}}>{primary.icon}</span><span style={{fontSize:12,fontWeight:700,color:primary.color}}>{colLabel}</span><span style={{marginLeft:"auto",fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:primary.color}}>{colJobs.length}</span></div>
-            <div style={{display:"flex",flexDirection:"column",gap:8}}>{colJobs.map(j=><JobCard key={j.id} job={j} expanded={expId===j.id} onToggle={()=>setExpId(expId===j.id?null:j.id)} canEdit={canEditJob(j)} onEdit={setEditJob} onAddScope={setScopeParent} refData={refData} user={user} apiFetch={apiFetch} refreshJobs={refreshJobs}/>)}{!colJobs.length&&<div style={{padding:20,textAlign:"center",fontSize:12,color:"#9ca3af",fontStyle:"italic"}}>No jobs</div>}</div></div>})}
+          return<div key={ci}><div style={{display:"flex",alignItems:"center",gap:6,marginBottom:12,padding:"10px 12px",backgroundColor:primary.bg,borderRadius:10,border:`1px solid ${primary.border}`,boxShadow:`0 1px 2px ${primary.color}11`}}><span style={{fontSize:14}}>{primary.icon}</span><span style={{fontSize:12,fontWeight:700,color:primary.color}}>{colLabel}</span><span style={{marginLeft:"auto",fontSize:14,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:primary.color}}>{colJobs.length}</span></div>
+            <div style={{display:"flex",flexDirection:"column",gap:8}}>{colJobs.map(j=><JobCard key={j.id} job={j} onToggle={()=>setDrawerJob(j)} canEdit={canEditJob(j)} refData={refData}/>)}{!colJobs.length&&<div style={{padding:20,textAlign:"center",fontSize:12,color:"#9ca3af",fontStyle:"italic"}}>No jobs</div>}</div></div>})}
       </div>}
 
       {view==="calendar"&&<CalendarView jobs={filtered} calMode={calMode} setCalMode={setCalMode}/>}
@@ -3272,12 +3445,13 @@ function Dashboard(){
       {view==="sky"&&<SkyQueueView apiFetch={apiFetch} user={user} refreshJobs={refreshJobs}/>}
       {view==="pricing"&&<PricingView apiFetch={apiFetch} user={user}/>}
       {view==="bids"&&<BidCalendarView apiFetch={apiFetch} user={user} refData={refData} setView={setView}/>}
-      {view==="users"&&user&&user.role==='admin'&&<UserManagementView apiFetch={apiFetch} user={user}/>}
+      {view==="users"&&user&&(user.role==='admin'||user.role==='office')&&<UserManagementView apiFetch={apiFetch} user={user}/>}
     </div>
 
     {/* LEGEND */}
-    <div style={{padding:"0 24px 24px",display:"flex",gap:10,flexWrap:"wrap"}}>
-      {Object.entries(DIVISIONS).map(([k,d])=><div key={k} style={{display:"flex",alignItems:"center",gap:4}}><div style={{width:10,height:10,borderRadius:2,backgroundColor:d.bg,borderLeft:`3px solid ${d.color}`}}/><span style={{fontSize:10,color:"#6b7280"}}>{k}</span></div>)}
+    <div style={{padding:"8px 24px 24px",display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
+      <span style={{fontSize:9,fontWeight:700,color:"#9ca3af",textTransform:"uppercase",letterSpacing:"0.08em",marginRight:4}}>Divisions</span>
+      {Object.entries(DIVISIONS).map(([k,d])=><div key={k} style={{display:"inline-flex",alignItems:"center",gap:4,padding:"2px 8px",borderRadius:4,backgroundColor:d.bg,border:`1px solid ${d.color}22`}}><div style={{width:6,height:6,borderRadius:1,backgroundColor:d.color}}/><span style={{fontSize:10,fontWeight:500,color:d.color}}>{k}</span></div>)}
     </div>
   </div>);
 }
