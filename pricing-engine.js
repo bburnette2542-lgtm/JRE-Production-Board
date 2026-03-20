@@ -474,6 +474,252 @@ function calculateMasonry(takeoff) {
   return lines;
 }
 
+// ---------------------------------------------------------------------------
+//  SIDING CALC
+//  Source: JRE Siding Pricing Module.xlsx — Material Calc + Equipment Calc
+//         + Pricing Summary (v2.0)
+//  Key rates from Project Info sheet:
+//    Labor rate   $10/SF (C22) — Nichiha +$0.50 vs standard lap
+//    Labor burden 5% (C24) | Sales tax 6.5% (C25) | Waste 20% (C26)
+//    Overhead 25% (C27) | Profit 12% (C28) | Freight $1,200 lump (C29)
+//    Scaffold rates same table as EIFS
+//  Material unit costs from Material Calc E6-E27
+//  Equipment from Equipment Calc: aerial lift $5,200/mo (Project Info C48)
+//  Cost codes from Quick Reference: 07.46.02 (material), 07.46.00 (equipment)
+// ---------------------------------------------------------------------------
+
+var SIDING_DEFAULTS = {
+  laborRate:     10.00,   // Project Info C22 — $/SF
+  laborBurden:   0.05,    // Project Info C24
+  salesTax:      0.065,   // Project Info C25
+  wastePercent:  0.20,    // Project Info C26 — applied to ALL material qtys
+  freight:       1200,    // Project Info C29
+  aerialLiftMo:  5200,    // Project Info C48 / Equipment Calc E7
+  // Default panel unit cost (average of FC1/FC2 from Material Calc E6-E9)
+  panelUnitCost: 10.50,
+  // Accessory/trim unit costs from Material Calc E11-E16
+  trimRates: {
+    'Ultimate Starter Strip': 2.18,       // E11
+    'Outside Corner':         13.35,      // avg of E12 (11.32) and E13 (15.37)
+    'Single Flange Backer':   1.06,       // E14
+    'Double Flange Backer':   0.93,       // E15
+    '10MM Shim':              0.91,       // E16
+  },
+  // Flashing unit costs from Material Calc E18-E20
+  flashAlumEnclosure:  3.07,    // E18
+  flashAlumHeader:     9.07,    // E19
+  flashTape:           0.09,    // E20
+  // Caulk/adhesive from Material Calc E22-E23
+  caulkMatRate:        0.09,    // E22 — material only (labor separate)
+  panelAdhesive:       0.13,    // E23
+  // Fastener unit costs from Material Calc E25-E27
+  fastenerClip:        8.18,    // E25
+  fastenerTrim:        0.04,    // E26
+  fastenerFlashing:    0.04,    // E27
+};
+
+/**
+ * calculateSiding — produces MAT, LAB, SUB, EQP lines from siding takeoff.
+ *
+ * All material quantities use: ROUNDUP(net qty × 1.20, 0)  (20% waste)
+ * Source: Material Calc C6-C27
+ *
+ * The takeoff input is simplified vs the full spreadsheet.  The engine
+ * uses takeoff.SF for total panel area and derives trim/fastener
+ * quantities from industry ratios when specific counts aren't provided.
+ *
+ * @param {Object} takeoff
+ * @returns {Object[]} raw line items
+ */
+function calculateSiding(takeoff) {
+  var sf        = Number(takeoff.SF) || 0;       // total panel SF
+  var height    = Number(takeoff.height) || 18;
+  var scaffLF   = Number(takeoff.scaffold_lf) || Number(takeoff.LF) || 0;
+  var caulkLF   = Number(takeoff.caulk_lf) || 0;
+  var eqpMonths = Number(takeoff.equipment_months) || 3;
+
+  var d    = SIDING_DEFAULTS;
+  var tax  = d.salesTax;
+  var w    = 1 + d.wastePercent;    // 1.20 waste multiplier
+  var lines = [];
+
+  // --- MATERIAL LINES (MAT) ---
+
+  // 1. Panels — Material Calc C6-C9: ROUNDUP(net SF × 1.20, 0) × unit cost
+  // Using average panel cost; real jobs have per-color pricing
+  var panelQty = Math.ceil(sf * w);
+  lines.push({
+    description: 'Architectural Wall Panel (Fiber Cement)',
+    cost_code: '07.46.02', tab: 'MAT', expense_type: 'Material',
+    quantity: panelQty, unit_cost: round2(d.panelUnitCost * (1 + tax)),
+    uom: 'SF', plexxis_item_code: 'SD AWP PANEL'
+  });
+
+  // 2. Trim accessories — Material Calc C11-C16
+  // Starter strip: ~0.15 LF per SF of panel (derived from sample: 1363/9435)
+  var starterLF = Math.ceil(sf * 0.15 * w);
+  lines.push({
+    description: 'Trim: Ultimate Starter Strip',
+    cost_code: '07.46.02', tab: 'MAT', expense_type: 'Material',
+    quantity: starterLF, unit_cost: round2(d.trimRates['Ultimate Starter Strip'] * (1 + tax)),
+    uom: 'LF', plexxis_item_code: 'SD TRIM STARTER'
+  });
+
+  // Outside corners: ~0.07 LF per SF (derived from sample: 639/9435)
+  var cornerLF = Math.ceil(sf * 0.07 * w);
+  if (cornerLF > 0) {
+    lines.push({
+      description: 'Trim: Outside Corners',
+      cost_code: '07.46.02', tab: 'MAT', expense_type: 'Material',
+      quantity: cornerLF, unit_cost: round2(d.trimRates['Outside Corner'] * (1 + tax)),
+      uom: 'LF', plexxis_item_code: 'SD TRIM OC'
+    });
+  }
+
+  // Backer flanges: ~0.21 LF per SF (derived from sample: (709+1278)/9435)
+  var backerLF = Math.ceil(sf * 0.21 * w);
+  lines.push({
+    description: 'Trim: Flange Backers (SF + DF)',
+    cost_code: '07.46.02', tab: 'MAT', expense_type: 'Material',
+    quantity: backerLF, unit_cost: round2(0.98 * (1 + tax)),  // weighted avg of SF($1.06) + DF($0.93)
+    uom: 'LF', plexxis_item_code: 'SD TRIM BACKER'
+  });
+
+  // 10MM Shim: ~0.14 LF per SF (derived from sample: 1333/9435)
+  var shimLF = Math.ceil(sf * 0.14 * w);
+  lines.push({
+    description: 'Trim: 10MM Shim',
+    cost_code: '07.46.02', tab: 'MAT', expense_type: 'Material',
+    quantity: shimLF, unit_cost: round2(d.trimRates['10MM Shim'] * (1 + tax)),
+    uom: 'LF', plexxis_item_code: 'SD TRIM SHIM'
+  });
+
+  // 3. Flashing — Material Calc C18-C20
+  // Aluminum flashing at headers: ~0.14 LF per SF (1363/9435)
+  var flashLF = Math.ceil(sf * 0.14 * w);
+  lines.push({
+    description: 'Flashing: .024 Aluminum @ Headers',
+    cost_code: '07.46.02', tab: 'MAT', expense_type: 'Material',
+    quantity: flashLF, unit_cost: round2(d.flashAlumHeader * (1 + tax)),
+    uom: 'LF', plexxis_item_code: 'SD FLASH ALUM'
+  });
+
+  // Flashing tape — same LF as aluminum flashing
+  lines.push({
+    description: 'Flashing Tape',
+    cost_code: '07.46.02', tab: 'MAT', expense_type: 'Material',
+    quantity: flashLF, unit_cost: round2(d.flashTape * (1 + tax)),
+    uom: 'LF', plexxis_item_code: 'SD FLASH TAPE'
+  });
+
+  // Alum enclosure at openings: ~0.02 LF per SF (187/9435)
+  var enclosureLF = Math.ceil(sf * 0.02 * w);
+  if (enclosureLF > 0) {
+    lines.push({
+      description: 'Flashing: Alum Enclosure @ Openings',
+      cost_code: '07.46.02', tab: 'MAT', expense_type: 'Material',
+      quantity: enclosureLF, unit_cost: round2(d.flashAlumEnclosure * (1 + tax)),
+      uom: 'LF', plexxis_item_code: 'SD FLASH ENCLOSURE'
+    });
+  }
+
+  // 4. Caulking material — Material Calc C22
+  var caulkQty = caulkLF > 0 ? Math.ceil(caulkLF * w) : Math.ceil(sf * 0.28 * w);
+  lines.push({
+    description: 'Sealant — Polyurethane (material)',
+    cost_code: '07.46.02', tab: 'MAT', expense_type: 'Material',
+    quantity: caulkQty, unit_cost: round2(d.caulkMatRate * (1 + tax)),
+    uom: 'LF', plexxis_item_code: 'SD CAULK MAT'
+  });
+
+  // Panel adhesive — ~0.11 LF per SF (1072/9435)
+  var adhesiveLF = Math.ceil(sf * 0.11 * w);
+  lines.push({
+    description: 'PVC Panel Adhesive',
+    cost_code: '07.46.02', tab: 'MAT', expense_type: 'Material',
+    quantity: adhesiveLF, unit_cost: round2(d.panelAdhesive * (1 + tax)),
+    uom: 'LF', plexxis_item_code: 'SD PANEL ADHESIVE'
+  });
+
+  // 5. Fasteners — Material Calc C25-C27
+  // Ultimate clips: ~0.30 EA per SF (2815/9435)
+  var clipQty = Math.ceil(sf * 0.30 * w);
+  lines.push({
+    description: 'Fasteners: Ultimate Clip',
+    cost_code: '07.46.02', tab: 'MAT', expense_type: 'Material',
+    quantity: clipQty, unit_cost: round2(d.fastenerClip * (1 + tax)),
+    uom: 'EA', plexxis_item_code: 'SD FAST CLIP'
+  });
+
+  // Trim + flashing fasteners: ~1.37 EA per SF ((10910+2044)/9435)
+  var screwQty = Math.ceil(sf * 1.37 * w);
+  lines.push({
+    description: 'Fasteners: Trim + Flashing Screws',
+    cost_code: '07.46.02', tab: 'MAT', expense_type: 'Material',
+    quantity: screwQty, unit_cost: round2(d.fastenerTrim * (1 + tax)),
+    uom: 'EA', plexxis_item_code: 'SD FAST SCREWS'
+  });
+
+  // 6. Freight — lump sum $1,200 (Material Calc F32 / Project Info C29)
+  lines.push({
+    description: 'Freight (FOB Deer Park WA)',
+    cost_code: '07.46.02', tab: 'MAT', expense_type: 'Material',
+    quantity: 1, unit_cost: d.freight, uom: 'LS',
+    plexxis_item_code: 'SD FREIGHT'
+  });
+
+  // --- LABOR LINE (LAB) ---
+  // Pricing Summary C7: total panel SF × labor rate ($10/SF)
+  // Plus 5% burden (Pricing Summary C9)
+  var laborCost = sf * d.laborRate;
+  var laborWithBurden = laborCost * (1 + d.laborBurden);
+  var laborPerSF = round2(laborWithBurden / (sf || 1));
+  lines.push({
+    description: 'S&T Installation Labor (incl. 5% burden)',
+    cost_code: '07.46.01', tab: 'LAB', expense_type: 'Labor',
+    quantity: sf, unit_cost: laborPerSF, uom: 'SF',
+    plexxis_item_code: 'SD INSTALL LABOR'
+  });
+
+  // --- SUB LINE (paint sub if caulk sub rate exists) ---
+  // Pricing Summary C10: caulk LF × sub rate
+  // Quick Reference B29: caulk sub $3.50/LF (actual spreadsheet C49 = $0, but QR says $3.50)
+  // Only emit if there's caulking work
+  var caulkSubLF = caulkLF > 0 ? caulkLF : Math.ceil(sf * 0.28);
+  if (caulkSubLF > 0) {
+    lines.push({
+      description: 'Caulking Subcontractor',
+      cost_code: '07.46.04', tab: 'SUB', expense_type: 'Sub',
+      quantity: caulkSubLF, unit_cost: 3.50, uom: 'LF',
+      plexxis_item_code: 'SD CAULK SUB'
+    });
+  }
+
+  // --- EQUIPMENT LINE (EQP) ---
+  // Equipment Calc G7: aerial lift × months × $5,200/mo
+  if (eqpMonths > 0) {
+    lines.push({
+      description: "60' Aerial Man Lift",
+      cost_code: '07.46.00', tab: 'EQP', expense_type: 'Equipment',
+      quantity: eqpMonths, unit_cost: d.aerialLiftMo, uom: 'MTH',
+      plexxis_item_code: 'SD AERIAL LIFT'
+    });
+  }
+
+  // Scaffold (if provided alongside or instead of aerial lift)
+  if (scaffLF > 0) {
+    var scaffRate = getScaffoldRate(height);
+    lines.push({
+      description: 'Scaffold ' + height + ' ft',
+      cost_code: '07.46.00', tab: 'EQP', expense_type: 'Equipment',
+      quantity: scaffLF, unit_cost: scaffRate, uom: 'LF',
+      plexxis_item_code: 'SD SCAFFOLD'
+    });
+  }
+
+  return lines;
+}
+
 /**
  * Main entry point.
  * @param {PricingInput} input
@@ -488,10 +734,17 @@ function calculateEstimate(input) {
     rawLines = calculateEIFS(takeoff);
   } else if (division === 'masonry') {
     rawLines = calculateMasonry(takeoff);
+  } else if (division === 'siding') {
+    rawLines = calculateSiding(takeoff);
   }
-  // siding module — next commit
 
   return formatForPlexxis(rawLines);
 }
 
-module.exports = { calculateEstimate, formatForPlexxis, calculateEIFS, calculateMasonry };
+module.exports = {
+  calculateEstimate,
+  formatForPlexxis,
+  calculateEIFS,
+  calculateMasonry,
+  calculateSiding,
+};
