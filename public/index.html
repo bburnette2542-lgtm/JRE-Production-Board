@@ -853,6 +853,8 @@ function GenesisPanel({jobId,apiFetch}){
   const[editingLine,setEditingLine]=useState(null); // index of line being edited
   const[addingLine,setAddingLine]=useState(false);
   const[builderSaving,setBuilderSaving]=useState(false);
+  const[takeoff,setTakeoff]=useState({SF:0,LF:0,height:0,brick_type:'',openings:0,corners:0,substrate:'',finish:''});
+  const[estimating,setEstimating]=useState(false);
 
   async function loadChecklist(force){
     // Always re-fetch if forced (retry button), otherwise skip if already loaded
@@ -1040,6 +1042,22 @@ function GenesisPanel({jobId,apiFetch}){
       setSelectedTemplate(null);
     }catch(e){alert('Save failed: '+e.message);}
     setBuilderSaving(false);
+  }
+
+  async function runPricingEngine(){
+    setEstimating(true);
+    try{
+      const div=job.division||'siding';
+      const r=await apiFetch('/api/pricing/calculate',{method:'POST',body:JSON.stringify({division:div,job_id:jobId,takeoff})});
+      if(r.lines&&r.lines.length>0){
+        const saveR=await apiFetch('/api/genesis/'+jobId+'/builder-save',{method:'POST',body:JSON.stringify({lines:r.lines.map(l=>({description:l.description,qty:l.quantity,unit:l.uom||'EA',unitCost:l.unit_cost,tab:l.tab||'MAT',expenseType:l.expense_type||'Material',category:l.tab||'General',costCode:l.cost_code||'',plexxisItemCode:l.plexxis_item_code||''})),mode:'replace'})});
+        setWorksheetItems(saveR.items||[]);
+        setWorksheetSummary(saveR.summary||[]);
+        setBuilderMode(null);
+        setTakeoff({SF:0,LF:0,height:0,brick_type:'',openings:0,corners:0,substrate:'',finish:''});
+      }else{alert('Pricing engine returned no lines — calc stubs not yet implemented for this division.');}
+    }catch(e){alert('Estimate failed: '+e.message);}
+    setEstimating(false);
   }
 
   async function addSingleLine(line){
@@ -1238,8 +1256,29 @@ function GenesisPanel({jobId,apiFetch}){
           {tab==='pricing'&&(
             <div style={{padding:12}} onClick={e=>e.stopPropagation()}>
 
+              {/* ═══ BUILDER MODE: Estimate from Takeoff ═══ */}
+              {builderMode==='estimate'&&(
+                <div>
+                  <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}>
+                    <div style={{fontSize:11,fontWeight:700,color:'#92400e'}}>Build Estimate — {job.division||'Unknown Division'}</div>
+                    <button onClick={()=>{setBuilderMode(null);setTakeoff({SF:0,LF:0,height:0,brick_type:'',openings:0,corners:0,substrate:'',finish:''});}} style={{padding:'2px 8px',borderRadius:4,border:'1px solid #d1d5db',background:'white',fontSize:9,cursor:'pointer',color:'#6b7280'}}>Cancel</button>
+                  </div>
+                  <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:6,marginBottom:10}}>
+                    {[{k:'SF',label:'Square Feet',type:'number'},{k:'LF',label:'Linear Feet',type:'number'},{k:'height',label:'Wall Height (ft)',type:'number'},{k:'openings',label:'Openings',type:'number'},{k:'corners',label:'Corners',type:'number'},{k:'brick_type',label:'Brick Type',type:'text'},{k:'substrate',label:'Substrate',type:'text'},{k:'finish',label:'Finish',type:'text'}].map(f=>
+                      React.createElement('div',{key:f.k},
+                        React.createElement('label',{style:{fontSize:9,color:'#6b7280',display:'block',marginBottom:2}},f.label),
+                        React.createElement('input',{type:f.type,value:takeoff[f.k]||'',onChange:e=>setTakeoff(prev=>({...prev,[f.k]:f.type==='number'?Number(e.target.value)||0:e.target.value})),style:{width:'100%',fontSize:10,padding:'4px 6px',border:'1px solid #d1d5db',borderRadius:4},placeholder:f.type==='number'?'0':''})
+                      )
+                    )}
+                  </div>
+                  <button onClick={runPricingEngine} disabled={estimating} style={{width:'100%',padding:'6px 0',borderRadius:4,border:'none',background:estimating?'#d1d5db':'#92400e',color:'white',fontSize:11,fontWeight:700,cursor:estimating?'default':'pointer'}}>
+                    {estimating?'Calculating...':'Build Estimate'}
+                  </button>
+                </div>
+              )}
+
               {/* ═══ BUILDER MODE: Template or Scratch ═══ */}
-              {builderMode&&(
+              {builderMode&&builderMode!=='estimate'&&(
                 <div>
                   <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}>
                     <div style={{fontSize:11,fontWeight:700,color:'#374151'}}>
@@ -1403,6 +1442,14 @@ function GenesisPanel({jobId,apiFetch}){
                           </div>
                           <input id={'pricing-upload-'+jobId} type="file" accept=".xlsx,.xls" style={{display:'none'}} onChange={e=>{const f=e.target.files[0];if(f)uploadPricingFile(f);e.target.value='';}}/>
                         </div>
+                        {/* Build Estimate from takeoff */}
+                        <button onClick={()=>{setBuilderMode('estimate');}} style={{display:'flex',alignItems:'center',gap:8,padding:'8px 12px',borderRadius:6,border:'1px solid #fbbf24',background:'#fffbeb',cursor:'pointer',textAlign:'left'}}>
+                          <span style={{fontSize:16}}>&#x1F4D0;</span>
+                          <div>
+                            <div style={{fontSize:11,fontWeight:700,color:'#92400e'}}>Build Estimate</div>
+                            <div style={{fontSize:9,color:'#b45309'}}>Enter takeoff quantities — pricing engine calculates budget lines</div>
+                          </div>
+                        </button>
                       </div>
                     </div>
                   )}
@@ -3371,6 +3418,8 @@ function PricingView({apiFetch,user}){
   const[editingLine,setEditingLine]=useState(null);
   const[builderSaving,setBuilderSaving]=useState(false);
   const[showPreview,setShowPreview]=useState(false);
+  const[takeoff,setTakeoff]=useState({SF:0,LF:0,height:0,brick_type:'',openings:0,corners:0,substrate:'',finish:''});
+  const[estimating,setEstimating]=useState(false);
   const[filter,setFilter]=useState('');
   const[fDiv,setFDiv]=useState('All');
   const[fStatus,setFStatus]=useState('All');
@@ -3389,6 +3438,19 @@ function PricingView({apiFetch,user}){
   function updateBuilderLine(idx,field,value){setBuilderLines(prev=>{const n=[...prev];n[idx]={...n[idx],[field]:value};return n})}
   function removeBuilderLine(idx){setBuilderLines(prev=>prev.filter((_,i)=>i!==idx));if(editingLine===idx)setEditingLine(null)}
   async function saveBuilderLines(){setBuilderSaving(true);try{const payload=builderLines.filter(l=>l.description&&((l.qty||0)*(l.unitCost||0))>0);if(payload.length===0){alert('No lines with qty × rate > $0');setBuilderSaving(false);return}const r=await apiFetch('/api/genesis/'+selectedJobId+'/builder-save',{method:'POST',body:JSON.stringify({lines:payload,mode:'replace'})});setWorksheetItems(r.items||[]);setWorksheetSummary(r.summary||[]);setBuilderMode(null);setBuilderLines([]);setSelectedTemplate(null);load()}catch(e){alert('Save failed: '+e.message)}setBuilderSaving(false)}
+  async function runPricingEngine(){
+    setEstimating(true);
+    try{
+      const selJob=overview.find(j=>j.id===selectedJobId);
+      const div=selJob?selJob.division:'siding';
+      const r=await apiFetch('/api/pricing/calculate',{method:'POST',body:JSON.stringify({division:div,job_id:selectedJobId,takeoff})});
+      if(r.lines&&r.lines.length>0){
+        const saveR=await apiFetch('/api/genesis/'+selectedJobId+'/builder-save',{method:'POST',body:JSON.stringify({lines:r.lines.map(l=>({description:l.description,qty:l.quantity,unit:l.uom||'EA',unitCost:l.unit_cost,tab:l.tab||'MAT',expenseType:l.expense_type||'Material',category:l.tab||'General',costCode:l.cost_code||''})),mode:'replace'})});
+        setWorksheetItems(saveR.items||[]);setWorksheetSummary(saveR.summary||[]);setBuilderMode(null);setTakeoff({SF:0,LF:0,height:0,brick_type:'',openings:0,corners:0,substrate:'',finish:''});load();
+      }else{alert('Pricing engine returned no lines — calc stubs not yet implemented for this division.');}
+    }catch(e){alert('Estimate failed: '+e.message);}
+    setEstimating(false);
+  }
   async function addSingleLine(line){try{const r=await apiFetch('/api/genesis/'+selectedJobId+'/worksheet/add',{method:'POST',body:JSON.stringify(line)});setWorksheetItems(r.items||[]);setWorksheetSummary(r.summary||[]);load()}catch(e){alert('Add failed: '+e.message)}}
   async function deleteSingleLine(itemId){try{const r=await apiFetch('/api/genesis/'+selectedJobId+'/worksheet/'+itemId,{method:'DELETE'});setWorksheetItems(r.items||[]);setWorksheetSummary(r.summary||[]);load()}catch(e){alert('Delete failed: '+e.message)}}
   async function updateSingleLine(itemId,updates){try{const r=await apiFetch('/api/genesis/'+selectedJobId+'/worksheet/'+itemId,{method:'PUT',body:JSON.stringify(updates)});setWorksheetItems(r.items||[]);setWorksheetSummary(r.summary||[]);setEditingLine(null)}catch(e){alert('Update failed: '+e.message)}}
@@ -3451,8 +3513,29 @@ function PricingView({apiFetch,user}){
               <button onClick={()=>{setSelectedJobId(null);setWorksheetItems([]);setWorksheetSummary([])}} style={{padding:'4px 10px',borderRadius:5,border:'1px solid #d1d5db',background:'white',fontSize:11,cursor:'pointer'}}>Close</button>
             </div>
 
-            {/* Builder mode */}
-            {builderMode&&(
+            {/* Builder mode: Estimate */}
+            {builderMode==='estimate'&&(
+              <div>
+                <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}>
+                  <div style={{fontSize:11,fontWeight:700,color:'#92400e'}}>Build Estimate — {selectedJob?.division||'Unknown Division'}</div>
+                  <button onClick={()=>{setBuilderMode(null);setTakeoff({SF:0,LF:0,height:0,brick_type:'',openings:0,corners:0,substrate:'',finish:''})}} style={{padding:'2px 8px',borderRadius:4,border:'1px solid #d1d5db',background:'white',fontSize:9,cursor:'pointer',color:'#6b7280'}}>Cancel</button>
+                </div>
+                <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:6,marginBottom:10}}>
+                  {[{k:'SF',label:'Square Feet',type:'number'},{k:'LF',label:'Linear Feet',type:'number'},{k:'height',label:'Wall Height (ft)',type:'number'},{k:'openings',label:'Openings',type:'number'},{k:'corners',label:'Corners',type:'number'},{k:'brick_type',label:'Brick Type',type:'text'},{k:'substrate',label:'Substrate',type:'text'},{k:'finish',label:'Finish',type:'text'}].map(f=>
+                    React.createElement('div',{key:f.k},
+                      React.createElement('label',{style:{fontSize:9,color:'#6b7280',display:'block',marginBottom:2}},f.label),
+                      React.createElement('input',{type:f.type,value:takeoff[f.k]||'',onChange:e=>setTakeoff(prev=>({...prev,[f.k]:f.type==='number'?Number(e.target.value)||0:e.target.value})),style:{width:'100%',fontSize:10,padding:'4px 6px',border:'1px solid #d1d5db',borderRadius:4},placeholder:f.type==='number'?'0':''})
+                    )
+                  )}
+                </div>
+                <button onClick={runPricingEngine} disabled={estimating} style={{width:'100%',padding:'6px 0',borderRadius:4,border:'none',background:estimating?'#d1d5db':'#92400e',color:'white',fontSize:11,fontWeight:700,cursor:estimating?'default':'pointer'}}>
+                  {estimating?'Calculating...':'Build Estimate'}
+                </button>
+              </div>
+            )}
+
+            {/* Builder mode: Template/Scratch */}
+            {builderMode&&builderMode!=='estimate'&&(
               <div>
                 <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}>
                   <div style={{fontSize:11,fontWeight:700,color:'#374151'}}>{builderMode==='template'&&selectedTemplate?selectedTemplate.template.name+' Template':'Build Estimate'}</div>
@@ -3539,6 +3622,9 @@ function PricingView({apiFetch,user}){
                       </button>
                       <button onClick={()=>{setBuilderMode('scratch');setBuilderLines([{description:'',qty:0,unit:'EA',unitCost:0,tab:'MAT',expenseType:'Material',category:'Materials',costCode:''},{description:'',qty:0,unit:'EA',unitCost:0,tab:'MAT',expenseType:'Material',category:'Materials',costCode:''},{description:'',qty:0,unit:'EA',unitCost:0,tab:'MAT',expenseType:'Material',category:'Materials',costCode:''}]);setEditingLine(0)}} style={{display:'flex',alignItems:'center',gap:8,padding:'8px 12px',borderRadius:6,border:'1px solid #bbf7d0',background:'#f0fdf4',cursor:'pointer',textAlign:'left'}}>
                         <div><div style={{fontSize:11,fontWeight:700,color:'#16a34a'}}>Build from Scratch</div><div style={{fontSize:9,color:'#22c55e'}}>Add items one by one</div></div>
+                      </button>
+                      <button onClick={()=>{setBuilderMode('estimate')}} style={{display:'flex',alignItems:'center',gap:8,padding:'8px 12px',borderRadius:6,border:'1px solid #fbbf24',background:'#fffbeb',cursor:'pointer',textAlign:'left'}}>
+                        <div><div style={{fontSize:11,fontWeight:700,color:'#92400e'}}>Build Estimate</div><div style={{fontSize:9,color:'#b45309'}}>Enter takeoff quantities — pricing engine calculates budget lines</div></div>
                       </button>
                     </div>
                   </div>

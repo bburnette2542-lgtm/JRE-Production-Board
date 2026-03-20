@@ -3,6 +3,7 @@ const router = express.Router();
 const multer = require('multer');
 const XLSX = require('xlsx');
 const pricingTemplates = require('../pricing-templates');
+const { calculateEstimate } = require('../pricing-engine');
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
 
@@ -1172,6 +1173,25 @@ Job context: ${jobName}`;
       const overview = stmts.getWorksheetOverview.all();
       res.json({ jobs: overview });
     } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // ══════════════════════════════════════════════════
+  // PRICING ENGINE — CALCULATE ESTIMATE FROM TAKEOFF
+  // ══════════════════════════════════════════════════
+
+  // POST /api/pricing/calculate — Accept takeoff input, return Plexxis budget lines
+  router.post('/api/pricing/calculate', requireAuth, (req, res) => {
+    const { division, job_id, takeoff } = req.body;
+    if (!division) return res.status(400).json({ error: 'division required (eifs, masonry, siding)' });
+    if (!takeoff || typeof takeoff !== 'object') return res.status(400).json({ error: 'takeoff object required' });
+
+    try {
+      const lines = calculateEstimate({ division, job_id: job_id || null, takeoff });
+      res.json({ ok: true, division, lines });
+    } catch (err) {
+      console.error('Pricing calculate error:', err);
       res.status(500).json({ error: safeError(err) });
     }
   });
