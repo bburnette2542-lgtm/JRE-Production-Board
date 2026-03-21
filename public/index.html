@@ -4295,10 +4295,9 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
 
   const PORTAL_TABS=[
     {id:"overview",label:"Overview",icon:"◉"},
+    {id:"materials",label:"Materials",icon:"◧"},
     {id:"submittals",label:"Submittals",icon:"◎"},
     {id:"financials",label:"Financials",icon:"$"},
-    {id:"materials",label:"Materials",icon:"◧"},
-    {id:"genesis",label:"Genesis",icon:"✦"},
     {id:"admin",label:"Project Admin",icon:"☰"},
     {id:"history",label:"History",icon:"↻"},
   ];
@@ -4496,9 +4495,9 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
         <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",marginBottom:16}}>Job History</h3>
         {historyData===null?<div style={{padding:24,textAlign:"center",color:"#71717a",fontSize:12}}>Loading...</div>:
          historyData.length>0?<div style={{display:"flex",flexDirection:"column",gap:6}}>
-          {historyData.map((h,i)=><div key={i} style={{display:"flex",gap:12,padding:"8px 12px",borderRadius:6,backgroundColor:i%2===0?"#18181b":"white",fontSize:12}}>
-            <span style={{color:"#71717a",fontFamily:"'IBM Plex Mono',monospace",fontSize:10,minWidth:100}}>{fmtD(h.created_at)}</span>
-            <span style={{color:"#a1a1aa",minWidth:80,fontWeight:600}}>{h.changed_by||"System"}</span>
+          {historyData.map((h,i)=><div key={i} style={{display:"flex",gap:12,padding:"8px 12px",borderRadius:6,backgroundColor:i%2===0?"#18181b":"#1f1f23",fontSize:12}}>
+            <span style={{color:"#71717a",fontFamily:"'IBM Plex Mono',monospace",fontSize:10,minWidth:100}}>{fmtD(h.changed_at)}</span>
+            <span style={{color:"#a1a1aa",minWidth:80,fontWeight:600}}>{h.changed_by_name||"System"}</span>
             <span style={{color:"#e8eaed"}}>{h.field_name}: <span style={{color:"#71717a",textDecoration:"line-through"}}>{h.old_value||"—"}</span> → <span style={{fontWeight:600}}>{h.new_value||"—"}</span></span>
           </div>)}
         </div>:<div style={{padding:24,textAlign:"center",color:"#71717a",fontSize:12}}>No history records found</div>}
