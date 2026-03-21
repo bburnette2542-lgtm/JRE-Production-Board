@@ -7,6 +7,30 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
   // TEMP PURCHASE ORDERS — Material confirmation → PO pipeline
   // ═══════════════════════════════════════════════════════════
 
+  // GET /api/temp-po/dashboard/sla — Jobs needing material confirmation (for dashboard)
+  // NOTE: Must be before :jobId routes to avoid "dashboard" being parsed as jobId
+  router.get('/api/temp-po/dashboard/sla', requireAuth, (req, res) => {
+    try {
+      const jobs = stmts.getJobsNeedingConfirmation.all();
+      const now = new Date();
+      const results = jobs.map(j => {
+        const created = new Date(j.created_at);
+        const daysSince = Math.floor((now - created) / (1000 * 60 * 60 * 24));
+        const daysLeft = Math.max(0, 2 - daysSince);
+        return {
+          ...j,
+          days_since_created: daysSince,
+          days_left: daysLeft,
+          overdue: daysLeft === 0,
+          po_status: j.po_status || 'none',
+        };
+      });
+      res.json({ jobs: results, overdue: results.filter(r => r.overdue).length, pending: results.length });
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
   // GET /api/temp-po/:jobId — Get temp PO for a job (with items)
   router.get('/api/temp-po/:jobId', requireAuth, (req, res) => {
     try {
@@ -140,29 +164,6 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       const updated = stmts.getTempPO.get(jobId);
       updated.items = stmts.getTempPOItems.all(updated.id);
       res.json(updated);
-    } catch (e) {
-      res.status(500).json({ error: safeError(e) });
-    }
-  });
-
-  // GET /api/temp-po/dashboard/sla — Jobs needing material confirmation (for dashboard)
-  router.get('/api/temp-po/dashboard/sla', requireAuth, (req, res) => {
-    try {
-      const jobs = stmts.getJobsNeedingConfirmation.all();
-      const now = new Date();
-      const results = jobs.map(j => {
-        const created = new Date(j.created_at);
-        const daysSince = Math.floor((now - created) / (1000 * 60 * 60 * 24));
-        const daysLeft = Math.max(0, 2 - daysSince);
-        return {
-          ...j,
-          days_since_created: daysSince,
-          days_left: daysLeft,
-          overdue: daysLeft === 0,
-          po_status: j.po_status || 'none',
-        };
-      });
-      res.json({ jobs: results, overdue: results.filter(r => r.overdue).length, pending: results.length });
     } catch (e) {
       res.status(500).json({ error: safeError(e) });
     }
