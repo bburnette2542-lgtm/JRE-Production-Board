@@ -1,0 +1,242 @@
+const express = require('express');
+const router = express.Router();
+
+module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, getPlexxis }) {
+
+  // ═══════════════════════════════════════════════════════════
+  // JOB PERFORMANCE GRADE ENGINE — Claude AI-powered
+  // ═══════════════════════════════════════════════════════════
+
+  // Helper: gather all context for a job
+  function gatherJobContext(job) {
+    const ctx = { job };
+
+    // Genesis intake (contract value, scope notes)
+    try {
+      ctx.intake = stmts.getIntake.get(job.id) || null;
+    } catch (e) { ctx.intake = null; }
+
+    // Latest billing item (margin, billable, docs)
+    try {
+      ctx.billing = stmts.getLatestBillingItemForJob.get(job.id) || null;
+    } catch (e) { ctx.billing = null; }
+
+    // Scopes for package projects
+    if (job.division === 'Package Project') {
+      try { ctx.scopes = stmts.getJobScopes.all(job.id); } catch (e) { ctx.scopes = []; }
+    }
+
+    // Timeline calculations
+    const now = new Date();
+    const start = new Date(job.start_date);
+    const end = new Date(job.end_date);
+    const totalDays = Math.max(Math.round((end - start) / 864e5), 1);
+    const elapsed = Math.round((now - start) / 864e5);
+    const daysLeft = Math.round((end - now) / 864e5);
+    ctx.timeline = {
+      totalDays,
+      elapsed,
+      daysLeft,
+      elapsedPct: Math.min(Math.max(elapsed / totalDays * 100, 0), 100),
+      progress: job.progress || 0,
+    };
+
+    return ctx;
+  }
+
+  // Helper: build the prompt for Claude
+  function buildGradePrompt(ctx) {
+    const { job, intake, billing, timeline } = ctx;
+
+    const financialBlock = [];
+    if (intake && intake.contract_value) {
+      financialBlock.push(`Contract Value: $${Number(intake.contract_value).toLocaleString()}`);
+    }
+    if (billing) {
+      if (billing.contract_value) financialBlock.push(`Billing Contract (SOV): $${Number(billing.contract_value).toLocaleString()}`);
+      if (billing.material_cost) financialBlock.push(`Material Cost: $${Number(billing.material_cost).toLocaleString()}`);
+      if (billing.billable_amount) financialBlock.push(`Billable Amount: $${Number(billing.billable_amount).toLocaleString()}`);
+      if (billing.margin_pct !== null && billing.margin_pct !== undefined) financialBlock.push(`Margin: ${Number(billing.margin_pct).toFixed(1)}% ($${Number(billing.margin_amount || 0).toLocaleString()})`);
+      financialBlock.push(`Documentation: Photos=${billing.has_photos ? 'Yes' : 'No'}, Bill of Sale=${billing.has_bill_of_sale ? 'Yes' : 'No'}, COI=${billing.has_coi ? 'Yes' : 'No'}, Complete=${billing.doc_complete ? 'Yes' : 'No'}`);
+    }
+
+    return `You are the AI performance analyst for James River Exteriors (JRE), a commercial masonry/EIFS/siding exterior contractor in Richmond, VA. You grade construction jobs on a 0-100 scale based on how well they are executing at their current lifecycle stage.
+
+GRADING CRITERIA — Score each factor, then sum for total (100 points max):
+
+FOR PENDING JOBS (not yet mobilized):
+1. Crew Readiness (0-15): Is a crew assigned? Site super assigned?
+2. Material Pipeline (0-25): How far along is material procurement relative to start date? Submittals should be moving BEFORE mobilization.
+3. Pre-Construction Prep (0-20): Job number assigned? Contract value documented? Genesis/intake data populated?
+4. Financial Health (0-20): Is contract value reasonable? Margin healthy (>20% good, <10% concern)? Budget set?
+5. Timeline Risk (0-20): Days until start — is everything tracking to mobilize on time?
+
+FOR ACTIVE JOBS (in production):
+1. Pace (0-25): Progress % vs. timeline elapsed %. Ahead = great, behind = bad.
+2. Material Pipeline (0-20): Materials should be received/staged for active jobs. Still at submittals = problem.
+3. Financial Performance (0-25): Margin health, billing progress, cost overruns. Margin >20% = strong. <10% = concern. Negative = critical.
+4. Documentation (0-10): Photos, bill of sale, COI — needed for billing.
+5. Operations (0-20): Crew assigned, super on site, milestone set, not overdue.
+
+FOR DEMOBILIZED JOBS:
+Grade on closeout: Is billing complete? Documentation done? Progress at 100%?
+
+LETTER GRADE SCALE:
+95-100 = A+ (Crushing it), 85-94 = A (On track), 78-84 = B+ (Solid), 70-77 = B (Good),
+60-69 = C+ (Watch), 50-59 = C (Needs work), 35-49 = D (Behind), 0-34 = F (Critical)
+
+JOB DATA:
+- Name: ${job.name}
+- Division: ${job.division}
+- Status: ${job.status}
+- PM: ${job.pm}
+- Crew: ${job.crew || 'NONE ASSIGNED'}
+- Site Super: ${job.site_super || 'NONE ASSIGNED'}
+- Labor Type: ${job.labor_type || 'N/A'}
+- Job Number: ${job.job_number || 'NOT ASSIGNED'}
+- Job Track: ${job.job_track === 'A' ? 'Lump Sum/GMP' : job.job_track === 'B' ? 'T&M' : job.job_track === 'C' ? 'Builder PO' : 'Standard'}
+- Material Status: ${job.material_status || 'not_started'}
+- Material Path: ${job.material_path || 'standard'}
+- Progress: ${job.progress || 0}%
+- Start Date: ${job.start_date}
+- End Date: ${job.end_date}
+- Days Elapsed: ${timeline.elapsed} of ${timeline.totalDays} total (${Math.round(timeline.elapsedPct)}% of timeline)
+- Days Remaining: ${timeline.daysLeft}
+- Next Milestone: ${job.next_milestone || 'NONE SET'}
+- Location: ${job.location || 'N/A'}
+${financialBlock.length ? '\nFINANCIAL DATA:\n' + financialBlock.join('\n') : '\nFINANCIAL DATA: No financial data available yet — this itself is a concern if the job is active.'}
+
+Respond with ONLY valid JSON (no markdown, no backticks):
+{
+  "score": <number 0-100>,
+  "grade": "<letter grade>",
+  "factors": [
+    {"label": "<factor name>", "pts": <points earned>, "max": <points possible>, "detail": "<1-sentence explanation>"}
+  ],
+  "summary": "<2-3 sentence executive summary of this job's performance — be direct, specific, and actionable. Reference specific data points. If something needs attention, say what and why.>"
+}`;
+  }
+
+  // ── Grade a single job ──
+  router.post('/api/jobs/:id/grade', requireAuth, async (req, res) => {
+    try {
+      const job = stmts.getJobById.get(req.params.id);
+      if (!job) return res.status(404).json({ error: 'Job not found' });
+      if (job.status === 'archived') return res.json({ score: 0, grade: '—', factors: [], summary: 'Archived' });
+
+      const ctx = gatherJobContext(job);
+
+      if (!process.env.ANTHROPIC_API_KEY) {
+        // Fallback: return cached grade or stub
+        if (job.grade_score !== null && job.grade_letter) {
+          return res.json({
+            score: job.grade_score,
+            grade: job.grade_letter,
+            factors: JSON.parse(job.grade_factors || '[]'),
+            summary: job.grade_summary || '',
+            cached: true,
+          });
+        }
+        return res.status(503).json({ error: 'AI not configured — set ANTHROPIC_API_KEY' });
+      }
+
+      const Anthropic = require('@anthropic-ai/sdk');
+      const client = new Anthropic();
+      const prompt = buildGradePrompt(ctx);
+
+      const response = await client.messages.create({
+        model: 'claude-sonnet-4-20250514',
+        max_tokens: 1500,
+        messages: [{ role: 'user', content: prompt }],
+      });
+
+      const text = response.content.map(b => b.text || '').join('');
+      const clean = text.replace(/```json|```/g, '').trim();
+      const result = JSON.parse(clean);
+
+      // Persist grade to DB
+      stmts.updateJobGrade.run({
+        id: job.id,
+        grade_score: result.score,
+        grade_letter: result.grade,
+        grade_factors: JSON.stringify(result.factors),
+        grade_summary: result.summary,
+      });
+
+      res.json(result);
+    } catch (err) {
+      console.error('Grade error:', err.message);
+      res.status(500).json({ error: safeError(err, 'Failed to grade job') });
+    }
+  });
+
+  // ── Bulk grade all active jobs (admin only, background) ──
+  router.post('/api/jobs/grade-all', requireAuth, async (req, res) => {
+    if (req.user.role !== 'admin' && req.user.role !== 'office') {
+      return res.status(403).json({ error: 'Admin or office only' });
+    }
+
+    if (!process.env.ANTHROPIC_API_KEY) {
+      return res.status(503).json({ error: 'AI not configured — set ANTHROPIC_API_KEY' });
+    }
+
+    // Get jobs needing grading (stale or never graded)
+    const jobs = stmts.getJobsNeedingGrade.all();
+    res.json({ queued: jobs.length, message: `Grading ${jobs.length} jobs in background...` });
+
+    // Process in background
+    const Anthropic = require('@anthropic-ai/sdk');
+    const client = new Anthropic();
+
+    for (const job of jobs) {
+      try {
+        const ctx = gatherJobContext(job);
+        const prompt = buildGradePrompt(ctx);
+
+        const response = await client.messages.create({
+          model: 'claude-sonnet-4-20250514',
+          max_tokens: 1500,
+          messages: [{ role: 'user', content: prompt }],
+        });
+
+        const text = response.content.map(b => b.text || '').join('');
+        const clean = text.replace(/```json|```/g, '').trim();
+        const result = JSON.parse(clean);
+
+        stmts.updateJobGrade.run({
+          id: job.id,
+          grade_score: result.score,
+          grade_letter: result.grade,
+          grade_factors: JSON.stringify(result.factors),
+          grade_summary: result.summary,
+        });
+
+        console.log(`  Graded: ${job.name} → ${result.grade} (${result.score})`);
+      } catch (err) {
+        console.error(`  Grade failed for ${job.name}:`, err.message);
+      }
+    }
+  });
+
+  // ── Get cached grades for all jobs ──
+  router.get('/api/jobs/grades', requireAuth, (req, res) => {
+    try {
+      const rows = db.prepare(`SELECT id, grade_score, grade_letter, grade_factors, grade_summary, grade_updated_at FROM jobs WHERE grade_score IS NOT NULL AND parent_id IS NULL`).all();
+      const grades = {};
+      rows.forEach(r => {
+        grades[r.id] = {
+          score: r.grade_score,
+          grade: r.grade_letter,
+          factors: JSON.parse(r.grade_factors || '[]'),
+          summary: r.grade_summary,
+          updated_at: r.grade_updated_at,
+        };
+      });
+      res.json(grades);
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  return router;
+};

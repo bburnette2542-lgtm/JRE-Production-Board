@@ -380,6 +380,13 @@ addCol('job_worksheet_items','plexxis_item_code','TEXT');
 addCol('job_worksheet_items','item_dimension','TEXT');
 addCol('job_worksheet_items','subsection','TEXT');
 
+// Job Performance Grade (Claude AI-powered)
+addCol('jobs','grade_score','INTEGER');           // 0-100
+addCol('jobs','grade_letter','TEXT');              // A+, A, B+, B, C+, C, D, F
+addCol('jobs','grade_factors','TEXT');             // JSON array of {label, pts, max, detail}
+addCol('jobs','grade_summary','TEXT');             // Claude AI narrative summary
+addCol('jobs','grade_updated_at','TEXT');          // last graded timestamp
+
 // Migrate old status values to new scheme
 db.exec(`UPDATE jobs SET status = 'demobilized' WHERE status = 'demobilizing'`);
 db.exec(`UPDATE jobs SET status = 'archived' WHERE status IN ('delayed', 'done')`);
@@ -504,6 +511,11 @@ const stmts = {
 
   getJobById: db.prepare('SELECT * FROM jobs WHERE id = ?'),
   getJobScopes: db.prepare(`SELECT * FROM jobs WHERE parent_id = ? ORDER BY division`),
+
+  // Grade statements
+  updateJobGrade: db.prepare(`UPDATE jobs SET grade_score=@grade_score, grade_letter=@grade_letter, grade_factors=@grade_factors, grade_summary=@grade_summary, grade_updated_at=datetime('now') WHERE id=@id`),
+  getJobsNeedingGrade: db.prepare(`SELECT * FROM jobs WHERE parent_id IS NULL AND status IN ('active','pending','demobilized') AND (grade_updated_at IS NULL OR grade_updated_at < datetime('now','-4 hours')) ORDER BY grade_updated_at ASC LIMIT 10`),
+  getLatestBillingItemForJob: db.prepare(`SELECT bi.* FROM billing_items bi JOIN billing_cycles bc ON bi.cycle_id = bc.id WHERE bi.job_id = ? ORDER BY bc.cycle_year DESC, bc.cycle_month DESC LIMIT 1`),
 
   createJob: db.prepare(`INSERT INTO jobs (name,location,division,crew,labor_type,pm,site_super,status,start_date,end_date,progress,notes,next_milestone,parent_id,created_by,job_number,material_status,material_path,job_track)
     VALUES (@name,@location,@division,@crew,@labor_type,@pm,@site_super,@status,@start_date,@end_date,@progress,@notes,@next_milestone,@parent_id,@created_by,@job_number,@material_status,@material_path,@job_track)`),
