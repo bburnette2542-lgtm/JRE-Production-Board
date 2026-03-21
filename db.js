@@ -380,6 +380,10 @@ addCol('job_worksheet_items','plexxis_item_code','TEXT');
 addCol('job_worksheet_items','item_dimension','TEXT');
 addCol('job_worksheet_items','subsection','TEXT');
 
+// Migrate old status values to new scheme
+db.exec(`UPDATE jobs SET status = 'demobilized' WHERE status = 'demobilizing'`);
+db.exec(`UPDATE jobs SET status = 'archived' WHERE status IN ('delayed', 'done')`);
+
 // ═══════════════════════════════════════════
 // TRACK B: TIME & MATERIAL TICKET SYSTEM
 // ═══════════════════════════════════════════
@@ -493,10 +497,10 @@ const stmts = {
   getAllUsers: db.prepare('SELECT id, username, display_name, role FROM users'),
 
   getAllJobs: db.prepare(`SELECT * FROM jobs WHERE parent_id IS NULL ORDER BY
-    CASE status WHEN 'delayed' THEN 0 WHEN 'active' THEN 1 WHEN 'demobilizing' THEN 2 WHEN 'pending' THEN 3 WHEN 'done' THEN 4 END, name`),
+    CASE status WHEN 'active' THEN 0 WHEN 'pending' THEN 1 WHEN 'demobilized' THEN 2 WHEN 'archived' THEN 3 END, name`),
 
   getAllJobsFlat: db.prepare(`SELECT * FROM jobs ORDER BY
-    CASE status WHEN 'delayed' THEN 0 WHEN 'active' THEN 1 WHEN 'demobilizing' THEN 2 WHEN 'pending' THEN 3 WHEN 'done' THEN 4 END, name`),
+    CASE status WHEN 'active' THEN 0 WHEN 'pending' THEN 1 WHEN 'demobilized' THEN 2 WHEN 'archived' THEN 3 END, name`),
 
   getJobById: db.prepare('SELECT * FROM jobs WHERE id = ?'),
   getJobScopes: db.prepare(`SELECT * FROM jobs WHERE parent_id = ? ORDER BY division`),
@@ -513,7 +517,7 @@ const stmts = {
 
   // Material Pipeline
   updateMaterialStatus: db.prepare(`UPDATE jobs SET material_status=@material_status, submittal_sent_date=@submittal_sent_date, submittal_approved_date=@submittal_approved_date, queued_date=@queued_date, released_date=@released_date, updated_at=datetime('now') WHERE id=@id`),
-  getPipelineSummary: db.prepare(`SELECT material_status, COUNT(*) as count FROM jobs WHERE parent_id IS NULL AND status IN ('active','pending','delayed','demobilizing') AND material_status IS NOT NULL AND material_status != 'not_started' GROUP BY material_status`),
+  getPipelineSummary: db.prepare(`SELECT material_status, COUNT(*) as count FROM jobs WHERE parent_id IS NULL AND status IN ('active','pending','demobilized') AND material_status IS NOT NULL AND material_status != 'not_started' GROUP BY material_status`),
 
   // Inbox
   createInboxEmail: db.prepare('INSERT INTO inbox_emails (sender,subject,body_text,raw_from,status) VALUES (@sender,@subject,@body_text,@raw_from,@status)'),
@@ -700,12 +704,12 @@ const stmts = {
     LEFT JOIN job_users ju ON j.id = ju.job_id
     LEFT JOIN jobs scope ON scope.parent_id = j.id
     WHERE (ju.user_id = ? OR j.pm = ? OR j.site_super = ? OR scope.pm = ? OR scope.site_super = ?) AND j.parent_id IS NULL
-    ORDER BY CASE j.status WHEN 'delayed' THEN 0 WHEN 'active' THEN 1 WHEN 'demobilizing' THEN 2 WHEN 'pending' THEN 3 WHEN 'done' THEN 4 END, j.name`),
+    ORDER BY CASE j.status WHEN 'active' THEN 0 WHEN 'pending' THEN 1 WHEN 'demobilized' THEN 2 WHEN 'archived' THEN 3 END, j.name`),
 
-  getStagedJobs: db.prepare(`SELECT * FROM jobs WHERE material_status IN ('staged','received','ordered') AND status IN ('active','pending','delayed','demobilizing') ORDER BY division, name`),
+  getStagedJobs: db.prepare(`SELECT * FROM jobs WHERE material_status IN ('staged','received','ordered') AND status IN ('active','pending','demobilized') ORDER BY division, name`),
   // Billing engine gate: only jobs where material is physically ordered, received, or staged at Sky.
   // APPROVED/QUEUED/RELEASED are excluded — material hasn't been ordered yet at those stages.
-  getBillableJobs: db.prepare(`SELECT * FROM jobs WHERE material_status IN ('ordered','received','staged') AND status IN ('active','pending','delayed','demobilizing') AND (job_track IS NULL OR job_track = 'A') ORDER BY division, name`),
+  getBillableJobs: db.prepare(`SELECT * FROM jobs WHERE material_status IN ('ordered','received','staged') AND status IN ('active','pending','demobilized') AND (job_track IS NULL OR job_track = 'A') ORDER BY division, name`),
 
   // ═══ T&M TICKET SYSTEM ═══
 
