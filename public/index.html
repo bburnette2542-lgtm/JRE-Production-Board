@@ -4300,7 +4300,10 @@ function Dashboard(){
   // ── Portal View: Full-page job detail ──
   if(portalJob){
     const freshJob=jobs.find(j=>j.id===portalJob.id)||portalJob;
-    return<JobPortalView job={freshJob} onBack={()=>setPortalJob(null)} apiFetch={apiFetch} user={user} refData={refData} refreshJobs={refreshJobs} canEdit={canEditJob(freshJob)} onEdit={j=>setEditJob(j)}/>;
+    return<React.Fragment>
+      <JobPortalView job={freshJob} onBack={()=>setPortalJob(null)} apiFetch={apiFetch} user={user} refData={refData} refreshJobs={refreshJobs} canEdit={canEditJob(freshJob)} onEdit={j=>setEditJob(j)}/>
+      {editJob&&<EditModal job={editJob} refData={refData} onSave={handleSaveEdit} onDelete={handleDeleteJob} onClose={()=>setEditJob(null)} isAdmin={user?.role==='admin'} apiFetch={apiFetch} canAssign={user?.role==='admin'||user?.role==='office'||editJob.pm===user?.display_name}/>}
+    </React.Fragment>;
   }
 
   // ── NAV VIEWS: added stone and reconcile ──
