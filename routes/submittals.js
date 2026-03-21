@@ -107,6 +107,290 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
     }
   });
 
+  // GET /api/submittals/package/:id/pdf — generate & download PDF
+  // Supports ?token= query param for direct download links (no Bearer header)
+  router.get('/api/submittals/package/:id/pdf', (req, res, next) => {
+    if (req.headers.authorization) return requireAuth(req, res, next);
+    const token = req.query.token;
+    if (!token) return res.status(401).json({ error: 'No token provided' });
+    try {
+      const jwt = require('jsonwebtoken');
+      const JWT_KEY = process.env.JWT_SECRET || 'jre-production-board-secret-change-me';
+      req.user = jwt.verify(token, JWT_KEY);
+      next();
+    } catch { return res.status(401).json({ error: 'Invalid token' }); }
+  }, (req, res) => {
+    try {
+      const pkg = stmts.getSubmittalPackage.get(parseInt(req.params.id));
+      if (!pkg) return res.status(404).json({ error: 'Package not found' });
+      if (pkg.status === 'generating') return res.status(409).json({ error: 'Package is still generating' });
+
+      let coverSheet = pkg.cover_sheet;
+      let matrix = pkg.compliance_matrix;
+      let products = pkg.product_data;
+      try { coverSheet = JSON.parse(coverSheet); } catch { coverSheet = {}; }
+      try { matrix = JSON.parse(matrix); } catch { matrix = []; }
+      try { products = JSON.parse(products); } catch { products = []; }
+
+      const job = stmts.getJobById.get(pkg.job_id);
+
+      const PDFDocument = require('pdfkit');
+      const doc = new PDFDocument({ size: 'LETTER', margins: { top: 60, bottom: 60, left: 60, right: 60 } });
+
+      const filename = `${(pkg.title || 'Submittal').replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_')}_Package.pdf`;
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      doc.pipe(res);
+
+      const PAGE_W = 612 - 120; // letter width minus margins
+      const BRAND_BLUE = '#1e3a8a';
+      const BRAND_DARK = '#0f172a';
+      const GRAY = '#64748b';
+      const LIGHT_GRAY = '#e2e8f0';
+      const BLACK = '#1e293b';
+
+      // ── COVER PAGE ──
+      doc.rect(0, 0, 612, 792).fill('#f8fafc');
+
+      // Top accent bar
+      const grad = doc.linearGradient(0, 0, 612, 0);
+      grad.stop(0, BRAND_BLUE).stop(1, '#7c3aed');
+      doc.rect(0, 0, 612, 8).fill(grad);
+
+      // Company header
+      doc.fontSize(28).font('Helvetica-Bold').fillColor(BRAND_DARK)
+        .text('JAMES RIVER EXTERIORS', 60, 80, { width: PAGE_W, align: 'center' });
+      doc.fontSize(10).font('Helvetica').fillColor(GRAY)
+        .text('Specialty Exterior Contractor', 60, 115, { width: PAGE_W, align: 'center' });
+
+      // Divider
+      doc.moveTo(60, 145).lineTo(552, 145).strokeColor(LIGHT_GRAY).lineWidth(1).stroke();
+
+      // SUBMITTAL PACKAGE title
+      doc.fontSize(12).font('Helvetica-Bold').fillColor(BRAND_BLUE)
+        .text('SUBMITTAL PACKAGE', 60, 165, { width: PAGE_W, align: 'center', characterSpacing: 3 });
+
+      // Package title
+      doc.fontSize(20).font('Helvetica-Bold').fillColor(BRAND_DARK)
+        .text(pkg.title || 'Untitled', 60, 200, { width: PAGE_W, align: 'center' });
+
+      if (pkg.spec_section) {
+        doc.fontSize(12).font('Helvetica').fillColor(GRAY)
+          .text(`Specification Section: ${pkg.spec_section}`, 60, 230, { width: PAGE_W, align: 'center' });
+      }
+
+      // Cover sheet info grid
+      const csY = 280;
+      const csFields = [
+        ['Project', coverSheet.project_name],
+        ['Location', coverSheet.project_location],
+        ['General Contractor', coverSheet.gc_name],
+        ['Architect', coverSheet.architect],
+        ['Contractor', 'James River Exteriors'],
+        ['Project Manager', coverSheet.contractor_contact || (job && job.pm) || ''],
+        ['Submittal No.', coverSheet.submittal_number],
+        ['Date', coverSheet.date || new Date().toLocaleDateString()],
+        ['Division', job ? job.division : ''],
+        ['Job Number', coverSheet.job_number || (job ? job.job_number : '') || ''],
+      ].filter(([, v]) => v);
+
+      // Draw info box
+      const boxH = Math.ceil(csFields.length / 2) * 28 + 24;
+      doc.roundedRect(60, csY - 12, PAGE_W, boxH, 4).fillAndStroke('#f1f5f9', LIGHT_GRAY);
+
+      csFields.forEach(([label, value], i) => {
+        const col = i % 2;
+        const row = Math.floor(i / 2);
+        const x = 76 + col * (PAGE_W / 2);
+        const y = csY + row * 28;
+        doc.fontSize(8).font('Helvetica-Bold').fillColor(GRAY).text(label.toUpperCase(), x, y);
+        doc.fontSize(11).font('Helvetica').fillColor(BLACK).text(value || '—', x, y + 11, { width: PAGE_W / 2 - 32 });
+      });
+
+      // Description
+      if (coverSheet.description) {
+        const descY = csY + boxH + 16;
+        doc.fontSize(8).font('Helvetica-Bold').fillColor(GRAY).text('DESCRIPTION', 60, descY);
+        doc.fontSize(11).font('Helvetica').fillColor(BLACK).text(coverSheet.description, 60, descY + 14, { width: PAGE_W, lineGap: 3 });
+      }
+
+      // Footer on cover
+      doc.fontSize(8).font('Helvetica').fillColor(GRAY)
+        .text(`Generated ${new Date().toLocaleDateString()} by ${pkg.generated_by || 'JRE Portal'}`, 60, 720, { width: PAGE_W, align: 'center' });
+      doc.fontSize(7).fillColor(LIGHT_GRAY)
+        .text('Confidential — James River Exteriors', 60, 735, { width: PAGE_W, align: 'center' });
+
+      // ── COMPLIANCE MATRIX ──
+      if (matrix && matrix.length > 0) {
+        doc.addPage();
+
+        // Header bar
+        doc.rect(0, 0, 612, 8).fill(BRAND_BLUE);
+        doc.fontSize(16).font('Helvetica-Bold').fillColor(BRAND_DARK)
+          .text('Compliance Matrix', 60, 40);
+        doc.fontSize(9).font('Helvetica').fillColor(GRAY)
+          .text(pkg.title, 60, 60);
+        doc.moveTo(60, 78).lineTo(552, 78).strokeColor(LIGHT_GRAY).lineWidth(1).stroke();
+
+        // Table header
+        const cols = [
+          { label: 'SPEC REQUIREMENT', width: 150 },
+          { label: 'PRODUCT PROPOSED', width: 120 },
+          { label: 'MANUFACTURER', width: 90 },
+          { label: 'STATUS', width: 50 },
+          { label: 'NOTES', width: 82 },
+        ];
+        let ty = 92;
+        let cx = 60;
+        doc.rect(60, ty, PAGE_W, 18).fill('#f1f5f9');
+        cols.forEach(col => {
+          doc.fontSize(7).font('Helvetica-Bold').fillColor(GRAY).text(col.label, cx + 4, ty + 5, { width: col.width - 8 });
+          cx += col.width;
+        });
+        ty += 18;
+
+        matrix.forEach((row, idx) => {
+          // Check if we need a new page
+          if (ty > 700) {
+            doc.addPage();
+            doc.rect(0, 0, 612, 8).fill(BRAND_BLUE);
+            ty = 40;
+            // Re-draw header
+            cx = 60;
+            doc.rect(60, ty, PAGE_W, 18).fill('#f1f5f9');
+            cols.forEach(col => {
+              doc.fontSize(7).font('Helvetica-Bold').fillColor(GRAY).text(col.label, cx + 4, ty + 5, { width: col.width - 8 });
+              cx += col.width;
+            });
+            ty += 18;
+          }
+
+          // Measure row height based on longest text
+          const reqHeight = doc.heightOfString(row.spec_requirement || '', { width: 142, fontSize: 8 });
+          const rowH = Math.max(reqHeight + 8, 24);
+
+          if (idx % 2 === 0) doc.rect(60, ty, PAGE_W, rowH).fill('#fafbfc');
+
+          cx = 60;
+          doc.fontSize(8).font('Helvetica').fillColor(BLACK)
+            .text(row.spec_requirement || '', cx + 4, ty + 4, { width: cols[0].width - 8 });
+          cx += cols[0].width;
+          doc.fontSize(8).font('Helvetica-Bold').fillColor(BLACK)
+            .text(row.product_proposed || '', cx + 4, ty + 4, { width: cols[1].width - 8 });
+          cx += cols[1].width;
+          doc.fontSize(8).font('Helvetica').fillColor(GRAY)
+            .text(row.manufacturer || '', cx + 4, ty + 4, { width: cols[2].width - 8 });
+          cx += cols[2].width;
+
+          // Compliance badge
+          const compColor = row.compliant === 'yes' ? '#16a34a' : row.compliant === 'partial' ? '#d97706' : '#dc2626';
+          const compLabel = (row.compliant || '?').toUpperCase();
+          doc.fontSize(7).font('Helvetica-Bold').fillColor(compColor)
+            .text(compLabel, cx + 4, ty + 4, { width: cols[3].width - 8 });
+          cx += cols[3].width;
+
+          doc.fontSize(7).font('Helvetica').fillColor(GRAY)
+            .text(row.notes || '—', cx + 4, ty + 4, { width: cols[4].width - 8 });
+
+          ty += rowH;
+          doc.moveTo(60, ty).lineTo(552, ty).strokeColor(LIGHT_GRAY).lineWidth(0.5).stroke();
+        });
+      }
+
+      // ── PRODUCT DATA ──
+      if (products && products.length > 0) {
+        doc.addPage();
+        doc.rect(0, 0, 612, 8).fill(BRAND_BLUE);
+        doc.fontSize(16).font('Helvetica-Bold').fillColor(BRAND_DARK)
+          .text('Product Data', 60, 40);
+        doc.moveTo(60, 62).lineTo(552, 62).strokeColor(LIGHT_GRAY).lineWidth(1).stroke();
+
+        let py = 76;
+        products.forEach((p, idx) => {
+          if (py > 660) {
+            doc.addPage();
+            doc.rect(0, 0, 612, 8).fill(BRAND_BLUE);
+            py = 40;
+          }
+
+          // Product card
+          doc.roundedRect(60, py, PAGE_W, 0.1, 0).stroke('#ffffff'); // invisible, just for positioning
+          doc.fontSize(13).font('Helvetica-Bold').fillColor(BRAND_DARK)
+            .text(p.product_name || 'Product', 60, py);
+          doc.fontSize(9).font('Helvetica').fillColor(GRAY)
+            .text(`${p.manufacturer || ''}${p.model_number ? '  |  Model: ' + p.model_number : ''}`, 60, py + 17);
+          py += 34;
+
+          if (p.description) {
+            doc.fontSize(9).font('Helvetica').fillColor(BLACK)
+              .text(p.description, 60, py, { width: PAGE_W, lineGap: 2 });
+            py += doc.heightOfString(p.description, { width: PAGE_W, fontSize: 9 }) + 8;
+          }
+
+          if (p.key_properties && p.key_properties.length > 0) {
+            doc.fontSize(7).font('Helvetica-Bold').fillColor(GRAY).text('KEY PROPERTIES', 60, py);
+            py += 12;
+            doc.fontSize(8).font('Helvetica').fillColor(BLACK)
+              .text(p.key_properties.join('  •  '), 72, py, { width: PAGE_W - 12, lineGap: 2 });
+            py += doc.heightOfString(p.key_properties.join('  •  '), { width: PAGE_W - 12, fontSize: 8 }) + 8;
+          }
+
+          if (p.standards_compliance && p.standards_compliance.length > 0) {
+            doc.fontSize(7).font('Helvetica-Bold').fillColor(GRAY).text('STANDARDS COMPLIANCE', 60, py);
+            py += 12;
+            doc.fontSize(8).font('Helvetica').fillColor(BRAND_BLUE)
+              .text(p.standards_compliance.join('  |  '), 72, py, { width: PAGE_W - 12 });
+            py += 14;
+          }
+
+          if (p.installation_notes) {
+            doc.fontSize(7).font('Helvetica-Bold').fillColor(GRAY).text('INSTALLATION NOTES', 60, py);
+            py += 12;
+            doc.fontSize(8).font('Helvetica').fillColor(BLACK)
+              .text(p.installation_notes, 72, py, { width: PAGE_W - 12, lineGap: 2 });
+            py += doc.heightOfString(p.installation_notes, { width: PAGE_W - 12, fontSize: 8 }) + 8;
+          }
+
+          // Divider between products
+          if (idx < products.length - 1) {
+            py += 4;
+            doc.moveTo(60, py).lineTo(552, py).strokeColor(LIGHT_GRAY).lineWidth(0.5).stroke();
+            py += 12;
+          }
+        });
+      }
+
+      // ── NARRATIVE ──
+      if (pkg.generated_package) {
+        doc.addPage();
+        doc.rect(0, 0, 612, 8).fill(BRAND_BLUE);
+        doc.fontSize(16).font('Helvetica-Bold').fillColor(BRAND_DARK)
+          .text('Submittal Narrative', 60, 40);
+        doc.moveTo(60, 62).lineTo(552, 62).strokeColor(LIGHT_GRAY).lineWidth(1).stroke();
+
+        doc.fontSize(10).font('Helvetica').fillColor(BLACK)
+          .text(pkg.generated_package, 60, 80, { width: PAGE_W, lineGap: 4, paragraphGap: 8 });
+      }
+
+      // Page numbers on all pages
+      const pages = doc.bufferedPageRange();
+      for (let i = pages.start; i < pages.start + pages.count; i++) {
+        doc.switchToPage(i);
+        doc.fontSize(7).font('Helvetica').fillColor(GRAY)
+          .text(`Page ${i + 1} of ${pages.count}`, 60, 752, { width: PAGE_W, align: 'right' });
+        if (i > 0) {
+          doc.fontSize(7).fillColor(LIGHT_GRAY)
+            .text('James River Exteriors — Submittal Package', 60, 752, { width: PAGE_W, align: 'left' });
+        }
+      }
+
+      doc.end();
+    } catch (e) {
+      console.error('PDF generation error:', e);
+      if (!res.headersSent) res.status(500).json({ error: safeError(e) });
+    }
+  });
+
   // DELETE /api/submittals/package/:id
   router.delete('/api/submittals/package/:id', requireAuth, (req, res) => {
     try {
