@@ -100,6 +100,7 @@ app.use(require('./routes/plexxis-jobs')(deps));
 app.use(require('./routes/bids')({ ...deps, initGenesisSteps: _initGenesisSteps }));
 app.use(require('./routes/genesis')({ ...deps, initGenesisSteps: _initGenesisSteps }));
 app.use(require('./routes/tm-tickets')(deps));
+app.use(require('./routes/submittals')(deps));
 
 // ── SPA FALLBACK ──
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
