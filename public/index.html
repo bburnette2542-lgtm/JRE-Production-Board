@@ -661,7 +661,7 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
 }
 
 // ── Job Card ──
-function JobCard({job,onToggle,canEdit,refData}){
+function JobCard({job,onToggle,canEdit,refData,viewMode}){
   const d=DIVISIONS[job.division]||{color:"#a1a1aa",bg:"#18181b"};
   const isPkg=job.division==="Package Project";
   const scopes=job.scopes||[];
@@ -694,8 +694,8 @@ function JobCard({job,onToggle,canEdit,refData}){
         <span><span style={{color:"#71717a"}}>PM </span><strong>{job.pm}</strong></span>
         <span><span style={{color:"#71717a"}}>Super </span><strong>{job.site_super||"TBD"}</strong></span>
       </div>
-      {/* Material pipeline badge */}
-      {job.material_status&&job.material_status!=='not_started'&&(()=>{const ms=MAT_STAGES[job.material_status]||MAT_STAGES.not_started;return<div style={{marginBottom:6}}><span style={{fontSize:9,fontWeight:700,padding:"2px 7px",borderRadius:4,backgroundColor:ms.bg,color:ms.color,textTransform:"uppercase",letterSpacing:"0.04em",border:`1px solid ${ms.color}33`}}>MAT: {ms.short}</span></div>})()}
+      {/* Material pipeline badge — hidden on status board */}
+      {viewMode!=='board'&&job.material_status&&job.material_status!=='not_started'&&(()=>{const ms=MAT_STAGES[job.material_status]||MAT_STAGES.not_started;return<div style={{marginBottom:6}}><span style={{fontSize:9,fontWeight:700,padding:"2px 7px",borderRadius:4,backgroundColor:ms.bg,color:ms.color,textTransform:"uppercase",letterSpacing:"0.04em",border:`1px solid ${ms.color}33`}}>MAT: {ms.short}</span></div>})()}
       {job.next_milestone&&!isPkg&&(
         <div style={{fontSize:11,padding:"5px 8px",borderRadius:5,backgroundColor:"#27272a",border:"1px solid #27272a",color:"#a1a1aa",display:"flex",alignItems:"center",gap:4}}>
           <span style={{color:"#ffaa00",fontSize:12}}>→</span>{job.next_milestone}
@@ -3729,7 +3729,7 @@ function SubmittalTab({job,apiFetch,fmtD,d,docRequirements,setDocRequirements,re
 // JOB PORTAL VIEW — Full-page job detail
 // ═══════════════════════════════════════════
 function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs}){
-  const[tab,setTab]=useState("overview");
+  const[tab,setTab]=useState("genesis");
   const[genesisData,setGenesisData]=useState(null);
   const[historyData,setHistoryData]=useState(null);
   const[changeOrders,setChangeOrders]=useState(null);
@@ -3891,7 +3891,7 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs}){
           {/* Quick Stats */}
           <div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:20}}>
             <h3 style={{fontSize:13,fontWeight:700,color:"#e8eaed",marginBottom:14}}>Quick Stats</h3>
-            {[["Contract Value",job.contract_value?"$"+Number(job.contract_value).toLocaleString():"—"],["Billed",job.billed_amount?"$"+Number(job.billed_amount).toLocaleString():"—"],["Material Status",job.material_status?MAT_STAGES[job.material_status]?.label||job.material_status:"Not Started"],["Created",fmtD(job.created_at)]].map(([l,v])=><div key={l} style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid #27272a"}}><span style={{fontSize:12,color:"#a1a1aa"}}>{l}</span><span style={{fontSize:12,fontWeight:600,color:"#e8eaed"}}>{v}</span></div>)}
+            {(()=>{const cv=genesisData?.intake?.contract_value||job.contract_value;const ms=job.material_status;return[["Contract Value",cv?"$"+Number(cv).toLocaleString():"—"],["Material Status",ms?MAT_STAGES[ms]?.label||ms:"Not Started"],["Progress",(job.progress||0)+"%"],["Timeline",dur>0?elapsed+" of "+dur+" days ("+pct+"%)":"—"]].map(([l,v])=><div key={l} style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid #27272a"}}><span style={{fontSize:12,color:"#a1a1aa"}}>{l}</span><span style={{fontSize:12,fontWeight:600,color:"#e8eaed"}}>{v}</span></div>)})()}
           </div>
           {/* Contacts Preview */}
           <div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:20}}>
@@ -4282,7 +4282,7 @@ function Dashboard(){
       {view==="board"&&<div style={{display:"grid",gridTemplateColumns:"repeat(2,1fr)",gap:18,alignItems:"start"}}>
         {BOARD_COLUMNS.map((statuses,ci)=>{const primary=STATUS_CFG[statuses[0]];const colJobs=statuses.flatMap(s=>byStatus[s]||[]);const colLabel=statuses.length>1?statuses.map(s=>STATUS_CFG[s].label).join(" / "):primary.label;
           return<div key={ci}><div style={{display:"flex",alignItems:"center",gap:8,marginBottom:14,padding:"12px 16px",backgroundColor:primary.bg,borderRadius:10,border:`1px solid ${primary.border}`,boxShadow:`0 0 12px ${primary.color}15, inset 0 1px 0 ${primary.color}10`}}><span style={{fontSize:15}}>{primary.icon}</span><span style={{fontSize:13,fontWeight:700,color:primary.color,fontFamily:"'Orbitron',sans-serif",letterSpacing:"0.06em",textShadow:`0 0 8px ${primary.color}44`}}>{colLabel}</span><span style={{marginLeft:"auto",fontSize:18,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:primary.color,textShadow:`0 0 10px ${primary.color}44`}}>{colJobs.length}</span></div>
-            <div style={{display:"flex",flexDirection:"column",gap:8}}>{colJobs.map(j=><JobCard key={j.id} job={j} onToggle={()=>setDrawerJob(j)} canEdit={canEditJob(j)} refData={refData}/>)}{!colJobs.length&&<div style={{padding:20,textAlign:"center",fontSize:12,color:"#71717a",fontStyle:"italic"}}>No jobs</div>}</div></div>})}
+            <div style={{display:"flex",flexDirection:"column",gap:8}}>{colJobs.map(j=><JobCard key={j.id} job={j} onToggle={()=>setDrawerJob(j)} canEdit={canEditJob(j)} refData={refData} viewMode="board"/>)}{!colJobs.length&&<div style={{padding:20,textAlign:"center",fontSize:12,color:"#71717a",fontStyle:"italic"}}>No jobs</div>}</div></div>})}
       </div>}
 
       {view==="calendar"&&<CalendarView jobs={filtered} calMode={calMode} setCalMode={setCalMode}/>}
