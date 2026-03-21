@@ -450,6 +450,42 @@ db.exec(`CREATE TABLE IF NOT EXISTS stone_lot_billing (
   UNIQUE(job_number, contract_reference)
 );`);
 
+// ═══════════════════════════════════════════
+// SUBMITTAL PACKAGES — AI-generated submittals
+// ═══════════════════════════════════════════
+db.exec(`
+  CREATE TABLE IF NOT EXISTS submittal_packages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    spec_section TEXT,
+    status TEXT DEFAULT 'draft',
+    source_docs TEXT,
+    generated_package TEXT,
+    cover_sheet TEXT,
+    compliance_matrix TEXT,
+    product_data TEXT,
+    ai_model TEXT,
+    generated_by TEXT,
+    generated_at TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS submittal_library (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    division TEXT,
+    doc_type TEXT DEFAULT 'template',
+    file_name TEXT,
+    file_data TEXT,
+    mime_type TEXT,
+    description TEXT,
+    uploaded_by TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+`);
+
 const stmts = {
   getUserByUsername: db.prepare('SELECT * FROM users WHERE username = ?'),
   getUserById: db.prepare('SELECT id, username, display_name, role FROM users WHERE id = ?'),
@@ -701,6 +737,19 @@ const stmts = {
   getTMMaterials: db.prepare('SELECT * FROM tm_ticket_materials WHERE ticket_id = ? ORDER BY id'),
   insertTMMaterial: db.prepare('INSERT INTO tm_ticket_materials (ticket_id, vendor, raw_amount, markup_pct, marked_up_amount, notes) VALUES (@ticket_id, @vendor, @raw_amount, @markup_pct, @marked_up_amount, @notes)'),
   deleteTMMaterials: db.prepare('DELETE FROM tm_ticket_materials WHERE ticket_id = ?'),
+
+  // Submittal Packages
+  createSubmittalPackage: db.prepare(`INSERT INTO submittal_packages (job_id, title, spec_section, status, source_docs, generated_package, cover_sheet, compliance_matrix, product_data, ai_model, generated_by, generated_at) VALUES (@job_id, @title, @spec_section, @status, @source_docs, @generated_package, @cover_sheet, @compliance_matrix, @product_data, @ai_model, @generated_by, @generated_at)`),
+  getSubmittalPackages: db.prepare('SELECT id, job_id, title, spec_section, status, generated_by, generated_at, created_at FROM submittal_packages WHERE job_id = ? ORDER BY created_at DESC'),
+  getSubmittalPackage: db.prepare('SELECT * FROM submittal_packages WHERE id = ?'),
+  updateSubmittalPackageStatus: db.prepare('UPDATE submittal_packages SET status = ?, updated_at = datetime(\'now\') WHERE id = ?'),
+  deleteSubmittalPackage: db.prepare('DELETE FROM submittal_packages WHERE id = ?'),
+
+  // Submittal Library
+  createLibraryDoc: db.prepare('INSERT INTO submittal_library (name, division, doc_type, file_name, file_data, mime_type, description, uploaded_by) VALUES (@name, @division, @doc_type, @file_name, @file_data, @mime_type, @description, @uploaded_by)'),
+  getLibraryDocs: db.prepare('SELECT id, name, division, doc_type, file_name, mime_type, description, uploaded_by, created_at FROM submittal_library ORDER BY created_at DESC'),
+  getLibraryDoc: db.prepare('SELECT * FROM submittal_library WHERE id = ?'),
+  deleteLibraryDoc: db.prepare('DELETE FROM submittal_library WHERE id = ?'),
 
 };
 

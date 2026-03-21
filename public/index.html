@@ -3264,6 +3264,260 @@ function PipelineView({apiFetch,user,jobs,refreshJobs}){
 
 
 // ═══════════════════════════════════════════
+// SUBMITTAL TAB — AI Package Generator + Register
+// ═══════════════════════════════════════════
+function SubmittalTab({job,apiFetch,fmtD,d,docRequirements,setDocRequirements,refDocs,setRefDocs,showAddDoc,setShowAddDoc,docForm,setDocForm,docSaving,handleCreateDoc,handleUploadFile,uploading}){
+  const[subTab,setSubTab]=useState("generator");
+  const[packages,setPackages]=useState(null);
+  const[viewPkg,setViewPkg]=useState(null);
+  const[genForm,setGenForm]=useState({title:'',spec_section:'',files:[]});
+  const[generating,setGenerating]=useState(false);
+  const[genError,setGenError]=useState(null);
+  const[pollId,setPollId]=useState(null);
+
+  // Load packages list
+  useEffect(()=>{
+    apiFetch('/api/submittals/'+job.id).then(p=>setPackages(p||[])).catch(()=>setPackages([]));
+  },[job.id]);
+
+  // Poll for generating packages
+  useEffect(()=>{
+    if(!pollId)return;
+    const interval=setInterval(()=>{
+      apiFetch('/api/submittals/package/'+pollId).then(p=>{
+        if(p.status!=='generating'){
+          clearInterval(interval);setPollId(null);setGenerating(false);
+          if(p.status==='draft'){setViewPkg(p);apiFetch('/api/submittals/'+job.id).then(pp=>setPackages(pp||[]));}
+          else{setGenError(p.generated_package||'Generation failed');}
+        }
+      }).catch(()=>{});
+    },3000);
+    return()=>clearInterval(interval);
+  },[pollId]);
+
+  const handleGenerate=async()=>{
+    if(!genForm.title||genForm.files.length===0)return;
+    setGenerating(true);setGenError(null);
+    try{
+      const fd=new FormData();
+      fd.append('title',genForm.title);
+      if(genForm.spec_section)fd.append('spec_section',genForm.spec_section);
+      genForm.files.forEach(f=>fd.append('files',f));
+      const result=await fetch('/api/submittals/'+job.id+'/generate',{method:'POST',headers:{'Authorization':'Bearer '+localStorage.getItem('token')},body:fd}).then(r=>r.json());
+      if(result.id){setPollId(result.id);setGenForm({title:'',spec_section:'',files:[]});}
+      else{setGenError(result.error||'Failed');setGenerating(false);}
+    }catch(e){setGenError(e.message);setGenerating(false);}
+  };
+
+  const handleStatusChange=async(pkgId,newStatus)=>{
+    await apiFetch('/api/submittals/package/'+pkgId+'/status',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:newStatus})});
+    setPackages(null);apiFetch('/api/submittals/'+job.id).then(p=>setPackages(p||[]));
+    if(viewPkg&&viewPkg.id===pkgId)setViewPkg({...viewPkg,status:newStatus});
+  };
+
+  const loadPackage=async(id)=>{
+    const pkg=await apiFetch('/api/submittals/package/'+id);
+    setViewPkg(pkg);
+  };
+
+  const statusBadge=(s)=>{const m={draft:{bg:"#f3f4f6",c:"#6b7280"},generating:{bg:"#dbeafe",c:"#2563eb"},review:{bg:"#fef3c7",c:"#d97706"},approved:{bg:"#dcfce7",c:"#16a34a"},submitted:{bg:"#e0e7ff",c:"#4f46e5"},rejected:{bg:"#fef2f2",c:"#dc2626"},error:{bg:"#fef2f2",c:"#dc2626"}}[s]||{bg:"#f3f4f6",c:"#6b7280"};return{backgroundColor:m.bg,color:m.c}};
+
+  // Package detail view
+  if(viewPkg){
+    let coverSheet=viewPkg.cover_sheet;let matrix=viewPkg.compliance_matrix;let products=viewPkg.product_data;
+    if(typeof coverSheet==='string')try{coverSheet=JSON.parse(coverSheet)}catch{coverSheet={}}
+    if(typeof matrix==='string')try{matrix=JSON.parse(matrix)}catch{matrix=[]}
+    if(typeof products==='string')try{products=JSON.parse(products)}catch{products=[]}
+    return<div>
+      <button onClick={()=>setViewPkg(null)} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #d1d5db",background:"white",fontSize:11,fontWeight:600,cursor:"pointer",color:"#374151",marginBottom:12}}>Back to Submittals</button>
+
+      {/* Cover Sheet */}
+      <div style={{background:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:24,marginBottom:16}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+          <div>
+            <h3 style={{fontSize:18,fontWeight:700,color:"#111827",margin:0}}>{viewPkg.title}</h3>
+            {viewPkg.spec_section&&<div style={{fontSize:12,color:"#6b7280",marginTop:2}}>Spec Section: {viewPkg.spec_section}</div>}
+          </div>
+          <div style={{display:"flex",gap:8,alignItems:"center"}}>
+            <span style={{fontSize:10,fontWeight:700,padding:"3px 10px",borderRadius:4,...statusBadge(viewPkg.status)}}>{(viewPkg.status||'').toUpperCase()}</span>
+            <select value={viewPkg.status} onChange={e=>handleStatusChange(viewPkg.id,e.target.value)} style={{padding:"4px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:11}}>
+              <option value="draft">Draft</option><option value="review">In Review</option><option value="approved">Approved</option><option value="submitted">Submitted to GC</option><option value="rejected">Rejected</option>
+            </select>
+          </div>
+        </div>
+
+        {coverSheet&&<div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:12,padding:16,backgroundColor:"#f9fafb",borderRadius:8,border:"1px solid #e5e7eb"}}>
+          {[["Project",coverSheet.project_name],["Location",coverSheet.project_location],["Contractor","James River Exteriors"],["Contact (PM)",coverSheet.contractor_contact],["GC",coverSheet.gc_name],["Architect",coverSheet.architect],["Submittal #",coverSheet.submittal_number],["Date",coverSheet.date],["Spec Section",coverSheet.spec_section]].map(([l,v])=>v?<div key={l}><div style={{fontSize:9,fontWeight:600,color:"#9ca3af",textTransform:"uppercase"}}>{l}</div><div style={{fontSize:12,fontWeight:600,color:"#111827"}}>{v||"—"}</div></div>:null)}
+          {coverSheet.description&&<div style={{gridColumn:"1/-1",marginTop:4}}><div style={{fontSize:9,fontWeight:600,color:"#9ca3af",textTransform:"uppercase"}}>Description</div><div style={{fontSize:12,color:"#374151",lineHeight:1.5}}>{coverSheet.description}</div></div>}
+        </div>}
+      </div>
+
+      {/* Compliance Matrix */}
+      {matrix&&matrix.length>0&&<div style={{background:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:24,marginBottom:16}}>
+        <h3 style={{fontSize:14,fontWeight:700,color:"#111827",marginBottom:12}}>Compliance Matrix</h3>
+        <div style={{overflowX:"auto"}}>
+          <table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
+            <thead><tr style={{borderBottom:"2px solid #e5e7eb"}}>
+              {["Spec Requirement","Product Proposed","Manufacturer","Compliant","Notes"].map(h=><th key={h} style={{padding:"8px 10px",textAlign:"left",fontSize:10,fontWeight:700,color:"#9ca3af",textTransform:"uppercase"}}>{h}</th>)}
+            </tr></thead>
+            <tbody>{matrix.map((row,i)=><tr key={i} style={{borderBottom:"1px solid #f3f4f6"}}>
+              <td style={{padding:"8px 10px",fontWeight:500,color:"#374151",maxWidth:200}}>{row.spec_requirement}</td>
+              <td style={{padding:"8px 10px",color:"#111827",fontWeight:600}}>{row.product_proposed}</td>
+              <td style={{padding:"8px 10px",color:"#6b7280"}}>{row.manufacturer}</td>
+              <td style={{padding:"8px 10px"}}><span style={{fontSize:10,fontWeight:700,padding:"2px 8px",borderRadius:4,backgroundColor:row.compliant==='yes'?"#dcfce7":row.compliant==='partial'?"#fef3c7":"#fef2f2",color:row.compliant==='yes'?"#16a34a":row.compliant==='partial'?"#d97706":"#dc2626"}}>{(row.compliant||'').toUpperCase()}</span></td>
+              <td style={{padding:"8px 10px",color:"#6b7280",fontSize:11}}>{row.notes||"—"}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+      </div>}
+
+      {/* Product Data Sheets */}
+      {products&&products.length>0&&<div style={{background:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:24,marginBottom:16}}>
+        <h3 style={{fontSize:14,fontWeight:700,color:"#111827",marginBottom:12}}>Product Data</h3>
+        <div style={{display:"flex",flexDirection:"column",gap:12}}>
+          {products.map((p,i)=><div key={i} style={{padding:14,borderRadius:8,border:"1px solid #e5e7eb"}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
+              <div><span style={{fontSize:14,fontWeight:700,color:"#111827"}}>{p.product_name}</span><span style={{fontSize:11,color:"#9ca3af",marginLeft:8}}>{p.manufacturer}</span></div>
+              {p.model_number&&<span style={{fontSize:10,fontFamily:"'IBM Plex Mono',monospace",color:"#6b7280",padding:"2px 8px",backgroundColor:"#f3f4f6",borderRadius:4}}>{p.model_number}</span>}
+            </div>
+            {p.description&&<div style={{fontSize:12,color:"#374151",marginBottom:8}}>{p.description}</div>}
+            {p.key_properties&&p.key_properties.length>0&&<div style={{marginBottom:6}}><span style={{fontSize:9,fontWeight:600,color:"#9ca3af",textTransform:"uppercase"}}>Properties: </span><span style={{fontSize:11,color:"#374151"}}>{p.key_properties.join(' | ')}</span></div>}
+            {p.standards_compliance&&p.standards_compliance.length>0&&<div style={{marginBottom:6}}><span style={{fontSize:9,fontWeight:600,color:"#9ca3af",textTransform:"uppercase"}}>Standards: </span>{p.standards_compliance.map((s,j)=><span key={j} style={{fontSize:10,padding:"1px 6px",borderRadius:3,backgroundColor:"#eff6ff",color:"#2563eb",marginRight:4,fontWeight:600}}>{s}</span>)}</div>}
+            {p.installation_notes&&<div><span style={{fontSize:9,fontWeight:600,color:"#9ca3af",textTransform:"uppercase"}}>Installation: </span><span style={{fontSize:11,color:"#374151"}}>{p.installation_notes}</span></div>}
+          </div>)}
+        </div>
+      </div>}
+
+      {/* Narrative */}
+      {viewPkg.generated_package&&<div style={{background:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:24}}>
+        <h3 style={{fontSize:14,fontWeight:700,color:"#111827",marginBottom:12}}>Submittal Narrative</h3>
+        <div style={{fontSize:13,color:"#374151",lineHeight:1.7,whiteSpace:"pre-wrap"}}>{viewPkg.generated_package}</div>
+      </div>}
+    </div>;
+  }
+
+  return<div>
+    {/* Sub-tabs: Generator vs Register */}
+    <div style={{display:"flex",gap:0,marginBottom:16}}>
+      {[{id:"generator",label:"AI Package Generator"},{id:"register",label:"Submittal Register"},{id:"documents",label:"Documents"}].map(t=><button key={t.id} onClick={()=>setSubTab(t.id)} style={{padding:"8px 18px",fontSize:11,fontWeight:subTab===t.id?700:500,color:subTab===t.id?d.color:"#6b7280",borderBottom:subTab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>)}
+    </div>
+
+    {/* AI GENERATOR */}
+    {subTab==="generator"&&<div>
+      {/* Generate Form */}
+      <div style={{background:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:24,marginBottom:16}}>
+        <h3 style={{fontSize:15,fontWeight:700,color:"#111827",marginBottom:4}}>Generate Submittal Package</h3>
+        <p style={{fontSize:12,color:"#6b7280",marginBottom:16,marginTop:0}}>Upload spec sections, proposals, or material lists. AI will generate a professional submittal package with cover sheet, compliance matrix, and product data.</p>
+
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:16}}>
+          <div><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Submittal Title *</div><input value={genForm.title} onChange={e=>setGenForm({...genForm,title:e.target.value})} placeholder="e.g. CMU Block & Mortar" style={{padding:"8px 12px",borderRadius:6,border:"1px solid #d1d5db",fontSize:13,width:"100%",boxSizing:"border-box"}}/></div>
+          <div><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:4}}>Spec Section</div><input value={genForm.spec_section} onChange={e=>setGenForm({...genForm,spec_section:e.target.value})} placeholder="e.g. 04 22 00" style={{padding:"8px 12px",borderRadius:6,border:"1px solid #d1d5db",fontSize:13,width:"100%",boxSizing:"border-box"}}/></div>
+        </div>
+
+        {/* File Upload Zone */}
+        <div style={{border:"2px dashed "+(genForm.files.length>0?"#2563eb":"#d1d5db"),borderRadius:8,padding:genForm.files.length>0?16:32,textAlign:"center",backgroundColor:genForm.files.length>0?"#eff6ff":"#f9fafb",marginBottom:16,cursor:"pointer",transition:"all 0.15s"}} onClick={()=>{const inp=document.createElement('input');inp.type='file';inp.multiple=true;inp.accept='.pdf,.jpg,.jpeg,.png,.doc,.docx';inp.onchange=(e)=>{setGenForm({...genForm,files:[...genForm.files,...Array.from(e.target.files)]})};inp.click()}}>
+          {genForm.files.length===0?<div>
+            <div style={{fontSize:28,color:"#d1d5db",marginBottom:8}}>+</div>
+            <div style={{fontSize:13,fontWeight:600,color:"#374151"}}>Drop or click to upload source documents</div>
+            <div style={{fontSize:11,color:"#9ca3af",marginTop:4}}>PDF, images, Word docs — spec sections, proposals, material lists, cut sheets</div>
+          </div>:<div>
+            <div style={{display:"flex",flexWrap:"wrap",gap:8,justifyContent:"center"}}>
+              {genForm.files.map((f,i)=><div key={i} style={{display:"flex",alignItems:"center",gap:6,padding:"4px 10px",borderRadius:6,backgroundColor:"white",border:"1px solid #bae6fd",fontSize:11}}>
+                <span style={{fontWeight:600,color:"#111827"}}>{f.name}</span>
+                <span style={{color:"#9ca3af"}}>{Math.round(f.size/1024)}KB</span>
+                <button onClick={(e)=>{e.stopPropagation();setGenForm({...genForm,files:genForm.files.filter((_,j)=>j!==i)})}} style={{background:"none",border:"none",color:"#dc2626",cursor:"pointer",fontSize:14,padding:0,lineHeight:1}}>x</button>
+              </div>)}
+            </div>
+            <div style={{fontSize:10,color:"#2563eb",marginTop:8,fontWeight:600}}>+ Add more files</div>
+          </div>}
+        </div>
+
+        {genError&&<div style={{padding:"10px 14px",borderRadius:6,backgroundColor:"#fef2f2",border:"1px solid #fecaca",color:"#dc2626",fontSize:12,marginBottom:12}}>{genError}</div>}
+
+        <button onClick={handleGenerate} disabled={generating||!genForm.title||genForm.files.length===0} style={{padding:"10px 24px",borderRadius:8,border:"none",background:generating?"#9ca3af":"linear-gradient(135deg, #2563eb, #7c3aed)",color:"white",fontSize:13,fontWeight:700,cursor:generating?"default":"pointer",width:"100%",opacity:(!genForm.title||genForm.files.length===0)&&!generating?.5:1}}>
+          {generating?"Generating package... (this takes 15-30 seconds)":"Generate Submittal Package"}
+        </button>
+      </div>
+
+      {/* Generated Packages List */}
+      <div style={{background:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:24}}>
+        <h3 style={{fontSize:14,fontWeight:700,color:"#111827",marginBottom:14}}>Generated Packages</h3>
+        {packages===null?<div style={{fontSize:12,color:"#9ca3af"}}>Loading...</div>:
+         packages.length>0?<div style={{display:"flex",flexDirection:"column",gap:6}}>
+          {packages.map(p=><div key={p.id} onClick={()=>loadPackage(p.id)} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"12px 14px",borderRadius:8,border:"1px solid #e5e7eb",cursor:"pointer",transition:"all 0.1s"}} onMouseEnter={e=>e.currentTarget.style.backgroundColor="#f9fafb"} onMouseLeave={e=>e.currentTarget.style.backgroundColor="white"}>
+            <div>
+              <span style={{fontSize:13,fontWeight:700,color:"#111827"}}>{p.title}</span>
+              {p.spec_section&&<span style={{fontSize:10,color:"#9ca3af",marginLeft:8}}>({p.spec_section})</span>}
+              <div style={{fontSize:10,color:"#9ca3af",marginTop:2}}>Generated by {p.generated_by} on {fmtD(p.generated_at||p.created_at)}</div>
+            </div>
+            <span style={{fontSize:10,fontWeight:700,padding:"3px 10px",borderRadius:4,...statusBadge(p.status)}}>{(p.status||'').toUpperCase()}</span>
+          </div>)}
+        </div>:<div style={{padding:20,textAlign:"center",color:"#9ca3af",fontSize:12,fontStyle:"italic"}}>No packages generated yet — use the form above to create one</div>}
+      </div>
+    </div>}
+
+    {/* REGISTER (Plexxis Doc Requirements) */}
+    {subTab==="register"&&<div>
+      {!job.job_number?<div style={{background:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:40,textAlign:"center",color:"#9ca3af",fontSize:12}}>No Plexxis job number linked</div>:
+      <div style={{background:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:24}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+          <h3 style={{fontSize:15,fontWeight:700,color:"#111827",margin:0}}>Submittal & RFI Register</h3>
+          <div style={{display:"flex",gap:8}}>
+            <button onClick={()=>handleUploadFile(null)} disabled={uploading} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #d1d5db",background:"white",fontSize:11,fontWeight:600,cursor:"pointer",color:"#374151",opacity:uploading?.5:1}}>{uploading?"Uploading...":"Upload File"}</button>
+            <button onClick={()=>setShowAddDoc(!showAddDoc)} style={{padding:"6px 14px",borderRadius:6,border:"none",background:showAddDoc?"#6b7280":"#2563eb",color:"white",fontSize:11,fontWeight:600,cursor:"pointer"}}>{showAddDoc?"Cancel":"+ New Entry"}</button>
+          </div>
+        </div>
+        {showAddDoc&&<div style={{padding:14,backgroundColor:"#f0f9ff",borderRadius:8,border:"1px solid #bae6fd",marginBottom:16}}>
+          <div style={{display:"grid",gridTemplateColumns:"auto 1fr 1fr 1fr auto",gap:8,alignItems:"end"}}>
+            <div><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Type</div><select value={docForm.category} onChange={e=>setDocForm({...docForm,category:e.target.value})} style={{padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}><option value="submittal">Submittal</option><option value="rfi">RFI</option></select></div>
+            <div><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Description</div><input value={docForm.description} onChange={e=>setDocForm({...docForm,description:e.target.value})} style={{padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,width:"100%",boxSizing:"border-box"}} placeholder="e.g. Masonry shop drawings"/></div>
+            <div><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Status</div><select value={docForm.status} onChange={e=>setDocForm({...docForm,status:e.target.value})} style={{padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,width:"100%"}}><option value="PENDING">Pending</option><option value="EMAILED">Emailed</option><option value="RECEIVED">Received</option><option value="COMPLETED">Completed</option><option value="PARTIALLY COMPLETED">Partially Completed</option></select></div>
+            <div><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Due Date</div><input type="date" value={docForm.due_by} onChange={e=>setDocForm({...docForm,due_by:e.target.value})} style={{padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,width:"100%",boxSizing:"border-box"}}/></div>
+            <button onClick={handleCreateDoc} disabled={docSaving||!docForm.description} style={{padding:"6px 16px",borderRadius:6,border:"none",background:docSaving?"#9ca3af":"#16a34a",color:"white",fontSize:11,fontWeight:600,cursor:docSaving?"default":"pointer"}}>{docSaving?"Saving...":"Create"}</button>
+          </div>
+        </div>}
+        {docRequirements===null?<div style={{padding:20,textAlign:"center",color:"#9ca3af",fontSize:12}}>Loading from Plexxis...</div>:
+         docRequirements.length>0?<div>
+          <div style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr 1fr auto",gap:0,fontSize:10,fontWeight:700,color:"#9ca3af",textTransform:"uppercase",letterSpacing:"0.06em",padding:"8px 12px",borderBottom:"2px solid #e5e7eb"}}>
+            <div>Description</div><div>Status</div><div>Due Date</div><div>Completed</div><div>Actions</div>
+          </div>
+          {docRequirements.map((dr,i)=>{
+            const isRFI=(dr.description||'').startsWith('[RFI]');const isSubmittal=(dr.description||'').startsWith('[Submittal]');
+            const statusColors={PENDING:{bg:"#fef3c7",color:"#d97706"},EMAILED:{bg:"#dbeafe",color:"#2563eb"},RECEIVED:{bg:"#e0e7ff",color:"#4f46e5"},COMPLETED:{bg:"#dcfce7",color:"#16a34a"},"PARTIALLY COMPLETED":{bg:"#fef3c7",color:"#ea580c"}};
+            const sc=statusColors[dr.status]||{bg:"#f3f4f6",color:"#6b7280"};
+            return<div key={dr.job_doc_id||i} style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr 1fr auto",gap:0,padding:"10px 12px",borderBottom:"1px solid #f3f4f6",alignItems:"center",fontSize:12}}>
+              <div>{isRFI&&<span style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:3,backgroundColor:"#fef2f2",color:"#dc2626",marginRight:6}}>RFI</span>}{isSubmittal&&<span style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:3,backgroundColor:"#f0f9ff",color:"#2563eb",marginRight:6}}>SUB</span>}<span style={{fontWeight:600,color:"#111827"}}>{(dr.description||'').replace(/^\[(RFI|Submittal)\] /,'')}</span></div>
+              <div><span style={{fontSize:10,fontWeight:700,padding:"2px 8px",borderRadius:4,backgroundColor:sc.bg,color:sc.color}}>{dr.status}</span></div>
+              <div style={{color:"#6b7280"}}>{dr.due_by?fmtD(dr.due_by):"—"}</div>
+              <div style={{color:"#6b7280"}}>{dr.completed_on?fmtD(dr.completed_on):"—"}</div>
+              <div><button onClick={()=>handleUploadFile(dr)} disabled={uploading} style={{fontSize:10,padding:"3px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",color:"#6b7280",cursor:"pointer",fontWeight:600}}>Attach</button></div>
+            </div>})}
+        </div>:<div style={{padding:24,textAlign:"center",color:"#9ca3af",fontSize:12,fontStyle:"italic"}}>No submittals or RFIs found in Plexxis</div>}
+      </div>}
+    </div>}
+
+    {/* DOCUMENTS */}
+    {subTab==="documents"&&<div>
+      <div style={{background:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:24}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+          <h3 style={{fontSize:14,fontWeight:700,color:"#111827",margin:0}}>Uploaded Documents</h3>
+          <button onClick={()=>handleUploadFile(null)} disabled={uploading} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #d1d5db",background:"white",fontSize:11,fontWeight:600,cursor:"pointer",color:"#374151"}}>{uploading?"Uploading...":"Upload File"}</button>
+        </div>
+        {!job.job_number?<div style={{fontSize:12,color:"#9ca3af"}}>No Plexxis job number linked</div>:
+         refDocs===null?<div style={{fontSize:12,color:"#9ca3af"}}>Loading...</div>:
+         refDocs.length>0?<div style={{display:"flex",flexDirection:"column",gap:6}}>
+          {refDocs.map((rd,i)=><div key={rd.ref_doc_id||i} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 12px",borderRadius:6,border:"1px solid #e5e7eb",fontSize:12}}>
+            <div><span style={{fontWeight:600,color:"#111827"}}>{rd.description||rd.document_type||"Document"}</span>{rd.document_type&&<span style={{fontSize:10,color:"#9ca3af",marginLeft:8}}>{rd.document_type}</span>}</div>
+            <span style={{fontSize:10,color:"#9ca3af"}}>{fmtD(rd.reference_date||rd.create_date)}</span>
+          </div>)}
+        </div>:<div style={{fontSize:12,color:"#9ca3af",fontStyle:"italic"}}>No documents uploaded yet</div>}
+      </div>
+    </div>}
+  </div>;
+}
+
+
+// ═══════════════════════════════════════════
 // JOB PORTAL VIEW — Full-page job detail
 // ═══════════════════════════════════════════
 function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs}){
@@ -3441,67 +3695,7 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs}){
         </div>
       </div>}
 
-      {tab==="submittals"&&<div>
-        {!job.job_number?<div style={{background:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:40,textAlign:"center",color:"#9ca3af",fontSize:12}}>No Plexxis job number linked — submittals unavailable</div>:<>
-        {/* Submittal Register */}
-        <div style={{background:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:24,marginBottom:16}}>
-          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
-            <h3 style={{fontSize:15,fontWeight:700,color:"#111827",margin:0}}>Submittal & RFI Register</h3>
-            <div style={{display:"flex",gap:8}}>
-              <button onClick={()=>handleUploadFile(null)} disabled={uploading} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #d1d5db",background:"white",fontSize:11,fontWeight:600,cursor:"pointer",color:"#374151",opacity:uploading?.5:1}}>{uploading?"Uploading...":"Upload File"}</button>
-              <button onClick={()=>setShowAddDoc(!showAddDoc)} style={{padding:"6px 14px",borderRadius:6,border:"none",background:showAddDoc?"#6b7280":"#2563eb",color:"white",fontSize:11,fontWeight:600,cursor:"pointer"}}>{showAddDoc?"Cancel":"+ New Entry"}</button>
-            </div>
-          </div>
-
-          {/* Add Form */}
-          {showAddDoc&&<div style={{padding:14,backgroundColor:"#f0f9ff",borderRadius:8,border:"1px solid #bae6fd",marginBottom:16}}>
-            <div style={{display:"grid",gridTemplateColumns:"auto 1fr 1fr 1fr auto",gap:8,alignItems:"end"}}>
-              <div><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Type</div><select value={docForm.category} onChange={e=>setDocForm({...docForm,category:e.target.value})} style={{padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}><option value="submittal">Submittal</option><option value="rfi">RFI</option></select></div>
-              <div><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Description</div><input value={docForm.description} onChange={e=>setDocForm({...docForm,description:e.target.value})} style={{padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,width:"100%",boxSizing:"border-box"}} placeholder="e.g. Masonry shop drawings"/></div>
-              <div><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Status</div><select value={docForm.status} onChange={e=>setDocForm({...docForm,status:e.target.value})} style={{padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,width:"100%"}}><option value="PENDING">Pending</option><option value="EMAILED">Emailed</option><option value="RECEIVED">Received</option><option value="COMPLETED">Completed</option><option value="PARTIALLY COMPLETED">Partially Completed</option></select></div>
-              <div><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Due Date</div><input type="date" value={docForm.due_by} onChange={e=>setDocForm({...docForm,due_by:e.target.value})} style={{padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,width:"100%",boxSizing:"border-box"}}/></div>
-              <button onClick={handleCreateDoc} disabled={docSaving||!docForm.description} style={{padding:"6px 16px",borderRadius:6,border:"none",background:docSaving?"#9ca3af":"#16a34a",color:"white",fontSize:11,fontWeight:600,cursor:docSaving?"default":"pointer"}}>{docSaving?"Saving...":"Create"}</button>
-            </div>
-          </div>}
-
-          {/* Doc Requirements Table */}
-          {docRequirements===null?<div style={{padding:20,textAlign:"center",color:"#9ca3af",fontSize:12}}>Loading from Plexxis...</div>:
-           docRequirements.length>0?<div>
-            <div style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr 1fr auto",gap:0,fontSize:10,fontWeight:700,color:"#9ca3af",textTransform:"uppercase",letterSpacing:"0.06em",padding:"8px 12px",borderBottom:"2px solid #e5e7eb"}}>
-              <div>Description</div><div>Status</div><div>Due Date</div><div>Completed</div><div>Actions</div>
-            </div>
-            {docRequirements.map((dr,i)=>{
-              const isRFI=(dr.description||'').startsWith('[RFI]');
-              const isSubmittal=(dr.description||'').startsWith('[Submittal]');
-              const statusColors={PENDING:{bg:"#fef3c7",color:"#d97706"},EMAILED:{bg:"#dbeafe",color:"#2563eb"},RECEIVED:{bg:"#e0e7ff",color:"#4f46e5"},COMPLETED:{bg:"#dcfce7",color:"#16a34a"},"PARTIALLY COMPLETED":{bg:"#fef3c7",color:"#ea580c"}};
-              const sc=statusColors[dr.status]||{bg:"#f3f4f6",color:"#6b7280"};
-              return<div key={dr.job_doc_id||i} style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr 1fr auto",gap:0,padding:"10px 12px",borderBottom:"1px solid #f3f4f6",alignItems:"center",fontSize:12}}>
-                <div>
-                  {isRFI&&<span style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:3,backgroundColor:"#fef2f2",color:"#dc2626",marginRight:6}}>RFI</span>}
-                  {isSubmittal&&<span style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:3,backgroundColor:"#f0f9ff",color:"#2563eb",marginRight:6}}>SUB</span>}
-                  <span style={{fontWeight:600,color:"#111827"}}>{(dr.description||'').replace(/^\[(RFI|Submittal)\] /,'')}</span>
-                </div>
-                <div><span style={{fontSize:10,fontWeight:700,padding:"2px 8px",borderRadius:4,backgroundColor:sc.bg,color:sc.color}}>{dr.status}</span></div>
-                <div style={{color:"#6b7280"}}>{dr.due_by?fmtD(dr.due_by):"—"}</div>
-                <div style={{color:"#6b7280"}}>{dr.completed_on?fmtD(dr.completed_on):"—"}</div>
-                <div><button onClick={()=>handleUploadFile(dr)} disabled={uploading} style={{fontSize:10,padding:"3px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",color:"#6b7280",cursor:"pointer",fontWeight:600}}>Attach</button></div>
-              </div>})}
-          </div>:<div style={{padding:24,textAlign:"center",color:"#9ca3af",fontSize:12,fontStyle:"italic"}}>No submittals or RFIs found in Plexxis for this job</div>}
-        </div>
-
-        {/* Uploaded Documents */}
-        <div style={{background:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:24}}>
-          <h3 style={{fontSize:14,fontWeight:700,color:"#111827",marginBottom:14}}>Uploaded Documents</h3>
-          {refDocs===null?<div style={{fontSize:12,color:"#9ca3af"}}>Loading...</div>:
-           refDocs.length>0?<div style={{display:"flex",flexDirection:"column",gap:6}}>
-            {refDocs.map((rd,i)=><div key={rd.ref_doc_id||i} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 12px",borderRadius:6,border:"1px solid #e5e7eb",fontSize:12}}>
-              <div><span style={{fontWeight:600,color:"#111827"}}>{rd.description||rd.document_type||"Document"}</span>{rd.document_type&&<span style={{fontSize:10,color:"#9ca3af",marginLeft:8}}>{rd.document_type}</span>}</div>
-              <div style={{display:"flex",alignItems:"center",gap:8}}><span style={{fontSize:10,color:"#9ca3af"}}>{fmtD(rd.reference_date||rd.create_date)}</span></div>
-            </div>)}
-          </div>:<div style={{fontSize:12,color:"#9ca3af",fontStyle:"italic"}}>No documents uploaded yet</div>}
-        </div>
-        </>}
-      </div>}
+      {tab==="submittals"&&<SubmittalTab job={job} apiFetch={apiFetch} fmtD={fmtD} d={d} docRequirements={docRequirements} setDocRequirements={setDocRequirements} refDocs={refDocs} setRefDocs={setRefDocs} showAddDoc={showAddDoc} setShowAddDoc={setShowAddDoc} docForm={docForm} setDocForm={setDocForm} docSaving={docSaving} handleCreateDoc={handleCreateDoc} handleUploadFile={handleUploadFile} uploading={uploading}/>}
 
       {tab==="financials"&&<div style={{background:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:24}}>
         <h3 style={{fontSize:15,fontWeight:700,color:"#111827",marginBottom:16}}>Financials</h3>
