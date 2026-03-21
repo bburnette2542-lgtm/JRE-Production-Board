@@ -3271,6 +3271,13 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs}){
   const[genesisData,setGenesisData]=useState(null);
   const[historyData,setHistoryData]=useState(null);
   const[changeOrders,setChangeOrders]=useState(null);
+  const[docRequirements,setDocRequirements]=useState(null);
+  const[refDocs,setRefDocs]=useState(null);
+  const[showAddDoc,setShowAddDoc]=useState(false);
+  const[docForm,setDocForm]=useState({description:'',status:'PENDING',due_by:'',category:'submittal'});
+  const[docSaving,setDocSaving]=useState(false);
+  const[uploadForm,setUploadForm]=useState({file:null,description:'',document_type:''});
+  const[uploading,setUploading]=useState(false);
   const d=DIVISIONS[job.division]||{color:"#6b7280",bg:"#f9fafb"};
 
   // Load genesis data
@@ -3282,6 +3289,60 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs}){
   useEffect(()=>{
     if(tab==='history'&&!historyData){apiFetch('/api/jobs/'+job.id+'/history').then(h=>setHistoryData(h||[])).catch(()=>setHistoryData([]));}
   },[tab,job.id]);
+
+  // Load doc requirements (submittals + RFIs)
+  useEffect(()=>{
+    if((tab==='submittals'||tab==='admin')&&job.job_number&&docRequirements===null){
+      apiFetch('/api/plexxis/job-doc-requirements/'+job.job_number).then(d=>setDocRequirements(d||[])).catch(()=>setDocRequirements([]));
+    }
+  },[tab,job.job_number]);
+
+  // Load reference documents
+  useEffect(()=>{
+    if((tab==='submittals'||tab==='admin')&&job.job_number&&refDocs===null){
+      apiFetch('/api/plexxis/job-reference-docs/'+job.job_number).then(d=>setRefDocs(d||[])).catch(()=>setRefDocs([]));
+    }
+  },[tab,job.job_number]);
+
+  // Load contracts (change orders)
+  useEffect(()=>{
+    if(tab==='admin'&&job.job_number&&changeOrders===null){
+      apiFetch('/api/plexxis/job-contracts/'+job.job_number).then(c=>setChangeOrders(c||[])).catch(()=>setChangeOrders([]));
+    }
+  },[tab,job.job_number]);
+
+  const handleCreateDoc=async()=>{
+    if(!docForm.description||!job.job_number)return;
+    setDocSaving(true);
+    try{
+      const payload={data:[{job_number:job.job_number,description:(docForm.category==='rfi'?'[RFI] ':'[Submittal] ')+docForm.description,status:docForm.status,due_by:docForm.due_by||undefined}]};
+      await apiFetch('/api/plexxis/job-doc-requirements',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      setDocRequirements(null); // triggers reload
+      setShowAddDoc(false);setDocForm({description:'',status:'PENDING',due_by:'',category:'submittal'});
+    }catch(e){console.error('Doc create error:',e)}
+    setDocSaving(false);
+  };
+
+  const handleUploadFile=async(docReq)=>{
+    const input=document.createElement('input');input.type='file';input.accept='.pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx';
+    input.onchange=async(e)=>{
+      const file=e.target.files[0];if(!file)return;
+      if(file.size>10*1024*1024){alert('File must be under 10MB');return;}
+      setUploading(true);
+      try{
+        const reader=new FileReader();
+        reader.onload=async()=>{
+          const base64=reader.result.split(',')[1];
+          const payload={job_number:job.job_number,file_data:base64,reference_date:new Date().toISOString().split('T')[0],file_name:file.name,description:docReq?docReq.description:file.name,job_doc_id:docReq?.job_doc_id||undefined};
+          await apiFetch('/api/plexxis/upload-reference-document',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+          setRefDocs(null); // triggers reload
+          setUploading(false);
+        };
+        reader.readAsDataURL(file);
+      }catch(err){console.error('Upload error:',err);setUploading(false);}
+    };
+    input.click();
+  };
 
   const PORTAL_TABS=[
     {id:"overview",label:"Overview",icon:"◉"},
@@ -3380,17 +3441,66 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs}){
         </div>
       </div>}
 
-      {tab==="submittals"&&<div style={{background:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:24}}>
-        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}}>
-          <h3 style={{fontSize:15,fontWeight:700,color:"#111827",margin:0}}>Submittal Register</h3>
-          <div style={{fontSize:11,color:"#9ca3af",padding:"6px 12px",borderRadius:6,backgroundColor:"#f9fafb",border:"1px solid #e5e7eb"}}>Phase 2 — Coming Soon: Full submittal register with Plexxis Job Doc Requirements integration</div>
+      {tab==="submittals"&&<div>
+        {!job.job_number?<div style={{background:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:40,textAlign:"center",color:"#9ca3af",fontSize:12}}>No Plexxis job number linked — submittals unavailable</div>:<>
+        {/* Submittal Register */}
+        <div style={{background:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:24,marginBottom:16}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+            <h3 style={{fontSize:15,fontWeight:700,color:"#111827",margin:0}}>Submittal & RFI Register</h3>
+            <div style={{display:"flex",gap:8}}>
+              <button onClick={()=>handleUploadFile(null)} disabled={uploading} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #d1d5db",background:"white",fontSize:11,fontWeight:600,cursor:"pointer",color:"#374151",opacity:uploading?.5:1}}>{uploading?"Uploading...":"Upload File"}</button>
+              <button onClick={()=>setShowAddDoc(!showAddDoc)} style={{padding:"6px 14px",borderRadius:6,border:"none",background:showAddDoc?"#6b7280":"#2563eb",color:"white",fontSize:11,fontWeight:600,cursor:"pointer"}}>{showAddDoc?"Cancel":"+ New Entry"}</button>
+            </div>
+          </div>
+
+          {/* Add Form */}
+          {showAddDoc&&<div style={{padding:14,backgroundColor:"#f0f9ff",borderRadius:8,border:"1px solid #bae6fd",marginBottom:16}}>
+            <div style={{display:"grid",gridTemplateColumns:"auto 1fr 1fr 1fr auto",gap:8,alignItems:"end"}}>
+              <div><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Type</div><select value={docForm.category} onChange={e=>setDocForm({...docForm,category:e.target.value})} style={{padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12}}><option value="submittal">Submittal</option><option value="rfi">RFI</option></select></div>
+              <div><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Description</div><input value={docForm.description} onChange={e=>setDocForm({...docForm,description:e.target.value})} style={{padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,width:"100%",boxSizing:"border-box"}} placeholder="e.g. Masonry shop drawings"/></div>
+              <div><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Status</div><select value={docForm.status} onChange={e=>setDocForm({...docForm,status:e.target.value})} style={{padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,width:"100%"}}><option value="PENDING">Pending</option><option value="EMAILED">Emailed</option><option value="RECEIVED">Received</option><option value="COMPLETED">Completed</option><option value="PARTIALLY COMPLETED">Partially Completed</option></select></div>
+              <div><div style={{fontSize:10,fontWeight:600,color:"#6b7280",textTransform:"uppercase",marginBottom:2}}>Due Date</div><input type="date" value={docForm.due_by} onChange={e=>setDocForm({...docForm,due_by:e.target.value})} style={{padding:"6px 8px",borderRadius:5,border:"1px solid #d1d5db",fontSize:12,width:"100%",boxSizing:"border-box"}}/></div>
+              <button onClick={handleCreateDoc} disabled={docSaving||!docForm.description} style={{padding:"6px 16px",borderRadius:6,border:"none",background:docSaving?"#9ca3af":"#16a34a",color:"white",fontSize:11,fontWeight:600,cursor:docSaving?"default":"pointer"}}>{docSaving?"Saving...":"Create"}</button>
+            </div>
+          </div>}
+
+          {/* Doc Requirements Table */}
+          {docRequirements===null?<div style={{padding:20,textAlign:"center",color:"#9ca3af",fontSize:12}}>Loading from Plexxis...</div>:
+           docRequirements.length>0?<div>
+            <div style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr 1fr auto",gap:0,fontSize:10,fontWeight:700,color:"#9ca3af",textTransform:"uppercase",letterSpacing:"0.06em",padding:"8px 12px",borderBottom:"2px solid #e5e7eb"}}>
+              <div>Description</div><div>Status</div><div>Due Date</div><div>Completed</div><div>Actions</div>
+            </div>
+            {docRequirements.map((dr,i)=>{
+              const isRFI=(dr.description||'').startsWith('[RFI]');
+              const isSubmittal=(dr.description||'').startsWith('[Submittal]');
+              const statusColors={PENDING:{bg:"#fef3c7",color:"#d97706"},EMAILED:{bg:"#dbeafe",color:"#2563eb"},RECEIVED:{bg:"#e0e7ff",color:"#4f46e5"},COMPLETED:{bg:"#dcfce7",color:"#16a34a"},"PARTIALLY COMPLETED":{bg:"#fef3c7",color:"#ea580c"}};
+              const sc=statusColors[dr.status]||{bg:"#f3f4f6",color:"#6b7280"};
+              return<div key={dr.job_doc_id||i} style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr 1fr auto",gap:0,padding:"10px 12px",borderBottom:"1px solid #f3f4f6",alignItems:"center",fontSize:12}}>
+                <div>
+                  {isRFI&&<span style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:3,backgroundColor:"#fef2f2",color:"#dc2626",marginRight:6}}>RFI</span>}
+                  {isSubmittal&&<span style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:3,backgroundColor:"#f0f9ff",color:"#2563eb",marginRight:6}}>SUB</span>}
+                  <span style={{fontWeight:600,color:"#111827"}}>{(dr.description||'').replace(/^\[(RFI|Submittal)\] /,'')}</span>
+                </div>
+                <div><span style={{fontSize:10,fontWeight:700,padding:"2px 8px",borderRadius:4,backgroundColor:sc.bg,color:sc.color}}>{dr.status}</span></div>
+                <div style={{color:"#6b7280"}}>{dr.due_by?fmtD(dr.due_by):"—"}</div>
+                <div style={{color:"#6b7280"}}>{dr.completed_on?fmtD(dr.completed_on):"—"}</div>
+                <div><button onClick={()=>handleUploadFile(dr)} disabled={uploading} style={{fontSize:10,padding:"3px 8px",borderRadius:4,border:"1px solid #d1d5db",background:"white",color:"#6b7280",cursor:"pointer",fontWeight:600}}>Attach</button></div>
+              </div>})}
+          </div>:<div style={{padding:24,textAlign:"center",color:"#9ca3af",fontSize:12,fontStyle:"italic"}}>No submittals or RFIs found in Plexxis for this job</div>}
         </div>
-        <div style={{padding:40,textAlign:"center",color:"#9ca3af"}}>
-          <div style={{fontSize:40,marginBottom:12}}>◎</div>
-          <div style={{fontSize:14,fontWeight:600,marginBottom:4}}>Submittal Register</div>
-          <div style={{fontSize:12}}>Per-package tracking with spec sections, dates, GC responses, and resubmittal history</div>
-          <div style={{fontSize:11,marginTop:12,color:"#6b7280"}}>Will connect to Plexxis Job Document Requirements API</div>
+
+        {/* Uploaded Documents */}
+        <div style={{background:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:24}}>
+          <h3 style={{fontSize:14,fontWeight:700,color:"#111827",marginBottom:14}}>Uploaded Documents</h3>
+          {refDocs===null?<div style={{fontSize:12,color:"#9ca3af"}}>Loading...</div>:
+           refDocs.length>0?<div style={{display:"flex",flexDirection:"column",gap:6}}>
+            {refDocs.map((rd,i)=><div key={rd.ref_doc_id||i} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 12px",borderRadius:6,border:"1px solid #e5e7eb",fontSize:12}}>
+              <div><span style={{fontWeight:600,color:"#111827"}}>{rd.description||rd.document_type||"Document"}</span>{rd.document_type&&<span style={{fontSize:10,color:"#9ca3af",marginLeft:8}}>{rd.document_type}</span>}</div>
+              <div style={{display:"flex",alignItems:"center",gap:8}}><span style={{fontSize:10,color:"#9ca3af"}}>{fmtD(rd.reference_date||rd.create_date)}</span></div>
+            </div>)}
+          </div>:<div style={{fontSize:12,color:"#9ca3af",fontStyle:"italic"}}>No documents uploaded yet</div>}
         </div>
+        </>}
       </div>}
 
       {tab==="financials"&&<div style={{background:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:24}}>
@@ -3420,27 +3530,55 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs}){
         </div>:<div style={{padding:24,textAlign:"center",color:"#9ca3af",fontSize:12}}>No Genesis data available for this job</div>}
       </div>}
 
-      {tab==="admin"&&<div style={{background:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:24}}>
-        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}}>
-          <h3 style={{fontSize:15,fontWeight:700,color:"#111827",margin:0}}>Project Admin</h3>
-          <div style={{fontSize:11,color:"#9ca3af",padding:"6px 12px",borderRadius:6,backgroundColor:"#f9fafb",border:"1px solid #e5e7eb"}}>Read-only from Plexxis Contracts API</div>
-        </div>
-        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:20}}>
-          <div>
-            <h4 style={{fontSize:12,fontWeight:700,color:"#374151",marginBottom:10}}>Change Orders</h4>
-            <div style={{padding:30,textAlign:"center",color:"#9ca3af",borderRadius:8,border:"1px dashed #d1d5db"}}>
-              <div style={{fontSize:12}}>Will pull from Plexxis Contracts API</div>
-              <div style={{fontSize:10,marginTop:4}}>contract_type = 'Change Order'</div>
+      {tab==="admin"&&<div>
+        {!job.job_number?<div style={{background:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:40,textAlign:"center",color:"#9ca3af",fontSize:12}}>No Plexxis job number linked</div>:
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:16}}>
+          {/* Change Orders */}
+          <div style={{background:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:20}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+              <h3 style={{fontSize:14,fontWeight:700,color:"#111827",margin:0}}>Change Orders</h3>
+              <span style={{fontSize:9,fontWeight:600,color:"#9ca3af",textTransform:"uppercase"}}>From Plexxis</span>
             </div>
+            {changeOrders===null?<div style={{fontSize:12,color:"#9ca3af"}}>Loading...</div>:
+             (()=>{const cos=changeOrders.filter(c=>c.contract_type==='Change Order'||c.contract_type==='Work Order');
+               return cos.length>0?<div style={{display:"flex",flexDirection:"column",gap:6}}>
+                {cos.map((co,i)=>{const stColor=co.contract_status==='Open'?{bg:"#dcfce7",c:"#16a34a"}:co.contract_status==='Pending'?{bg:"#fef3c7",c:"#d97706"}:{bg:"#f3f4f6",c:"#6b7280"};
+                  return<div key={co.contract_id||i} style={{padding:"10px 12px",borderRadius:6,border:"1px solid #e5e7eb",fontSize:12}}>
+                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:4}}>
+                    <span style={{fontWeight:700,color:"#111827"}}>{co.description||co.contract_type+' #'+co.contract_id}</span>
+                    <span style={{fontSize:9,fontWeight:700,padding:"2px 8px",borderRadius:4,backgroundColor:stColor.bg,color:stColor.c}}>{co.contract_status}</span>
+                  </div>
+                  <div style={{display:"flex",gap:12,color:"#6b7280",fontSize:11}}>
+                    <span>Type: {co.contract_type}</span>
+                    {co.approved_amount!=null&&<span>Approved: ${Number(co.approved_amount).toLocaleString()}</span>}
+                    {co.approved_date&&<span>Date: {fmtD(co.approved_date)}</span>}
+                    {co.gc_ref_number&&<span>GC Ref: {co.gc_ref_number}</span>}
+                  </div>
+                </div>})}
+                <div style={{padding:"8px 0",borderTop:"1px solid #f3f4f6",marginTop:4,display:"flex",justifyContent:"space-between",fontSize:11,fontWeight:600}}>
+                  <span style={{color:"#6b7280"}}>Total Approved:</span>
+                  <span style={{fontFamily:"'IBM Plex Mono',monospace",color:"#111827"}}>${cos.reduce((s,c)=>s+(Number(c.approved_amount)||0),0).toLocaleString()}</span>
+                </div>
+              </div>:<div style={{padding:20,textAlign:"center",color:"#9ca3af",fontSize:12,fontStyle:"italic"}}>No change orders found</div>})()}
           </div>
-          <div>
-            <h4 style={{fontSize:12,fontWeight:700,color:"#374151",marginBottom:10}}>RFIs & Documents</h4>
-            <div style={{padding:30,textAlign:"center",color:"#9ca3af",borderRadius:8,border:"1px dashed #d1d5db"}}>
-              <div style={{fontSize:12}}>Phase 2: Full CRUD via Job Doc Requirements API</div>
-              <div style={{fontSize:10,marginTop:4}}>Create, track, and upload RFI documents</div>
+
+          {/* RFIs */}
+          <div style={{background:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:20}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+              <h3 style={{fontSize:14,fontWeight:700,color:"#111827",margin:0}}>RFIs & Documents</h3>
+              <button onClick={()=>{setShowAddDoc(true);setDocForm({...docForm,category:'rfi'});setTab('submittals')}} style={{fontSize:10,padding:"4px 10px",borderRadius:4,border:"1px solid #2563eb",background:"#eff6ff",color:"#2563eb",cursor:"pointer",fontWeight:600}}>+ New RFI</button>
             </div>
+            {docRequirements===null?<div style={{fontSize:12,color:"#9ca3af"}}>Loading...</div>:
+             (()=>{const rfis=docRequirements.filter(d=>(d.description||'').includes('[RFI]'));
+               return rfis.length>0?<div style={{display:"flex",flexDirection:"column",gap:6}}>
+                {rfis.map((r,i)=>{const sc={PENDING:{bg:"#fef3c7",c:"#d97706"},EMAILED:{bg:"#dbeafe",c:"#2563eb"},RECEIVED:{bg:"#e0e7ff",c:"#4f46e5"},COMPLETED:{bg:"#dcfce7",c:"#16a34a"}}[r.status]||{bg:"#f3f4f6",c:"#6b7280"};
+                  return<div key={r.job_doc_id||i} style={{padding:"8px 12px",borderRadius:6,border:"1px solid #e5e7eb",display:"flex",justifyContent:"space-between",alignItems:"center",fontSize:12}}>
+                  <div><span style={{fontWeight:600,color:"#111827"}}>{(r.description||'').replace('[RFI] ','')}</span>{r.due_by&&<span style={{color:"#9ca3af",marginLeft:8,fontSize:10}}>Due {fmtD(r.due_by)}</span>}</div>
+                  <span style={{fontSize:9,fontWeight:700,padding:"2px 8px",borderRadius:4,backgroundColor:sc.bg,color:sc.c}}>{r.status}</span>
+                </div>})}
+              </div>:<div style={{padding:20,textAlign:"center",color:"#9ca3af",fontSize:12,fontStyle:"italic"}}>No RFIs found — create one from the Submittals tab</div>})()}
           </div>
-        </div>
+        </div>}
       </div>}
 
       {tab==="history"&&<div style={{background:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:24}}>
