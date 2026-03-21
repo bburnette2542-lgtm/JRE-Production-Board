@@ -3426,7 +3426,7 @@ function SubmittalTab({job,apiFetch,fmtD,d,docRequirements,setDocRequirements,re
         </div>
 
         {/* File Upload Zone */}
-        <div style={{border:"2px dashed "+(genForm.files.length>0?"#2563eb":"#3f3f46"),borderRadius:8,padding:genForm.files.length>0?16:32,textAlign:"center",backgroundColor:genForm.files.length>0?"#1e293b":"#18181b",marginBottom:16,cursor:"pointer",transition:"all 0.15s"}} onClick={()=>{const inp=document.createElement('input');inp.type='file';inp.multiple=true;inp.accept='.pdf,.jpg,.jpeg,.png,.doc,.docx';inp.onchange=(e)=>{setGenForm({...genForm,files:[...genForm.files,...Array.from(e.target.files)]})};inp.click()}}>
+        <div style={{border:"2px dashed "+(genForm.files.length>0?"#3b82f6":"#3f3f46"),borderRadius:8,padding:genForm.files.length>0?16:32,textAlign:"center",backgroundColor:genForm.files.length>0?"#18181b":"#18181b",marginBottom:16,cursor:"pointer",transition:"all 0.15s"}} onClick={()=>{const inp=document.createElement('input');inp.type='file';inp.multiple=true;inp.accept='.pdf,.jpg,.jpeg,.png,.doc,.docx';inp.onchange=(e)=>{setGenForm({...genForm,files:[...genForm.files,...Array.from(e.target.files)]})};inp.click()}}>
           {genForm.files.length===0?<div>
             <div style={{fontSize:28,color:"#3f3f46",marginBottom:8}}>+</div>
             <div style={{fontSize:13,fontWeight:600,color:"#d4d4d8"}}>Drop or click to upload source documents</div>
