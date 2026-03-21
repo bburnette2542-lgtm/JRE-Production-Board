@@ -3469,6 +3469,282 @@ function PipelineView({apiFetch,user,jobs,refreshJobs}){
 
 
 // ═══════════════════════════════════════════
+// FINANCIALS TAB — Contract value, worksheet budget, billing data
+// ═══════════════════════════════════════════
+function FinancialsTab({job,apiFetch,fmtD,d}){
+  const[wsData,setWsData]=useState(null);
+  const[intake,setIntake]=useState(null);
+  const[loading,setLoading]=useState(true);
+
+  useEffect(()=>{
+    Promise.all([
+      apiFetch('/api/worksheet/'+job.id+'/summary').catch(()=>null),
+      apiFetch('/api/genesis/'+job.id+'/intake').catch(()=>null),
+    ]).then(([ws,gi])=>{
+      setWsData(ws);setIntake(gi);setLoading(false);
+    });
+  },[job.id]);
+
+  const cv=job.contract_value||intake?.contract_value||0;
+  const matCost=wsData?.totals?.material||0;
+  const labCost=wsData?.totals?.labor||0;
+  const eqpCost=wsData?.totals?.equipment||0;
+  const totalBudget=wsData?.totals?.total||0;
+  const margin=cv&&totalBudget?(cv-totalBudget):null;
+  const marginPct=cv&&margin?(margin/cv*100):null;
+
+  return<div style={{display:"flex",flexDirection:"column",gap:16}}>
+    {/* Contract + Budget Summary */}
+    <div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:24}}>
+      <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",marginBottom:16}}>Financial Summary</h3>
+      {loading?<div style={{color:"#71717a",fontSize:12}}>Loading...</div>:
+      <div>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:12,marginBottom:16}}>
+          {[
+            ["Contract Value",cv,d.color],
+            ["Total Budget",totalBudget,"#ffaa00"],
+            ["Margin",margin,marginPct&&marginPct>0?"#00ff88":"#ff3366"],
+          ].map(([l,v,c])=><div key={l} style={{padding:16,borderRadius:8,border:"1px solid #27272a",backgroundColor:"#0f0f10",textAlign:"center"}}>
+            <div style={{fontSize:10,fontWeight:600,color:"#71717a",textTransform:"uppercase",marginBottom:6}}>{l}</div>
+            <div style={{fontSize:22,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:v?c:"#3f3f46"}}>{v?"$"+Number(v).toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}):"—"}</div>
+            {l==="Margin"&&marginPct!==null&&<div style={{fontSize:11,fontWeight:600,color:c,marginTop:2}}>{marginPct.toFixed(1)}%</div>}
+          </div>)}
+        </div>
+
+        {/* Cost breakdown */}
+        {totalBudget>0&&<div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8}}>
+          {[["Material",matCost,"#00d4ff"],["Labor",labCost,"#00ff88"],["Equipment",eqpCost,"#bf5af2"]].map(([l,v,c])=><div key={l} style={{padding:12,borderRadius:6,backgroundColor:"#27272a",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+            <span style={{fontSize:11,color:"#a1a1aa"}}>{l}</span>
+            <span style={{fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:c}}>${Number(v||0).toLocaleString()}</span>
+          </div>)}
+        </div>}
+
+        {!totalBudget&&!cv&&<div style={{padding:20,textAlign:"center",color:"#71717a",fontSize:12}}>No financial data yet — upload a pricing worksheet in Genesis or set contract value</div>}
+
+        {job.job_number&&<div style={{marginTop:12,fontSize:11,color:"#52525b"}}>Plexxis Job: <span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#71717a"}}>{job.job_number}</span></div>}
+        {intake?.gc_name&&<div style={{fontSize:11,color:"#52525b"}}>GC: <span style={{fontWeight:600,color:"#71717a"}}>{intake.gc_name}</span></div>}
+      </div>}
+    </div>
+  </div>;
+}
+
+// ═══════════════════════════════════════════
+// MATERIALS TAB — Pipeline, confirmation, Temp PO
+// ═══════════════════════════════════════════
+function MaterialsTab({job,apiFetch,fmtD,d}){
+  const[wsItems,setWsItems]=useState(null);
+  const[tempPO,setTempPO]=useState(null);
+  const[matSubTab,setMatSubTab]=useState("pipeline");
+  const[loading,setLoading]=useState(true);
+  const[confirmations,setConfirmations]=useState({});
+  const[saving,setSaving]=useState(false);
+  const[catalogRec,setCatalogRec]=useState(null);
+
+  useEffect(()=>{
+    Promise.all([
+      apiFetch('/api/worksheet/'+job.id+'/items').catch(()=>[]),
+      apiFetch('/api/temp-po/'+job.id).catch(()=>null),
+      apiFetch('/api/submittal-catalog/'+job.id+'/recommend').catch(()=>null),
+    ]).then(([items,po,cat])=>{
+      setWsItems(items||[]);setTempPO(po);setCatalogRec(cat);
+      // Initialize confirmations from existing temp PO
+      if(po&&po.items){
+        const c={};po.items.forEach(i=>{c[i.worksheet_item_id]={product:i.resolved_product,manufacturer:i.resolved_manufacturer,confirmed:true};});
+        setConfirmations(c);
+      }
+      setLoading(false);
+    });
+  },[job.id]);
+
+  const materialItems=(wsItems||[]).filter(w=>w.expense_type==='Material'||w.tab==='MAT');
+  const confirmedCount=Object.values(confirmations).filter(c=>c.confirmed).length;
+  const allConfirmed=materialItems.length>0&&confirmedCount>=materialItems.length;
+
+  // Get product options for a generic item
+  const getOptions=(item)=>{
+    if(!catalogRec||!catalogRec.recommended)return[];
+    return catalogRec.recommended;
+  };
+
+  const handleConfirm=(itemId,product,manufacturer)=>{
+    setConfirmations(prev=>({...prev,[itemId]:{product,manufacturer,confirmed:true}}));
+  };
+
+  const handleApplyStandard=()=>{
+    if(!catalogRec||!catalogRec.recommended)return;
+    const c={};
+    materialItems.forEach(item=>{
+      // Try to match by keyword
+      const desc=(item.description||'').toLowerCase();
+      const match=catalogRec.recommended.find(p=>
+        p.keywords&&p.keywords.some(kw=>desc.includes(kw)) ||
+        (p.product||'').toLowerCase().includes(desc) ||
+        desc.includes((p.product||'').toLowerCase().split(' ')[0])
+      );
+      if(match){
+        c[item.id]={product:match.product,manufacturer:match.manufacturer,confirmed:true};
+      }
+    });
+    setConfirmations(prev=>({...prev,...c}));
+  };
+
+  const handleSaveConfirmations=async()=>{
+    setSaving(true);
+    try{
+      const items=materialItems.filter(i=>confirmations[i.id]&&confirmations[i.id].confirmed).map(i=>({
+        worksheet_item_id:i.id,
+        description:i.description,
+        qty:i.qty,
+        unit:i.unit,
+        unit_cost:i.unit_cost,
+        cost_code:i.cost_code,
+        resolved_product:confirmations[i.id].product,
+        resolved_manufacturer:confirmations[i.id].manufacturer,
+      }));
+      const result=await apiFetch('/api/temp-po/'+job.id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items})});
+      setTempPO(result);
+    }catch(e){console.error(e);}
+    setSaving(false);
+  };
+
+  return<div style={{display:"flex",flexDirection:"column",gap:16}}>
+    {/* Sub-tabs */}
+    <div style={{display:"flex",gap:0}}>
+      {[{id:"pipeline",label:"Pipeline"},{id:"confirm",label:"Material Confirmation"+(materialItems.length?" ("+confirmedCount+"/"+materialItems.length+")":"")},{id:"temppo",label:"Temp PO"+(tempPO?" — "+tempPO.status.toUpperCase():"")}].map(t=><button key={t.id} onClick={()=>setMatSubTab(t.id)} style={{padding:"8px 16px",fontSize:11,fontWeight:matSubTab===t.id?700:500,color:matSubTab===t.id?d.color:"#a1a1aa",borderBottom:matSubTab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>)}
+    </div>
+
+    {/* Pipeline View */}
+    {matSubTab==="pipeline"&&<div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:24}}>
+      <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",marginBottom:16}}>Materials Pipeline</h3>
+      <div style={{display:"flex",gap:4,alignItems:"center",marginBottom:20}}>
+        {Object.entries(MAT_STAGES).map(([k,s])=>{const active=job.material_status===k;return<div key={k} style={{flex:1,padding:"10px 8px",borderRadius:6,backgroundColor:active?s.color+"18":"#18181b",border:active?`2px solid ${s.color}`:"1px solid #3f3f46",textAlign:"center",transition:"all 0.2s"}}><div style={{fontSize:16,marginBottom:2}}>{s.icon}</div><div style={{fontSize:9,fontWeight:active?700:500,color:active?s.color:"#71717a",textTransform:"uppercase"}}>{s.label}</div></div>})}
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+        {[["Material Path",MAT_PATHS[job.material_path]?.label||"Standard"],["Submittal Sent",fmtD(job.submittal_sent_date)],["Submittal Approved",fmtD(job.submittal_approved_date)],["Queued Date",fmtD(job.queued_date)],["Released Date",fmtD(job.released_date)]].map(([l,v])=><div key={l} style={{display:"flex",justifyContent:"space-between",padding:"8px 12px",borderRadius:6,backgroundColor:"#27272a"}}><span style={{fontSize:12,color:"#a1a1aa"}}>{l}</span><span style={{fontSize:12,fontWeight:600,color:v&&v!=="—"?"#e8eaed":"#3f3f46"}}>{v||"—"}</span></div>)}
+      </div>
+    </div>}
+
+    {/* Material Confirmation */}
+    {matSubTab==="confirm"&&<div>
+      <div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:24,marginBottom:16}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+          <div>
+            <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",margin:0}}>Confirm Material Selections</h3>
+            <p style={{fontSize:12,color:"#a1a1aa",margin:"4px 0 0"}}>Resolve each generic worksheet item to a specific product. Apply the standard package or select line-by-line.</p>
+          </div>
+          <div style={{display:"flex",gap:8}}>
+            <button onClick={handleApplyStandard} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #3f3f46",background:"#27272a",color:"#00d4ff",fontSize:11,fontWeight:700,cursor:"pointer"}}>Apply Standard Package</button>
+            {confirmedCount>0&&<button onClick={handleSaveConfirmations} disabled={saving} style={{padding:"6px 14px",borderRadius:6,border:"none",background:allConfirmed?"linear-gradient(135deg, #00ff88, #00d4ff)":"linear-gradient(135deg, #2563eb, #7c3aed)",color:allConfirmed?"#0f0f10":"white",fontSize:11,fontWeight:700,cursor:saving?"default":"pointer",opacity:saving?.5:1}}>{saving?"Saving...":allConfirmed?"Create Temp PO":"Save "+confirmedCount+" Confirmations"}</button>}
+          </div>
+        </div>
+
+        {/* SLA Warning */}
+        {job.created_at&&(()=>{
+          const created=new Date(job.created_at);const now=new Date();const daysSince=Math.floor((now-created)/(1000*60*60*24));
+          const daysLeft=Math.max(0,2-daysSince);
+          return daysLeft<=2&&!allConfirmed?<div style={{padding:"8px 14px",borderRadius:6,backgroundColor:daysLeft===0?"#2a1215":"#2a2006",border:`1px solid ${daysLeft===0?"#7f1d1d":"#854d0e"}`,color:daysLeft===0?"#ff3366":"#ffaa00",fontSize:12,fontWeight:600,marginBottom:16}}>
+            {daysLeft===0?"OVERDUE: Material confirmations needed ASAP":""+daysLeft+" day"+(daysLeft!==1?"s":"")+" remaining to confirm materials"}
+          </div>:null;
+        })()}
+
+        {loading?<div style={{color:"#71717a",fontSize:12}}>Loading worksheet items...</div>:
+        materialItems.length===0?<div style={{padding:24,textAlign:"center",color:"#71717a",fontSize:12}}>No material items in worksheet — upload a pricing module in Genesis first</div>:
+        <div style={{display:"flex",flexDirection:"column",gap:2}}>
+          {/* Header */}
+          <div style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr 2fr 1fr 40px",gap:8,padding:"8px 12px",borderBottom:"2px solid #27272a"}}>
+            {["Generic Item","Qty","Unit Cost","Resolve To","Manufacturer",""].map(h=><div key={h} style={{fontSize:9,fontWeight:700,color:"#71717a",textTransform:"uppercase"}}>{h}</div>)}
+          </div>
+
+          {materialItems.map(item=>{
+            const conf=confirmations[item.id];
+            const options=getOptions(item);
+            return<div key={item.id} style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr 2fr 1fr 40px",gap:8,padding:"10px 12px",borderBottom:"1px solid #1f1f23",backgroundColor:conf?.confirmed?"#0a261509":"transparent",alignItems:"center"}}>
+              <div>
+                <div style={{fontSize:12,fontWeight:600,color:"#e8eaed"}}>{item.description}</div>
+                {item.plexxis_item_code&&<div style={{fontSize:9,fontFamily:"'IBM Plex Mono',monospace",color:"#52525b"}}>{item.plexxis_item_code}</div>}
+              </div>
+              <div style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",color:"#a1a1aa"}}>{item.qty||"—"} {item.unit||""}</div>
+              <div style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",color:"#a1a1aa"}}>{item.unit_cost?"$"+Number(item.unit_cost).toFixed(2):"—"}</div>
+              <div>
+                <select value={conf?.product||""} onChange={e=>{
+                  const sel=options.find(o=>o.product===e.target.value);
+                  if(sel)handleConfirm(item.id,sel.product,sel.manufacturer);
+                }} style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #3f3f46",backgroundColor:"#27272a",color:"#e8eaed",fontSize:11,cursor:"pointer"}}>
+                  <option value="">— Select product —</option>
+                  {options.map(o=><option key={o.product} value={o.product}>{o.product}</option>)}
+                </select>
+              </div>
+              <div style={{fontSize:11,color:conf?.manufacturer?"#a1a1aa":"#3f3f46"}}>{conf?.manufacturer||"—"}</div>
+              <div style={{textAlign:"center"}}>
+                {conf?.confirmed&&<span style={{color:"#00ff88",fontSize:14}}>✓</span>}
+              </div>
+            </div>;
+          })}
+        </div>}
+      </div>
+    </div>}
+
+    {/* Temp PO View */}
+    {matSubTab==="temppo"&&<div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:24}}>
+      <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",marginBottom:4}}>Temporary Purchase Order</h3>
+      <p style={{fontSize:12,color:"#a1a1aa",margin:"0 0 16px"}}>Pending architect approval via submittal. Once approved, this becomes a real PO and pushes to Plexxis.</p>
+
+      {!tempPO?<div style={{padding:24,textAlign:"center",color:"#71717a",fontSize:12}}>
+        No Temp PO yet — confirm materials first, then a Temp PO will be auto-created.
+        <div style={{marginTop:8}}><button onClick={()=>setMatSubTab("confirm")} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #3f3f46",background:"#27272a",color:d.color,fontSize:11,fontWeight:700,cursor:"pointer"}}>Go to Material Confirmation</button></div>
+      </div>:
+      <div>
+        {/* PO Header */}
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:12,marginBottom:16}}>
+          {[
+            ["Status",tempPO.status?.toUpperCase()||"DRAFT"],
+            ["Items",tempPO.items?.length||0],
+            ["Total","$"+(tempPO.total?Number(tempPO.total).toLocaleString():"0")],
+            ["Created",fmtD(tempPO.created_at)],
+          ].map(([l,v])=><div key={l} style={{padding:12,borderRadius:6,backgroundColor:"#27272a"}}><div style={{fontSize:9,fontWeight:600,color:"#71717a",textTransform:"uppercase"}}>{l}</div><div style={{fontSize:14,fontWeight:700,color:"#e8eaed",marginTop:2}}>{v}</div></div>)}
+        </div>
+
+        {/* PO Status Badge */}
+        <div style={{display:"flex",gap:4,marginBottom:16}}>
+          {["draft","pending_submittal","submitted","approved","ordered"].map(s=>{
+            const active=tempPO.status===s;
+            const colors={draft:{c:"#71717a"},pending_submittal:{c:"#ffaa00"},submitted:{c:"#00d4ff"},approved:{c:"#00ff88"},ordered:{c:"#ff6b00"}};
+            return<div key={s} style={{flex:1,padding:"8px",borderRadius:6,backgroundColor:active?colors[s].c+"18":"#0f0f10",border:active?`2px solid ${colors[s].c}`:"1px solid #27272a",textAlign:"center"}}>
+              <div style={{fontSize:9,fontWeight:active?700:500,color:active?colors[s].c:"#52525b",textTransform:"uppercase"}}>{s.replace(/_/g,' ')}</div>
+            </div>;
+          })}
+        </div>
+
+        {/* PO Line Items */}
+        {tempPO.items&&tempPO.items.length>0&&<div>
+          <div style={{display:"grid",gridTemplateColumns:"2fr 2fr 1fr 1fr 1fr 1fr",gap:8,padding:"8px 12px",borderBottom:"2px solid #27272a"}}>
+            {["Generic Item","Resolved Product","Manufacturer","Qty","Unit Cost","Ext"].map(h=><div key={h} style={{fontSize:9,fontWeight:700,color:"#71717a",textTransform:"uppercase"}}>{h}</div>)}
+          </div>
+          {tempPO.items.map((item,i)=><div key={i} style={{display:"grid",gridTemplateColumns:"2fr 2fr 1fr 1fr 1fr 1fr",gap:8,padding:"10px 12px",borderBottom:"1px solid #1f1f23"}}>
+            <div style={{fontSize:12,color:"#a1a1aa"}}>{item.description}</div>
+            <div style={{fontSize:12,fontWeight:600,color:"#e8eaed"}}>{item.resolved_product}</div>
+            <div style={{fontSize:11,color:"#71717a"}}>{item.resolved_manufacturer}</div>
+            <div style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",color:"#a1a1aa"}}>{item.qty||"—"} {item.unit||""}</div>
+            <div style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",color:"#a1a1aa"}}>{item.unit_cost?"$"+Number(item.unit_cost).toFixed(2):"—"}</div>
+            <div style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#e8eaed"}}>${Number((item.qty||0)*(item.unit_cost||0)).toLocaleString()}</div>
+          </div>)}
+        </div>}
+
+        {/* Actions */}
+        {tempPO.status==='draft'&&<div style={{display:"flex",gap:8,marginTop:16}}>
+          <button onClick={async()=>{await apiFetch('/api/temp-po/'+job.id+'/status',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:'pending_submittal'})});const po=await apiFetch('/api/temp-po/'+job.id);setTempPO(po);}} style={{flex:1,padding:"10px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #2563eb, #7c3aed)",color:"white",fontSize:12,fontWeight:700,cursor:"pointer"}}>Submit for Approval (Generate Submittal)</button>
+        </div>}
+        {tempPO.status==='submitted'&&<div style={{display:"flex",gap:8,marginTop:16}}>
+          <button onClick={async()=>{await apiFetch('/api/temp-po/'+job.id+'/status',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:'approved'})});const po=await apiFetch('/api/temp-po/'+job.id);setTempPO(po);}} style={{flex:1,padding:"10px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #00ff88, #00d4ff)",color:"#0f0f10",fontSize:12,fontWeight:700,cursor:"pointer"}}>Mark Approved — Push to Plexxis PO</button>
+          <button onClick={async()=>{await apiFetch('/api/temp-po/'+job.id+'/status',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:'draft'})});const po=await apiFetch('/api/temp-po/'+job.id);setTempPO(po);}} style={{padding:"10px 16px",borderRadius:6,border:"1px solid #7f1d1d",background:"#18181b",color:"#ff3366",fontSize:12,fontWeight:700,cursor:"pointer"}}>Rejected — Revise</button>
+        </div>}
+        {tempPO.status==='approved'&&<div style={{padding:12,borderRadius:6,backgroundColor:"#0a2615",border:"1px solid #166534",color:"#00ff88",fontSize:12,fontWeight:600,marginTop:16,textAlign:"center"}}>PO approved and pushed to Plexxis. Materials ready to order.</div>}
+      </div>}
+    </div>}
+  </div>;
+}
+
+// ═══════════════════════════════════════════
 // SUBMITTAL TAB — AI Package Generator + Register
 // ═══════════════════════════════════════════
 function SubmittalTab({job,apiFetch,fmtD,d,docRequirements,setDocRequirements,refDocs,setRefDocs,showAddDoc,setShowAddDoc,docForm,setDocForm,docSaving,handleCreateDoc,handleUploadFile,uploading}){
@@ -3940,7 +4216,7 @@ function SubmittalTab({job,apiFetch,fmtD,d,docRequirements,setDocRequirements,re
 // ═══════════════════════════════════════════
 function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onEdit}){
   const mob=useIsMobile();
-  const[tab,setTab]=useState("genesis");
+  const[tab,setTab]=useState("overview");
   const[genesisData,setGenesisData]=useState(null);
   const[historyData,setHistoryData]=useState(null);
   const[changeOrders,setChangeOrders]=useState(null);
@@ -4154,25 +4430,9 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
 
       {tab==="submittals"&&<SubmittalTab job={job} apiFetch={apiFetch} fmtD={fmtD} d={d} docRequirements={docRequirements} setDocRequirements={setDocRequirements} refDocs={refDocs} setRefDocs={setRefDocs} showAddDoc={showAddDoc} setShowAddDoc={setShowAddDoc} docForm={docForm} setDocForm={setDocForm} docSaving={docSaving} handleCreateDoc={handleCreateDoc} handleUploadFile={handleUploadFile} uploading={uploading}/>}
 
-      {tab==="financials"&&<div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:24}}>
-        <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",marginBottom:16}}>Financials</h3>
-        {job.job_number?<div style={{fontSize:12,color:"#a1a1aa"}}>
-          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:16}}>
-            {[["Contract Value",job.contract_value],["Billed Amount",job.billed_amount],["Remaining",job.contract_value&&job.billed_amount?(Number(job.contract_value)-Number(job.billed_amount)):null]].map(([l,v])=><div key={l} style={{padding:16,borderRadius:8,border:"1px solid #27272a",textAlign:"center"}}><div style={{fontSize:10,fontWeight:600,color:"#71717a",textTransform:"uppercase",marginBottom:6}}>{l}</div><div style={{fontSize:20,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:v?"#111827":"#d1d5db"}}>{v?"$"+Number(v).toLocaleString():"—"}</div></div>)}
-          </div>
-          <div style={{marginTop:16,fontSize:11,color:"#71717a"}}>Linked to Plexxis via job number: <span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}}>{job.job_number}</span></div>
-        </div>:<div style={{padding:24,textAlign:"center",color:"#71717a",fontSize:12}}>No Plexxis job number linked — financial data unavailable</div>}
-      </div>}
+      {tab==="financials"&&<FinancialsTab job={job} apiFetch={apiFetch} fmtD={fmtD} d={d}/>}
 
-      {tab==="materials"&&<div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:24}}>
-        <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",marginBottom:16}}>Materials Pipeline</h3>
-        <div style={{display:"flex",gap:4,alignItems:"center",marginBottom:20}}>
-          {Object.entries(MAT_STAGES).map(([k,s])=>{const active=job.material_status===k;return<div key={k} style={{flex:1,padding:"10px 8px",borderRadius:6,backgroundColor:active?s.color+"18":"#18181b",border:active?`2px solid ${s.color}`:"1px solid #e5e7eb",textAlign:"center",transition:"all 0.2s"}}><div style={{fontSize:16,marginBottom:2}}>{s.icon}</div><div style={{fontSize:9,fontWeight:active?700:500,color:active?s.color:"#71717a",textTransform:"uppercase"}}>{s.label}</div></div>})}
-        </div>
-        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
-          {[["Material Path",MAT_PATHS[job.material_path]?.label||"Standard"],["Submittal Sent",fmtD(job.submittal_sent_date)],["Submittal Approved",fmtD(job.submittal_approved_date)],["Queued Date",fmtD(job.queued_date)],["Released Date",fmtD(job.released_date)]].map(([l,v])=><div key={l} style={{display:"flex",justifyContent:"space-between",padding:"8px 12px",borderRadius:6,backgroundColor:"#27272a"}}><span style={{fontSize:12,color:"#a1a1aa"}}>{l}</span><span style={{fontSize:12,fontWeight:600,color:v&&v!=="—"?"#111827":"#d1d5db"}}>{v||"—"}</span></div>)}
-        </div>
-      </div>}
+      {tab==="materials"&&<MaterialsTab job={job} apiFetch={apiFetch} fmtD={fmtD} d={d}/>}
 
       {tab==="genesis"&&<div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:24}}>
         <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",marginBottom:16}}>Genesis Onboarding</h3>

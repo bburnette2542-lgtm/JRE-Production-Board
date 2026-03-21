@@ -101,6 +101,7 @@ app.use(require('./routes/bids')({ ...deps, initGenesisSteps: _initGenesisSteps 
 app.use(require('./routes/genesis')({ ...deps, initGenesisSteps: _initGenesisSteps }));
 app.use(require('./routes/tm-tickets')(deps));
 app.use(require('./routes/submittals')(deps));
+app.use(require('./routes/temp-po')(deps));
 app.use(require('./routes/grades')(deps));
 
 // ── SPA FALLBACK ──
