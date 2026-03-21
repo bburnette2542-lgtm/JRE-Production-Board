@@ -10,7 +10,8 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
     if (role === 'admin' || role === 'office') {
       jobs = stmts.getAllJobs.all();
     } else {
-      jobs = stmts.getAllJobsForUser.all(req.user.id, req.user.display_name, req.user.display_name);
+      const dn = req.user.display_name;
+      jobs = stmts.getAllJobsForUser.all(req.user.id, dn, dn, dn, dn);
     }
     const result = jobs.map(j => {
       if (j.division === 'Package Project') {
