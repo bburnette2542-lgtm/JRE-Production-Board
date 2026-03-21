@@ -662,7 +662,8 @@ const stmts = {
   removeAllJobUsers: db.prepare('DELETE FROM job_users WHERE job_id = ?'),
   getAllJobsForUser: db.prepare(`SELECT DISTINCT j.* FROM jobs j
     LEFT JOIN job_users ju ON j.id = ju.job_id
-    WHERE (ju.user_id = ? OR j.pm = ? OR j.site_super = ?) AND j.parent_id IS NULL
+    LEFT JOIN jobs scope ON scope.parent_id = j.id
+    WHERE (ju.user_id = ? OR j.pm = ? OR j.site_super = ? OR scope.pm = ? OR scope.site_super = ?) AND j.parent_id IS NULL
     ORDER BY CASE j.status WHEN 'delayed' THEN 0 WHEN 'active' THEN 1 WHEN 'demobilizing' THEN 2 WHEN 'pending' THEN 3 WHEN 'done' THEN 4 END, j.name`),
 
   getStagedJobs: db.prepare(`SELECT * FROM jobs WHERE material_status IN ('staged','received','ordered') AND status IN ('active','pending','delayed','demobilizing') ORDER BY division, name`),
