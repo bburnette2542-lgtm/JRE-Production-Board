@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const multer = require('multer');
+const catalog = require('../submittal-catalog');
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
 
@@ -540,6 +541,155 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
   });
 
   // ═══════════════════════════════════════════════════════════
+  // SUBMITTAL CATALOG — Product recommendations & smart generate
+  // ═══════════════════════════════════════════════════════════
+
+  // GET /api/submittal-catalog — full catalog, optionally filtered by division
+  router.get('/api/submittal-catalog', requireAuth, (req, res) => {
+    try {
+      const { division } = req.query;
+      const products = division ? catalog.getCatalogForDivision(division) : catalog.BASE_GUIDELINES;
+      // Group by category
+      const grouped = {};
+      for (const p of products) {
+        const cat = p.category || 'Other';
+        if (!grouped[cat]) grouped[cat] = [];
+        grouped[cat].push(p);
+      }
+      res.json({ products, grouped, count: products.length });
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  // GET /api/submittal-catalog/:jobId/recommend — smart product recommendations for a job
+  router.get('/api/submittal-catalog/:jobId/recommend', requireAuth, (req, res) => {
+    try {
+      const jobId = parseInt(req.params.jobId);
+      const job = stmts.getJobById.get(jobId);
+      if (!job) return res.status(404).json({ error: 'Job not found' });
+
+      // Gather all context
+      const worksheetItems = stmts.getWorksheetItems.all(jobId);
+
+      // Get scope notes from genesis intake
+      let scopeNotes = '';
+      try {
+        const intake = db.prepare('SELECT scope_notes, gc_name FROM genesis_intake WHERE job_id = ? ORDER BY id DESC LIMIT 1').get(jobId);
+        if (intake) scopeNotes = intake.scope_notes || '';
+      } catch {}
+
+      // Get spec text from query or job docs
+      const specText = req.query.spec_text || '';
+
+      const recommendation = catalog.buildRecommendation({
+        division: job.division,
+        scopeNotes,
+        specText,
+        worksheetItems,
+      });
+
+      res.json({
+        job_id: jobId,
+        division: job.division,
+        job_name: job.name,
+        ...recommendation,
+        worksheet_material_count: worksheetItems.filter(w => w.expense_type === 'Material' || w.tab === 'MAT').length,
+        has_genesis_data: !!scopeNotes,
+      });
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  // POST /api/submittals/:jobId/smart-generate — generate from catalog + worksheet + uploaded docs
+  // This is the upgraded generate that uses real product data instead of AI guessing
+  router.post('/api/submittals/:jobId/smart-generate', requireAuth, upload.array('files', 10), async (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    const job = stmts.getJobById.get(jobId);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+
+    if (!process.env.ANTHROPIC_API_KEY) {
+      return res.status(503).json({ error: 'AI not configured — set ANTHROPIC_API_KEY' });
+    }
+
+    const { title, spec_section, selected_products } = req.body;
+    if (!title) return res.status(400).json({ error: 'title is required' });
+
+    // Build source docs from uploaded files (optional for smart generate)
+    const sourceDocs = [];
+    if (req.files && req.files.length > 0) {
+      for (const file of req.files) {
+        sourceDocs.push({
+          name: file.originalname,
+          mime_type: file.mimetype,
+          size: file.size,
+          data: file.buffer.toString('base64'),
+        });
+      }
+    }
+
+    // Parse selected products (PM picks from catalog)
+    let selectedProducts = [];
+    try {
+      selectedProducts = selected_products ? JSON.parse(selected_products) : [];
+    } catch {}
+
+    // Get worksheet items for this job
+    const worksheetItems = stmts.getWorksheetItems.all(jobId);
+
+    // Get genesis data
+    let genesisData = null;
+    try {
+      genesisData = db.prepare('SELECT * FROM genesis_intake WHERE job_id = ? ORDER BY id DESC LIMIT 1').get(jobId);
+    } catch {}
+
+    // If no products selected, auto-recommend
+    let catalogProducts;
+    if (selectedProducts.length > 0) {
+      // Use PM's selections from catalog
+      catalogProducts = selectedProducts.map(name =>
+        catalog.BASE_GUIDELINES.find(g => g.product === name)
+      ).filter(Boolean);
+    } else {
+      // Auto-recommend based on division + worksheet + scope
+      const rec = catalog.buildRecommendation({
+        division: job.division,
+        scopeNotes: genesisData ? genesisData.scope_notes : '',
+        specText: spec_section || '',
+        worksheetItems,
+      });
+      catalogProducts = rec.recommended;
+    }
+
+    // Create package record
+    const sourceDocsMetadata = sourceDocs.map(d => ({ name: d.name, mime_type: d.mime_type, size: d.size }));
+    const pkgId = stmts.createSubmittalPackage.run({
+      job_id: jobId,
+      title,
+      spec_section: spec_section || null,
+      status: 'generating',
+      source_docs: JSON.stringify(sourceDocsMetadata),
+      generated_package: null,
+      cover_sheet: null,
+      compliance_matrix: null,
+      product_data: null,
+      ai_model: 'claude-sonnet-4-20250514',
+      generated_by: req.user.display_name,
+      generated_at: null,
+    }).lastInsertRowid;
+
+    res.json({ id: Number(pkgId), status: 'generating', message: 'Smart submittal generation started', products_used: catalogProducts.length });
+
+    // Background generation with catalog + worksheet context
+    smartGenerateAsync(pkgId, job, title, spec_section, sourceDocs, catalogProducts, worksheetItems, genesisData).catch(err => {
+      console.error('Smart submittal generation error:', err.message);
+      db.prepare('UPDATE submittal_packages SET status = ?, generated_package = ?, updated_at = datetime(\'now\') WHERE id = ?')
+        .run('error', JSON.stringify({ error: err.message }), pkgId);
+    });
+  });
+
+  // ═══════════════════════════════════════════════════════════
   // AI GENERATION — Background processor
   // ═══════════════════════════════════════════════════════════
 
@@ -633,6 +783,125 @@ Return ONLY valid JSON in this exact format (no markdown, no preamble):
     const result = JSON.parse(clean);
 
     // Store the generated package
+    db.prepare(`UPDATE submittal_packages SET
+      status = 'draft',
+      generated_package = ?,
+      cover_sheet = ?,
+      compliance_matrix = ?,
+      product_data = ?,
+      generated_at = datetime('now'),
+      updated_at = datetime('now')
+    WHERE id = ?`).run(
+      result.narrative || '',
+      JSON.stringify(result.cover_sheet || {}),
+      JSON.stringify(result.compliance_matrix || []),
+      JSON.stringify(result.product_data || []),
+      pkgId,
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // SMART GENERATION — Uses catalog + worksheet + genesis data
+  // ═══════════════════════════════════════════════════════════
+
+  async function smartGenerateAsync(pkgId, job, title, specSection, sourceDocs, catalogProducts, worksheetItems, genesisData) {
+    const Anthropic = require('@anthropic-ai/sdk');
+    const client = new Anthropic();
+
+    const contentBlocks = [];
+
+    // Add uploaded documents
+    for (const doc of sourceDocs) {
+      const supportedDocTypes = ['application/pdf', 'image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+      if (supportedDocTypes.includes(doc.mime_type)) {
+        contentBlocks.push({
+          type: 'document',
+          source: { type: 'base64', media_type: doc.mime_type, data: doc.data },
+        });
+      }
+      contentBlocks.push({
+        type: 'text',
+        text: `[Uploaded file: ${doc.name} (${doc.mime_type}, ${Math.round(doc.size / 1024)}KB)]`,
+      });
+    }
+
+    // Build the catalog context
+    const catalogContext = catalog.formatCatalogForPrompt(catalogProducts);
+    const worksheetContext = catalog.formatWorksheetForPrompt(worksheetItems);
+
+    // Genesis context
+    let genesisContext = '';
+    if (genesisData) {
+      genesisContext = '\n\nCONTRACT DATA (from Genesis intake):';
+      if (genesisData.gc_name) genesisContext += `\n- General Contractor: ${genesisData.gc_name}`;
+      if (genesisData.gc_contact_name) genesisContext += `\n- GC Contact: ${genesisData.gc_contact_name}`;
+      if (genesisData.scope_notes) genesisContext += `\n- Scope: ${genesisData.scope_notes}`;
+      if (genesisData.contract_value) genesisContext += `\n- Contract Value: $${Number(genesisData.contract_value).toLocaleString()}`;
+      if (genesisData.location) genesisContext += `\n- Location: ${genesisData.location}`;
+    }
+
+    // Reference library for style
+    const libraryDocs = stmts.getLibraryDocs.all();
+    const libraryContext = libraryDocs.length > 0
+      ? `\n\nREFERENCE LIBRARY: ${libraryDocs.length} past submittal packages available. Match their professional format.`
+      : '';
+
+    contentBlocks.push({
+      type: 'text',
+      text: `You are a construction submittal package generator for James River Exteriors (JRE), a specialty subcontractor in masonry, stone, siding, EIFS/stucco, and joint sealants.
+
+PROJECT CONTEXT:
+- Job: ${job.name}
+- Division: ${job.division}
+- Location: ${job.location || 'Not specified'}
+- PM: ${job.pm}
+- Job Number: ${job.job_number || 'Not assigned'}
+${specSection ? `- Spec Section: ${specSection}` : ''}
+${genesisContext}
+${catalogContext}
+${worksheetContext}
+${libraryContext}
+
+TASK: Generate a professional submittal package for "${title}".
+
+CRITICAL: You MUST use the products from the JRE PRODUCT CATALOG above as the primary materials. These are the actual products JRE installs. Do NOT substitute generic products or guess manufacturers. If the job material list includes specific quantities, reference those quantities.
+
+The package must include:
+
+1. COVER_SHEET — JSON object:
+   - project_name, project_location, submittal_title, spec_section, submittal_number, date,
+   - contractor (always "James River Exteriors"), contractor_address, contractor_contact (PM name),
+   - gc_name, architect, description (2-3 sentence summary), job_number
+
+2. COMPLIANCE_MATRIX — JSON array of objects:
+   - spec_requirement, product_proposed (use EXACT product names from catalog),
+   - manufacturer (use EXACT manufacturer from catalog), compliant ("yes"/"partial"/"no"), notes
+
+3. PRODUCT_DATA — JSON array of objects:
+   - product_name (from catalog), manufacturer (from catalog), model_number,
+   - description, key_properties (array), standards_compliance (use standards from catalog), installation_notes
+
+4. NARRATIVE — Professional submittal narrative (2-4 paragraphs) referencing the specific products from the catalog.
+
+Return ONLY valid JSON:
+{
+  "cover_sheet": { ... },
+  "compliance_matrix": [ ... ],
+  "product_data": [ ... ],
+  "narrative": "..."
+}`,
+    });
+
+    const response = await client.messages.create({
+      model: 'claude-sonnet-4-20250514',
+      max_tokens: 8000,
+      messages: [{ role: 'user', content: contentBlocks }],
+    });
+
+    const text = response.content.map(b => b.text || '').join('');
+    const clean = text.replace(/```json|```/g, '').trim();
+    const result = JSON.parse(clean);
+
     db.prepare(`UPDATE submittal_packages SET
       status = 'draft',
       generated_package = ?,
