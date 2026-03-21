@@ -105,7 +105,13 @@ function getMatStageIndex(ms,path){
   const idx=flow.indexOf(ms||'not_started');return{idx:Math.max(idx,0),total:flow.length-1};
 }
 function gradeJob(job){
-  if(!job||job.status==='archived')return{score:0,grade:'—',factors:[]};
+  if(!job||job.status==='archived')return{score:0,grade:'—',factors:[],summary:''};
+  // Use cached AI grade if available
+  if(job.grade_score!==null&&job.grade_score!==undefined&&job.grade_letter){
+    const g=job.grade_letter;const cfg=GRADE_CFG[g]||GRADE_CFG['C'];
+    return{score:job.grade_score,grade:g,factors:JSON.parse(job.grade_factors||'[]'),summary:job.grade_summary||'',cfg,ai:true,updated:job.grade_updated_at};
+  }
+  // Fallback: formula-based grading
   const now=today();const factors=[];let score=0;
   const start=parseDate(job.start_date),end=parseDate(job.end_date);
   const totalDays=Math.max(diffDays(start,end),1);
@@ -195,23 +201,32 @@ function gradeJob(job){
   return{score:Math.round(score),grade,factors,cfg:GRADE_CFG[grade]};
 }
 
-function GradeBadge({job,size,showTooltip}){
-  const{score,grade,factors,cfg}=gradeJob(job);
+function GradeBadge({job,size,showTooltip,onRegrade}){
+  const gradeData=gradeJob(job);
+  const{score,grade,factors,cfg,summary,ai,updated}=gradeData;
   if(grade==='—')return null;
   const sz=size||'sm';
   const dim=sz==='lg'?{w:36,h:36,fs:15,ring:3}:sz==='md'?{w:28,h:28,fs:12,ring:2}:{w:22,h:22,fs:10,ring:2};
   const[tip,setTip]=useState(false);
   return(<div style={{position:'relative',display:'inline-flex'}} onMouseEnter={()=>showTooltip!==false&&setTip(true)} onMouseLeave={()=>setTip(false)}>
     <div style={{width:dim.w,height:dim.h,borderRadius:'50%',border:`${dim.ring}px solid ${cfg.color}`,display:'flex',alignItems:'center',justifyContent:'center',fontFamily:"'Orbitron',sans-serif",fontSize:dim.fs,fontWeight:700,color:cfg.color,boxShadow:`0 0 10px ${cfg.glow}, inset 0 0 6px ${cfg.glow}`,background:'#09090b',letterSpacing:'-0.02em',cursor:'default'}}>{grade}</div>
-    {tip&&<div style={{position:'absolute',bottom:'calc(100% + 8px)',left:'50%',transform:'translateX(-50%)',background:'#18181b',border:'1px solid #27272a',borderRadius:8,padding:'10px 14px',zIndex:999,minWidth:220,boxShadow:'0 8px 24px rgba(0,0,0,0.5)'}}>
-      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}>
+    {tip&&<div style={{position:'absolute',bottom:'calc(100% + 8px)',left:'50%',transform:'translateX(-50%)',background:'#18181b',border:'1px solid #27272a',borderRadius:8,padding:'12px 14px',zIndex:999,minWidth:260,maxWidth:320,boxShadow:'0 8px 24px rgba(0,0,0,0.5)'}}>
+      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:6}}>
         <span style={{fontFamily:"'Orbitron',sans-serif",fontSize:14,fontWeight:700,color:cfg.color,textShadow:`0 0 8px ${cfg.glow}`}}>{grade}</span>
         <span style={{fontSize:11,color:'#71717a'}}>{score}/100 — {cfg.label}</span>
       </div>
-      {factors.map((f,i)=><div key={i} style={{display:'flex',justifyContent:'space-between',alignItems:'center',fontSize:10,color:f.pts>=f.max*0.7?'#00ff88':f.pts>=f.max*0.4?'#ffaa00':'#ff3366',marginBottom:3}}>
-        <span style={{color:'#a1a1aa',maxWidth:160}}>{f.label}</span>
-        <span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}}>{f.pts}/{f.max}</span>
+      {ai&&<div style={{fontSize:9,color:'#00d4ff',marginBottom:6,display:'flex',alignItems:'center',gap:4}}>
+        <span style={{opacity:0.7}}>◆</span> AI-graded{updated?' · '+timeAgo(updated):''}
+      </div>}
+      {summary&&<div style={{fontSize:10,color:'#a1a1aa',marginBottom:8,padding:'6px 8px',background:'#0d0d10',borderRadius:5,border:'1px solid #27272a',lineHeight:1.4,fontStyle:'italic'}}>{summary}</div>}
+      {factors.map((f,i)=><div key={i} style={{marginBottom:4}}>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',fontSize:10}}>
+          <span style={{color:'#e8eaed',fontWeight:600}}>{f.label}</span>
+          <span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:f.pts>=f.max*0.7?'#00ff88':f.pts>=f.max*0.4?'#ffaa00':'#ff3366'}}>{f.pts}/{f.max}</span>
+        </div>
+        {f.detail&&<div style={{fontSize:9,color:'#4a5a6a',marginTop:1}}>{f.detail}</div>}
       </div>)}
+      {onRegrade&&<button onClick={e=>{e.stopPropagation();onRegrade()}} style={{marginTop:6,width:'100%',padding:'4px',borderRadius:4,border:'1px solid #00d4ff22',background:'#00d4ff08',color:'#00d4ff',fontSize:9,fontWeight:600,cursor:'pointer',fontFamily:"'Rajdhani',sans-serif"}}>◆ Regrade with AI</button>}
       <div style={{position:'absolute',bottom:-5,left:'50%',transform:'translateX(-50%) rotate(45deg)',width:10,height:10,background:'#18181b',borderRight:'1px solid #27272a',borderBottom:'1px solid #27272a'}}/>
     </div>}
   </div>);
@@ -485,7 +500,7 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
             </div>
           </div>
           <div style={{display:"flex",alignItems:"center",gap:8}}>
-            <GradeBadge job={job} size="lg"/>
+            <GradeBadge job={job} size="lg" onRegrade={async()=>{try{const r=await apiFetch('/api/jobs/'+job.id+'/grade',{method:'POST'});job.grade_score=r.score;job.grade_letter=r.grade;job.grade_factors=JSON.stringify(r.factors);job.grade_summary=r.summary;job.grade_updated_at=new Date().toISOString();refreshJobs()}catch(e){alert('Grade failed: '+e.message)}}}/>
             <button onClick={()=>{onClose();onOpenPortal&&onOpenPortal(job)}} style={{padding:"5px 12px",borderRadius:5,border:"1px solid #00d4ff33",background:"#0a1628",color:"#00d4ff",fontSize:10,fontWeight:700,cursor:"pointer",whiteSpace:"nowrap",letterSpacing:"0.02em"}}>Open Portal →</button>
             <button onClick={onClose} style={{background:"none",border:"none",fontSize:22,cursor:"pointer",color:"#71717a",padding:0,lineHeight:1}}>×</button>
           </div>
@@ -646,7 +661,7 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
 }
 
 // ── Job Card ──
-function JobCard({job,onToggle,canEdit,refData}){
+function JobCard({job,onToggle,canEdit,refData,viewMode}){
   const d=DIVISIONS[job.division]||{color:"#a1a1aa",bg:"#18181b"};
   const isPkg=job.division==="Package Project";
   const scopes=job.scopes||[];
@@ -679,8 +694,8 @@ function JobCard({job,onToggle,canEdit,refData}){
         <span><span style={{color:"#71717a"}}>PM </span><strong>{job.pm}</strong></span>
         <span><span style={{color:"#71717a"}}>Super </span><strong>{job.site_super||"TBD"}</strong></span>
       </div>
-      {/* Material pipeline badge */}
-      {job.material_status&&job.material_status!=='not_started'&&(()=>{const ms=MAT_STAGES[job.material_status]||MAT_STAGES.not_started;return<div style={{marginBottom:6}}><span style={{fontSize:9,fontWeight:700,padding:"2px 7px",borderRadius:4,backgroundColor:ms.bg,color:ms.color,textTransform:"uppercase",letterSpacing:"0.04em",border:`1px solid ${ms.color}33`}}>MAT: {ms.short}</span></div>})()}
+      {/* Material pipeline badge — hidden on status board */}
+      {viewMode!=='board'&&job.material_status&&job.material_status!=='not_started'&&(()=>{const ms=MAT_STAGES[job.material_status]||MAT_STAGES.not_started;return<div style={{marginBottom:6}}><span style={{fontSize:9,fontWeight:700,padding:"2px 7px",borderRadius:4,backgroundColor:ms.bg,color:ms.color,textTransform:"uppercase",letterSpacing:"0.04em",border:`1px solid ${ms.color}33`}}>MAT: {ms.short}</span></div>})()}
       {job.next_milestone&&!isPkg&&(
         <div style={{fontSize:11,padding:"5px 8px",borderRadius:5,backgroundColor:"#27272a",border:"1px solid #27272a",color:"#a1a1aa",display:"flex",alignItems:"center",gap:4}}>
           <span style={{color:"#ffaa00",fontSize:12}}>→</span>{job.next_milestone}
@@ -3714,7 +3729,7 @@ function SubmittalTab({job,apiFetch,fmtD,d,docRequirements,setDocRequirements,re
 // JOB PORTAL VIEW — Full-page job detail
 // ═══════════════════════════════════════════
 function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs}){
-  const[tab,setTab]=useState("overview");
+  const[tab,setTab]=useState("genesis");
   const[genesisData,setGenesisData]=useState(null);
   const[historyData,setHistoryData]=useState(null);
   const[changeOrders,setChangeOrders]=useState(null);
@@ -3876,7 +3891,7 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs}){
           {/* Quick Stats */}
           <div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:20}}>
             <h3 style={{fontSize:13,fontWeight:700,color:"#e8eaed",marginBottom:14}}>Quick Stats</h3>
-            {[["Contract Value",job.contract_value?"$"+Number(job.contract_value).toLocaleString():"—"],["Billed",job.billed_amount?"$"+Number(job.billed_amount).toLocaleString():"—"],["Material Status",job.material_status?MAT_STAGES[job.material_status]?.label||job.material_status:"Not Started"],["Created",fmtD(job.created_at)]].map(([l,v])=><div key={l} style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid #27272a"}}><span style={{fontSize:12,color:"#a1a1aa"}}>{l}</span><span style={{fontSize:12,fontWeight:600,color:"#e8eaed"}}>{v}</span></div>)}
+            {(()=>{const cv=genesisData?.intake?.contract_value||job.contract_value;const ms=job.material_status;return[["Contract Value",cv?"$"+Number(cv).toLocaleString():"—"],["Material Status",ms?MAT_STAGES[ms]?.label||ms:"Not Started"],["Progress",(job.progress||0)+"%"],["Timeline",dur>0?elapsed+" of "+dur+" days ("+pct+"%)":"—"]].map(([l,v])=><div key={l} style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid #27272a"}}><span style={{fontSize:12,color:"#a1a1aa"}}>{l}</span><span style={{fontSize:12,fontWeight:600,color:"#e8eaed"}}>{v}</span></div>)})()}
           </div>
           {/* Contacts Preview */}
           <div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:20}}>
@@ -3987,7 +4002,7 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs}){
 // ═══════════════════════════════════════════
 // ACTION DASHBOARD — Default landing page
 // ═══════════════════════════════════════════
-function ActionDashboard({jobs,onSelectJob,refData}){
+function ActionDashboard({jobs,onSelectJob,refData,apiFetch,user,refreshJobs}){
   const now=today();
 
   // Buckets
@@ -4023,11 +4038,12 @@ function ActionDashboard({jobs,onSelectJob,refData}){
         <div style={{width:44,height:44,borderRadius:'50%',border:`3px solid ${avgCfg.color}`,display:'flex',alignItems:'center',justifyContent:'center',fontFamily:"'Orbitron',sans-serif",fontSize:17,fontWeight:700,color:avgCfg.color,boxShadow:`0 0 14px ${avgCfg.glow}, inset 0 0 8px ${avgCfg.glow}`,background:'#09090b'}}>{avgGrade}</div>
         <div><div style={{fontSize:11,fontWeight:700,color:'#e8eaed',fontFamily:"'Rajdhani',sans-serif",letterSpacing:'0.04em'}}>FLEET GRADE</div><div style={{fontSize:9,color:'#4a5a6a'}}>{avgScore}/100 avg across {allGradeable.length} jobs</div></div>
       </div>
-      <div style={{flex:1,display:'flex',gap:6,justifyContent:'flex-end',flexWrap:'wrap'}}>
+      <div style={{flex:1,display:'flex',gap:6,justifyContent:'flex-end',flexWrap:'wrap',alignItems:'center'}}>
         {gradeOrder.filter(g=>gradeDistro[g]).map(g=>{const c=GRADE_CFG[g];return<div key={g} style={{display:'flex',alignItems:'center',gap:4,padding:'3px 8px',borderRadius:5,border:`1px solid ${c.color}22`,background:`${c.color}08`}}>
           <span style={{fontFamily:"'Orbitron',sans-serif",fontSize:11,fontWeight:700,color:c.color}}>{g}</span>
           <span style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:11,fontWeight:600,color:'#71717a'}}>{gradeDistro[g]}</span>
         </div>})}
+        {user&&user.role==='admin'&&apiFetch&&<button onClick={async()=>{try{const r=await apiFetch('/api/jobs/grade-all',{method:'POST'});alert(`Grading ${r.queued} jobs in background — refresh in ~30s`);setTimeout(refreshJobs,15000)}catch(e){alert('Failed: '+e.message)}}} style={{padding:'4px 10px',borderRadius:5,border:'1px solid #00d4ff22',background:'#00d4ff08',color:'#00d4ff',fontSize:10,fontWeight:600,cursor:'pointer',fontFamily:"'Rajdhani',sans-serif",whiteSpace:'nowrap'}}>◆ AI Grade All</button>}
       </div>
     </div>
     <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:16,marginBottom:24}}>
@@ -4262,11 +4278,11 @@ function Dashboard(){
 
     {/* ═══════ VIEWS ═══════ */}
     <div style={{padding:"16px 24px 32px"}}>
-      {view==="dashboard"&&<ActionDashboard jobs={filtered} onSelectJob={j=>setPortalJob(j)} refData={refData}/>}
+      {view==="dashboard"&&<ActionDashboard jobs={filtered} onSelectJob={j=>setPortalJob(j)} refData={refData} apiFetch={apiFetch} user={user} refreshJobs={refreshJobs}/>}
       {view==="board"&&<div style={{display:"grid",gridTemplateColumns:"repeat(2,1fr)",gap:18,alignItems:"start"}}>
         {BOARD_COLUMNS.map((statuses,ci)=>{const primary=STATUS_CFG[statuses[0]];const colJobs=statuses.flatMap(s=>byStatus[s]||[]);const colLabel=statuses.length>1?statuses.map(s=>STATUS_CFG[s].label).join(" / "):primary.label;
           return<div key={ci}><div style={{display:"flex",alignItems:"center",gap:8,marginBottom:14,padding:"12px 16px",backgroundColor:primary.bg,borderRadius:10,border:`1px solid ${primary.border}`,boxShadow:`0 0 12px ${primary.color}15, inset 0 1px 0 ${primary.color}10`}}><span style={{fontSize:15}}>{primary.icon}</span><span style={{fontSize:13,fontWeight:700,color:primary.color,fontFamily:"'Orbitron',sans-serif",letterSpacing:"0.06em",textShadow:`0 0 8px ${primary.color}44`}}>{colLabel}</span><span style={{marginLeft:"auto",fontSize:18,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:primary.color,textShadow:`0 0 10px ${primary.color}44`}}>{colJobs.length}</span></div>
-            <div style={{display:"flex",flexDirection:"column",gap:8}}>{colJobs.map(j=><JobCard key={j.id} job={j} onToggle={()=>setDrawerJob(j)} canEdit={canEditJob(j)} refData={refData}/>)}{!colJobs.length&&<div style={{padding:20,textAlign:"center",fontSize:12,color:"#71717a",fontStyle:"italic"}}>No jobs</div>}</div></div>})}
+            <div style={{display:"flex",flexDirection:"column",gap:8}}>{colJobs.map(j=><JobCard key={j.id} job={j} onToggle={()=>setDrawerJob(j)} canEdit={canEditJob(j)} refData={refData} viewMode="board"/>)}{!colJobs.length&&<div style={{padding:20,textAlign:"center",fontSize:12,color:"#71717a",fontStyle:"italic"}}>No jobs</div>}</div></div>})}
       </div>}
 
       {view==="calendar"&&<CalendarView jobs={filtered} calMode={calMode} setCalMode={setCalMode}/>}
