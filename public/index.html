@@ -3481,7 +3481,7 @@ function FinancialsTab({job,apiFetch,fmtD,d}){
       apiFetch('/api/worksheet/'+job.id+'/summary').catch(()=>null),
       apiFetch('/api/genesis/'+job.id+'/intake').catch(()=>null),
     ]).then(([ws,gi])=>{
-      setWsData(ws);setIntake(gi);setLoading(false);
+      setWsData(ws);setIntake(gi?.intake||gi||null);setLoading(false);
     });
   },[job.id]);
 
@@ -3617,7 +3617,7 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
     {matSubTab==="pipeline"&&<div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:24}}>
       <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",marginBottom:16}}>Materials Pipeline</h3>
       <div style={{display:"flex",gap:4,alignItems:"center",marginBottom:20}}>
-        {Object.entries(MAT_STAGES).map(([k,s])=>{const active=job.material_status===k;return<div key={k} style={{flex:1,padding:"10px 8px",borderRadius:6,backgroundColor:active?s.color+"18":"#18181b",border:active?`2px solid ${s.color}`:"1px solid #3f3f46",textAlign:"center",transition:"all 0.2s"}}><div style={{fontSize:16,marginBottom:2}}>{s.icon}</div><div style={{fontSize:9,fontWeight:active?700:500,color:active?s.color:"#71717a",textTransform:"uppercase"}}>{s.label}</div></div>})}
+        {Object.entries(MAT_STAGES).map(([k,s])=>{const active=job.material_status===k;return<div key={k} style={{flex:1,padding:"10px 8px",borderRadius:6,backgroundColor:active?s.color+"18":"#18181b",border:active?`2px solid ${s.color}`:"1px solid #3f3f46",textAlign:"center",transition:"all 0.2s"}}><div style={{fontSize:9,fontWeight:active?700:500,color:active?s.color:"#71717a",textTransform:"uppercase"}}>{s.short}</div></div>})}
       </div>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
         {[["Material Path",MAT_PATHS[job.material_path]?.label||"Standard"],["Submittal Sent",fmtD(job.submittal_sent_date)],["Submittal Approved",fmtD(job.submittal_approved_date)],["Queued Date",fmtD(job.queued_date)],["Released Date",fmtD(job.released_date)]].map(([l,v])=><div key={l} style={{display:"flex",justifyContent:"space-between",padding:"8px 12px",borderRadius:6,backgroundColor:"#27272a"}}><span style={{fontSize:12,color:"#a1a1aa"}}>{l}</span><span style={{fontSize:12,fontWeight:600,color:v&&v!=="—"?"#e8eaed":"#3f3f46"}}>{v||"—"}</span></div>)}
