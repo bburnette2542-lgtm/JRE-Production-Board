@@ -398,5 +398,94 @@ module.exports = function ({ db, stmts, safeError, requireAuth, IS_PROD, getPlex
     }
   });
 
+  // ── Job Document Requirements (submittals, RFIs, permits) ──
+  router.get('/api/plexxis/job-doc-requirements/:jobNumber', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const reqs = await plexxis.getJobDocumentRequirements(req.params.jobNumber);
+      res.json(reqs);
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  // ── Create/Update Job Document Requirements ──
+  router.post('/api/plexxis/job-doc-requirements', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const result = await plexxis.jobDocRequirementsUpsert(req.body);
+      res.json(result);
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  // ── Upload Reference Document (base64, max 10MB) ──
+  router.post('/api/plexxis/upload-reference-document', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const { job_id, job_number, file_data, reference_date, file_name, description, document_type, ref_doc_type_id, job_doc_id } = req.body;
+      if (!file_data || !reference_date) {
+        return res.status(400).json({ error: 'file_data and reference_date are required' });
+      }
+      if (!job_id && !job_number) {
+        return res.status(400).json({ error: 'job_id or job_number is required' });
+      }
+      const result = await plexxis.jobReferenceDocumentUpload({
+        job_id: job_id || undefined,
+        job_number: job_number || undefined,
+        file_data,
+        reference_date,
+        file_name: file_name || undefined,
+        description: description || undefined,
+        document_type: document_type || undefined,
+        ref_doc_type_id: ref_doc_type_id || undefined,
+        job_doc_id: job_doc_id || undefined,
+      });
+      res.json(result);
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  // ── Reference Document Types ──
+  router.get('/api/plexxis/reference-doc-types', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const types = await plexxis.getReferenceDocumentTypes();
+      res.json(types);
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  // ── Job Reference Documents (uploaded files) ──
+  router.get('/api/plexxis/job-reference-docs/:jobNumber', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const docs = await plexxis.getJobReferenceDocuments(req.params.jobNumber);
+      res.json(docs);
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  // ── Contracts (Change Orders) ──
+  router.get('/api/plexxis/job-contracts/:jobNumber', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const contracts = await plexxis.getJobContracts(req.params.jobNumber);
+      res.json(contracts);
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
   return router;
 };
