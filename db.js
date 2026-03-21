@@ -329,6 +329,20 @@ db.exec(`
   );
 `);
 
+// ═══════════════════════════════════════════
+// ROLE-BASED JOB VISIBILITY: job_users join table
+// ═══════════════════════════════════════════
+db.exec(`
+  CREATE TABLE IF NOT EXISTS job_users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    assigned_by INTEGER REFERENCES users(id),
+    assigned_at TEXT DEFAULT (datetime('now')),
+    UNIQUE(job_id, user_id)
+  );
+`);
+
 // Migrations for existing DBs
 function addCol(t,c,ty){const cols=db.prepare(`PRAGMA table_info(${t})`).all();if(!cols.find(x=>x.name===c)){db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${ty}`);console.log(`  Migrated: ${t}.${c}`);}}
 addCol('jobs','site_super','TEXT');
@@ -639,6 +653,17 @@ const stmts = {
   deleteWorksheetItems: db.prepare('DELETE FROM job_worksheet_items WHERE job_id = ?'),
   getWorksheetSummary: db.prepare(`SELECT cost_code, tab, expense_type, COUNT(*) as line_count, SUM(extended_cost) as total_cost, SUM(COALESCE(cost_with_tax, extended_cost)) as total_with_tax FROM job_worksheet_items WHERE job_id = ? GROUP BY cost_code, tab ORDER BY cost_code, tab`),
   getWorksheetOverview: db.prepare(`SELECT w.job_id, j.name as job_name, j.division, j.pm, j.status, j.job_number, b.event_id as bid_event_id, b.result as bid_result, COUNT(*) as line_count, SUM(w.extended_cost) as total_cost, MAX(w.created_at) as last_updated FROM job_worksheet_items w JOIN jobs j ON w.job_id=j.id LEFT JOIN bids b ON b.linked_job_id=j.id GROUP BY w.job_id ORDER BY MAX(w.created_at) DESC`),
+
+  // ═══ JOB USERS (role-based visibility) ═══
+  getJobUsers: db.prepare('SELECT ju.*, u.display_name, u.username, u.role FROM job_users ju JOIN users u ON ju.user_id = u.id WHERE ju.job_id = ? ORDER BY u.display_name'),
+  getUserJobs: db.prepare('SELECT DISTINCT job_id FROM job_users WHERE user_id = ?'),
+  addJobUser: db.prepare('INSERT OR IGNORE INTO job_users (job_id, user_id, assigned_by) VALUES (?, ?, ?)'),
+  removeJobUser: db.prepare('DELETE FROM job_users WHERE job_id = ? AND user_id = ?'),
+  removeAllJobUsers: db.prepare('DELETE FROM job_users WHERE job_id = ?'),
+  getAllJobsForUser: db.prepare(`SELECT j.* FROM jobs j
+    INNER JOIN job_users ju ON j.id = ju.job_id
+    WHERE ju.user_id = ? AND j.parent_id IS NULL
+    ORDER BY CASE j.status WHEN 'delayed' THEN 0 WHEN 'active' THEN 1 WHEN 'demobilizing' THEN 2 WHEN 'pending' THEN 3 WHEN 'done' THEN 4 END, j.name`),
 
   getStagedJobs: db.prepare(`SELECT * FROM jobs WHERE material_status IN ('staged','received','ordered') AND status IN ('active','pending','delayed','demobilizing') ORDER BY division, name`),
   // Billing engine gate: only jobs where material is physically ordered, received, or staged at Sky.

@@ -1,4 +1,4 @@
-// plexxis.js — Plexxis DataVerse API client for JRE Production Board
+// plexxis.js — Plexxis DataVerse API client for JRE Production Portal
 // All endpoint paths and field names verified against DataVerse API docs (03/2026)
 // Base URL: https://jre.plexxis.software/ords/db1/dataverse
 

@@ -4,7 +4,14 @@ const router = express.Router();
 module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, getPlexxis }) {
 
   router.get('/api/jobs', requireAuth, (req, res) => {
-    const jobs = stmts.getAllJobs.all();
+    // Admin and office roles see all jobs; pm and field see only assigned jobs
+    const role = req.user.role;
+    let jobs;
+    if (role === 'admin' || role === 'office') {
+      jobs = stmts.getAllJobs.all();
+    } else {
+      jobs = stmts.getAllJobsForUser.all(req.user.id);
+    }
     const result = jobs.map(j => {
       if (j.division === 'Package Project') {
         const scopes = stmts.getJobScopes.all(j.id);
@@ -52,7 +59,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
     const plexxis = getPlexxis();
     const existing = stmts.getJobById.get(req.params.id);
     if (!existing) return res.status(404).json({ error: 'Job not found' });
-    if (req.user.role !== 'admin' && existing.pm !== req.user.display_name)
+    if (req.user.role !== 'admin' && req.user.role !== 'office' && existing.pm !== req.user.display_name)
       return res.status(403).json({ error: 'You can only edit jobs assigned to you' });
 
     const { name, location, division, crew, labor_type, pm, site_super, status, start_date, end_date, progress, notes, next_milestone, job_number, material_status, material_path } = req.body;
@@ -114,6 +121,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
       db.prepare('DELETE FROM genesis_intake       WHERE job_id = ?').run(jobId);
       db.prepare('DELETE FROM job_documents        WHERE job_id = ?').run(jobId);
       db.prepare('DELETE FROM billing_items        WHERE job_id = ?').run(jobId);
+      db.prepare('DELETE FROM job_users             WHERE job_id = ?').run(jobId);
       db.prepare('DELETE FROM job_history          WHERE job_id = ?').run(jobId);
       db.prepare('DELETE FROM inbox_suggestions    WHERE job_id = ?').run(jobId);
       db.prepare('UPDATE bids SET linked_job_id = NULL WHERE linked_job_id = ?').run(jobId);
@@ -138,11 +146,40 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
 
   router.get('/api/jobs/:id/history', requireAuth, (req, res) => res.json(stmts.getJobHistory.all(req.params.id)));
 
+  // ── JOB USER ASSIGNMENTS ──
+  router.get('/api/jobs/:id/users', requireAuth, (req, res) => {
+    res.json(stmts.getJobUsers.all(req.params.id));
+  });
+
+  router.put('/api/jobs/:id/users', requireAuth, (req, res) => {
+    const job = stmts.getJobById.get(req.params.id);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+    // Admin, office, or the job's PM can assign users
+    if (req.user.role !== 'admin' && req.user.role !== 'office' && job.pm !== req.user.display_name)
+      return res.status(403).json({ error: 'Only admin, office, or the PM can assign users to this job' });
+
+    const { user_ids } = req.body; // array of user IDs to assign
+    if (!Array.isArray(user_ids)) return res.status(400).json({ error: 'user_ids must be an array' });
+
+    try {
+      db.transaction(() => {
+        stmts.removeAllJobUsers.run(job.id);
+        for (const uid of user_ids) {
+          stmts.addJobUser.run(job.id, uid, req.user.id);
+        }
+      })();
+      res.json(stmts.getJobUsers.all(job.id));
+    } catch (err) {
+      console.error('Job users update error:', err);
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
   // ── MATERIAL PIPELINE ──
   router.put('/api/jobs/:id/material', requireAuth, (req, res) => {
     const job = stmts.getJobById.get(req.params.id);
     if (!job) return res.status(404).json({ error: 'Job not found' });
-    if (req.user.role !== 'admin' && job.pm !== req.user.display_name)
+    if (req.user.role !== 'admin' && req.user.role !== 'office' && job.pm !== req.user.display_name)
       return res.status(403).json({ error: 'You can only update jobs assigned to you' });
 
     const { material_status, material_path } = req.body;
