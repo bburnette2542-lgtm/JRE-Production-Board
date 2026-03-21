@@ -660,9 +660,9 @@ const stmts = {
   addJobUser: db.prepare('INSERT OR IGNORE INTO job_users (job_id, user_id, assigned_by) VALUES (?, ?, ?)'),
   removeJobUser: db.prepare('DELETE FROM job_users WHERE job_id = ? AND user_id = ?'),
   removeAllJobUsers: db.prepare('DELETE FROM job_users WHERE job_id = ?'),
-  getAllJobsForUser: db.prepare(`SELECT j.* FROM jobs j
-    INNER JOIN job_users ju ON j.id = ju.job_id
-    WHERE ju.user_id = ? AND j.parent_id IS NULL
+  getAllJobsForUser: db.prepare(`SELECT DISTINCT j.* FROM jobs j
+    LEFT JOIN job_users ju ON j.id = ju.job_id
+    WHERE (ju.user_id = ? OR j.pm = ? OR j.site_super = ?) AND j.parent_id IS NULL
     ORDER BY CASE j.status WHEN 'delayed' THEN 0 WHEN 'active' THEN 1 WHEN 'demobilizing' THEN 2 WHEN 'pending' THEN 3 WHEN 'done' THEN 4 END, j.name`),
 
   getStagedJobs: db.prepare(`SELECT * FROM jobs WHERE material_status IN ('staged','received','ordered') AND status IN ('active','pending','delayed','demobilizing') ORDER BY division, name`),
