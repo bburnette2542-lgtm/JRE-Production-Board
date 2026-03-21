@@ -1,4 +1,4 @@
-// pricing engine — JRE Production Board
+// pricing engine — JRE Production Portal
 // Formulas sourced from:
 //   EIFS:    /spreadsheets/JRE EIFS Pricing Module.xlsx    (v5.4)
 //   Masonry: /spreadsheets/JRE Masonry Pricing Module.xlsx (v10)

@@ -2,7 +2,7 @@ require('dotenv').config();
 const { db, stmts } = require('./db');
 const { hashPassword } = require('./auth');
 
-console.log('Seeding JRE Production Board...\n');
+console.log('Seeding JRE Production Portal...\n');
 
 const pw = hashPassword('jre2026');
 const users = [

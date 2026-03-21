@@ -104,4 +104,4 @@ app.use(require('./routes/tm-tickets')(deps));
 // ── SPA FALLBACK ──
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
-app.listen(PORT, () => console.log(`\n  JRE Production Board running at http://localhost:${PORT}\n`));
+app.listen(PORT, () => console.log(`\n  JRE Production Portal running at http://localhost:${PORT}\n`));
