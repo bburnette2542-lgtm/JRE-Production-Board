@@ -3273,12 +3273,22 @@ function SubmittalTab({job,apiFetch,fmtD,d,docRequirements,setDocRequirements,re
   const[genForm,setGenForm]=useState({title:'',spec_section:'',files:[]});
   const[generating,setGenerating]=useState(false);
   const[genError,setGenError]=useState(null);
+  const[library,setLibrary]=useState(null);
+  const[libFilter,setLibFilter]=useState('all');
+  const[libSearch,setLibSearch]=useState('');
   const[pollId,setPollId]=useState(null);
 
   // Load packages list
   useEffect(()=>{
     apiFetch('/api/submittals/'+job.id).then(p=>setPackages(p||[])).catch(()=>setPackages([]));
   },[job.id]);
+
+  // Load library when switching to library tab
+  useEffect(()=>{
+    if(subTab==='library'&&library===null){
+      apiFetch('/api/submittal-library').then(l=>setLibrary(l||[])).catch(()=>setLibrary([]));
+    }
+  },[subTab]);
 
   // Poll for generating packages
   useEffect(()=>{
@@ -3399,7 +3409,7 @@ function SubmittalTab({job,apiFetch,fmtD,d,docRequirements,setDocRequirements,re
   return<div>
     {/* Sub-tabs: Generator vs Register */}
     <div style={{display:"flex",gap:0,marginBottom:16}}>
-      {[{id:"generator",label:"AI Package Generator"},{id:"register",label:"Submittal Register"},{id:"documents",label:"Documents"}].map(t=><button key={t.id} onClick={()=>setSubTab(t.id)} style={{padding:"8px 18px",fontSize:11,fontWeight:subTab===t.id?700:500,color:subTab===t.id?d.color:"#6b7280",borderBottom:subTab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>)}
+      {[{id:"generator",label:"AI Package Generator"},{id:"library",label:"Library"},{id:"register",label:"Submittal Register"},{id:"documents",label:"Documents"}].map(t=><button key={t.id} onClick={()=>setSubTab(t.id)} style={{padding:"8px 18px",fontSize:11,fontWeight:subTab===t.id?700:500,color:subTab===t.id?d.color:"#6b7280",borderBottom:subTab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}{t.id==='library'&&library?<span style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:8,backgroundColor:d.color+"18",color:d.color,marginLeft:4}}>{library.length}</span>:null}</button>)}
     </div>
 
     {/* AI GENERATOR */}
@@ -3511,6 +3521,59 @@ function SubmittalTab({job,apiFetch,fmtD,d,docRequirements,setDocRequirements,re
             <span style={{fontSize:10,color:"#9ca3af"}}>{fmtD(rd.reference_date||rd.create_date)}</span>
           </div>)}
         </div>:<div style={{fontSize:12,color:"#9ca3af",fontStyle:"italic"}}>No documents uploaded yet</div>}
+      </div>
+    </div>}
+
+    {/* LIBRARY — unified from Plexxis + server + uploads */}
+    {subTab==="library"&&<div>
+      {/* Source filter + search */}
+      <div style={{background:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:20,marginBottom:16}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+          <h3 style={{fontSize:15,fontWeight:700,color:"#111827",margin:0}}>Submittal Library</h3>
+          <button onClick={()=>{const inp=document.createElement('input');inp.type='file';inp.accept='.pdf,.jpg,.jpeg,.png,.doc,.docx';inp.onchange=async(e)=>{const file=e.target.files[0];if(!file)return;const fd=new FormData();fd.append('file',file);fd.append('name',file.name.replace(/\.[^.]+$/,''));fd.append('doc_type','template');fd.append('description','Uploaded template');const r=await fetch('/api/submittal-library',{method:'POST',headers:{'Authorization':'Bearer '+localStorage.getItem('token')},body:fd}).then(r=>r.json());if(r.success){setLibrary(null);apiFetch('/api/submittal-library').then(l=>setLibrary(l||[]))}};inp.click()}} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"#2563eb",color:"white",fontSize:11,fontWeight:600,cursor:"pointer"}}>+ Upload Template</button>
+        </div>
+        <div style={{display:"flex",gap:8,alignItems:"center"}}>
+          <input value={libSearch} onChange={e=>setLibSearch(e.target.value)} placeholder="Search library..." style={{padding:"6px 12px",borderRadius:6,border:"1px solid #d1d5db",fontSize:12,flex:1}}/>
+          <div style={{display:"flex",gap:4}}>
+            {[{id:'all',label:'All'},{id:'plexxis',label:'Plexxis'},{id:'generated',label:'AI Generated'},{id:'upload',label:'Uploaded'}].map(f=><button key={f.id} onClick={()=>setLibFilter(f.id)} style={{padding:"4px 10px",borderRadius:5,border:"1px solid "+(libFilter===f.id?d.color:"#d1d5db"),background:libFilter===f.id?d.color+"14":"white",color:libFilter===f.id?d.color:"#6b7280",fontSize:10,fontWeight:600,cursor:"pointer"}}>{f.label}</button>)}
+          </div>
+        </div>
+      </div>
+
+      {/* Source counts */}
+      {library&&<div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:10,marginBottom:16}}>
+        {[{label:"Total",count:library.length,color:"#111827"},{label:"From Plexxis",count:library.filter(l=>l.source==='plexxis').length,color:"#7c3aed"},{label:"AI Generated",count:library.filter(l=>l.source==='generated').length,color:"#2563eb"},{label:"Uploaded",count:library.filter(l=>l.source==='upload').length,color:"#16a34a"}].map(s=><div key={s.label} style={{background:"white",borderRadius:8,border:"1px solid #e5e7eb",padding:"12px 16px",textAlign:"center"}}>
+          <div style={{fontSize:22,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:s.color}}>{s.count}</div>
+          <div style={{fontSize:10,fontWeight:600,color:"#9ca3af",textTransform:"uppercase"}}>{s.label}</div>
+        </div>)}
+      </div>}
+
+      {/* Library items */}
+      <div style={{background:"white",borderRadius:10,border:"1px solid #e5e7eb",padding:20}}>
+        {library===null?<div style={{padding:20,textAlign:"center",color:"#9ca3af",fontSize:12}}>Loading library from all sources...</div>:
+         (()=>{
+           let items=library;
+           if(libFilter!=='all')items=items.filter(l=>l.source===libFilter);
+           if(libSearch)items=items.filter(l=>(l.name||'').toLowerCase().includes(libSearch.toLowerCase())||(l.job_name||'').toLowerCase().includes(libSearch.toLowerCase())||(l.job_number||'').toLowerCase().includes(libSearch.toLowerCase())||(l.description||'').toLowerCase().includes(libSearch.toLowerCase()));
+           const srcBadge={plexxis:{bg:"#f3e8ff",c:"#7c3aed",label:"PLEXXIS"},generated:{bg:"#dbeafe",c:"#2563eb",label:"AI GEN"},upload:{bg:"#dcfce7",c:"#16a34a",label:"UPLOAD"}};
+           return items.length>0?<div style={{display:"flex",flexDirection:"column",gap:6}}>
+            {items.map(item=>{const sb=srcBadge[item.source]||{bg:"#f3f4f6",c:"#6b7280",label:"?"};
+              return<div key={item.id} style={{display:"grid",gridTemplateColumns:"auto 2fr 1fr 1fr auto",gap:12,padding:"10px 12px",borderRadius:6,border:"1px solid #e5e7eb",alignItems:"center",fontSize:12}}>
+              <span style={{fontSize:8,fontWeight:800,padding:"2px 6px",borderRadius:3,backgroundColor:sb.bg,color:sb.c,letterSpacing:"0.04em",whiteSpace:"nowrap"}}>{sb.label}</span>
+              <div>
+                <div style={{fontWeight:600,color:"#111827"}}>{item.name}</div>
+                {item.description&&<div style={{fontSize:10,color:"#9ca3af",marginTop:1}}>{item.description}</div>}
+              </div>
+              <div style={{color:"#6b7280",fontSize:11}}>
+                {item.job_number?<span><span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}}>{item.job_number}</span>{item.job_name&&<span style={{marginLeft:4}}>{item.job_name}</span>}</span>:<span style={{color:"#d1d5db"}}>—</span>}
+              </div>
+              <div style={{color:"#9ca3af",fontSize:10}}>{fmtD(item.date)}</div>
+              <div>
+                {item.source==='generated'&&<button onClick={()=>{const pkgId=item.id.replace('pkg-','');loadPackage(parseInt(pkgId));}} style={{fontSize:10,padding:"3px 8px",borderRadius:4,border:"1px solid #2563eb",background:"#eff6ff",color:"#2563eb",cursor:"pointer",fontWeight:600}}>View</button>}
+                {item.source==='upload'&&<button onClick={async()=>{const realId=item.id.replace('upload-','');await apiFetch('/api/submittal-library/'+realId,{method:'DELETE'});setLibrary(null);apiFetch('/api/submittal-library').then(l=>setLibrary(l||[]))}} style={{fontSize:10,padding:"3px 8px",borderRadius:4,border:"1px solid #dc2626",background:"#fef2f2",color:"#dc2626",cursor:"pointer",fontWeight:600}}>Remove</button>}
+              </div>
+            </div>})}
+          </div>:<div style={{padding:24,textAlign:"center",color:"#9ca3af",fontSize:12,fontStyle:"italic"}}>No items match your filters</div>})()}
       </div>
     </div>}
   </div>;

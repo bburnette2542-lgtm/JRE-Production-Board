@@ -4,7 +4,7 @@ const multer = require('multer');
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
 
-module.exports = function ({ db, stmts, safeError, requireAuth }) {
+module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
 
   // ═══════════════════════════════════════════════════════════
   // SUBMITTAL PACKAGE GENERATOR — AI-powered
@@ -118,17 +118,110 @@ module.exports = function ({ db, stmts, safeError, requireAuth }) {
   });
 
   // ═══════════════════════════════════════════════════════════
-  // SUBMITTAL LIBRARY — template storage for future seeding
+  // SUBMITTAL LIBRARY — aggregated from Plexxis + server + uploads
   // ═══════════════════════════════════════════════════════════
 
-  router.get('/api/submittal-library', requireAuth, (req, res) => {
+  // GET /api/submittal-library — unified library from all sources
+  router.get('/api/submittal-library', requireAuth, async (req, res) => {
     try {
-      res.json(stmts.getLibraryDocs.all());
+      const library = [];
+
+      // Source 1: Manually uploaded library docs
+      const uploads = stmts.getLibraryDocs.all();
+      for (const u of uploads) {
+        library.push({
+          id: 'upload-' + u.id,
+          source: 'upload',
+          name: u.name,
+          division: u.division,
+          doc_type: u.doc_type,
+          file_name: u.file_name,
+          description: u.description,
+          uploaded_by: u.uploaded_by,
+          date: u.created_at,
+          job_number: null,
+          job_name: null,
+        });
+      }
+
+      // Source 2: AI-generated packages from this server
+      const allPackages = db.prepare('SELECT sp.*, j.name as job_name, j.job_number, j.division FROM submittal_packages sp JOIN jobs j ON sp.job_id = j.id WHERE sp.status != \'error\' ORDER BY sp.created_at DESC').all();
+      for (const p of allPackages) {
+        library.push({
+          id: 'pkg-' + p.id,
+          source: 'generated',
+          name: p.title,
+          division: p.division,
+          doc_type: 'generated_package',
+          file_name: null,
+          description: p.spec_section ? `Spec ${p.spec_section} — ${p.status}` : p.status,
+          uploaded_by: p.generated_by,
+          date: p.generated_at || p.created_at,
+          job_number: p.job_number,
+          job_name: p.job_name,
+          status: p.status,
+          has_cover_sheet: !!p.cover_sheet,
+          has_compliance_matrix: !!p.compliance_matrix,
+          has_product_data: !!p.product_data,
+        });
+      }
+
+      // Source 3: Plexxis reference documents (all jobs)
+      const plexxis = getPlexxis();
+      if (plexxis) {
+        try {
+          const refDocs = await plexxis.getJobReferenceDocuments(null);
+          for (const rd of refDocs) {
+            library.push({
+              id: 'plexxis-ref-' + rd.ref_doc_id,
+              source: 'plexxis',
+              name: rd.description || rd.document_type || 'Plexxis Document',
+              division: null,
+              doc_type: rd.document_type || 'reference',
+              file_name: null,
+              description: rd.document_type ? `Type: ${rd.document_type}` : null,
+              uploaded_by: null,
+              date: rd.reference_date || rd.create_date,
+              job_number: rd.job_number,
+              job_name: rd.job_name,
+              ref_doc_id: rd.ref_doc_id,
+              ref_doc_type_id: rd.ref_doc_type_id,
+            });
+          }
+        } catch (e) {
+          console.error('Plexxis library fetch error:', e.message);
+        }
+      }
+
+      // Sort by date descending
+      library.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+
+      res.json(library);
     } catch (e) {
       res.status(500).json({ error: safeError(e) });
     }
   });
 
+  // GET /api/submittal-library/stats — summary counts by source
+  router.get('/api/submittal-library/stats', requireAuth, async (req, res) => {
+    try {
+      const uploadCount = stmts.getLibraryDocs.all().length;
+      const pkgCount = db.prepare('SELECT COUNT(*) as cnt FROM submittal_packages WHERE status != \'error\'').get().cnt;
+      let plexxisCount = 0;
+      const plexxis = getPlexxis();
+      if (plexxis) {
+        try {
+          const refDocs = await plexxis.getJobReferenceDocuments(null);
+          plexxisCount = refDocs.length;
+        } catch {}
+      }
+      res.json({ uploads: uploadCount, generated: pkgCount, plexxis: plexxisCount, total: uploadCount + pkgCount + plexxisCount });
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  // POST /api/submittal-library — manual upload to library
   router.post('/api/submittal-library', requireAuth, upload.single('file'), (req, res) => {
     try {
       const { name, division, doc_type, description } = req.body;
@@ -152,6 +245,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth }) {
     }
   });
 
+  // DELETE /api/submittal-library/:id — only for uploaded docs
   router.delete('/api/submittal-library/:id', requireAuth, (req, res) => {
     try {
       stmts.deleteLibraryDoc.run(parseInt(req.params.id));
