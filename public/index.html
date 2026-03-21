@@ -3789,7 +3789,7 @@ function SubmittalTab({job,apiFetch,fmtD,d,docRequirements,setDocRequirements,re
 // ═══════════════════════════════════════════
 // JOB PORTAL VIEW — Full-page job detail
 // ═══════════════════════════════════════════
-function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs}){
+function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onEdit}){
   const mob=useIsMobile();
   const[tab,setTab]=useState("genesis");
   const[genesisData,setGenesisData]=useState(null);
@@ -3898,6 +3898,7 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs}){
             <span style={{fontSize:10,fontWeight:700,padding:"3px 8px",borderRadius:4,backgroundColor:d.bg,color:d.color,textTransform:"uppercase",letterSpacing:"0.06em"}}>{job.division}</span>
             <span style={{fontSize:10,fontWeight:600,padding:"3px 8px",borderRadius:4,backgroundColor:STATUS_CFG[job.status]?.bg,color:STATUS_CFG[job.status]?.color,border:`1px solid ${STATUS_CFG[job.status]?.border}`}}>{STATUS_CFG[job.status]?.icon} {STATUS_CFG[job.status]?.label}</span>
             {job.job_track==='B'&&<span style={{fontSize:10,fontWeight:700,padding:"3px 8px",borderRadius:4,backgroundColor:"#2a2006",color:"#ffaa00"}}>T&M</span>}
+            {canEdit&&<button onClick={()=>onEdit(job)} style={{fontSize:10,fontWeight:600,padding:"3px 10px",borderRadius:4,border:"1px solid #00d4ff33",background:"#0a1628",color:"#00d4ff",cursor:"pointer",marginLeft:4}}>Edit Job</button>}
           </div>
           <h1 style={{fontSize:22,fontWeight:700,margin:0,letterSpacing:"-0.02em"}}>{job.name}</h1>
           <div style={{fontSize:13,color:"#5a6a7a",marginTop:4}}>
@@ -3940,7 +3941,10 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs}){
                   <div><div style={{fontSize:14,fontWeight:700,color:'#e8eaed'}}>{gd.score}/100 <span style={{fontWeight:500,color:'#71717a',fontSize:12}}>— {gc.label}</span></div>
                   {gd.ai&&<div style={{fontSize:9,color:'#00d4ff',marginTop:2}}>◆ AI-graded{gd.updated?' · '+timeAgo(gd.updated):''}</div>}</div>
                 </div>
-                <button onClick={async()=>{try{const r=await apiFetch('/api/jobs/'+job.id+'/grade',{method:'POST'});job.grade_score=r.score;job.grade_letter=r.grade;job.grade_factors=JSON.stringify(r.factors);job.grade_summary=r.summary;job.grade_updated_at=new Date().toISOString();refreshJobs()}catch(e){alert('Grade failed: '+e.message)}}} style={{padding:'5px 12px',borderRadius:5,border:'1px solid #00d4ff22',background:'#00d4ff08',color:'#00d4ff',fontSize:10,fontWeight:600,cursor:'pointer',fontFamily:"'Rajdhani',sans-serif"}}>◆ Regrade</button>
+                <div style={{display:'flex',gap:6}}>
+                  {canEdit&&<button onClick={()=>onEdit(job)} style={{padding:'5px 12px',borderRadius:5,border:'1px solid #ffaa0033',background:'#ffaa0008',color:'#ffaa00',fontSize:10,fontWeight:600,cursor:'pointer',fontFamily:"'Rajdhani',sans-serif"}}>Edit Job</button>}
+                  <button onClick={async()=>{try{const r=await apiFetch('/api/jobs/'+job.id+'/grade',{method:'POST'});job.grade_score=r.score;job.grade_letter=r.grade;job.grade_factors=JSON.stringify(r.factors);job.grade_summary=r.summary;job.grade_updated_at=new Date().toISOString();refreshJobs()}catch(e){alert('Grade failed: '+e.message)}}} style={{padding:'5px 12px',borderRadius:5,border:'1px solid #00d4ff22',background:'#00d4ff08',color:'#00d4ff',fontSize:10,fontWeight:600,cursor:'pointer',fontFamily:"'Rajdhani',sans-serif"}}>◆ Regrade</button>
+                </div>
               </div>
               {gd.summary&&<div style={{fontSize:12,color:'#a1a1aa',marginBottom:12,padding:'8px 12px',background:'#0d0d10',borderRadius:6,border:'1px solid #27272a',lineHeight:1.5,fontStyle:'italic'}}>{gd.summary}</div>}
               <div style={{display:'flex',flexDirection:'column',gap:6}}>
@@ -4296,7 +4300,7 @@ function Dashboard(){
   // ── Portal View: Full-page job detail ──
   if(portalJob){
     const freshJob=jobs.find(j=>j.id===portalJob.id)||portalJob;
-    return<JobPortalView job={freshJob} onBack={()=>setPortalJob(null)} apiFetch={apiFetch} user={user} refData={refData} refreshJobs={refreshJobs}/>;
+    return<JobPortalView job={freshJob} onBack={()=>setPortalJob(null)} apiFetch={apiFetch} user={user} refData={refData} refreshJobs={refreshJobs} canEdit={canEditJob(freshJob)} onEdit={j=>setEditJob(j)}/>;
   }
 
   // ── NAV VIEWS: added stone and reconcile ──
