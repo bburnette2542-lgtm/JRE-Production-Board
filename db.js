@@ -483,6 +483,36 @@ db.exec(`
     updated_at TEXT DEFAULT (datetime('now'))
   );
 
+  CREATE TABLE IF NOT EXISTS temp_purchase_orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    status TEXT DEFAULT 'draft',
+    total REAL DEFAULT 0,
+    confirm_deadline TEXT,
+    created_by TEXT,
+    approved_at TEXT,
+    pushed_to_plexxis INTEGER DEFAULT 0,
+    plexxis_po_id TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now')),
+    UNIQUE(job_id)
+  );
+
+  CREATE TABLE IF NOT EXISTS temp_po_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    temp_po_id INTEGER NOT NULL REFERENCES temp_purchase_orders(id) ON DELETE CASCADE,
+    worksheet_item_id INTEGER,
+    description TEXT NOT NULL,
+    resolved_product TEXT,
+    resolved_manufacturer TEXT,
+    qty REAL,
+    unit TEXT,
+    unit_cost REAL,
+    extended_cost REAL,
+    cost_code TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+
   CREATE TABLE IF NOT EXISTS submittal_library (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -705,6 +735,20 @@ const stmts = {
   deleteWorksheetItems: db.prepare('DELETE FROM job_worksheet_items WHERE job_id = ?'),
   getWorksheetSummary: db.prepare(`SELECT cost_code, tab, expense_type, COUNT(*) as line_count, SUM(extended_cost) as total_cost, SUM(COALESCE(cost_with_tax, extended_cost)) as total_with_tax FROM job_worksheet_items WHERE job_id = ? GROUP BY cost_code, tab ORDER BY cost_code, tab`),
   getWorksheetOverview: db.prepare(`SELECT w.job_id, j.name as job_name, j.division, j.pm, j.status, j.job_number, b.event_id as bid_event_id, b.result as bid_result, COUNT(*) as line_count, SUM(w.extended_cost) as total_cost, MAX(w.created_at) as last_updated FROM job_worksheet_items w JOIN jobs j ON w.job_id=j.id LEFT JOIN bids b ON b.linked_job_id=j.id GROUP BY w.job_id ORDER BY MAX(w.created_at) DESC`),
+
+  // ═══ TEMP PURCHASE ORDERS ═══
+  getTempPO: db.prepare('SELECT * FROM temp_purchase_orders WHERE job_id = ?'),
+  getTempPOItems: db.prepare('SELECT * FROM temp_po_items WHERE temp_po_id = ? ORDER BY id'),
+  upsertTempPO: db.prepare(`INSERT INTO temp_purchase_orders (job_id, status, total, confirm_deadline, created_by, updated_at)
+    VALUES (@job_id, @status, @total, @confirm_deadline, @created_by, datetime('now'))
+    ON CONFLICT(job_id) DO UPDATE SET status=@status, total=@total, confirm_deadline=@confirm_deadline, updated_at=datetime('now')`),
+  deleteTempPOItems: db.prepare('DELETE FROM temp_po_items WHERE temp_po_id = ?'),
+  insertTempPOItem: db.prepare(`INSERT INTO temp_po_items (temp_po_id, worksheet_item_id, description, resolved_product, resolved_manufacturer, qty, unit, unit_cost, extended_cost, cost_code)
+    VALUES (@temp_po_id, @worksheet_item_id, @description, @resolved_product, @resolved_manufacturer, @qty, @unit, @unit_cost, @extended_cost, @cost_code)`),
+  updateTempPOStatus: db.prepare(`UPDATE temp_purchase_orders SET status=?, updated_at=datetime('now') WHERE job_id=?`),
+  updateTempPOApproved: db.prepare(`UPDATE temp_purchase_orders SET status='approved', approved_at=datetime('now'), updated_at=datetime('now') WHERE job_id=?`),
+  updateTempPOPushed: db.prepare(`UPDATE temp_purchase_orders SET pushed_to_plexxis=1, plexxis_po_id=?, updated_at=datetime('now') WHERE job_id=?`),
+  getJobsNeedingConfirmation: db.prepare(`SELECT j.*, tpo.status as po_status, tpo.confirm_deadline FROM jobs j LEFT JOIN temp_purchase_orders tpo ON j.id = tpo.job_id WHERE j.parent_id IS NULL AND j.status IN ('active','pending') AND j.material_status IN ('not_started','submittals_pending') AND (tpo.id IS NULL OR tpo.status = 'draft') ORDER BY j.created_at ASC`),
 
   // ═══ JOB USERS (role-based visibility) ═══
   getJobUsers: db.prepare('SELECT ju.*, u.display_name, u.username, u.role FROM job_users ju JOIN users u ON ju.user_id = u.id WHERE ju.job_id = ? ORDER BY u.display_name'),
