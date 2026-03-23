@@ -92,8 +92,11 @@ function getProjectPhase(job){
   const ws=job.worksheet_item_count||0;
   const po=job.temp_po_count||0;
   const ms=job.material_status||'not_started';
+  let overrides={};try{overrides=job.setup_overrides?JSON.parse(job.setup_overrides):{}}catch(e){}
+  const allSkipped=overrides.budget_uploaded&&overrides.budget_pushed_to_plexxis&&overrides.mobilization_date_set&&overrides.sov_configured&&overrides.temp_pos_created&&overrides.submittals_generated;
   if(['received','staged','billed'].includes(ms))return 3;
   if(ws>0&&po>0&&['submittals_pending','submittals_sent','approved','queued','released','ordered'].includes(ms))return 2;
+  if(allSkipped)return 2; // Legacy jobs with all setup items skipped advance past Phase 1
   return 1;
 }
 
