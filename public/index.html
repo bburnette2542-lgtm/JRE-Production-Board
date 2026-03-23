@@ -4332,9 +4332,9 @@ function SetupChecklistTab({job,apiFetch,d,setTab,onEdit,canEdit}){
 // ═══════════════════════════════════════════
 // JOB PORTAL VIEW — Full-page job detail
 // ═══════════════════════════════════════════
-function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onEdit}){
+function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onEdit,initialTab}){
   const mob=useIsMobile();
-  const[tab,setTab]=useState("overview");
+  const[tab,setTab]=useState(initialTab||"overview");
   const[genesisData,setGenesisData]=useState(null);
   const[historyData,setHistoryData]=useState(null);
   const[changeOrders,setChangeOrders]=useState(null);
@@ -4766,6 +4766,197 @@ function ArchiveView({jobs,apiFetch,onRestore}){
   </div>);
 }
 
+// ═══════════════════════════════════════════
+// CREATE JOB MODAL — 3-step wizard
+// ═══════════════════════════════════════════
+function CreateJobModal({onClose,apiFetch,user,refData,refreshJobs,onCreated}){
+  const[step,setStep]=useState(1);
+  const[mode,setMode]=useState('plexxis'); // 'plexxis' | 'board-only'
+  const[error,setError]=useState('');
+  const[creating,setCreating]=useState(false);
+  const[customers,setCustomers]=useState([]);
+  const[custFilter,setCustFilter]=useState('');
+  const emptyJob={name:"",location:"",division:"Unit Masonry",crew:"",labor_type:"",pm:user?.display_name||"Gladwell",site_super:"",status:"pending",start_date:"",end_date:"",notes:"",next_milestone:"",job_number:"",material_path:"standard",customer:"",customer_code:"",job_type:"Commercial",contract_value:"",budget_range:"",budget_value:""};
+  const[f,setF]=useState(emptyJob);
+  const S={inp:{width:"100%",padding:"7px 10px",borderRadius:6,border:"1px solid #27272a",fontSize:12,background:"#09090b",color:"#e0e0e0",boxSizing:"border-box"},lbl:{fontSize:10,fontWeight:600,color:"#a1a1aa",textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:3,display:"block"}};
+
+  // Load customers for Plexxis autocomplete
+  useEffect(()=>{if(mode==='plexxis'&&customers.length===0){apiFetch('/api/plexxis/customers').then(c=>setCustomers(Array.isArray(c)?c:[])).catch(()=>{})}},[mode]);
+  const filteredCusts=custFilter?customers.filter(c=>(c.name||c).toLowerCase().includes(custFilter.toLowerCase())):[];
+  const crews=refData?.divisions?.[f.division]||[];
+  const showLT=f.division==="Unit Masonry"&&f.crew;
+  const divColor=(DIVISIONS[f.division]||{}).color||'#00d4ff';
+
+  const STEPS=[{num:1,label:"Basics"},{num:2,label:"Team & Schedule"},{num:3,label:"Review"}];
+
+  // Validation
+  const canNext1=!!f.name;
+  const canNext2=!!(f.start_date&&f.end_date)&&(mode!=='plexxis'||!!f.customer);
+
+  async function handleCreate(){
+    setError('');setCreating(true);
+    try{
+      let newJob;
+      if(mode==='plexxis'){
+        const resp=await apiFetch('/api/plexxis/create-job',{method:'POST',body:JSON.stringify({
+          name:f.name,location:f.location||null,division:f.division,crew:f.crew||null,
+          labor_type:(f.division==="Unit Masonry"&&f.crew)?(f.labor_type||"JRE"):null,
+          pm:f.pm,site_super:f.site_super||null,status:f.status||'pending',
+          start_date:f.start_date,end_date:f.end_date,notes:f.notes||null,next_milestone:f.next_milestone||null,
+          customer:f.customer,customer_code:f.customer_code||null,job_type:f.job_type||'Commercial',
+          contract_value:f.contract_value?Number(f.contract_value):null,
+          budget_range:f.budget_range||null,budget_value:f.budget_value?Number(f.budget_value):null,
+        })});
+        newJob=resp.job;
+      }else{
+        newJob=await apiFetch('/api/jobs',{method:'POST',body:JSON.stringify({
+          name:f.name,location:f.location||null,division:f.division,crew:f.crew||null,
+          labor_type:(f.division==="Unit Masonry"&&f.crew)?(f.labor_type||"JRE"):null,
+          pm:f.pm,site_super:f.site_super||null,status:f.status||'pending',
+          start_date:f.start_date,end_date:f.end_date,progress:0,
+          notes:f.notes||null,next_milestone:f.next_milestone||null,
+          job_number:f.job_number||null,material_status:'not_started',
+          material_path:f.material_path||'standard',
+        })});
+      }
+      await refreshJobs();
+      // Re-fetch fresh job with phase counts
+      const freshJob=await apiFetch('/api/jobs/'+newJob.id);
+      onCreated(freshJob);
+    }catch(e){setError(e.message);setCreating(false);}
+  }
+
+  return(<div style={{position:"fixed",inset:0,zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center"}} onClick={onClose}>
+    <div style={{position:"fixed",inset:0,backgroundColor:"rgba(0,0,0,0.7)"}}/>
+    <div onClick={e=>e.stopPropagation()} style={{position:"relative",backgroundColor:"#18181b",borderRadius:12,padding:0,width:Math.min(620,window.innerWidth-32),maxHeight:"90vh",overflowY:"auto",boxShadow:"0 20px 60px rgba(0,0,0,0.4)"}}>
+
+      {/* Header */}
+      <div style={{padding:"20px 24px 0",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+        <h2 style={{fontSize:16,fontWeight:700,color:"#e8eaed",margin:0}}>Create New Job</h2>
+        <button onClick={onClose} style={{background:"none",border:"none",color:"#71717a",fontSize:18,cursor:"pointer",padding:"4px 8px"}}>×</button>
+      </div>
+
+      {/* Stepper */}
+      <div style={{display:"flex",alignItems:"center",justifyContent:"center",gap:0,padding:"16px 24px 20px"}}>
+        {STEPS.map((s,i)=>{
+          const active=s.num===step;const done=s.num<step;
+          return <React.Fragment key={s.num}>
+            <div style={{display:"flex",alignItems:"center",gap:6}}>
+              <div style={{width:24,height:24,borderRadius:"50%",display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,fontWeight:700,
+                background:active?"#00d4ff":done?"#00ff88":"#27272a",color:active||done?"#09090b":"#52525b",transition:"all 0.2s"}}>
+                {done?"✓":s.num}
+              </div>
+              <span style={{fontSize:11,fontWeight:active?700:500,color:active?"#e8eaed":done?"#a1a1aa":"#52525b"}}>{s.label}</span>
+            </div>
+            {i<STEPS.length-1&&<div style={{width:40,height:2,background:done?"#00ff88":"#27272a",margin:"0 8px",borderRadius:1}}/>}
+          </React.Fragment>;
+        })}
+      </div>
+
+      <div style={{padding:"0 24px 24px"}}>
+        {error&&<div style={{color:"#ff3366",fontSize:11,marginBottom:12,padding:"6px 10px",background:"#2a1215",borderRadius:5,border:"1px solid #7f1d1d"}}>{error}</div>}
+
+        {/* ── STEP 1: Basics ── */}
+        {step===1&&<div style={{display:"flex",flexDirection:"column",gap:14}}>
+          {/* Mode toggle */}
+          <div style={{display:"flex",gap:8}}>
+            <button onClick={()=>setMode('plexxis')} style={{flex:1,padding:"10px 12px",borderRadius:8,border:mode==='plexxis'?"2px solid #00d4ff":"1px solid #27272a",background:mode==='plexxis'?"#00d4ff0a":"transparent",cursor:"pointer",textAlign:"left"}}>
+              <div style={{fontSize:12,fontWeight:700,color:mode==='plexxis'?"#00d4ff":"#71717a"}}>✦ Plexxis + Board</div>
+              <div style={{fontSize:10,color:mode==='plexxis'?"#a1a1aa":"#52525b",marginTop:2}}>Auto-generates job #, syncs to Plexxis</div>
+            </button>
+            <button onClick={()=>setMode('board-only')} style={{flex:1,padding:"10px 12px",borderRadius:8,border:mode==='board-only'?"2px solid #6b7280":"1px solid #27272a",background:mode==='board-only'?"#6b728008":"transparent",cursor:"pointer",textAlign:"left"}}>
+              <div style={{fontSize:12,fontWeight:700,color:mode==='board-only'?"#e8eaed":"#71717a"}}>Board Only</div>
+              <div style={{fontSize:10,color:mode==='board-only'?"#a1a1aa":"#52525b",marginTop:2}}>Manual job #, no Plexxis sync</div>
+            </button>
+          </div>
+          <div><label style={S.lbl}>Job Name *</label><input value={f.name} onChange={e=>setF({...f,name:e.target.value})} style={S.inp} placeholder="Enter job name" autoFocus/></div>
+          <div><label style={S.lbl}>Location</label><input value={f.location} onChange={e=>setF({...f,location:e.target.value})} style={S.inp} placeholder="City / address"/></div>
+          <div><label style={S.lbl}>Division</label><select value={f.division} onChange={e=>{const div=e.target.value;const mp=div==='Stone'?'residential_stone':'standard';setF({...f,division:div,crew:"",labor_type:"",material_path:mp})}} style={S.inp}>{Object.keys(DIVISIONS).map(d=><option key={d}>{d}</option>)}</select></div>
+          {mode==='board-only'&&<div><label style={S.lbl}>Job Number</label><input value={f.job_number} onChange={e=>setF({...f,job_number:e.target.value})} style={{...S.inp,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}} placeholder="e.g. 126-001"/></div>}
+        </div>}
+
+        {/* ── STEP 2: Team & Schedule ── */}
+        {step===2&&<div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+          <div><label style={S.lbl}>PM</label><select value={f.pm} onChange={e=>setF({...f,pm:e.target.value})} style={S.inp}>{(refData?.pms||[]).map(p=><option key={p}>{p}</option>)}</select></div>
+          <div><label style={S.lbl}>Site Super</label><input value={f.site_super} onChange={e=>setF({...f,site_super:e.target.value})} style={S.inp}/></div>
+          <div><label style={S.lbl}>Crew</label><select value={f.crew} onChange={e=>setF({...f,crew:e.target.value,labor_type:(f.division==="Unit Masonry"&&e.target.value)?"JRE":""})} style={S.inp}><option value="">Unassigned</option>{crews.map(c=><option key={c}>{c}</option>)}</select></div>
+          {showLT?<div><label style={S.lbl}>Labor Type</label><select value={f.labor_type} onChange={e=>setF({...f,labor_type:e.target.value})} style={S.inp}><option value="JRE">JRE (In-House)</option><option value="MMA">MMA (Sub)</option></select></div>:<div/>}
+          <div><label style={S.lbl}>Start Date *</label><input type="date" value={f.start_date} onChange={e=>setF({...f,start_date:e.target.value})} style={S.inp}/></div>
+          <div><label style={S.lbl}>End Date *</label><input type="date" value={f.end_date} onChange={e=>setF({...f,end_date:e.target.value})} style={S.inp}/></div>
+          <div><label style={S.lbl}>Status</label><select value={f.status} onChange={e=>setF({...f,status:e.target.value})} style={S.inp}>{Object.entries(STATUS_CFG).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></div>
+          <div><label style={S.lbl}>Material Path</label><select value={f.material_path} onChange={e=>setF({...f,material_path:e.target.value})} style={S.inp}>{Object.entries(MAT_PATHS).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></div>
+          <div style={{gridColumn:"span 2"}}><label style={S.lbl}>Next Milestone</label><input value={f.next_milestone} onChange={e=>setF({...f,next_milestone:e.target.value})} style={S.inp} placeholder="Optional"/></div>
+
+          {/* Plexxis-specific fields */}
+          {mode==='plexxis'&&<>
+            <div style={{gridColumn:"span 2",borderTop:"1px solid #27272a",paddingTop:12,marginTop:4}}>
+              <span style={{fontSize:10,fontWeight:700,color:"#00d4ff",textTransform:"uppercase",letterSpacing:"0.06em"}}>Plexxis Details</span>
+            </div>
+            <div style={{gridColumn:"span 2",position:"relative"}}><label style={S.lbl}>Customer / GC *</label>
+              <input value={f.customer} onChange={e=>{setF({...f,customer:e.target.value,customer_code:''});setCustFilter(e.target.value)}} style={S.inp} placeholder="Type GC name..." autoComplete="off"/>
+              {filteredCusts.length>0&&<div style={{position:"absolute",top:"100%",left:0,right:0,background:"#18181b",border:"1px solid #3f3f46",borderRadius:4,zIndex:100,maxHeight:140,overflowY:"auto",boxShadow:"0 4px 12px rgba(0,0,0,0.2)"}}>
+                {filteredCusts.slice(0,8).map(c=><div key={c.code||c.name||c} onClick={()=>{setF({...f,customer:c.name||c,customer_code:c.code||''});setCustFilter('')}} style={{padding:"6px 10px",fontSize:11,cursor:"pointer",borderBottom:"1px solid #27272a",color:"#e0e0e0"}}>{c.name||c}</div>)}
+              </div>}
+            </div>
+            <div><label style={S.lbl}>Plexxis Type</label><select value={f.job_type} onChange={e=>setF({...f,job_type:e.target.value})} style={S.inp}><option>Commercial</option><option>Residential</option><option>Time &amp; Material</option></select></div>
+            <div><label style={S.lbl}>Contract Value / Budget</label>
+              <div style={{display:"flex",gap:6}}>
+                <select value={f.budget_range} onChange={e=>setF({...f,budget_range:e.target.value,contract_value:'',budget_value:''})} style={{...S.inp,flex:1}}><option value="">Known Value →</option><option value="small">$0 – $5,000</option><option value="medium">$5,001 – $20,000</option><option value="large">&gt; $20,000</option></select>
+                {!f.budget_range&&<input type="number" value={f.contract_value} onChange={e=>setF({...f,contract_value:e.target.value})} style={{...S.inp,flex:1}} placeholder="$ value"/>}
+                {f.budget_range==='large'&&<input type="number" value={f.budget_value} onChange={e=>setF({...f,budget_value:e.target.value})} style={{...S.inp,flex:1}} placeholder="Est. $"/>}
+              </div>
+            </div>
+          </>}
+        </div>}
+
+        {/* ── STEP 3: Review ── */}
+        {step===3&&<div>
+          <div style={{background:"#09090b",borderRadius:8,border:"1px solid #27272a",padding:16,marginBottom:16}}>
+            <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:12}}>
+              <div style={{padding:"2px 10px",borderRadius:4,background:(DIVISIONS[f.division]||{}).bg||'#27272a',border:`1px solid ${divColor}33`}}>
+                <span style={{fontSize:10,fontWeight:700,color:divColor}}>{f.division}</span>
+              </div>
+              <div style={{padding:"2px 10px",borderRadius:4,background:mode==='plexxis'?"#00d4ff11":"#27272a",border:mode==='plexxis'?"1px solid #00d4ff33":"1px solid #3f3f46"}}>
+                <span style={{fontSize:10,fontWeight:700,color:mode==='plexxis'?"#00d4ff":"#71717a"}}>{mode==='plexxis'?"Plexxis + Board":"Board Only"}</span>
+              </div>
+            </div>
+            <h3 style={{fontSize:16,fontWeight:700,color:"#e8eaed",margin:"0 0 12px"}}>{f.name}</h3>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,fontSize:11}}>
+              {f.location&&<div><span style={{color:"#71717a"}}>Location: </span><span style={{color:"#e0e0e0"}}>{f.location}</span></div>}
+              <div><span style={{color:"#71717a"}}>PM: </span><span style={{color:"#e0e0e0"}}>{f.pm}</span></div>
+              {f.site_super&&<div><span style={{color:"#71717a"}}>Super: </span><span style={{color:"#e0e0e0"}}>{f.site_super}</span></div>}
+              {f.crew&&<div><span style={{color:"#71717a"}}>Crew: </span><span style={{color:"#e0e0e0"}}>{f.crew}{f.labor_type?' ('+f.labor_type+')':''}</span></div>}
+              <div><span style={{color:"#71717a"}}>Status: </span><span style={{color:"#e0e0e0"}}>{(STATUS_CFG[f.status]||{}).label||f.status}</span></div>
+              <div><span style={{color:"#71717a"}}>Start: </span><span style={{color:"#e0e0e0"}}>{f.start_date}</span></div>
+              <div><span style={{color:"#71717a"}}>End: </span><span style={{color:"#e0e0e0"}}>{f.end_date}</span></div>
+              <div><span style={{color:"#71717a"}}>Mat Path: </span><span style={{color:"#e0e0e0"}}>{(MAT_PATHS[f.material_path]||{}).label||f.material_path}</span></div>
+              {f.next_milestone&&<div style={{gridColumn:"span 2"}}><span style={{color:"#71717a"}}>Milestone: </span><span style={{color:"#e0e0e0"}}>{f.next_milestone}</span></div>}
+              {mode==='plexxis'&&f.customer&&<div style={{gridColumn:"span 2"}}><span style={{color:"#71717a"}}>Customer: </span><span style={{color:"#e0e0e0"}}>{f.customer}</span></div>}
+              {mode==='plexxis'&&<div><span style={{color:"#71717a"}}>Type: </span><span style={{color:"#e0e0e0"}}>{f.job_type}</span></div>}
+              {mode==='plexxis'&&(f.contract_value||f.budget_range)&&<div><span style={{color:"#71717a"}}>Budget: </span><span style={{color:"#e0e0e0"}}>{f.contract_value?'$'+Number(f.contract_value).toLocaleString():f.budget_range==='small'?'$0–$5K':f.budget_range==='medium'?'$5K–$20K':f.budget_range==='large'?(f.budget_value?'~$'+Number(f.budget_value).toLocaleString():'>$20K'):''}</span></div>}
+              {mode==='board-only'&&f.job_number&&<div><span style={{color:"#71717a"}}>Job #: </span><span style={{color:"#e0e0e0",fontFamily:"'IBM Plex Mono',monospace"}}>{f.job_number}</span></div>}
+            </div>
+          </div>
+          <button onClick={handleCreate} disabled={creating} style={{width:"100%",padding:"11px",borderRadius:8,border:"none",background:creating?"#71717a":mode==='plexxis'?"#00ff88":"#00d4ff",color:"#09090b",fontSize:13,fontWeight:700,cursor:creating?"default":"pointer",opacity:creating?0.7:1}}>
+            {creating?"Creating job...":(mode==='plexxis'?"Create Job in Plexxis + Board":"Add to Board")}
+          </button>
+        </div>}
+
+        {/* Navigation buttons */}
+        {step<3&&<div style={{display:"flex",justifyContent:"space-between",marginTop:20}}>
+          {step>1?<button onClick={()=>{setStep(step-1);setError('')}} style={{padding:"8px 20px",borderRadius:6,border:"1px solid #27272a",background:"transparent",color:"#a1a1aa",fontSize:12,fontWeight:600,cursor:"pointer"}}>← Back</button>:<div/>}
+          <button onClick={()=>{
+            if(step===1&&!canNext1){setError('Job name is required');return}
+            if(step===2&&!canNext2){setError(mode==='plexxis'&&!f.customer?'Customer/GC required for Plexxis':'Start and end dates are required');return}
+            setError('');setStep(step+1);
+          }} style={{padding:"8px 24px",borderRadius:6,border:"none",background:"#00d4ff",color:"#09090b",fontSize:12,fontWeight:700,cursor:"pointer"}}>Next →</button>
+        </div>}
+        {step===3&&step>1&&<button onClick={()=>{setStep(step-1);setError('')}} style={{marginTop:8,padding:"8px 20px",borderRadius:6,border:"1px solid #27272a",background:"transparent",color:"#a1a1aa",fontSize:12,fontWeight:600,cursor:"pointer",width:"100%"}}>← Back to Edit</button>}
+      </div>
+    </div>
+  </div>);
+}
+
 function Dashboard(){
   const{user,logout,apiFetch}=useAuth();
   const mob=useIsMobile();
@@ -4776,15 +4967,8 @@ function Dashboard(){
   const[drawerJob,setDrawerJob]=useState(null);const[editJob,setEditJob]=useState(null);
   const[portalJob,setPortalJob]=useState(null);
   const[scopeParent,setScopeParent]=useState(null);
-  const[showAdd,setShowAdd]=useState(false);const[loading,setLoading]=useState(true);
-  const[addMode,setAddMode]=useState('plexxis'); // 'plexxis' | 'board-only'
-  const[generating,setGenerating]=useState(false);
-  const[addError,setAddError]=useState('');
-  const[customers,setCustomers]=useState([]);
-  const[custFilter,setCustFilter]=useState('');
-
-  const emptyJob={name:"",location:"",division:"Unit Masonry",crew:"",labor_type:"",pm:user?.display_name||"Gladwell",site_super:"",status:"pending",start_date:"",end_date:"",notes:"",next_milestone:"",job_number:"",material_path:"standard",customer:"",customer_code:"",job_type:"Commercial",contract_value:"",budget_range:"",budget_value:""};
-  const[nj,setNj]=useState(emptyJob);
+  const[showCreateModal,setShowCreateModal]=useState(false);const[loading,setLoading]=useState(true);
+  const[portalInitialTab,setPortalInitialTab]=useState(null);
 
   useEffect(()=>{Promise.all([apiFetch('/api/jobs'),apiFetch('/api/reference')]).then(([j,r])=>{setJobs(j);setRefData(r);setLoading(false)}).catch(e=>{console.error(e);setLoading(false)})},[apiFetch]);
   const refreshJobs=useCallback(async()=>{
@@ -4793,13 +4977,6 @@ function Dashboard(){
     setDrawerJob(prev=>{if(!prev)return null;const updated=newJobs.find(j=>j.id===prev.id);return updated||null});
     setPortalJob(prev=>{if(!prev)return null;const updated=newJobs.find(j=>j.id===prev.id);return updated||null});
   },[apiFetch]);
-
-  // Load customer list when Plexxis mode opens
-  useEffect(()=>{
-    if(showAdd&&addMode==='plexxis'&&customers.length===0){
-      apiFetch('/api/plexxis/customers').then(c=>{setCustomers(Array.isArray(c)?c:[])}).catch(()=>{});
-    }
-  },[showAdd,addMode]);
 
   const crewNames=useMemo(()=>[...new Set(jobs.filter(j=>j.crew).map(j=>j.crew))].sort(),[jobs]);
   const filtered=useMemo(()=>jobs.filter(j=>{
@@ -4814,39 +4991,11 @@ function Dashboard(){
   const byDiv=useMemo(()=>{const g={};filtered.forEach(j=>(g[j.division]=g[j.division]||[]).push(j));return g},[filtered]);
 
   function canEditJob(j){return user?.role==='admin'||user?.role==='office'||j.pm===user?.display_name}
+  const S={fsel:{padding:"5px 8px",borderRadius:5,border:"1px solid #27272a",fontSize:12,color:"#d4d4d8",cursor:"pointer",background:"#18181b"}};
 
-  async function handleAdd(){
-    setAddError('');
-    if(!nj.name||!nj.start_date||!nj.end_date){setAddError('Name, start date, and end date required');return;}
-    if(addMode==='plexxis'){
-      if(!nj.customer){setAddError('Customer/GC name required to create in Plexxis');return;}
-      setGenerating(true);
-      try{
-        await apiFetch('/api/plexxis/create-job',{method:'POST',body:JSON.stringify({
-          name:nj.name,location:nj.location||null,division:nj.division,
-          crew:nj.crew||null,labor_type:(nj.division==="Unit Masonry"&&nj.crew)?(nj.labor_type||"JRE"):null,
-          pm:nj.pm,site_super:nj.site_super||null,status:nj.status||'pending',
-          start_date:nj.start_date,end_date:nj.end_date,
-          notes:nj.notes||null,next_milestone:nj.next_milestone||null,
-          customer:nj.customer,customer_code:nj.customer_code||null,job_type:nj.job_type||'Commercial',
-          contract_value:nj.contract_value?Number(nj.contract_value):null,
-          budget_range:nj.budget_range||null,
-          budget_value:nj.budget_value?Number(nj.budget_value):null,
-        })});
-        setNj(emptyJob);setShowAdd(false);refreshJobs();
-      }catch(e){setAddError(e.message);}
-      setGenerating(false);
-    } else {
-      try{await apiFetch('/api/jobs',{method:'POST',body:JSON.stringify({...nj,crew:nj.crew||null,labor_type:(nj.division==="Unit Masonry"&&nj.crew)?(nj.labor_type||"JRE"):null,site_super:nj.site_super||null,progress:0,job_number:nj.job_number||null,material_status:'not_started',material_path:nj.material_path||'standard'})});setNj(emptyJob);setShowAdd(false);refreshJobs()}catch(e){setAddError(e.message);}
-    }
-  }
   async function handleSaveEdit(data){await apiFetch(`/api/jobs/${editJob.id}`,{method:'PUT',body:JSON.stringify(data)});refreshJobs()}
   async function handleDeleteJob(id){await apiFetch(`/api/jobs/${id}`,{method:'DELETE'});refreshJobs()}
   async function handleAddScope(data){await apiFetch('/api/jobs',{method:'POST',body:JSON.stringify(data)});refreshJobs()}
-
-  const addCrews=refData?.divisions?.[nj.division]||[];const showLT=nj.division==="Unit Masonry"&&nj.crew;
-  const filteredCusts=custFilter?customers.filter(c=>(c.name||c).toLowerCase().includes(custFilter.toLowerCase())):customers;
-  const S={inp:{padding:"6px 8px",borderRadius:5,border:"1px solid #3f3f46",fontSize:12,width:"100%",boxSizing:"border-box"},lbl:{fontSize:10,fontWeight:600,color:"#a1a1aa",textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:2},fsel:{padding:"5px 8px",borderRadius:5,border:"1px solid #27272a",fontSize:12,color:"#d4d4d8",cursor:"pointer",background:"#18181b"}};
 
   if(loading)return<div style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",fontSize:14,color:"#a1a1aa"}}>Loading...</div>;
 
@@ -4854,7 +5003,7 @@ function Dashboard(){
   if(portalJob){
     const freshJob=jobs.find(j=>j.id===portalJob.id)||portalJob;
     return<React.Fragment>
-      <JobPortalView job={freshJob} onBack={()=>setPortalJob(null)} apiFetch={apiFetch} user={user} refData={refData} refreshJobs={refreshJobs} canEdit={canEditJob(freshJob)} onEdit={j=>setEditJob(j)}/>
+      <JobPortalView job={freshJob} onBack={()=>{setPortalJob(null);setPortalInitialTab(null)}} apiFetch={apiFetch} user={user} refData={refData} refreshJobs={refreshJobs} canEdit={canEditJob(freshJob)} onEdit={j=>setEditJob(j)} initialTab={portalInitialTab}/>
       {editJob&&<EditModal job={editJob} refData={refData} onSave={handleSaveEdit} onDelete={handleDeleteJob} onClose={()=>setEditJob(null)} isAdmin={user?.role==='admin'} apiFetch={apiFetch} canAssign={user?.role==='admin'||user?.role==='office'||editJob.pm===user?.display_name}/>}
     </React.Fragment>;
   }
@@ -4872,6 +5021,7 @@ function Dashboard(){
     {editJob&&<EditModal job={editJob} refData={refData} onSave={handleSaveEdit} onDelete={handleDeleteJob} onClose={()=>setEditJob(null)} isAdmin={user?.role==='admin'} apiFetch={apiFetch} canAssign={user?.role==='admin'||user?.role==='office'||editJob.pm===user?.display_name}/>}
     {scopeParent&&<AddScopeModal parentJob={scopeParent} refData={refData} onSave={handleAddScope} onClose={()=>setScopeParent(null)}/>}
     {drawerJob&&<JobDrawer job={drawerJob} onClose={()=>setDrawerJob(null)} onEdit={j=>{setDrawerJob(null);setEditJob(j)}} onAddScope={j=>{setDrawerJob(null);setScopeParent(j)}} onOpenPortal={j=>setPortalJob(j)} canEdit={canEditJob(drawerJob)} refData={refData} user={user} apiFetch={apiFetch} refreshJobs={refreshJobs}/>}
+    {showCreateModal&&<CreateJobModal onClose={()=>setShowCreateModal(false)} apiFetch={apiFetch} user={user} refData={refData} refreshJobs={refreshJobs} onCreated={(newJob)=>{setShowCreateModal(false);setPortalJob(newJob);setPortalInitialTab("setup")}}/>}
 
     {/* MOBILE NAV DRAWER */}
     {mob&&mobileNav&&<div className="mobile-nav-overlay" onClick={()=>setMobileNav(false)}>
@@ -4918,7 +5068,7 @@ function Dashboard(){
       {!mob&&<div style={{width:1,height:24,backgroundColor:"#27272a",margin:"0 4px"}}/>}
       <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search jobs..." style={{padding:mob?"8px 10px":"5px 10px",borderRadius:6,border:"1px solid #27272a",fontSize:mob?14:12,flex:mob?1:undefined,width:mob?undefined:160,background:"#18181b",color:"#e0e0e0",minWidth:0}}/>
       {mob&&<button onClick={refreshJobs} style={{padding:"8px 12px",borderRadius:6,border:"1px solid #3f3f46",background:"#18181b",fontSize:14,fontWeight:600,cursor:"pointer",color:"#d4d4d8"}}>↻</button>}
-      {mob&&<button onClick={()=>setShowAdd(!showAdd)} style={{padding:"8px 14px",borderRadius:6,border:"none",background:showAdd?"#6b7280":"#00d4ff",color:"white",fontSize:13,fontWeight:600,cursor:"pointer"}}>{showAdd?"Cancel":"+"}</button>}
+      {mob&&<button onClick={()=>setShowCreateModal(true)} style={{padding:"8px 14px",borderRadius:6,border:"none",background:"#00d4ff",color:"white",fontSize:13,fontWeight:600,cursor:"pointer"}}>+</button>}
       {mob&&<div style={{width:"100%",display:"flex",gap:6,flexWrap:"wrap"}}>
         <select value={fDiv} onChange={e=>{setFDiv(e.target.value);setFCrew("All")}} style={{...S.fsel,flex:1,minWidth:0,fontSize:13,padding:"8px 6px"}}><option value="All">All Types</option>{Object.keys(DIVISIONS).map(d=><option key={d}>{d}</option>)}</select>
         <select value={fStatus} onChange={e=>setFStatus(e.target.value)} style={{...S.fsel,flex:1,minWidth:0,fontSize:13,padding:"8px 6px"}}><option value="All">All Statuses</option>{Object.entries(STATUS_CFG).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select>
@@ -4929,41 +5079,10 @@ function Dashboard(){
       {!mob&&<select value={fStatus} onChange={e=>setFStatus(e.target.value)} style={S.fsel}><option value="All">All Statuses</option>{Object.entries(STATUS_CFG).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select>}
       {!mob&&<div style={{flex:1}}/>}
       {!mob&&<button onClick={refreshJobs} style={{padding:"6px 12px",borderRadius:6,border:"1px solid #3f3f46",background:"#18181b",fontSize:12,fontWeight:600,cursor:"pointer",color:"#d4d4d8"}}>↻</button>}
-      {!mob&&<button onClick={()=>setShowAdd(!showAdd)} style={{padding:"6px 14px",borderRadius:6,border:"none",background:showAdd?"#6b7280":"#00d4ff",color:"white",fontSize:12,fontWeight:600,cursor:"pointer"}}>{showAdd?"Cancel":"+ Add Job"}</button>}
+      {!mob&&<button onClick={()=>setShowCreateModal(true)} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"#00d4ff",color:"white",fontSize:12,fontWeight:600,cursor:"pointer"}}>+ Add Job</button>}
     </div>
 
     {/* ADD FORM */}
-    {showAdd&&(
-      <div style={{padding:mob?"10px 12px":"14px 24px",backgroundColor:"#1e293b",borderBottom:"1px solid #bae6fd"}}>
-        <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:10}}>
-          <button onClick={()=>{setAddMode('plexxis');setAddError('');}} style={{padding:"3px 12px",borderRadius:4,border:addMode==='plexxis'?"1px solid #00d4ff44":"1px solid #3f3f46",background:addMode==='plexxis'?"#00d4ff":"#27272a",color:addMode==='plexxis'?"#09090b":"#71717a",fontSize:11,fontWeight:600,cursor:"pointer"}}>✦ Create in Plexxis + Board</button>
-          <button onClick={()=>{setAddMode('board-only');setAddError('');}} style={{padding:"3px 12px",borderRadius:4,border:addMode==='board-only'?"1px solid #6b7280":"1px solid #3f3f46",background:addMode==='board-only'?"#6b7280":"#27272a",color:addMode==='board-only'?"white":"#71717a",fontSize:11,fontWeight:600,cursor:"pointer"}}>Board Only</button>
-          {addMode==='plexxis'&&<span style={{fontSize:10,color:"#00ff88",fontWeight:600}}>✓ Auto-generates job number · Syncs to Plexxis</span>}
-          {addMode==='board-only'&&<span style={{fontSize:10,color:"#71717a"}}>Manual job number · No Plexxis sync</span>}
-        </div>
-        {addError&&<div style={{color:"#ff3366",fontSize:11,marginBottom:8,padding:"4px 8px",background:"#2a1215",borderRadius:4,border:"1px solid #7f1d1d"}}>{addError}</div>}
-        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(140px,1fr))",gap:8,alignItems:"end"}}>
-          <div><div style={S.lbl}>Job Name</div><input value={nj.name} onChange={e=>setNj({...nj,name:e.target.value})} style={S.inp} placeholder="Job name"/></div>
-          <div><div style={S.lbl}>Location</div><input value={nj.location} onChange={e=>setNj({...nj,location:e.target.value})} style={S.inp} placeholder="City"/></div>
-          {addMode==='plexxis'&&<div style={{position:"relative"}}><div style={S.lbl}>Customer / GC *<span style={{fontSize:9,color:"#71717a",fontWeight:400,textTransform:"none"}}> (Plexxis)</span></div><input value={nj.customer} onChange={e=>{setNj({...nj,customer:e.target.value});setCustFilter(e.target.value);}} style={S.inp} placeholder="Type GC name..." autoComplete="off"/>{custFilter&&filteredCusts.length>0&&<div style={{position:"absolute",top:"100%",left:0,right:0,background:"#18181b",border:"1px solid #3f3f46",borderRadius:4,zIndex:100,maxHeight:140,overflowY:"auto",boxShadow:"0 4px 12px rgba(0,0,0,0.1)"}}>{filteredCusts.slice(0,8).map(c=><div key={c.code||c} onClick={()=>{setNj({...nj,customer:c.name||c,customer_code:c.code||''});setCustFilter('');}} style={{padding:"5px 8px",fontSize:11,cursor:"pointer",borderBottom:"1px solid #27272a"}}>{c.name||c}</div>)}</div>}</div>}
-          <div><div style={S.lbl}>Division</div><select value={nj.division} onChange={e=>{const div=e.target.value;const mp=div==='Stone'?'residential_stone':'standard';setNj({...nj,division:div,crew:"",labor_type:"",material_path:mp})}} style={S.inp}>{Object.keys(DIVISIONS).map(d=><option key={d}>{d}</option>)}</select></div>
-          {addMode==='plexxis'&&<div><div style={S.lbl}>Plexxis Type</div><select value={nj.job_type} onChange={e=>setNj({...nj,job_type:e.target.value})} style={S.inp}><option>Commercial</option><option>Residential</option><option>Time &amp; Material</option></select></div>}
-          {addMode==='board-only'&&<div><div style={S.lbl}>Job #</div><input value={nj.job_number} onChange={e=>setNj({...nj,job_number:e.target.value})} style={{...S.inp,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}} placeholder="e.g. 126-001"/></div>}
-          <div><div style={S.lbl}>PM</div><select value={nj.pm} onChange={e=>setNj({...nj,pm:e.target.value})} style={S.inp}>{(refData?.pms||[]).map(p=><option key={p}>{p}</option>)}</select></div>
-          <div><div style={S.lbl}>Site Super</div><input value={nj.site_super} onChange={e=>setNj({...nj,site_super:e.target.value})} style={S.inp}/></div>
-          <div><div style={S.lbl}>Crew</div><select value={nj.crew} onChange={e=>setNj({...nj,crew:e.target.value,labor_type:(nj.division==="Unit Masonry"&&e.target.value)?"JRE":""})} style={S.inp}><option value="">Unassigned</option>{addCrews.map(c=><option key={c}>{c}</option>)}</select></div>
-          {showLT&&<div><div style={S.lbl}>Labor Type</div><select value={nj.labor_type} onChange={e=>setNj({...nj,labor_type:e.target.value})} style={S.inp}><option value="JRE">JRE (In-House)</option><option value="MMA">MMA (Sub)</option></select></div>}
-          <div><div style={S.lbl}>Status</div><select value={nj.status} onChange={e=>setNj({...nj,status:e.target.value})} style={S.inp}>{Object.entries(STATUS_CFG).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></div>
-          <div><div style={S.lbl}>Start</div><input type="date" value={nj.start_date} onChange={e=>setNj({...nj,start_date:e.target.value})} style={S.inp}/></div>
-          <div><div style={S.lbl}>End</div><input type="date" value={nj.end_date} onChange={e=>setNj({...nj,end_date:e.target.value})} style={S.inp}/></div>
-          <div><div style={S.lbl}>Mat Path</div><select value={nj.material_path} onChange={e=>setNj({...nj,material_path:e.target.value})} style={S.inp}>{Object.entries(MAT_PATHS).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></div>
-          <div><div style={S.lbl}>Milestone</div><input value={nj.next_milestone} onChange={e=>setNj({...nj,next_milestone:e.target.value})} style={S.inp}/></div>
-          {addMode==='plexxis'&&<div style={{gridColumn:"span 2"}}><div style={S.lbl}>Contract Value / Budget</div><div style={{display:"flex",gap:6}}><select value={nj.budget_range} onChange={e=>setNj({...nj,budget_range:e.target.value,contract_value:'',budget_value:''})} style={{...S.inp,flex:1}}><option value="">Known Value →</option><option value="small">$0 – $5,000</option><option value="medium">$5,001 – $20,000</option><option value="large">&gt; $20,000</option></select>{!nj.budget_range&&<input type="number" value={nj.contract_value} onChange={e=>setNj({...nj,contract_value:e.target.value})} style={{...S.inp,flex:1}} placeholder="$ value"/>}{nj.budget_range==='large'&&<input type="number" value={nj.budget_value} onChange={e=>setNj({...nj,budget_value:e.target.value})} style={{...S.inp,flex:1}} placeholder="Est. $"/>}</div></div>}
-          <div style={{display:"flex",alignItems:"end"}}><button onClick={handleAdd} disabled={generating} style={{padding:"7px 20px",borderRadius:6,border:"none",background:generating?"#71717a":addMode==='plexxis'?"#00ff88":"#6b7280",color:"white",fontSize:12,fontWeight:600,cursor:generating?"default":"pointer",width:"100%",opacity:generating?0.7:1}}>{generating?"Creating...":(addMode==='plexxis'?"Create Job":"Add to Board")}</button></div>
-        </div>
-      </div>
-    )}
-
     {/* ═══════ VIEWS ═══════ */}
     <div style={{padding:mob?"12px 10px 24px":"16px 24px 32px"}}>
       {view==="dashboard"&&<ActionDashboard jobs={filtered} onSelectJob={j=>setPortalJob(j)} refData={refData} apiFetch={apiFetch} user={user} refreshJobs={refreshJobs}/>}
