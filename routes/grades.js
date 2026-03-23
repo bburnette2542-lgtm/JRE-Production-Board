@@ -26,6 +26,22 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
       try { ctx.scopes = stmts.getJobScopes.all(job.id); } catch (e) { ctx.scopes = []; }
     }
 
+    // Worksheet budget totals
+    try {
+      const ws = stmts.getWorksheetSummary.all(job.id);
+      if (ws && ws.length > 0) {
+        const totals = { material: 0, labor: 0, equipment: 0, total: 0 };
+        for (const row of ws) {
+          const cost = row.total_with_tax || row.total_cost || 0;
+          if (row.tab === 'MAT' || row.expense_type === 'Material') totals.material += cost;
+          else if (row.tab === 'LAB' || row.expense_type === 'Labor') totals.labor += cost;
+          else if (row.tab === 'EQP' || row.expense_type === 'Equipment') totals.equipment += cost;
+          totals.total += cost;
+        }
+        if (totals.total > 0) ctx.budget = totals;
+      }
+    } catch (e) { /* no worksheet data */ }
+
     // Timeline calculations
     const now = new Date();
     const start = new Date(job.start_date);
@@ -49,8 +65,18 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
     const { job, intake, billing, timeline } = ctx;
 
     const financialBlock = [];
-    if (intake && intake.contract_value) {
-      financialBlock.push(`Contract Value: $${Number(intake.contract_value).toLocaleString()}`);
+    // Contract value: prefer intake, fall back to job-level
+    const contractVal = (intake && intake.contract_value) ? intake.contract_value : job.contract_value;
+    if (contractVal) {
+      financialBlock.push(`Contract Value: $${Number(contractVal).toLocaleString()}`);
+    }
+    if (ctx.budget) {
+      financialBlock.push(`Internal Budget (from pricing worksheet): $${Number(ctx.budget.total).toLocaleString()}`);
+      if (contractVal && ctx.budget.total) {
+        const margin = contractVal - ctx.budget.total;
+        const marginPct = (margin / contractVal * 100).toFixed(1);
+        financialBlock.push(`Estimated Margin: ${marginPct}% ($${Number(margin).toLocaleString()})`);
+      }
     }
     if (billing) {
       if (billing.contract_value) financialBlock.push(`Billing Contract (SOV): $${Number(billing.contract_value).toLocaleString()}`);
