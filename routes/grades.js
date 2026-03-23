@@ -1,6 +1,11 @@
 const express = require('express');
 const router = express.Router();
 
+let Anthropic;
+try { Anthropic = require('@anthropic-ai/sdk'); } catch (e) {
+  console.error('[GRADE] @anthropic-ai/sdk not installed:', e.message);
+}
+
 module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, getPlexxis }) {
 
   // ═══════════════════════════════════════════════════════════
@@ -182,7 +187,9 @@ Respond with ONLY valid JSON (no markdown, no backticks):
         return res.status(503).json({ error: 'AI not configured — set ANTHROPIC_API_KEY' });
       }
 
-      const Anthropic = require('@anthropic-ai/sdk');
+      if (!Anthropic) {
+        return res.status(503).json({ error: '@anthropic-ai/sdk not installed on server' });
+      }
       const client = new Anthropic();
       const prompt = buildGradePrompt(ctx);
       console.log(`[GRADE] Job ${job.name} (${job.id}): calling AI... Financial data: ${ctx.plexxisFin ? 'Plexxis' : ctx.budget ? 'Worksheet' : ctx.intake?.contract_value ? 'Intake CV=$'+ctx.intake.contract_value : 'NONE'}`);
