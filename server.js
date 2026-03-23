@@ -91,12 +91,12 @@ const deps = { db, stmts, safeError, requireAuth, requireAdmin, IS_PROD, getPlex
 
 // ── MOUNT ROUTE MODULES ──
 app.use(require('./routes/auth')({ ...deps, hashPassword, verifyPassword, generateToken, loginLimiter }));
-app.use(require('./routes/jobs')(deps));
+app.use(require('./routes/jobs')({ ...deps, initGenesisSteps: _initGenesisSteps }));
 app.use(require('./routes/inbox')({ ...deps, webhookLimiter }));
 app.use(require('./routes/plexxis-integration')(deps));
 app.use(require('./routes/inventory')(deps));
 app.use(require('./routes/billing')(deps));
-app.use(require('./routes/plexxis-jobs')(deps));
+app.use(require('./routes/plexxis-jobs')({ ...deps, initGenesisSteps: _initGenesisSteps }));
 app.use(require('./routes/bids')({ ...deps, initGenesisSteps: _initGenesisSteps }));
 app.use(require('./routes/genesis')({ ...deps, initGenesisSteps: _initGenesisSteps }));
 app.use(require('./routes/tm-tickets')(deps));

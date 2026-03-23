@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 
-module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, getPlexxis }) {
+module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, getPlexxis, initGenesisSteps }) {
 
   // Helper: attach phase-support counts to a job object
   function attachPhaseCounts(j) {
@@ -80,6 +80,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
         job_track: job_track||'A',
       });
       const job = stmts.getJobById.get(result.lastInsertRowid);
+      if (initGenesisSteps) try { initGenesisSteps(job.id); } catch(e) { console.error('Genesis init failed:', e.message); }
       res.json(job);
     } catch (err) {
       console.error(err);

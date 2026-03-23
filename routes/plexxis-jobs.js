@@ -32,7 +32,7 @@ function buildBudgetLines(budget_id, baseCode, label, totalValue) {
   ];
 }
 
-module.exports = function({ db, stmts, safeError, requireAuth, getPlexxis }) {
+module.exports = function({ db, stmts, safeError, requireAuth, getPlexxis, initGenesisSteps }) {
   const router = express.Router();
 
   // GET /api/plexxis/customers — autocomplete list
@@ -164,6 +164,7 @@ module.exports = function({ db, stmts, safeError, requireAuth, getPlexxis }) {
       });
 
       const job = stmts.getJobById.get(result.lastInsertRowid);
+      if (initGenesisSteps) try { initGenesisSteps(job.id); } catch(e2) { console.error('Genesis init failed:', e2.message); }
       res.json({ success: true, job_number, job });
     } catch (e) {
       console.error('create-job error:', e.message);
