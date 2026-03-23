@@ -3534,6 +3534,7 @@ function PipelineView({apiFetch,user,jobs,refreshJobs}){
 function FinancialsTab({job,apiFetch,fmtD,d}){
   const[wsData,setWsData]=useState(null);
   const[intake,setIntake]=useState(null);
+  const[plexxisFin,setPlexxisFin]=useState(null);
   const[loading,setLoading]=useState(true);
   const[finSubTab,setFinSubTab]=useState("summary");
   // SOV state
@@ -3551,9 +3552,11 @@ function FinancialsTab({job,apiFetch,fmtD,d}){
       ...(job.job_number?[
         apiFetch('/api/plexxis/progress-billing-details/'+job.job_number).catch(()=>[]),
         apiFetch('/api/plexxis/job-contracts/'+job.job_number).catch(()=>[]),
+        apiFetch('/api/plexxis/job-financials/'+job.job_number).catch(()=>null),
       ]:[]),
-    ]).then(([ws,gi,details,contracts])=>{
+    ]).then(([ws,gi,details,contracts,pFin])=>{
       setWsData(ws);setIntake(gi?.intake||gi||null);
+      if(pFin)setPlexxisFin(pFin);
       if(details){
         const latest=(details||[]).filter(d=>!d.latest_rev_pb_detail_id||d.pb_detail_id===d.latest_rev_pb_detail_id);
         setSovData(latest);
@@ -3566,11 +3569,20 @@ function FinancialsTab({job,apiFetch,fmtD,d}){
   // Total revised contract = SOV total (includes change orders) when available, else original contract
   const originalCv=job.contract_value||intake?.contract_value||0;
   const sovTotal=sovData&&sovData.length>0?sovData.reduce((s,l)=>s+(Number(l.total_subcontract)||0),0):0;
-  const cv=sovTotal>0?sovTotal:originalCv;
-  const matCost=wsData?.totals?.material||0;
-  const labCost=wsData?.totals?.labor||0;
-  const eqpCost=wsData?.totals?.equipment||0;
-  const totalBudget=wsData?.totals?.total||0;
+  const cv=plexxisFin?.original_contract||sovTotal>0?sovTotal:originalCv;
+  // Budget: prefer Plexxis BVA total, fall back to local worksheet
+  const pBudget=plexxisFin?.total_budget||0;
+  const wsBudget=wsData?.totals?.total||0;
+  const totalBudget=pBudget||wsBudget;
+  // Cost breakdown: prefer Plexxis by_expense_type, fall back to worksheet
+  const pExp=plexxisFin?.by_expense_type||{};
+  const matCost=pExp.Material?.budget||wsData?.totals?.material||0;
+  const labCost=pExp.Labor?.budget||wsData?.totals?.labor||0;
+  const eqpCost=pExp.Equipment?.budget||wsData?.totals?.equipment||0;
+  const subCost=pExp['Sub-Contract']?.budget||0;
+  // Actuals from Plexxis
+  const totalActual=plexxisFin?.total_actual||0;
+  const totalCommitted=plexxisFin?.total_committed||0;
   const margin=cv&&totalBudget?(cv-totalBudget):null;
   const marginPct=cv&&margin?(margin/cv*100):null;
 
@@ -3600,12 +3612,24 @@ function FinancialsTab({job,apiFetch,fmtD,d}){
             </div>)}
           </div>
 
-          {/* Cost breakdown */}
-          {totalBudget>0&&<div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8}}>
-            {[["Material",matCost,"#00d4ff"],["Labor",labCost,"#00ff88"],["Equipment",eqpCost,"#bf5af2"]].map(([l,v,c])=><div key={l} style={{padding:12,borderRadius:6,backgroundColor:"#27272a",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+          {/* Cost breakdown by category */}
+          {totalBudget>0&&<div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+            {[["Material",matCost,"#00d4ff"],["Labor",labCost,"#00ff88"],["Equipment",eqpCost,"#bf5af2"],["Sub-Contract",subCost,"#ffaa00"]].filter(([,v])=>v>0).map(([l,v,c])=><div key={l} style={{padding:12,borderRadius:6,backgroundColor:"#27272a",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
               <span style={{fontSize:11,color:"#a1a1aa"}}>{l}</span>
               <span style={{fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:c}}>${Number(v||0).toLocaleString()}</span>
             </div>)}
+          </div>}
+
+          {/* Actuals vs Budget (Plexxis) */}
+          {totalActual>0&&<div style={{marginTop:8,display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+            <div style={{padding:12,borderRadius:6,backgroundColor:"#27272a",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+              <span style={{fontSize:11,color:"#a1a1aa"}}>Actual Cost</span>
+              <span style={{fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:totalActual>totalBudget?"#ff3366":"#00ff88"}}>${Number(totalActual).toLocaleString()}</span>
+            </div>
+            <div style={{padding:12,borderRadius:6,backgroundColor:"#27272a",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+              <span style={{fontSize:11,color:"#a1a1aa"}}>Committed</span>
+              <span style={{fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#a78bfa"}}>${Number(totalCommitted).toLocaleString()}</span>
+            </div>
           </div>}
 
           {!totalBudget&&!cv&&<div style={{padding:20,textAlign:"center",color:"#71717a",fontSize:12}}>No financial data yet — upload a pricing worksheet in Genesis or set contract value</div>}

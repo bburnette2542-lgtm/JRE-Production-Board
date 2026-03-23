@@ -8,7 +8,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
   // ═══════════════════════════════════════════════════════════
 
   // Helper: gather all context for a job
-  function gatherJobContext(job) {
+  async function gatherJobContext(job) {
     const ctx = { job };
 
     // Genesis intake (contract value, scope notes)
@@ -24,6 +24,32 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
     // Scopes for package projects
     if (job.division === 'Package Project') {
       try { ctx.scopes = stmts.getJobScopes.all(job.id); } catch (e) { ctx.scopes = []; }
+    }
+
+    // Worksheet budget totals
+    try {
+      const ws = stmts.getWorksheetSummary.all(job.id);
+      if (ws && ws.length > 0) {
+        const totals = { material: 0, labor: 0, equipment: 0, total: 0 };
+        for (const row of ws) {
+          const cost = row.total_with_tax || row.total_cost || 0;
+          if (row.tab === 'MAT' || row.expense_type === 'Material') totals.material += cost;
+          else if (row.tab === 'LAB' || row.expense_type === 'Labor') totals.labor += cost;
+          else if (row.tab === 'EQP' || row.expense_type === 'Equipment') totals.equipment += cost;
+          totals.total += cost;
+        }
+        if (totals.total > 0) ctx.budget = totals;
+      }
+    } catch (e) { /* no worksheet data */ }
+
+    // Plexxis financials (budget vs actual)
+    if (job.job_number && getPlexxis) {
+      try {
+        const plexxis = getPlexxis();
+        if (plexxis) {
+          ctx.plexxisFin = await plexxis.getJobFinancialSummary(job.job_number);
+        }
+      } catch (e) { /* Plexxis unavailable */ }
     }
 
     // Timeline calculations
@@ -49,8 +75,33 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
     const { job, intake, billing, timeline } = ctx;
 
     const financialBlock = [];
-    if (intake && intake.contract_value) {
-      financialBlock.push(`Contract Value: $${Number(intake.contract_value).toLocaleString()}`);
+    // Contract value: prefer intake, fall back to job-level
+    const contractVal = (intake && intake.contract_value) ? intake.contract_value : job.contract_value;
+    if (contractVal) {
+      financialBlock.push(`Contract Value: $${Number(contractVal).toLocaleString()}`);
+    }
+    if (ctx.budget) {
+      financialBlock.push(`Internal Budget (from pricing worksheet): $${Number(ctx.budget.total).toLocaleString()}`);
+      if (contractVal && ctx.budget.total) {
+        const margin = contractVal - ctx.budget.total;
+        const marginPct = (margin / contractVal * 100).toFixed(1);
+        financialBlock.push(`Estimated Margin: ${marginPct}% ($${Number(margin).toLocaleString()})`);
+      }
+    }
+    // Plexxis budget vs actual (richest financial data source)
+    if (ctx.plexxisFin) {
+      const pf = ctx.plexxisFin;
+      if (pf.original_contract) financialBlock.push(`Plexxis Contract (Approved): $${Number(pf.original_contract).toLocaleString()}`);
+      if (pf.total_budget) financialBlock.push(`Total Budget (Plexxis BVA): $${Number(pf.total_budget).toLocaleString()}`);
+      if (pf.total_actual) financialBlock.push(`Actual Cost to Date: $${Number(pf.total_actual).toLocaleString()}`);
+      if (pf.total_committed) financialBlock.push(`Total Committed: $${Number(pf.total_committed).toLocaleString()}`);
+      if (pf.total_budget && pf.original_contract) {
+        const plxMargin = pf.original_contract - pf.total_budget;
+        const plxPct = (plxMargin / pf.original_contract * 100).toFixed(1);
+        financialBlock.push(`Projected Margin: ${plxPct}% ($${Number(plxMargin).toLocaleString()})`);
+      }
+      if (pf.billed_to_date) financialBlock.push(`Billed to Date: $${Number(pf.billed_to_date).toLocaleString()}`);
+      if (pf.balance_to_bill) financialBlock.push(`Balance to Bill: $${Number(pf.balance_to_bill).toLocaleString()}`);
     }
     if (billing) {
       if (billing.contract_value) financialBlock.push(`Billing Contract (SOV): $${Number(billing.contract_value).toLocaleString()}`);
@@ -124,7 +175,7 @@ Respond with ONLY valid JSON (no markdown, no backticks):
       if (!job) return res.status(404).json({ error: 'Job not found' });
       if (job.status === 'archived') return res.json({ score: 0, grade: '—', factors: [], summary: 'Archived' });
 
-      const ctx = gatherJobContext(job);
+      const ctx = await gatherJobContext(job);
 
       if (!process.env.ANTHROPIC_API_KEY) {
         // Fallback: return cached grade or stub
@@ -196,7 +247,7 @@ Respond with ONLY valid JSON (no markdown, no backticks):
 
     for (const job of jobs) {
       try {
-        const ctx = gatherJobContext(job);
+        const ctx = await gatherJobContext(job);
         const prompt = buildGradePrompt(ctx);
 
         const response = await client.messages.create({
