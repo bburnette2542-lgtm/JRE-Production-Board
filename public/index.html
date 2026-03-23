@@ -2257,10 +2257,10 @@ function ReconciliationView({apiFetch}){
         {data.missing_from_board.map((j,i)=><div key={j.job_number} style={{display:"grid",gridTemplateColumns:"0.8fr 2fr 1fr 1fr 0.8fr 1fr",padding:"8px 14px",borderBottom:"1px solid #27272a",fontSize:12,backgroundColor:i%2===0?"white":"#fffbfb"}}>
           <div style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}}>{j.job_number}</div>
           <div style={{fontWeight:600}}>{j.job_name}</div>
-          <div style={{color:"#a1a1aa"}}>{j.customer}</div>
-          <div>{j.pm}</div>
+          <div style={{color:"#a1a1aa"}}>{j.customer_name}</div>
+          <div>{j.project_manager}</div>
           <div style={{color:"#a1a1aa"}}>{j.job_type}</div>
-          <div style={{fontSize:10,color:"#a1a1aa"}}>{j.status}</div>
+          <div style={{fontSize:10,color:"#a1a1aa"}}>{j.job_status}</div>
         </div>)}
       </div>
     )}
@@ -5081,7 +5081,7 @@ function CreateJobModal({onClose,apiFetch,user,refData,refreshJobs,onCreated}){
       {/* Header */}
       <div style={{padding:"20px 24px 0",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
         <h2 style={{fontSize:16,fontWeight:700,color:"#e8eaed",margin:0}}>Create New Job</h2>
-        <button onClick={onClose} style={{background:"none",border:"none",color:"#71717a",fontSize:18,cursor:"pointer",padding:"4px 8px"}}>×</button>
+        <button onClick={onClose} style={{background:"none",border:"none",color:"#71717a",fontSize:20,cursor:"pointer",padding:"10px 14px"}}>×</button>
       </div>
 
       {/* Stepper */}
