@@ -178,16 +178,7 @@ Respond with ONLY valid JSON (no markdown, no backticks):
       const ctx = await gatherJobContext(job);
 
       if (!process.env.ANTHROPIC_API_KEY) {
-        // Fallback: return cached grade or stub
-        if (job.grade_score !== null && job.grade_letter) {
-          return res.json({
-            score: job.grade_score,
-            grade: job.grade_letter,
-            factors: JSON.parse(job.grade_factors || '[]'),
-            summary: job.grade_summary || '',
-            cached: true,
-          });
-        }
+        // No AI key — use formula fallback instead of stale cache
         return res.status(503).json({ error: 'AI not configured — set ANTHROPIC_API_KEY' });
       }
 
