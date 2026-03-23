@@ -5103,7 +5103,7 @@ function Dashboard(){
       {view==="billing"&&<BillingView apiFetch={apiFetch} user={user}/>}
       {view==="sky"&&<SkyQueueView apiFetch={apiFetch} user={user} refreshJobs={refreshJobs}/>}
       {view==="pricing"&&<PricingView apiFetch={apiFetch} user={user}/>}
-      {view==="bids"&&<BidCalendarView apiFetch={apiFetch} user={user} refData={refData} setView={setView}/>}
+      {view==="bids"&&<BidCalendarView apiFetch={apiFetch} user={user} refData={refData} setView={setView} onOpenPortal={(job)=>{setPortalJob(job);setPortalInitialTab("setup");setView("dashboard");}}/>}
       {view==="users"&&user&&(user.role==='admin'||user.role==='office')&&<UserManagementView apiFetch={apiFetch} user={user}/>}
       {view==="archive"&&user&&user.role==='admin'&&<ArchiveView jobs={jobs} apiFetch={apiFetch} onRestore={refreshJobs}/>}
     </div>
@@ -5556,7 +5556,7 @@ function PricingView({apiFetch,user}){
 }
 
 // ── Bid Calendar View ──
-function BidCalendarView({apiFetch,user,refData,setView}){
+function BidCalendarView({apiFetch,user,refData,setView,onOpenPortal}){
   const[bids,setBids]=useState([]);
   const[loading,setLoading]=useState(true);
   const[graphOk,setGraphOk]=useState(false);
@@ -5891,7 +5891,7 @@ function BidCalendarView({apiFetch,user,refData,setView}){
       )}
 
       {/* PROMOTE MODAL */}
-      {promoting&&<PromoteBidModal bid={promoting} refData={refData} apiFetch={apiFetch} onSuccess={()=>{setPromoting(null);load();}} onClose={()=>setPromoting(null)}/>}
+      {promoting&&<PromoteBidModal bid={promoting} refData={refData} apiFetch={apiFetch} onSuccess={(r)=>{setPromoting(null);load();if(onOpenPortal&&r&&r.job)onOpenPortal(r.job);}} onClose={()=>setPromoting(null)}/>}
     </div>
   );
 }
