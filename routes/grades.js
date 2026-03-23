@@ -165,8 +165,14 @@ Respond with ONLY valid JSON (no markdown, no backticks):
 
       res.json(result);
     } catch (err) {
-      console.error('Grade error:', err.message);
-      res.status(500).json({ error: safeError(err, 'Failed to grade job') });
+      console.error('Grade error for job', req.params.id, ':', err.message);
+      // Return a descriptive error category so the UI can show what went wrong
+      const msg = err.status === 401 ? 'API key invalid' :
+                  err.status === 429 ? 'Rate limited — try again in a minute' :
+                  err.status >= 500 ? 'AI service temporarily unavailable' :
+                  err.message?.includes('JSON') ? 'AI returned invalid response' :
+                  'Failed to grade job';
+      res.status(500).json({ error: msg });
     }
   });
 
