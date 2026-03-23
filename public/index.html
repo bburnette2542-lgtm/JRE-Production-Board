@@ -86,6 +86,32 @@ const NO_SUB_FLOW=["not_started","approved","queued","released","ordered","recei
 function getNextStatus(current,path){const flow=path==='residential_stone'?STONE_FLOW:path==='no_submittals'?NO_SUB_FLOW:STANDARD_FLOW;const idx=flow.indexOf(current);return idx>=0&&idx<flow.length-1?flow[idx+1]:null;}
 function getPrevStatus(current,path){const flow=path==='residential_stone'?STONE_FLOW:path==='no_submittals'?NO_SUB_FLOW:STANDARD_FLOW;const idx=flow.indexOf(current);return idx>0?flow[idx-1]:null;}
 
+// ── Project Phase Derivation ──
+const PHASE_LABELS={1:{name:"Setup & Preconstruction",short:"Setup",color:"#ffaa00",icon:"✓"},2:{name:"Procurement & Billing",short:"Procurement",color:"#00d4ff",icon:"◎"},3:{name:"Execution & Logistics",short:"Execution",color:"#00ff88",icon:"▶"}};
+function getProjectPhase(job){
+  const ws=job.worksheet_item_count||0;
+  const po=job.temp_po_count||0;
+  const ms=job.material_status||'not_started';
+  if(['received','staged','billed'].includes(ms))return 3;
+  if(ws>0&&po>0&&['submittals_pending','submittals_sent','approved','queued','released','ordered'].includes(ms))return 2;
+  return 1;
+}
+
+function PhaseIndicator({phase,divColor,compact}){
+  return React.createElement('div',{style:{display:'flex',alignItems:'center',gap:compact?4:6,marginBottom:compact?8:12}},
+    [1,2,3].map(p=>{
+      const pl=PHASE_LABELS[p];const active=p===phase;const done=p<phase;
+      return React.createElement(React.Fragment,{key:p},
+        React.createElement('div',{style:{display:'flex',alignItems:'center',gap:compact?4:6,padding:compact?'3px 8px':'5px 12px',borderRadius:6,border:`1px solid ${active?divColor||pl.color:done?'#14532d':'#27272a'}`,background:active?`${(divColor||pl.color)}11`:done?'#0a261508':'transparent',transition:'all 0.2s'}},
+          React.createElement('span',{style:{fontSize:compact?9:10,fontWeight:700,width:compact?14:16,height:compact?14:16,borderRadius:'50%',display:'flex',alignItems:'center',justifyContent:'center',background:active?divColor||pl.color:done?'#00ff88':'#3f3f46',color:active||done?'#09090b':'#71717a'}},done?'✓':p),
+          !compact&&React.createElement('span',{style:{fontSize:10,fontWeight:active?700:500,color:active?'#e8eaed':done?'#a1a1aa':'#52525b',letterSpacing:'0.02em',whiteSpace:'nowrap'}},pl.short),
+        ),
+        p<3&&React.createElement('div',{style:{width:compact?8:16,height:2,background:done?'#00ff88':'#27272a',borderRadius:1}}),
+      );
+    })
+  );
+}
+
 // ── Auth ──
 const AuthCtx=createContext(null);
 function useAuth(){return useContext(AuthCtx)}
@@ -493,11 +519,12 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
   const docs=genesisData?.docs||[];
   const contacts=genesisData?.intake||{};
 
+  const drawerPhase=getProjectPhase(job);
   const TABS=[
     {id:"overview",label:"Overview"},
+    ...(drawerPhase<=1?[{id:"setup",label:"Setup"}]:[]),
     {id:"financials",label:"Financials"},
-    {id:"materials",label:"Materials"},
-    {id:"documents",label:"Documents"},
+    ...(job.job_track!=='B'?[{id:"materials",label:"Materials"}]:[]),
     {id:"contacts",label:"Contacts"},
   ];
 
@@ -536,8 +563,19 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
 
       {/* Tab Content */}
       <div style={{flex:1,overflowY:"auto",padding:"16px 20px"}}>
+        {/* Phase indicator */}
+        <div style={{marginBottom:8}}><PhaseIndicator phase={drawerPhase} divColor={d.color} compact={true}/></div>
+
+        {/* ── SETUP TAB (Phase I compact) ── */}
+        {tab==="setup"&&<SetupChecklistTab job={job} apiFetch={apiFetch} d={d} setTab={setTab} onEdit={j=>{onClose();onEdit(j)}} canEdit={canEdit}/>}
+
         {/* ── OVERVIEW TAB ── */}
         {tab==="overview"&&<div>
+          {/* Phase I Setup prompt in drawer */}
+          {drawerPhase===1&&<div style={{padding:'10px 12px',borderRadius:6,border:'1px solid #ffaa0033',background:'#ffaa0008',marginBottom:12,cursor:'pointer',display:'flex',justifyContent:'space-between',alignItems:'center'}} onClick={()=>setTab('setup')}>
+            <span style={{fontSize:11,fontWeight:600,color:'#ffaa00'}}>Phase I — Setup checklist incomplete</span>
+            <span style={{fontSize:10,fontWeight:700,color:'#ffaa00'}}>View →</span>
+          </div>}
           {/* Grade Breakdown — inline so you can see WHY the grade is what it is */}
           {(()=>{const gd=gradeJob(job);if(gd.grade==='—')return null;const gc=gd.cfg;
             // Compute bucket reasons
@@ -4212,6 +4250,86 @@ function SubmittalTab({job,apiFetch,fmtD,d,docRequirements,setDocRequirements,re
 
 
 // ═══════════════════════════════════════════
+// SETUP CHECKLIST TAB — Phase I guided setup
+// ═══════════════════════════════════════════
+function SetupChecklistTab({job,apiFetch,d,setTab,onEdit,canEdit}){
+  const[checklist,setChecklist]=useState(null);
+  const[uploading,setUploading]=useState(false);
+  useEffect(()=>{apiFetch('/api/jobs/'+job.id+'/setup-checklist').then(c=>setChecklist(c)).catch(()=>setChecklist(null))},[job.id]);
+  if(!checklist)return React.createElement('div',{style:{padding:20,textAlign:'center',color:'#71717a',fontSize:12}},'Loading checklist...');
+
+  const items=[
+    {key:'budget_uploaded',label:'Upload Budget Spreadsheet',desc:'Parse pricing module and store line items',done:checklist.budget_uploaded,action:'upload'},
+    {key:'budget_pushed_to_plexxis',label:'Push Budget to Plexxis',desc:'Link job number and push budget items',done:checklist.budget_pushed_to_plexxis,action:'edit'},
+    {key:'mobilization_date_set',label:'Set Mobilization Date',desc:'Establish a rough start/mobilization date',done:checklist.mobilization_date_set,action:'edit'},
+    {key:'sov_configured',label:'Configure Schedule of Values',desc:'Set up SOV lines for billing',done:checklist.sov_configured,action:'financials'},
+    {key:'temp_pos_created',label:'Create Temporary Purchase Orders',desc:'Convert generic line items into scoped temp POs',done:checklist.temp_pos_created,action:'materials'},
+    {key:'submittals_generated',label:'Generate Submittal Package',desc:'Use temp POs to create draft submittal package',done:checklist.submittals_generated,action:'submittals'},
+  ];
+  const completed=items.filter(i=>i.done).length;
+  const overdue=checklist.days_remaining<0;
+  const deadlineColor=overdue?'#ff3366':checklist.days_remaining<=2?'#ffaa00':'#00ff88';
+
+  const handleUpload=()=>{
+    const input=document.createElement('input');input.type='file';input.accept='.xlsx,.xls';
+    input.onchange=async(e)=>{
+      const file=e.target.files[0];if(!file)return;
+      setUploading(true);
+      try{
+        const formData=new FormData();formData.append('file',file);
+        await apiFetch('/api/genesis/'+job.id+'/upload-pricing',{method:'POST',body:formData,rawBody:true});
+        const c=await apiFetch('/api/jobs/'+job.id+'/setup-checklist');setChecklist(c);
+      }catch(err){alert('Upload failed: '+err.message)}
+      setUploading(false);
+    };
+    input.click();
+  };
+
+  return React.createElement('div',{style:{display:'flex',flexDirection:'column',gap:16}},
+    // Header with progress and deadline
+    React.createElement('div',{style:{background:'#18181b',borderRadius:10,border:'1px solid #27272a',padding:20}},
+      React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12}},
+        React.createElement('div',null,
+          React.createElement('h3',{style:{fontSize:15,fontWeight:700,color:'#e8eaed',margin:0,marginBottom:4}},'Phase I — Setup & Preconstruction'),
+          React.createElement('div',{style:{fontSize:11,color:'#a1a1aa'}},completed+' of '+items.length+' tasks complete'),
+        ),
+        React.createElement('div',{style:{textAlign:'right'}},
+          React.createElement('div',{style:{fontSize:10,fontWeight:600,color:deadlineColor,textTransform:'uppercase',letterSpacing:'0.06em',marginBottom:2}},
+            overdue?'OVERDUE':'Deadline'),
+          React.createElement('div',{style:{fontSize:14,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:deadlineColor}},
+            overdue?Math.abs(checklist.days_remaining)+' days overdue':checklist.days_remaining+' days remaining'),
+        ),
+      ),
+      // Progress bar
+      React.createElement('div',{style:{height:6,borderRadius:3,background:'#27272a',overflow:'hidden'}},
+        React.createElement('div',{style:{height:'100%',borderRadius:3,width:(completed/items.length*100)+'%',background:d.color,transition:'width 0.4s'}}),
+      ),
+    ),
+    // Checklist items
+    React.createElement('div',{style:{background:'#18181b',borderRadius:10,border:'1px solid #27272a',padding:20,display:'flex',flexDirection:'column',gap:8}},
+      items.map((item,i)=>React.createElement('div',{key:item.key,style:{display:'flex',alignItems:'center',gap:12,padding:'12px 14px',borderRadius:8,border:'1px solid '+(item.done?'#14532d':'#27272a'),background:item.done?'#0a261508':'transparent'}},
+        React.createElement('div',{style:{width:24,height:24,borderRadius:'50%',border:'2px solid '+(item.done?'#00ff88':'#3f3f46'),display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0,background:item.done?'#0a2615':'transparent'}},
+          item.done?React.createElement('span',{style:{color:'#00ff88',fontSize:12,fontWeight:700}},'✓'):React.createElement('span',{style:{color:'#52525b',fontSize:11,fontWeight:700}},i+1),
+        ),
+        React.createElement('div',{style:{flex:1}},
+          React.createElement('div',{style:{fontSize:13,fontWeight:600,color:item.done?'#a1a1aa':'#e8eaed',textDecoration:item.done?'line-through':'none'}},item.label),
+          React.createElement('div',{style:{fontSize:11,color:'#71717a',marginTop:1}},item.desc),
+        ),
+        !item.done&&canEdit&&React.createElement('button',{onClick:()=>{
+          if(item.action==='upload')handleUpload();
+          else if(item.action==='edit')onEdit(job);
+          else if(item.action==='financials')setTab('financials');
+          else if(item.action==='materials')setTab('materials');
+          else if(item.action==='submittals')setTab('submittals');
+        },disabled:uploading,style:{padding:'5px 12px',borderRadius:5,border:'1px solid '+d.color+'44',background:d.color+'11',color:d.color,fontSize:10,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}},
+          item.action==='upload'?(uploading?'Uploading...':'Upload'):'Go →',
+        ),
+      )),
+    ),
+  );
+}
+
+// ═══════════════════════════════════════════
 // JOB PORTAL VIEW — Full-page job detail
 // ═══════════════════════════════════════════
 function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onEdit}){
@@ -4293,10 +4411,13 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
     input.click();
   };
 
+  const phase=getProjectPhase(job);
   const PORTAL_TABS=[
     {id:"overview",label:"Overview",icon:"◉"},
-    {id:"materials",label:"Materials",icon:"◧"},
+    ...(phase<=1?[{id:"setup",label:"Setup Checklist",icon:"✓"}]:[]),
     {id:"submittals",label:"Submittals",icon:"◎"},
+    {id:"materials",label:"Materials",icon:"◧"},
+    ...(phase>=3?[{id:"logistics",label:"Logistics",icon:"▶"}]:[]),
     {id:"financials",label:"Financials",icon:"$"},
     {id:"admin",label:"Project Admin",icon:"☰"},
     {id:"history",label:"History",icon:"↻"},
@@ -4338,8 +4459,10 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
           </div>
         </div>
       </div>
+      {/* Phase Indicator */}
+      <div style={{marginTop:14,marginBottom:4}}><PhaseIndicator phase={phase} divColor={d.color}/></div>
       {/* Portal Tabs */}
-      <div style={{display:"flex",gap:0,marginTop:16,borderTop:"1px solid rgba(255,255,255,0.08)",paddingTop:0,overflowX:mob?"auto":"visible",WebkitOverflowScrolling:"touch"}}>
+      <div style={{display:"flex",gap:0,borderTop:"1px solid rgba(255,255,255,0.08)",paddingTop:0,overflowX:mob?"auto":"visible",WebkitOverflowScrolling:"touch"}}>
         {PORTAL_TABS.map(t=><button key={t.id} onClick={()=>setTab(t.id)} style={{padding:mob?"8px 12px":"10px 18px",fontSize:11,fontWeight:tab===t.id?700:500,color:tab===t.id?"white":"#5a6a7a",borderBottom:tab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer",transition:"all 0.15s",letterSpacing:"0.02em",whiteSpace:"nowrap"}}>{t.icon} {t.label}</button>)}
       </div>
     </div>
@@ -4350,6 +4473,16 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
       {tab==="overview"&&<div style={{display:"grid",gridTemplateColumns:mob?"1fr":"2fr 1fr",gap:mob?12:20}}>
         {/* Left Column */}
         <div style={{display:"flex",flexDirection:"column",gap:16}}>
+          {/* Phase I Setup Prompt */}
+          {phase===1&&<div style={{background:'#18181b',borderRadius:10,border:'1px solid #ffaa0033',padding:16,cursor:'pointer'}} onClick={()=>setTab('setup')}>
+            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+              <div>
+                <div style={{fontSize:12,fontWeight:700,color:'#ffaa00',marginBottom:4}}>Phase I — Setup Required</div>
+                <div style={{fontSize:11,color:'#a1a1aa'}}>Complete the setup checklist to advance this project to procurement.</div>
+              </div>
+              <span style={{fontSize:11,fontWeight:700,color:'#ffaa00',padding:'4px 12px',borderRadius:5,border:'1px solid #ffaa0033',background:'#ffaa0011',whiteSpace:'nowrap'}}>Open Checklist →</span>
+            </div>
+          </div>}
           {/* Grade Breakdown — WHY this job has its grade */}
           {(()=>{const gd=gradeJob(job);if(gd.grade==='—')return null;const gc=gd.cfg;
             const bucketReasons=[];const now=today();
@@ -4427,11 +4560,23 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
         </div>
       </div>}
 
+      {/* ── SETUP CHECKLIST TAB (Phase I) ── */}
+      {tab==="setup"&&<SetupChecklistTab job={job} apiFetch={apiFetch} d={d} setTab={setTab} onEdit={onEdit} canEdit={canEdit}/>}
+
       {tab==="submittals"&&<SubmittalTab job={job} apiFetch={apiFetch} fmtD={fmtD} d={d} docRequirements={docRequirements} setDocRequirements={setDocRequirements} refDocs={refDocs} setRefDocs={setRefDocs} showAddDoc={showAddDoc} setShowAddDoc={setShowAddDoc} docForm={docForm} setDocForm={setDocForm} docSaving={docSaving} handleCreateDoc={handleCreateDoc} handleUploadFile={handleUploadFile} uploading={uploading}/>}
 
       {tab==="financials"&&<FinancialsTab job={job} apiFetch={apiFetch} fmtD={fmtD} d={d}/>}
 
       {tab==="materials"&&<MaterialsTab job={job} apiFetch={apiFetch} fmtD={fmtD} d={d}/>}
+
+      {/* ── LOGISTICS TAB (Phase III) ── */}
+      {tab==="logistics"&&<div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:24}}>
+        <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",marginBottom:8}}>Execution & Logistics</h3>
+        <div style={{fontSize:12,color:"#71717a",lineHeight:1.6}}>
+          <p style={{marginBottom:12}}>Phase III — Coordinate deliveries and mobilization with Sky.</p>
+          <p>Additional functionality coming soon.</p>
+        </div>
+      </div>}
 
       {tab==="genesis"&&<div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:24}}>
         <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",marginBottom:16}}>Genesis Onboarding</h3>
@@ -4716,8 +4861,8 @@ function Dashboard(){
 
   // ── NAV VIEWS: added stone and reconcile ──
   const NAV_VIEWS=[
-    ["dashboard","Dashboard"],["board","Status Board"],["calendar","Calendar"],
-    ["pipeline","Pipeline"],["stone","Stone"],["reconcile","Reconcile"],["inbox","Inbox"],["inventory","Inventory"],["intel","Intel"],["billing","Billing"],
+    ["dashboard","Dashboard"],["board","Status Board"],
+    ["stone","Stone"],["reconcile","Reconcile"],["inbox","Inbox"],["inventory","Inventory"],["intel","Intel"],["billing","Billing"],
     ["sky","📦 Sky Queue"],["pricing","Pricing"],["bids","🏷 Bids"],
     ...(user&&(user.role==='admin'||user.role==='office')?[["users","👤 Users"]]:[]),
     ...(user&&user.role==='admin'?[["archive","⬡ Archive"]]:[]),

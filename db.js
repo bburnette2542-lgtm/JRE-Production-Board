@@ -557,6 +557,15 @@ const stmts = {
   logChange: db.prepare('INSERT INTO job_history (job_id,changed_by,field_name,old_value,new_value) VALUES (?,?,?,?,?)'),
   getJobHistory: db.prepare('SELECT jh.*,u.display_name as changed_by_name FROM job_history jh LEFT JOIN users u ON jh.changed_by=u.id WHERE jh.job_id=? ORDER BY jh.changed_at DESC LIMIT 50'),
 
+  // Phase support counts — for auto-deriving project phase on the frontend
+  getJobPhaseCounts: db.prepare(`SELECT
+    (SELECT COUNT(*) FROM job_worksheet_items WHERE job_id = ?) as worksheet_item_count,
+    (SELECT COUNT(*) FROM temp_purchase_orders WHERE job_id = ?) as temp_po_count,
+    (SELECT status FROM temp_purchase_orders WHERE job_id = ?) as temp_po_status,
+    (SELECT COUNT(*) FROM submittal_packages WHERE job_id = ?) as submittal_count,
+    (SELECT COUNT(*) FROM genesis_steps WHERE job_id = ? AND completed = 1) as genesis_complete_count,
+    (SELECT COUNT(*) FROM billing_sov_lines WHERE job_id = ?) as sov_line_count`),
+
   // Material Pipeline
   updateMaterialStatus: db.prepare(`UPDATE jobs SET material_status=@material_status, submittal_sent_date=@submittal_sent_date, submittal_approved_date=@submittal_approved_date, queued_date=@queued_date, released_date=@released_date, updated_at=datetime('now') WHERE id=@id`),
   getPipelineSummary: db.prepare(`SELECT material_status, COUNT(*) as count FROM jobs WHERE parent_id IS NULL AND status IN ('active','pending','demobilized') AND material_status IS NOT NULL AND material_status != 'not_started' GROUP BY material_status`),

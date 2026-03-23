@@ -3,6 +3,13 @@ const router = express.Router();
 
 module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, getPlexxis }) {
 
+  // Helper: attach phase-support counts to a job object
+  function attachPhaseCounts(j) {
+    const c = stmts.getJobPhaseCounts.get(j.id, j.id, j.id, j.id, j.id, j.id);
+    if (c) { j.worksheet_item_count = c.worksheet_item_count; j.temp_po_count = c.temp_po_count; j.temp_po_status = c.temp_po_status; j.submittal_count = c.submittal_count; j.genesis_complete_count = c.genesis_complete_count; j.sov_line_count = c.sov_line_count; }
+    return j;
+  }
+
   router.get('/api/jobs', requireAuth, (req, res) => {
     // Admin and office roles see all jobs; pm and field see only assigned jobs
     const role = req.user.role;
@@ -14,6 +21,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
       jobs = stmts.getAllJobsForUser.all(req.user.id, dn, dn, dn, dn);
     }
     const result = jobs.map(j => {
+      attachPhaseCounts(j);
       if (j.division === 'Package Project') {
         const scopes = stmts.getJobScopes.all(j.id);
         return { ...j, scopes };
@@ -30,10 +38,33 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
   router.get('/api/jobs/:id', requireAuth, (req, res) => {
     const job = stmts.getJobById.get(req.params.id);
     if (!job) return res.status(404).json({ error: 'Job not found' });
+    attachPhaseCounts(job);
     if (job.division === 'Package Project') {
       job.scopes = stmts.getJobScopes.all(job.id);
     }
     res.json(job);
+  });
+
+  // Phase I Setup Checklist — returns completion status of all Phase I tasks
+  router.get('/api/jobs/:id/setup-checklist', requireAuth, (req, res) => {
+    const job = stmts.getJobById.get(req.params.id);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+    const c = stmts.getJobPhaseCounts.get(job.id, job.id, job.id, job.id, job.id, job.id);
+    const createdAt = new Date(job.created_at);
+    const deadline = new Date(createdAt.getTime() + 7 * 24 * 60 * 60 * 1000);
+    const now = new Date();
+    const daysRemaining = Math.ceil((deadline - now) / (24 * 60 * 60 * 1000));
+    res.json({
+      budget_uploaded: (c?.worksheet_item_count || 0) > 0,
+      budget_pushed_to_plexxis: !!(job.job_number && (c?.worksheet_item_count || 0) > 0),
+      mobilization_date_set: !!(job.start_date && job.start_date !== '2025-01-01'),
+      sov_configured: (c?.sov_line_count || 0) > 0,
+      temp_pos_created: (c?.temp_po_count || 0) > 0,
+      submittals_generated: (c?.submittal_count || 0) > 0,
+      setup_started_at: job.created_at,
+      setup_deadline: deadline.toISOString(),
+      days_remaining: daysRemaining,
+    });
   });
 
   router.post('/api/jobs', requireAuth, (req, res) => {
