@@ -1215,8 +1215,8 @@ function TMInvoiceModal({invoice,onClose}){
 }
 
 // ── Genesis Panel (Intake + Pricing Module + Checklist) ──
-function GenesisPanel({jobId,apiFetch}){
-  const[open,setOpen]=useState(false);
+function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
+  const[open,setOpen]=useState(!!alwaysOpen);
   const[tab,setTab]=useState('checklist');
   const[checkData,setCheckData]=useState(null);
   const[checkError,setCheckError]=useState(null);
@@ -1501,33 +1501,49 @@ function GenesisPanel({jobId,apiFetch}){
   const total=checkData?checkData.total:10;
   const wsTotalDirect=worksheetSummary.reduce((a,b)=>a+(b.total_cost||0),0);
 
-  const S={
+  const S=dark?{
+    inp:{padding:'5px 8px',borderRadius:5,border:'1px solid #3f3f46',fontSize:11,width:'100%',boxSizing:'border-box',backgroundColor:'#27272a',color:'#e8eaed'},
+    lbl:{fontSize:10,fontWeight:600,color:'#a1a1aa',textTransform:'uppercase',letterSpacing:'0.05em',marginBottom:3},
+    tabBtn:(active)=>({padding:'5px 12px',borderRadius:5,border:active?'1px solid #4338ca':'1px solid #3f3f46',background:active?'#1e1b4b':'#18181b',color:active?'#818cf8':'#a1a1aa',fontSize:10,fontWeight:700,cursor:'pointer',textTransform:'uppercase',letterSpacing:'0.05em'}),
+  }:{
     inp:{padding:'5px 8px',borderRadius:5,border:'1px solid #d1d5db',fontSize:11,width:'100%',boxSizing:'border-box'},
     lbl:{fontSize:10,fontWeight:600,color:'#6b7280',textTransform:'uppercase',letterSpacing:'0.05em',marginBottom:3},
     tabBtn:(active)=>({padding:'5px 12px',borderRadius:5,border:active?'1px solid #4338ca':'1px solid #e5e7eb',background:active?'#ede9fe':'#f9fafb',color:active?'#4338ca':'#6b7280',fontSize:10,fontWeight:700,cursor:'pointer',textTransform:'uppercase',letterSpacing:'0.05em'}),
   };
 
   return(
-    <div style={{marginBottom:8,borderRadius:7,border:'1px solid #e0e7ff',overflow:'hidden'}}>
+    <div style={{marginBottom:8,borderRadius:dark?10:7,border:dark?'1px solid #27272a':'1px solid #e0e7ff',overflow:'hidden'}}>
       {/* Header */}
-      <div onClick={handleOpen} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'8px 12px',backgroundColor:'#f8f9ff',cursor:'pointer',userSelect:'none'}}>
+      {!alwaysOpen&&<div onClick={handleOpen} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'8px 12px',backgroundColor:dark?'#18181b':'#f8f9ff',cursor:'pointer',userSelect:'none'}}>
         <div style={{display:'flex',alignItems:'center',gap:8}}>
-          <span style={{fontSize:11,fontWeight:700,color:'#4338ca',textTransform:'uppercase',letterSpacing:'0.05em'}}>Genesis</span>
-          {checkData&&<span style={{fontSize:10,color:'#6b7280'}}>{done}/{total}</span>}
-          {checkData&&pct===100&&<span style={{fontSize:9,padding:'1px 6px',borderRadius:10,backgroundColor:'#dcfce7',color:'#00ff88',fontWeight:700}}>✓ COMPLETE</span>}
-          {parseStatus==='pushed'&&<span style={{fontSize:9,padding:'1px 6px',borderRadius:10,backgroundColor:'#dcfce7',color:'#00ff88',fontWeight:700}}>✓ PLEXXIS LIVE</span>}
+          <span style={{fontSize:11,fontWeight:700,color:dark?'#818cf8':'#4338ca',textTransform:'uppercase',letterSpacing:'0.05em'}}>Genesis</span>
+          {checkData&&<span style={{fontSize:10,color:dark?'#a1a1aa':'#6b7280'}}>{done}/{total}</span>}
+          {checkData&&pct===100&&<span style={{fontSize:9,padding:'1px 6px',borderRadius:10,backgroundColor:dark?'#0a2615':'#dcfce7',color:'#00ff88',fontWeight:700}}>✓ COMPLETE</span>}
+          {parseStatus==='pushed'&&<span style={{fontSize:9,padding:'1px 6px',borderRadius:10,backgroundColor:dark?'#0a2615':'#dcfce7',color:'#00ff88',fontWeight:700}}>✓ PLEXXIS LIVE</span>}
           {worksheetItems.length>0&&<span style={{fontSize:9,padding:'1px 6px',borderRadius:10,backgroundColor:'#0a1628',color:'#00d4ff',fontWeight:700}}>{worksheetItems.length} lines</span>}
         </div>
         <div style={{display:'flex',alignItems:'center',gap:8}}>
-          {checkData&&<div style={{width:60,height:4,borderRadius:3,backgroundColor:'#e0e7ff',overflow:'hidden'}}><div style={{height:'100%',width:pct+'%',backgroundColor:pct===100?'#00ff88':'#4338ca',borderRadius:3,transition:'width 0.3s'}}/></div>}
+          {checkData&&<div style={{width:60,height:4,borderRadius:3,backgroundColor:dark?'#27272a':'#e0e7ff',overflow:'hidden'}}><div style={{height:'100%',width:pct+'%',backgroundColor:pct===100?'#00ff88':'#4338ca',borderRadius:3,transition:'width 0.3s'}}/></div>}
           <span style={{fontSize:12,color:'#94a3b8',transform:open?'rotate(180deg)':'none',display:'inline-block',transition:'transform 0.2s'}}>▾</span>
         </div>
-      </div>
+      </div>}
+      {alwaysOpen&&<div style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'12px 16px',backgroundColor:'#18181b',borderBottom:'1px solid #27272a'}}>
+        <div style={{display:'flex',alignItems:'center',gap:10}}>
+          <span style={{fontSize:13,fontWeight:700,color:'#818cf8',textTransform:'uppercase',letterSpacing:'0.05em'}}>Genesis</span>
+          {checkData&&<span style={{fontSize:11,color:'#a1a1aa'}}>{done}/{total}</span>}
+          {checkData&&pct===100&&<span style={{fontSize:10,padding:'2px 8px',borderRadius:10,backgroundColor:'#0a2615',color:'#00ff88',fontWeight:700}}>✓ COMPLETE</span>}
+          {parseStatus==='pushed'&&<span style={{fontSize:10,padding:'2px 8px',borderRadius:10,backgroundColor:'#0a2615',color:'#00ff88',fontWeight:700}}>✓ PLEXXIS LIVE</span>}
+          {worksheetItems.length>0&&<span style={{fontSize:10,padding:'2px 8px',borderRadius:10,backgroundColor:'#0a1628',color:'#00d4ff',fontWeight:700}}>{worksheetItems.length} lines</span>}
+        </div>
+        <div style={{display:'flex',alignItems:'center',gap:8}}>
+          {checkData&&<div style={{width:80,height:5,borderRadius:3,backgroundColor:'#27272a',overflow:'hidden'}}><div style={{height:'100%',width:pct+'%',backgroundColor:pct===100?'#00ff88':'#818cf8',borderRadius:3,transition:'width 0.3s'}}/></div>}
+        </div>
+      </div>}
 
       {open&&(
         <div style={{backgroundColor:'#18181b'}}>
           {/* Tab bar */}
-          <div style={{display:'flex',gap:4,padding:'8px 12px 0',borderBottom:'1px solid #f3f4f6'}}>
+          <div style={{display:'flex',gap:4,padding:'8px 12px 0',borderBottom:dark?'1px solid #27272a':'1px solid #f3f4f6'}}>
             <button style={S.tabBtn(tab==='intake')} onClick={e=>{e.stopPropagation();setTab('intake')}}>📄 Contract</button>
             <button style={S.tabBtn(tab==='pricing')} onClick={e=>{e.stopPropagation();setTab('pricing')}}>📊 Pricing{worksheetItems.length>0?' ✓':''}</button>
             <button style={S.tabBtn(tab==='checklist')} onClick={e=>{e.stopPropagation();setTab('checklist')}}>☑️ Checklist</button>
@@ -1562,7 +1578,7 @@ function GenesisPanel({jobId,apiFetch}){
 
               {/* Parse error */}
               {parseStatus==='error'&&(
-                <div style={{padding:'8px 10px',borderRadius:5,backgroundColor:'#fef2f2',border:'1px solid #fecaca',fontSize:11,color:'#ff3366',marginBottom:8}}>
+                <div style={{padding:'8px 10px',borderRadius:5,backgroundColor:dark?'#2a1215':'#fef2f2',border:dark?'1px solid #7f1d1d':'1px solid #fecaca',fontSize:11,color:'#ff3366',marginBottom:8}}>
                   ⚠ Parse failed — fill fields manually below
                 </div>
               )}
@@ -1571,7 +1587,7 @@ function GenesisPanel({jobId,apiFetch}){
               {(parseStatus==='review'||parseStatus==='pushed'||parseStatus===null||parseStatus==='error')&&(
                 <div>
                   {parseStatus==='pushed'&&(
-                    <div style={{padding:'8px 10px',borderRadius:5,backgroundColor:'#dcfce7',border:'1px solid #86efac',fontSize:11,color:'#15803d',marginBottom:10,display:'flex',alignItems:'center',gap:6}}>
+                    <div style={{padding:'8px 10px',borderRadius:5,backgroundColor:dark?'#0a2615':'#dcfce7',border:dark?'1px solid #166534':'1px solid #86efac',fontSize:11,color:dark?'#00ff88':'#15803d',marginBottom:10,display:'flex',alignItems:'center',gap:6}}>
                       <span>✓</span>
                       <span><strong>PLEXXIS LIVE</strong> — Budget ID {pushResult&&pushResult.budget_id} · {pushResult&&pushResult.lines_pushed} lines pushed</span>
                     </div>
@@ -1759,11 +1775,11 @@ function GenesisPanel({jobId,apiFetch}){
                     const grandTotal=matTotal+eqpTotal+subTotal;
                     const filledLines=builderLines.filter(l=>l.description&&((Number(l.qty)||0)*(Number(l.unitCost)||0))>0).length;
                     return React.createElement('div',null,
-                      React.createElement('div',{style:{display:'flex',gap:8,fontSize:9,marginBottom:8,padding:'6px 8px',backgroundColor:'#f9fafb',borderRadius:5,border:'1px solid #e5e7eb'}},
+                      React.createElement('div',{style:{display:'flex',gap:8,fontSize:9,marginBottom:8,padding:'6px 8px',backgroundColor:dark?'#27272a':'#f9fafb',borderRadius:5,border:dark?'1px solid #3f3f46':'1px solid #e5e7eb'}},
                         React.createElement('span',{style:{color:'#00d4ff',fontWeight:600}},'MAT $'+matTotal.toLocaleString('en-US',{maximumFractionDigits:0})),
                         React.createElement('span',{style:{color:'#ffaa00',fontWeight:600}},'EQP $'+eqpTotal.toLocaleString('en-US',{maximumFractionDigits:0})),
                         React.createElement('span',{style:{color:'#00ff88',fontWeight:600}},'SUB $'+subTotal.toLocaleString('en-US',{maximumFractionDigits:0})),
-                        React.createElement('span',{style:{marginLeft:'auto',fontWeight:700,color:'#111827'}},'TOTAL $'+grandTotal.toLocaleString('en-US',{maximumFractionDigits:0}))
+                        React.createElement('span',{style:{marginLeft:'auto',fontWeight:700,color:dark?'#e8eaed':'#111827'}},'TOTAL $'+grandTotal.toLocaleString('en-US',{maximumFractionDigits:0}))
                       ),
                       React.createElement('div',{style:{display:'flex',gap:6}},
                         React.createElement('button',{onClick:addBlankLine,style:{padding:'4px 10px',borderRadius:4,border:'1px solid #d1d5db',background:'#18181b',fontSize:10,fontWeight:600,cursor:'pointer',color:'#a1a1aa'}},'+\u00a0Add Line'),
@@ -2017,12 +2033,12 @@ function GenesisPanel({jobId,apiFetch}){
                 const isDone=!!step.completed;
                 return(
                   <div key={step.step_num} onClick={e=>{e.stopPropagation();toggleStep(step.step_num,isDone)}}
-                    style={{display:'flex',alignItems:'flex-start',gap:10,padding:'7px 12px',borderTop:'1px solid #f3f4f6',cursor:'pointer',backgroundColor:isDone?'#0a2615':'white',opacity:toggling===step.step_num?0.6:1,transition:'background 0.15s'}}>
-                    <div style={{flexShrink:0,marginTop:1,width:16,height:16,borderRadius:'50%',border:`2px solid ${isDone?'#00ff88':'#3f3f46'}`,backgroundColor:isDone?'#00ff88':'white',display:'flex',alignItems:'center',justifyContent:'center'}}>
+                    style={{display:'flex',alignItems:'flex-start',gap:10,padding:'7px 12px',borderTop:dark?'1px solid #27272a':'1px solid #f3f4f6',cursor:'pointer',backgroundColor:isDone?'#0a2615':dark?'#18181b':'white',opacity:toggling===step.step_num?0.6:1,transition:'background 0.15s'}}>
+                    <div style={{flexShrink:0,marginTop:1,width:16,height:16,borderRadius:'50%',border:`2px solid ${isDone?'#00ff88':'#3f3f46'}`,backgroundColor:isDone?'#00ff88':dark?'#27272a':'white',display:'flex',alignItems:'center',justifyContent:'center'}}>
                       {isDone&&<span style={{color:'white',fontSize:9,fontWeight:700,lineHeight:1}}>✓</span>}
                     </div>
                     <div style={{flex:1,minWidth:0}}>
-                      <div style={{fontSize:11,fontWeight:isDone?500:600,color:isDone?'#6b7280':'#111827',textDecoration:isDone?'line-through':'none'}}>{step.step_name}</div>
+                      <div style={{fontSize:11,fontWeight:isDone?500:600,color:isDone?'#71717a':dark?'#e8eaed':'#111827',textDecoration:isDone?'line-through':'none'}}>{step.step_name}</div>
                       <div style={{fontSize:10,color:'#9ca3af'}}>{step.step_owner}{isDone&&step.completed_by&&' · '+step.completed_by}</div>
                     </div>
                     <div style={{flexShrink:0,fontSize:9,fontWeight:700,color:'#94a3b8'}}>{step.step_num}</div>
@@ -3513,6 +3529,13 @@ function FinancialsTab({job,apiFetch,fmtD,d}){
   const[wsData,setWsData]=useState(null);
   const[intake,setIntake]=useState(null);
   const[loading,setLoading]=useState(true);
+  const[finSubTab,setFinSubTab]=useState("summary");
+  // SOV state
+  const[sovData,setSovData]=useState(null);
+  const[sovContracts,setSovContracts]=useState(null);
+  const[sovLoading,setSovLoading]=useState(false);
+  const[sovEditing,setSovEditing]=useState(null); // index of line being edited
+  const[sovLocalEdits,setSovLocalEdits]=useState({}); // {index: {field:value}}
 
   useEffect(()=>{
     Promise.all([
@@ -3523,6 +3546,23 @@ function FinancialsTab({job,apiFetch,fmtD,d}){
     });
   },[job.id]);
 
+  // Load SOV data when switching to SOV tab
+  useEffect(()=>{
+    if(finSubTab==='sov'&&!sovData&&job.job_number){
+      setSovLoading(true);
+      Promise.all([
+        apiFetch('/api/plexxis/progress-billing-details/'+job.job_number).catch(()=>[]),
+        apiFetch('/api/plexxis/job-contracts/'+job.job_number).catch(()=>[]),
+      ]).then(([details,contracts])=>{
+        // Filter to latest revision per line
+        const latest=details.filter(d=>!d.latest_rev_pb_detail_id||d.pb_detail_id===d.latest_rev_pb_detail_id);
+        setSovData(latest);
+        setSovContracts(contracts);
+        setSovLoading(false);
+      });
+    }
+  },[finSubTab,job.job_number]);
+
   const cv=job.contract_value||intake?.contract_value||0;
   const matCost=wsData?.totals?.material||0;
   const labCost=wsData?.totals?.labor||0;
@@ -3531,38 +3571,181 @@ function FinancialsTab({job,apiFetch,fmtD,d}){
   const margin=cv&&totalBudget?(cv-totalBudget):null;
   const marginPct=cv&&margin?(margin/cv*100):null;
 
+  const fmtCur=(v)=>v!=null?"$"+Number(v).toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}):"—";
+
   return<div style={{display:"flex",flexDirection:"column",gap:16}}>
-    {/* Contract + Budget Summary */}
-    <div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:24}}>
-      <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",marginBottom:16}}>Financial Summary</h3>
-      {loading?<div style={{color:"#71717a",fontSize:12}}>Loading...</div>:
-      <div>
-        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:12,marginBottom:16}}>
-          {[
-            ["Contract Value",cv,d.color],
-            ["Total Budget",totalBudget,"#ffaa00"],
-            ["Margin",margin,marginPct&&marginPct>0?"#00ff88":"#ff3366"],
-          ].map(([l,v,c])=><div key={l} style={{padding:16,borderRadius:8,border:"1px solid #27272a",backgroundColor:"#0f0f10",textAlign:"center"}}>
-            <div style={{fontSize:10,fontWeight:600,color:"#71717a",textTransform:"uppercase",marginBottom:6}}>{l}</div>
-            <div style={{fontSize:22,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:v?c:"#3f3f46"}}>{v?"$"+Number(v).toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}):"—"}</div>
-            {l==="Margin"&&marginPct!==null&&<div style={{fontSize:11,fontWeight:600,color:c,marginTop:2}}>{marginPct.toFixed(1)}%</div>}
-          </div>)}
+    {/* Sub-tabs */}
+    <div style={{display:"flex",gap:0}}>
+      {[{id:"summary",label:"Summary"},{id:"sov",label:"Schedule of Values"}].map(t=><button key={t.id} onClick={()=>setFinSubTab(t.id)} style={{padding:"8px 16px",fontSize:11,fontWeight:finSubTab===t.id?700:500,color:finSubTab===t.id?d.color:"#a1a1aa",borderBottom:finSubTab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>)}
+    </div>
+
+    {finSubTab==="summary"&&<div>
+      {/* Contract + Budget Summary */}
+      <div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:24}}>
+        <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",marginBottom:16}}>Financial Summary</h3>
+        {loading?<div style={{color:"#71717a",fontSize:12}}>Loading...</div>:
+        <div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:12,marginBottom:16}}>
+            {[
+              ["Contract Value",cv,d.color],
+              ["Total Budget",totalBudget,"#ffaa00"],
+              ["Margin",margin,marginPct&&marginPct>0?"#00ff88":"#ff3366"],
+            ].map(([l,v,c])=><div key={l} style={{padding:16,borderRadius:8,border:"1px solid #27272a",backgroundColor:"#0f0f10",textAlign:"center"}}>
+              <div style={{fontSize:10,fontWeight:600,color:"#71717a",textTransform:"uppercase",marginBottom:6}}>{l}</div>
+              <div style={{fontSize:22,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:v?c:"#3f3f46"}}>{v?"$"+Number(v).toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}):"—"}</div>
+              {l==="Margin"&&marginPct!==null&&<div style={{fontSize:11,fontWeight:600,color:c,marginTop:2}}>{marginPct.toFixed(1)}%</div>}
+            </div>)}
+          </div>
+
+          {/* Cost breakdown */}
+          {totalBudget>0&&<div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8}}>
+            {[["Material",matCost,"#00d4ff"],["Labor",labCost,"#00ff88"],["Equipment",eqpCost,"#bf5af2"]].map(([l,v,c])=><div key={l} style={{padding:12,borderRadius:6,backgroundColor:"#27272a",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+              <span style={{fontSize:11,color:"#a1a1aa"}}>{l}</span>
+              <span style={{fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:c}}>${Number(v||0).toLocaleString()}</span>
+            </div>)}
+          </div>}
+
+          {!totalBudget&&!cv&&<div style={{padding:20,textAlign:"center",color:"#71717a",fontSize:12}}>No financial data yet — upload a pricing worksheet in Genesis or set contract value</div>}
+
+          {job.job_number&&<div style={{marginTop:12,fontSize:11,color:"#52525b"}}>Plexxis Job: <span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#71717a"}}>{job.job_number}</span></div>}
+          {intake?.gc_name&&<div style={{fontSize:11,color:"#52525b"}}>GC: <span style={{fontWeight:600,color:"#71717a"}}>{intake.gc_name}</span></div>}
+        </div>}
+      </div>
+    </div>}
+
+    {finSubTab==="sov"&&<div>
+      <div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:24}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+          <div>
+            <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",margin:0}}>Schedule of Values</h3>
+            <div style={{fontSize:11,color:"#a1a1aa",marginTop:4}}>Billing line items synced from Plexxis</div>
+          </div>
+          {sovData&&sovData.length>0&&<div style={{display:"flex",gap:6}}>
+            <span style={{fontSize:10,fontWeight:600,color:"#71717a",padding:"4px 10px",borderRadius:5,border:"1px solid #27272a",background:"#0f0f10"}}>
+              {sovData.length} line{sovData.length!==1?'s':''}
+            </span>
+          </div>}
         </div>
 
-        {/* Cost breakdown */}
-        {totalBudget>0&&<div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8}}>
-          {[["Material",matCost,"#00d4ff"],["Labor",labCost,"#00ff88"],["Equipment",eqpCost,"#bf5af2"]].map(([l,v,c])=><div key={l} style={{padding:12,borderRadius:6,backgroundColor:"#27272a",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-            <span style={{fontSize:11,color:"#a1a1aa"}}>{l}</span>
-            <span style={{fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:c}}>${Number(v||0).toLocaleString()}</span>
-          </div>)}
+        {!job.job_number?<div style={{padding:30,textAlign:"center",color:"#71717a",fontSize:12}}>No Plexxis job number linked — SOV data requires a Plexxis job connection</div>:
+        sovLoading?<div style={{padding:30,textAlign:"center",color:"#71717a",fontSize:12}}>Loading SOV from Plexxis...</div>:
+        !sovData||sovData.length===0?<div>
+          {/* No billing data — show contracts as baseline */}
+          {sovContracts&&sovContracts.length>0?<div>
+            <div style={{padding:"10px 14px",borderRadius:6,backgroundColor:"#2a2006",border:"1px solid #854d0e",color:"#ffaa00",fontSize:12,fontWeight:600,marginBottom:16}}>
+              No billing applications yet — showing contract scheduled values as baseline
+            </div>
+            <div style={{overflowX:"auto"}}>
+              <table style={{width:"100%",borderCollapse:"collapse",fontSize:11}}>
+                <thead>
+                  <tr style={{borderBottom:"2px solid #27272a"}}>
+                    {["#","Description","Type","Scheduled Value","Status"].map(h=><th key={h} style={{padding:"8px 10px",textAlign:h==="Scheduled Value"?"right":"left",fontSize:9,fontWeight:700,color:"#71717a",textTransform:"uppercase"}}>{h}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {sovContracts.map((c,i)=><tr key={c.contract_id||i} style={{borderBottom:"1px solid #1f1f23"}}>
+                    <td style={{padding:"8px 10px",color:"#52525b",fontFamily:"'IBM Plex Mono',monospace"}}>{i+1}</td>
+                    <td style={{padding:"8px 10px",color:"#e8eaed",fontWeight:600}}>{c.description||c.contract_description||'Contract line'}</td>
+                    <td style={{padding:"8px 10px"}}><span style={{fontSize:9,fontWeight:600,padding:"2px 6px",borderRadius:3,backgroundColor:c.contract_type==='Change Order'?"#2a2006":"#0a1628",color:c.contract_type==='Change Order'?"#ffaa00":"#00d4ff"}}>{c.contract_type||'Original'}</span></td>
+                    <td style={{padding:"8px 10px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#e8eaed"}}>{fmtCur(c.contract_value||c.total_subcontract)}</td>
+                    <td style={{padding:"8px 10px"}}><span style={{fontSize:9,fontWeight:600,padding:"2px 6px",borderRadius:3,backgroundColor:c.contract_status==='Open'?"#0a2615":"#27272a",color:c.contract_status==='Open'?"#00ff88":"#71717a"}}>{c.contract_status||'—'}</span></td>
+                  </tr>)}
+                </tbody>
+                <tfoot>
+                  <tr style={{borderTop:"2px solid #3f3f46"}}>
+                    <td colSpan={3} style={{padding:"10px",fontSize:11,fontWeight:700,color:"#a1a1aa"}}>TOTAL CONTRACT</td>
+                    <td style={{padding:"10px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,fontSize:14,color:d.color}}>{fmtCur(sovContracts.reduce((s,c)=>s+(Number(c.contract_value||c.total_subcontract)||0),0))}</td>
+                    <td></td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </div>:<div style={{padding:30,textAlign:"center",color:"#71717a",fontSize:12}}>No SOV data available — create a billing application in Plexxis first</div>}
+        </div>:
+        <div>
+          {/* SOV Table */}
+          <div style={{overflowX:"auto"}}>
+            <table style={{width:"100%",borderCollapse:"collapse",fontSize:11,minWidth:900}}>
+              <thead>
+                <tr style={{borderBottom:"2px solid #27272a"}}>
+                  {["#","Description","Scheduled Value","Previous Billing","This Period","Stored Materials","Total Completed","% Complete","Balance to Finish","Retainage"].map(h=><th key={h} style={{padding:"8px 6px",textAlign:["Description"].includes(h)?"left":"right",fontSize:9,fontWeight:700,color:"#71717a",textTransform:"uppercase",whiteSpace:"nowrap"}}>{h}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {sovData.map((line,i)=>{
+                  const scheduled=Number(line.total_subcontract||0);
+                  const invoiced=Number(line.invoice_amount||0);
+                  const stored=Number(line.stored_materials||0);
+                  const outstanding=Number(line.outstanding_amount||0);
+                  const pctComplete=scheduled>0?((invoiced+stored)/scheduled*100):0;
+                  const prevBilling=invoiced; // cumulative
+                  const thisPeriod=Number(line.current_amount||0);
+                  const retainage=Number(line.holdback_amount||0);
+                  const balanceToFinish=outstanding;
+                  const isEdit=sovEditing===i;
+                  return<tr key={line.pb_detail_id||i} style={{borderBottom:"1px solid #1f1f23",backgroundColor:isEdit?"#1e1b4b08":"transparent"}}>
+                    <td style={{padding:"8px 6px",color:"#52525b",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}}>{i+1}</td>
+                    <td style={{padding:"8px 6px",color:"#e8eaed",fontWeight:600,textAlign:"left",maxWidth:200,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{line.description||line.code||'Line '+(i+1)}</td>
+                    <td style={{padding:"8px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",color:"#e8eaed"}}>{fmtCur(scheduled)}</td>
+                    <td style={{padding:"8px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",color:"#a1a1aa"}}>{fmtCur(prevBilling)}</td>
+                    <td style={{padding:"8px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",color:thisPeriod>0?"#00d4ff":"#3f3f46"}}>{fmtCur(thisPeriod)}</td>
+                    <td style={{padding:"8px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",color:stored>0?"#bf5af2":"#3f3f46"}}>{fmtCur(stored)}</td>
+                    <td style={{padding:"8px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#e8eaed"}}>{fmtCur(invoiced+stored)}</td>
+                    <td style={{padding:"8px 6px",textAlign:"right"}}>
+                      <span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:pctComplete>=100?"#00ff88":pctComplete>=50?"#ffaa00":"#a1a1aa"}}>{pctComplete.toFixed(1)}%</span>
+                    </td>
+                    <td style={{padding:"8px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",color:balanceToFinish>0?"#ffaa00":"#00ff88"}}>{fmtCur(balanceToFinish)}</td>
+                    <td style={{padding:"8px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",color:retainage>0?"#ff6b00":"#3f3f46"}}>{fmtCur(retainage)}</td>
+                  </tr>;
+                })}
+              </tbody>
+              <tfoot>
+                {(()=>{
+                  const totScheduled=sovData.reduce((s,l)=>s+(Number(l.total_subcontract)||0),0);
+                  const totInvoiced=sovData.reduce((s,l)=>s+(Number(l.invoice_amount)||0),0);
+                  const totThisPeriod=sovData.reduce((s,l)=>s+(Number(l.current_amount)||0),0);
+                  const totStored=sovData.reduce((s,l)=>s+(Number(l.stored_materials)||0),0);
+                  const totOutstanding=sovData.reduce((s,l)=>s+(Number(l.outstanding_amount)||0),0);
+                  const totRetainage=sovData.reduce((s,l)=>s+(Number(l.holdback_amount)||0),0);
+                  const totPct=totScheduled>0?((totInvoiced+totStored)/totScheduled*100):0;
+                  return<tr style={{borderTop:"2px solid #3f3f46"}}>
+                    <td colSpan={2} style={{padding:"10px 6px",fontSize:11,fontWeight:700,color:"#a1a1aa"}}>TOTALS</td>
+                    <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:d.color}}>{fmtCur(totScheduled)}</td>
+                    <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#a1a1aa"}}>{fmtCur(totInvoiced)}</td>
+                    <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#00d4ff"}}>{fmtCur(totThisPeriod)}</td>
+                    <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#bf5af2"}}>{fmtCur(totStored)}</td>
+                    <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#e8eaed"}}>{fmtCur(totInvoiced+totStored)}</td>
+                    <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:totPct>=100?"#00ff88":"#ffaa00"}}>{totPct.toFixed(1)}%</td>
+                    <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#ffaa00"}}>{fmtCur(totOutstanding)}</td>
+                    <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#ff6b00"}}>{fmtCur(totRetainage)}</td>
+                  </tr>;
+                })()}
+              </tfoot>
+            </table>
+          </div>
+
+          {/* Contract Value comparison */}
+          {cv>0&&(()=>{
+            const sovTotal=sovData.reduce((s,l)=>s+(Number(l.total_subcontract)||0),0);
+            const diff=sovTotal-Number(cv);
+            return<div style={{marginTop:16,padding:"12px 16px",borderRadius:8,backgroundColor:Math.abs(diff)<1?"#0a2615":"#2a2006",border:Math.abs(diff)<1?"1px solid #166534":"1px solid #854d0e"}}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                <div style={{fontSize:12,fontWeight:600,color:Math.abs(diff)<1?"#00ff88":"#ffaa00"}}>
+                  {Math.abs(diff)<1?"SOV matches contract value":"SOV variance from contract"}
+                </div>
+                <div style={{fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:Math.abs(diff)<1?"#00ff88":"#ffaa00"}}>
+                  {Math.abs(diff)<1?"✓ Balanced":((diff>0?"+":"")+fmtCur(diff))}
+                </div>
+              </div>
+              <div style={{display:"flex",gap:20,marginTop:6,fontSize:11,color:"#a1a1aa"}}>
+                <span>Contract: {fmtCur(cv)}</span>
+                <span>SOV Total: {fmtCur(sovTotal)}</span>
+              </div>
+            </div>;
+          })()}
         </div>}
-
-        {!totalBudget&&!cv&&<div style={{padding:20,textAlign:"center",color:"#71717a",fontSize:12}}>No financial data yet — upload a pricing worksheet in Genesis or set contract value</div>}
-
-        {job.job_number&&<div style={{marginTop:12,fontSize:11,color:"#52525b"}}>Plexxis Job: <span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#71717a"}}>{job.job_number}</span></div>}
-        {intake?.gc_name&&<div style={{fontSize:11,color:"#52525b"}}>GC: <span style={{fontWeight:600,color:"#71717a"}}>{intake.gc_name}</span></div>}
-      </div>}
-    </div>
+      </div>
+    </div>}
   </div>;
 }
 
@@ -3572,7 +3755,7 @@ function FinancialsTab({job,apiFetch,fmtD,d}){
 function MaterialsTab({job,apiFetch,fmtD,d}){
   const[wsItems,setWsItems]=useState(null);
   const[tempPO,setTempPO]=useState(null);
-  const[matSubTab,setMatSubTab]=useState("pipeline");
+  const[matSubTab,setMatSubTab]=useState("confirm");
   const[loading,setLoading]=useState(true);
   const[confirmations,setConfirmations]=useState({});
   const[saving,setSaving]=useState(false);
@@ -3648,19 +3831,8 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
   return<div style={{display:"flex",flexDirection:"column",gap:16}}>
     {/* Sub-tabs */}
     <div style={{display:"flex",gap:0}}>
-      {[{id:"pipeline",label:"Pipeline"},{id:"confirm",label:"Material Confirmation"+(materialItems.length?" ("+confirmedCount+"/"+materialItems.length+")":"")},{id:"temppo",label:"Temp PO"+(tempPO?" — "+tempPO.status.toUpperCase():"")}].map(t=><button key={t.id} onClick={()=>setMatSubTab(t.id)} style={{padding:"8px 16px",fontSize:11,fontWeight:matSubTab===t.id?700:500,color:matSubTab===t.id?d.color:"#a1a1aa",borderBottom:matSubTab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>)}
+      {[{id:"confirm",label:"Material Confirmation"+(materialItems.length?" ("+confirmedCount+"/"+materialItems.length+")":"")},{id:"temppo",label:"Temp PO"+(tempPO?" — "+tempPO.status.toUpperCase():"")}].map(t=><button key={t.id} onClick={()=>setMatSubTab(t.id)} style={{padding:"8px 16px",fontSize:11,fontWeight:matSubTab===t.id?700:500,color:matSubTab===t.id?d.color:"#a1a1aa",borderBottom:matSubTab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>)}
     </div>
-
-    {/* Pipeline View */}
-    {matSubTab==="pipeline"&&<div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:24}}>
-      <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",marginBottom:16}}>Materials Pipeline</h3>
-      <div style={{display:"flex",gap:4,alignItems:"center",marginBottom:20}}>
-        {Object.entries(MAT_STAGES).map(([k,s])=>{const active=job.material_status===k;return<div key={k} style={{flex:1,padding:"10px 8px",borderRadius:6,backgroundColor:active?s.color+"18":"#18181b",border:active?`2px solid ${s.color}`:"1px solid #3f3f46",textAlign:"center",transition:"all 0.2s"}}><div style={{fontSize:9,fontWeight:active?700:500,color:active?s.color:"#71717a",textTransform:"uppercase"}}>{s.short}</div></div>})}
-      </div>
-      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
-        {[["Material Path",MAT_PATHS[job.material_path]?.label||"Standard"],["Submittal Sent",fmtD(job.submittal_sent_date)],["Submittal Approved",fmtD(job.submittal_approved_date)],["Queued Date",fmtD(job.queued_date)],["Released Date",fmtD(job.released_date)]].map(([l,v])=><div key={l} style={{display:"flex",justifyContent:"space-between",padding:"8px 12px",borderRadius:6,backgroundColor:"#27272a"}}><span style={{fontSize:12,color:"#a1a1aa"}}>{l}</span><span style={{fontSize:12,fontWeight:600,color:v&&v!=="—"?"#e8eaed":"#3f3f46"}}>{v||"—"}</span></div>)}
-      </div>
-    </div>}
 
     {/* Material Confirmation */}
     {matSubTab==="confirm"&&<div>
@@ -4255,13 +4427,19 @@ function SubmittalTab({job,apiFetch,fmtD,d,docRequirements,setDocRequirements,re
 function SetupChecklistTab({job,apiFetch,d,setTab,onEdit,canEdit}){
   const[checklist,setChecklist]=useState(null);
   const[uploading,setUploading]=useState(false);
+  const[pushing,setPushing]=useState(false);
+  const[mobDate,setMobDate]=useState(job.start_date||'');
+  const[savingDate,setSavingDate]=useState(false);
+  const[showDatePicker,setShowDatePicker]=useState(false);
+  const[showPushConfirm,setShowPushConfirm]=useState(false);
+
   useEffect(()=>{apiFetch('/api/jobs/'+job.id+'/setup-checklist').then(c=>setChecklist(c)).catch(()=>setChecklist(null))},[job.id]);
   if(!checklist)return React.createElement('div',{style:{padding:20,textAlign:'center',color:'#71717a',fontSize:12}},'Loading checklist...');
 
   const items=[
     {key:'budget_uploaded',label:'Upload Budget Spreadsheet',desc:'Parse pricing module and store line items',done:checklist.budget_uploaded,action:'upload'},
-    {key:'budget_pushed_to_plexxis',label:'Push Budget to Plexxis',desc:'Link job number and push budget items',done:checklist.budget_pushed_to_plexxis,action:'edit'},
-    {key:'mobilization_date_set',label:'Set Mobilization Date',desc:'Establish a rough start/mobilization date',done:checklist.mobilization_date_set,action:'edit'},
+    {key:'budget_pushed_to_plexxis',label:'Push Budget to Plexxis',desc:'Link job number and push budget items',done:checklist.budget_pushed_to_plexxis,action:'push'},
+    {key:'mobilization_date_set',label:'Set Mobilization Date',desc:'Establish a rough start/mobilization date',done:checklist.mobilization_date_set,action:'date'},
     {key:'sov_configured',label:'Configure Schedule of Values',desc:'Set up SOV lines for billing',done:checklist.sov_configured,action:'financials'},
     {key:'temp_pos_created',label:'Create Temporary Purchase Orders',desc:'Convert generic line items into scoped temp POs',done:checklist.temp_pos_created,action:'materials'},
     {key:'submittals_generated',label:'Generate Submittal Package',desc:'Use temp POs to create draft submittal package',done:checklist.submittals_generated,action:'submittals'},
@@ -4283,6 +4461,53 @@ function SetupChecklistTab({job,apiFetch,d,setTab,onEdit,canEdit}){
       setUploading(false);
     };
     input.click();
+  };
+
+  const handlePush=async()=>{
+    setPushing(true);setShowPushConfirm(false);
+    try{
+      await apiFetch('/api/genesis/'+job.id+'/push-to-plexxis',{method:'POST',body:JSON.stringify({})});
+      const c=await apiFetch('/api/jobs/'+job.id+'/setup-checklist');setChecklist(c);
+    }catch(err){alert('Push failed: '+err.message)}
+    setPushing(false);
+  };
+
+  const handleSaveDate=async()=>{
+    if(!mobDate)return;
+    setSavingDate(true);
+    try{
+      await apiFetch('/api/jobs/'+job.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({start_date:mobDate})});
+      const c=await apiFetch('/api/jobs/'+job.id+'/setup-checklist');setChecklist(c);
+      setShowDatePicker(false);
+    }catch(err){alert('Save failed: '+err.message)}
+    setSavingDate(false);
+  };
+
+  const renderAction=(item,i)=>{
+    if(item.done||!canEdit)return null;
+    if(item.action==='upload')return React.createElement('button',{onClick:handleUpload,disabled:uploading,style:{padding:'5px 12px',borderRadius:5,border:'1px solid '+d.color+'44',background:d.color+'11',color:d.color,fontSize:10,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}},uploading?'Uploading...':'Upload');
+    if(item.action==='push'){
+      if(showPushConfirm)return React.createElement('div',{style:{display:'flex',gap:4,alignItems:'center'}},
+        React.createElement('button',{onClick:handlePush,disabled:pushing,style:{padding:'5px 10px',borderRadius:5,border:'none',background:'#7c3aed',color:'white',fontSize:10,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}},pushing?'Pushing...':'Confirm Push'),
+        React.createElement('button',{onClick:()=>setShowPushConfirm(false),style:{padding:'5px 8px',borderRadius:5,border:'1px solid #3f3f46',background:'transparent',color:'#71717a',fontSize:10,cursor:'pointer'}},'Cancel'),
+      );
+      return React.createElement('button',{onClick:()=>setShowPushConfirm(true),disabled:!checklist.budget_uploaded,style:{padding:'5px 12px',borderRadius:5,border:'1px solid #7c3aed44',background:'#7c3aed11',color:checklist.budget_uploaded?'#7c3aed':'#52525b',fontSize:10,fontWeight:700,cursor:checklist.budget_uploaded?'pointer':'default',whiteSpace:'nowrap',opacity:checklist.budget_uploaded?1:0.5}},
+        'Push to Plexxis');
+    }
+    if(item.action==='date'){
+      if(showDatePicker)return React.createElement('div',{style:{display:'flex',gap:4,alignItems:'center'}},
+        React.createElement('input',{type:'date',value:mobDate,onChange:e=>setMobDate(e.target.value),style:{padding:'4px 8px',borderRadius:5,border:'1px solid #3f3f46',background:'#27272a',color:'#e8eaed',fontSize:11}}),
+        React.createElement('button',{onClick:handleSaveDate,disabled:savingDate||!mobDate,style:{padding:'5px 10px',borderRadius:5,border:'none',background:d.color,color:'#0f0f10',fontSize:10,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}},savingDate?'Saving...':'Save'),
+        React.createElement('button',{onClick:()=>setShowDatePicker(false),style:{padding:'5px 8px',borderRadius:5,border:'1px solid #3f3f46',background:'transparent',color:'#71717a',fontSize:10,cursor:'pointer'}},'Cancel'),
+      );
+      return React.createElement('button',{onClick:()=>setShowDatePicker(true),style:{padding:'5px 12px',borderRadius:5,border:'1px solid '+d.color+'44',background:d.color+'11',color:d.color,fontSize:10,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}},'Set Date');
+    }
+    // Navigation actions
+    return React.createElement('button',{onClick:()=>{
+      if(item.action==='financials')setTab('financials');
+      else if(item.action==='materials')setTab('materials');
+      else if(item.action==='submittals')setTab('submittals');
+    },style:{padding:'5px 12px',borderRadius:5,border:'1px solid '+d.color+'44',background:d.color+'11',color:d.color,fontSize:10,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}},item.label.includes('SOV')?'Configure →':'Go →');
   };
 
   return React.createElement('div',{style:{display:'flex',flexDirection:'column',gap:16}},
@@ -4315,15 +4540,7 @@ function SetupChecklistTab({job,apiFetch,d,setTab,onEdit,canEdit}){
           React.createElement('div',{style:{fontSize:13,fontWeight:600,color:item.done?'#a1a1aa':'#e8eaed',textDecoration:item.done?'line-through':'none'}},item.label),
           React.createElement('div',{style:{fontSize:11,color:'#71717a',marginTop:1}},item.desc),
         ),
-        !item.done&&canEdit&&React.createElement('button',{onClick:()=>{
-          if(item.action==='upload')handleUpload();
-          else if(item.action==='edit')onEdit(job);
-          else if(item.action==='financials')setTab('financials');
-          else if(item.action==='materials')setTab('materials');
-          else if(item.action==='submittals')setTab('submittals');
-        },disabled:uploading,style:{padding:'5px 12px',borderRadius:5,border:'1px solid '+d.color+'44',background:d.color+'11',color:d.color,fontSize:10,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}},
-          item.action==='upload'?(uploading?'Uploading...':'Upload'):'Go →',
-        ),
+        renderAction(item,i),
       )),
     ),
   );
@@ -4345,6 +4562,8 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
   const[docSaving,setDocSaving]=useState(false);
   const[uploadForm,setUploadForm]=useState({file:null,description:'',document_type:''});
   const[uploading,setUploading]=useState(false);
+  const[pmDocs,setPmDocs]=useState(null);
+  const[refDocTypes,setRefDocTypes]=useState(null);
   const d=DIVISIONS[job.division]||{color:"#a1a1aa",bg:"#18181b"};
 
   // Load genesis data
@@ -4375,6 +4594,16 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
   useEffect(()=>{
     if(tab==='admin'&&job.job_number&&changeOrders===null){
       apiFetch('/api/plexxis/job-contracts/'+job.job_number).then(c=>setChangeOrders(c||[])).catch(()=>setChangeOrders([]));
+    }
+  },[tab,job.job_number]);
+
+  // Load PM Docs and reference doc types for admin tab
+  useEffect(()=>{
+    if(tab==='admin'&&job.job_number&&pmDocs===null){
+      apiFetch('/api/plexxis/pm-docs/'+job.job_number).then(d=>setPmDocs(d||[])).catch(()=>setPmDocs([]));
+    }
+    if(tab==='admin'&&refDocTypes===null){
+      apiFetch('/api/plexxis/reference-doc-types').then(t=>setRefDocTypes(t||[])).catch(()=>setRefDocTypes([]));
     }
   },[tab,job.job_number]);
 
@@ -4414,9 +4643,9 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
   const phase=getProjectPhase(job);
   const PORTAL_TABS=[
     {id:"overview",label:"Overview",icon:"◉"},
-    ...(phase<=1?[{id:"setup",label:"Setup Checklist",icon:"✓"}]:[]),
-    {id:"submittals",label:"Submittals",icon:"◎"},
+    ...(phase<=1?[{id:"setup",label:"Setup",icon:"✓"}]:[]),
     {id:"materials",label:"Materials",icon:"◧"},
+    {id:"submittals",label:"Submittals",icon:"◎"},
     ...(phase>=3?[{id:"logistics",label:"Logistics",icon:"▶"}]:[]),
     {id:"financials",label:"Financials",icon:"$"},
     {id:"admin",label:"Project Admin",icon:"☰"},
@@ -4558,6 +4787,10 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
             </div>:<div style={{fontSize:12,color:"#71717a",fontStyle:"italic"}}>No contact data loaded</div>}
           </div>
         </div>
+        {/* Genesis Section — full interactive panel */}
+        <div style={{marginTop:16}}>
+          <GenesisPanel jobId={job.id} apiFetch={apiFetch} dark={true} alwaysOpen={true}/>
+        </div>
       </div>}
 
       {/* ── SETUP CHECKLIST TAB (Phase I) ── */}
@@ -4586,52 +4819,67 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
       </div>}
 
       {tab==="admin"&&<div>
-        {!job.job_number?<div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:40,textAlign:"center",color:"#71717a",fontSize:12}}>No Plexxis job number linked</div>:
+        {!job.job_number?<div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:40,textAlign:"center",color:"#71717a",fontSize:12}}>No Plexxis job number linked — connect a job to view files and PM docs</div>:
         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:16}}>
-          {/* Change Orders */}
+          {/* Files (Reference Documents) */}
           <div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:20}}>
             <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
-              <h3 style={{fontSize:14,fontWeight:700,color:"#e8eaed",margin:0}}>Change Orders</h3>
-              <span style={{fontSize:9,fontWeight:600,color:"#71717a",textTransform:"uppercase"}}>From Plexxis</span>
+              <h3 style={{fontSize:14,fontWeight:700,color:"#e8eaed",margin:0}}>Files</h3>
+              <div style={{display:"flex",gap:6,alignItems:"center"}}>
+                <span style={{fontSize:9,fontWeight:600,color:"#71717a",textTransform:"uppercase"}}>Plexxis</span>
+                <button onClick={()=>handleUploadFile(null)} disabled={uploading} style={{fontSize:10,padding:"4px 10px",borderRadius:4,border:"1px solid #2563eb",background:"#1e3a5f",color:"#00d4ff",cursor:"pointer",fontWeight:600}}>{uploading?'Uploading...':'+ Upload'}</button>
+              </div>
             </div>
-            {changeOrders===null?<div style={{fontSize:12,color:"#71717a"}}>Loading...</div>:
-             (()=>{const cos=changeOrders.filter(c=>c.contract_type==='Change Order'||c.contract_type==='Work Order');
-               return cos.length>0?<div style={{display:"flex",flexDirection:"column",gap:6}}>
-                {cos.map((co,i)=>{const stColor=co.contract_status==='Open'?{bg:"#0a2615",c:"#00ff88"}:co.contract_status==='Pending'?{bg:"#2a2006",c:"#ffaa00"}:{bg:"#27272a",c:"#6b7280"};
-                  return<div key={co.contract_id||i} style={{padding:"10px 12px",borderRadius:6,border:"1px solid #27272a",fontSize:12}}>
-                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:4}}>
-                    <span style={{fontWeight:700,color:"#e8eaed"}}>{co.description||co.contract_type+' #'+co.contract_id}</span>
-                    <span style={{fontSize:9,fontWeight:700,padding:"2px 8px",borderRadius:4,backgroundColor:stColor.bg,color:stColor.c}}>{co.contract_status}</span>
+            {refDocs===null?<div style={{fontSize:12,color:"#71717a"}}>Loading...</div>:
+             refDocs.length>0?<div style={{display:"flex",flexDirection:"column",gap:6,maxHeight:400,overflowY:"auto"}}>
+              {refDocs.map((doc,i)=>{
+                const typeLabel=doc.document_type||doc.ref_doc_type||'File';
+                return<div key={doc.ref_doc_id||i} style={{padding:"10px 12px",borderRadius:6,border:"1px solid #27272a",fontSize:12}}>
+                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:4}}>
+                    <div style={{flex:1}}>
+                      <div style={{fontWeight:600,color:"#e8eaed",marginBottom:2}}>{doc.description||doc.file_name||'Reference Document'}</div>
+                      <div style={{display:"flex",gap:8,fontSize:10,color:"#71717a"}}>
+                        <span style={{padding:"1px 6px",borderRadius:3,backgroundColor:"#0a1628",color:"#00d4ff",fontSize:9,fontWeight:600}}>{typeLabel}</span>
+                        {doc.reference_date&&<span>Ref: {fmtD(doc.reference_date)}</span>}
+                        {doc.create_date&&<span>Added: {fmtD(doc.create_date)}</span>}
+                      </div>
+                    </div>
                   </div>
-                  <div style={{display:"flex",gap:12,color:"#a1a1aa",fontSize:11}}>
-                    <span>Type: {co.contract_type}</span>
-                    {co.approved_amount!=null&&<span>Approved: ${Number(co.approved_amount).toLocaleString()}</span>}
-                    {co.approved_date&&<span>Date: {fmtD(co.approved_date)}</span>}
-                    {co.gc_ref_number&&<span>GC Ref: {co.gc_ref_number}</span>}
-                  </div>
-                </div>})}
-                <div style={{padding:"8px 0",borderTop:"1px solid #f3f4f6",marginTop:4,display:"flex",justifyContent:"space-between",fontSize:11,fontWeight:600}}>
-                  <span style={{color:"#a1a1aa"}}>Total Approved:</span>
-                  <span style={{fontFamily:"'IBM Plex Mono',monospace",color:"#e8eaed"}}>${cos.reduce((s,c)=>s+(Number(c.approved_amount)||0),0).toLocaleString()}</span>
-                </div>
-              </div>:<div style={{padding:20,textAlign:"center",color:"#71717a",fontSize:12,fontStyle:"italic"}}>No change orders found</div>})()}
+                </div>;
+              })}
+            </div>:<div style={{padding:20,textAlign:"center",color:"#71717a",fontSize:12,fontStyle:"italic"}}>No files uploaded yet</div>}
           </div>
 
-          {/* RFIs */}
+          {/* PM Docs */}
           <div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:20}}>
             <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
-              <h3 style={{fontSize:14,fontWeight:700,color:"#e8eaed",margin:0}}>RFIs & Documents</h3>
-              <button onClick={()=>{setShowAddDoc(true);setDocForm({...docForm,category:'rfi'});setTab('submittals')}} style={{fontSize:10,padding:"4px 10px",borderRadius:4,border:"1px solid #2563eb",background:"#1e3a5f",color:"#00d4ff",cursor:"pointer",fontWeight:600}}>+ New RFI</button>
+              <h3 style={{fontSize:14,fontWeight:700,color:"#e8eaed",margin:0}}>PM Docs</h3>
+              <span style={{fontSize:9,fontWeight:600,color:"#71717a",textTransform:"uppercase"}}>From Plexxis</span>
             </div>
-            {docRequirements===null?<div style={{fontSize:12,color:"#71717a"}}>Loading...</div>:
-             (()=>{const rfis=docRequirements.filter(d=>(d.description||'').includes('[RFI]'));
-               return rfis.length>0?<div style={{display:"flex",flexDirection:"column",gap:6}}>
-                {rfis.map((r,i)=>{const sc={PENDING:{bg:"#2a2006",c:"#ffaa00"},EMAILED:{bg:"#1e293b",c:"#00d4ff"},RECEIVED:{bg:"#1e1b4b",c:"#4f46e5"},COMPLETED:{bg:"#0a2615",c:"#00ff88"}}[r.status]||{bg:"#27272a",c:"#6b7280"};
-                  return<div key={r.job_doc_id||i} style={{padding:"8px 12px",borderRadius:6,border:"1px solid #27272a",display:"flex",justifyContent:"space-between",alignItems:"center",fontSize:12}}>
-                  <div><span style={{fontWeight:600,color:"#e8eaed"}}>{(r.description||'').replace('[RFI] ','')}</span>{r.due_by&&<span style={{color:"#71717a",marginLeft:8,fontSize:10}}>Due {fmtD(r.due_by)}</span>}</div>
-                  <span style={{fontSize:9,fontWeight:700,padding:"2px 8px",borderRadius:4,backgroundColor:sc.bg,color:sc.c}}>{r.status}</span>
-                </div>})}
-              </div>:<div style={{padding:20,textAlign:"center",color:"#71717a",fontSize:12,fontStyle:"italic"}}>No RFIs found — create one from the Submittals tab</div>})()}
+            {pmDocs===null?<div style={{fontSize:12,color:"#71717a"}}>Loading...</div>:
+             pmDocs.length>0?<div style={{display:"flex",flexDirection:"column",gap:6,maxHeight:400,overflowY:"auto"}}>
+              {pmDocs.map((doc,i)=>{
+                const lockColor=doc.lock_status==='Locked'?{bg:"#0a2615",c:"#00ff88"}:{bg:"#2a2006",c:"#ffaa00"};
+                return<div key={doc.pm_doc_id||i} style={{padding:"10px 12px",borderRadius:6,border:"1px solid #27272a",fontSize:12}}>
+                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:4}}>
+                    <div style={{flex:1}}>
+                      <div style={{fontWeight:700,color:"#e8eaed",marginBottom:2}}>{doc.header_text||doc.doc_type_description||'PM Document'}</div>
+                      <div style={{fontSize:11,color:"#a1a1aa",marginBottom:4}}>
+                        {doc.doc_type_description&&doc.header_text&&<span>{doc.doc_type_description}</span>}
+                      </div>
+                    </div>
+                    <span style={{fontSize:9,fontWeight:700,padding:"2px 8px",borderRadius:4,backgroundColor:lockColor.bg,color:lockColor.c,flexShrink:0}}>{doc.lock_status||'Open'}</span>
+                  </div>
+                  <div style={{display:"flex",gap:10,flexWrap:"wrap",fontSize:10,color:"#71717a"}}>
+                    {doc.request_date&&<span>Requested: {fmtD(doc.request_date)}</span>}
+                    {doc.reference&&<span>Ref: {doc.reference}</span>}
+                    {doc.gc_rfi_reference&&<span>GC RFI: {doc.gc_rfi_reference}</span>}
+                    {doc.probable_cost_effect&&doc.probable_cost_effect!=='None'&&<span style={{color:"#ffaa00",fontWeight:600}}>Cost: {doc.probable_cost_effect}</span>}
+                    {doc.probable_time_effect&&doc.probable_time_effect!=='None'&&<span style={{color:"#ff6b00",fontWeight:600}}>Time: {doc.probable_time_effect}</span>}
+                  </div>
+                </div>;
+              })}
+            </div>:<div style={{padding:20,textAlign:"center",color:"#71717a",fontSize:12,fontStyle:"italic"}}>No PM documents found in Plexxis</div>}
           </div>
         </div>}
       </div>}
