@@ -187,11 +187,21 @@ Respond with ONLY valid JSON (no markdown, no backticks):
       const prompt = buildGradePrompt(ctx);
       console.log(`[GRADE] Job ${job.name} (${job.id}): calling AI... Financial data: ${ctx.plexxisFin ? 'Plexxis' : ctx.budget ? 'Worksheet' : ctx.intake?.contract_value ? 'Intake CV=$'+ctx.intake.contract_value : 'NONE'}`);
 
-      const response = await client.messages.create({
-        model: 'claude-sonnet-4-20250514',
-        max_tokens: 1500,
-        messages: [{ role: 'user', content: prompt }],
-      });
+      let response;
+      try {
+        response = await client.messages.create({
+          model: 'claude-sonnet-4-20250514',
+          max_tokens: 1500,
+          messages: [{ role: 'user', content: prompt }],
+        });
+      } catch (modelErr) {
+        console.warn(`[GRADE] Primary model failed (${modelErr.status}), trying fallback model...`);
+        response = await client.messages.create({
+          model: 'claude-3-5-sonnet-20241022',
+          max_tokens: 1500,
+          messages: [{ role: 'user', content: prompt }],
+        });
+      }
 
       const text = response.content.map(b => b.text || '').join('');
       const clean = text.replace(/```json|```/g, '').trim();
@@ -209,13 +219,14 @@ Respond with ONLY valid JSON (no markdown, no backticks):
 
       res.json(result);
     } catch (err) {
-      console.error('Grade error for job', req.params.id, ':', err.message);
-      // Return a descriptive error category so the UI can show what went wrong
-      const msg = err.status === 401 ? 'API key invalid' :
+      console.error('Grade error for job', req.params.id, ':', err.status, err.message, err.error?.message);
+      const detail = err.error?.message || err.message || 'Unknown error';
+      const msg = err.status === 401 ? 'API key invalid — check ANTHROPIC_API_KEY' :
                   err.status === 429 ? 'Rate limited — try again in a minute' :
+                  err.status === 404 ? 'Model not found — claude-sonnet-4-20250514 may not be available on your plan' :
                   err.status >= 500 ? 'AI service temporarily unavailable' :
                   err.message?.includes('JSON') ? 'AI returned invalid response' :
-                  'Failed to grade job';
+                  detail;
       res.status(500).json({ error: msg });
     }
   });
