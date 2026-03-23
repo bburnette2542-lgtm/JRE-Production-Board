@@ -50,21 +50,45 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
     const job = stmts.getJobById.get(req.params.id);
     if (!job) return res.status(404).json({ error: 'Job not found' });
     const c = stmts.getJobPhaseCounts.get(job.id, job.id, job.id, job.id, job.id, job.id);
+    const overrides = job.setup_overrides ? JSON.parse(job.setup_overrides) : {};
     const createdAt = new Date(job.created_at);
     const deadline = new Date(createdAt.getTime() + 7 * 24 * 60 * 60 * 1000);
     const now = new Date();
     const daysRemaining = Math.ceil((deadline - now) / (24 * 60 * 60 * 1000));
     res.json({
-      budget_uploaded: (c?.worksheet_item_count || 0) > 0,
-      budget_pushed_to_plexxis: !!(job.job_number && (c?.worksheet_item_count || 0) > 0),
-      mobilization_date_set: !!(job.start_date && job.start_date !== '2025-01-01'),
-      sov_configured: (c?.sov_line_count || 0) > 0,
-      temp_pos_created: (c?.temp_po_count || 0) > 0,
-      submittals_generated: (c?.submittal_count || 0) > 0,
+      budget_uploaded: overrides.budget_uploaded || (c?.worksheet_item_count || 0) > 0,
+      budget_pushed_to_plexxis: overrides.budget_pushed_to_plexxis || !!(job.job_number && (c?.worksheet_item_count || 0) > 0),
+      mobilization_date_set: overrides.mobilization_date_set || !!(job.start_date && job.start_date !== '2025-01-01'),
+      sov_configured: overrides.sov_configured || (c?.sov_line_count || 0) > 0,
+      temp_pos_created: overrides.temp_pos_created || (c?.temp_po_count || 0) > 0,
+      submittals_generated: overrides.submittals_generated || (c?.submittal_count || 0) > 0,
+      overrides,
       setup_started_at: job.created_at,
       setup_deadline: deadline.toISOString(),
       days_remaining: daysRemaining,
     });
+  });
+
+  // Bypass a setup checklist item for legacy/existing jobs
+  router.post('/api/jobs/:id/setup-override', requireAuth, (req, res) => {
+    const job = stmts.getJobById.get(req.params.id);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+    const { key, value } = req.body;
+    const validKeys = ['budget_uploaded', 'budget_pushed_to_plexxis', 'mobilization_date_set', 'sov_configured', 'temp_pos_created', 'submittals_generated'];
+    if (!validKeys.includes(key)) return res.status(400).json({ error: 'Invalid checklist key' });
+    const overrides = job.setup_overrides ? JSON.parse(job.setup_overrides) : {};
+    if (value) { overrides[key] = true; } else { delete overrides[key]; }
+    db.prepare('UPDATE jobs SET setup_overrides = ? WHERE id = ?').run(JSON.stringify(overrides), job.id);
+    res.json({ ok: true, overrides });
+  });
+
+  // Bypass ALL setup checklist items at once (for legacy jobs)
+  router.post('/api/jobs/:id/setup-override-all', requireAuth, (req, res) => {
+    const job = stmts.getJobById.get(req.params.id);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+    const overrides = { budget_uploaded: true, budget_pushed_to_plexxis: true, mobilization_date_set: true, sov_configured: true, temp_pos_created: true, submittals_generated: true };
+    db.prepare('UPDATE jobs SET setup_overrides = ? WHERE id = ?').run(JSON.stringify(overrides), job.id);
+    res.json({ ok: true, overrides });
   });
 
   router.post('/api/jobs', requireAuth, (req, res) => {

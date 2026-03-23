@@ -950,7 +950,7 @@ Job context: ${jobName}`;
         console.log('[Genesis] Reusing existing contract_id:', contractId);
       }
 
-      stmts.markIntakePushed.run({ plexxis_budget_id: String(budgetId), plexxis_contract_id: contractId ? String(contractId) : null, pushed_by: req.user.display_name, job_id: jobId });
+      stmts.markIntakePushed.run({ plexxis_budget_id: String(budgetId), plexxis_contract_id: contractId != null ? String(contractId) : null, pushed_by: req.user.display_name || 'system', job_id: String(jobId) });
       res.json({ ok: true, budget_id: budgetId, contract_id: contractId || null, lines_pushed: lines.length, mode: wsItems.length > 0 ? 'worksheet' : 'estimates' });
     } catch (err) {
       console.error('Push to Plexxis error:', err);

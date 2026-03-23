@@ -386,6 +386,7 @@ addCol('jobs','grade_letter','TEXT');              // A+, A, B+, B, C+, C, D, F
 addCol('jobs','grade_factors','TEXT');             // JSON array of {label, pts, max, detail}
 addCol('jobs','grade_summary','TEXT');             // Claude AI narrative summary
 addCol('jobs','grade_updated_at','TEXT');          // last graded timestamp
+addCol('jobs','setup_overrides','TEXT');           // JSON: {"budget_uploaded":true,...} — manual bypass for legacy jobs
 
 // Migrate old status values to new scheme
 db.exec(`UPDATE jobs SET status = 'demobilized' WHERE status = 'demobilizing'`);
