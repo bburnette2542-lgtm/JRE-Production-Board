@@ -1256,6 +1256,9 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
   const[takeoff,setTakeoff]=useState({SF:0,LF:0,height:0,brick_type:'',openings:0,corners:0,substrate:'',finish:''});
   const[estimating,setEstimating]=useState(false);
 
+  // When alwaysOpen, load data immediately on mount
+  React.useEffect(()=>{if(alwaysOpen){loadChecklist();loadIntake();}},[]);
+
   async function loadChecklist(force){
     // Always re-fetch if forced (retry button), otherwise skip if already loaded
     if(checkData&&!force)return;
