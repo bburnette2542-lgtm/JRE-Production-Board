@@ -185,6 +185,7 @@ Respond with ONLY valid JSON (no markdown, no backticks):
       const Anthropic = require('@anthropic-ai/sdk');
       const client = new Anthropic();
       const prompt = buildGradePrompt(ctx);
+      console.log(`[GRADE] Job ${job.name} (${job.id}): calling AI... Financial data: ${ctx.plexxisFin ? 'Plexxis' : ctx.budget ? 'Worksheet' : ctx.intake?.contract_value ? 'Intake CV=$'+ctx.intake.contract_value : 'NONE'}`);
 
       const response = await client.messages.create({
         model: 'claude-sonnet-4-20250514',
@@ -195,6 +196,7 @@ Respond with ONLY valid JSON (no markdown, no backticks):
       const text = response.content.map(b => b.text || '').join('');
       const clean = text.replace(/```json|```/g, '').trim();
       const result = JSON.parse(clean);
+      console.log(`[GRADE] Job ${job.name}: AI returned ${result.score}/100 (${result.grade})`);
 
       // Persist grade to DB
       stmts.updateJobGrade.run({
