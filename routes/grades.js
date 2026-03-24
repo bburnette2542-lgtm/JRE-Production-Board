@@ -12,6 +12,64 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
   // JOB PERFORMANCE GRADE ENGINE — Claude AI-powered
   // ═══════════════════════════════════════════════════════════
 
+  // ── Formula-based grade (server-side fallback when AI unavailable) ──
+  function formulaGrade(job) {
+    if (!job || job.status === 'archived') return { score: 0, grade: '—', factors: [], summary: '' };
+    const now = new Date();
+    const parseD = s => s ? new Date(s) : null;
+    const diffD = (a, b) => a && b ? Math.round((b - a) / 86400000) : 0;
+    const start = parseD(job.start_date), end = parseD(job.end_date);
+    const totalDays = Math.max(diffD(start, end), 1);
+    const elapsed = diffD(start, now);
+    const timelinePct = Math.min(Math.max(elapsed / totalDays * 100, 0), 100);
+    const factors = [];
+    let score = 0;
+
+    if (job.status === 'pending') {
+      const daysToStart = diffD(now, start);
+      if (job.crew) { score += 20; factors.push({ label: 'Crew assigned', pts: 20, max: 20 }); }
+      else { factors.push({ label: 'No crew assigned', pts: 0, max: 20 }); }
+      if (job.site_super && job.site_super !== 'TBD') { score += 10; factors.push({ label: 'Super assigned', pts: 10, max: 10 }); }
+      else { factors.push({ label: 'No super assigned', pts: 0, max: 10 }); }
+      const matPts = job.material_status === 'delivered' ? 30 : job.material_status === 'in_production' ? 20 : 10;
+      score += matPts; factors.push({ label: 'Material pipeline', pts: matPts, max: 30 });
+      if (job.material_path === 'no_submittals' || job.material_path === 'residential_stone') {
+        score += 25; factors.push({ label: 'No submittals needed', pts: 25, max: 25 });
+      } else {
+        const ms = job.material_status || 'not_started';
+        const subPts = (ms === 'not_started' || ms === 'submittals_pending') ? (daysToStart > 30 ? 15 : daysToStart > 14 ? 8 : 0) : 25;
+        score += subPts; factors.push({ label: 'Submittal status', pts: subPts, max: 25 });
+      }
+      if (job.job_number) { score += 15; factors.push({ label: 'Job # assigned', pts: 15, max: 15 }); }
+      else { factors.push({ label: 'No job number', pts: 0, max: 15 }); }
+    } else if (job.status === 'active') {
+      const progress = job.progress || 0;
+      const paceDelta = progress - timelinePct;
+      const pacePts = paceDelta >= 0 ? 35 : paceDelta >= -10 ? 28 : paceDelta >= -20 ? 20 : paceDelta >= -35 ? 12 : 5;
+      const paceLabel = paceDelta >= 0 ? 'Ahead of schedule' : paceDelta >= -10 ? 'Roughly on pace' : `Behind schedule (${Math.round(progress)}% done, ${Math.round(timelinePct)}% elapsed)`;
+      score += pacePts; factors.push({ label: paceLabel, pts: pacePts, max: 35 });
+      const matPts2 = job.material_status === 'delivered' ? 25 : job.material_status === 'in_production' ? 18 : 10;
+      score += matPts2; factors.push({ label: 'Materials', pts: matPts2, max: 25 });
+      if (job.crew) { score += 10; factors.push({ label: 'Crew assigned', pts: 10, max: 10 }); }
+      else { factors.push({ label: 'No crew on active job', pts: 0, max: 10 }); }
+      if (job.site_super && job.site_super !== 'TBD') { score += 10; factors.push({ label: 'Super assigned', pts: 10, max: 10 }); }
+      else { factors.push({ label: 'No super assigned', pts: 0, max: 10 }); }
+      if (job.next_milestone) { score += 10; factors.push({ label: 'Milestone set', pts: 10, max: 10 }); }
+      else { factors.push({ label: 'No milestone set', pts: 0, max: 10 }); }
+      const daysLeft = diffD(now, end);
+      if (daysLeft >= 0) { score += 10; factors.push({ label: daysLeft + 'd remaining', pts: 10, max: 10 }); }
+      else { factors.push({ label: Math.abs(daysLeft) + 'd past due', pts: 0, max: 10 }); }
+    } else if (job.status === 'demobilized') {
+      score = (job.progress || 0) >= 100 ? 90 : 70;
+      factors.push({ label: 'Closeout', pts: score, max: 100 });
+    }
+
+    score = Math.max(0, Math.min(100, Math.round(score)));
+    const grade = score >= 97 ? 'A+' : score >= 90 ? 'A' : score >= 83 ? 'B+' : score >= 75 ? 'B' : score >= 67 ? 'C+' : score >= 58 ? 'C' : score >= 45 ? 'D' : 'F';
+    const summary = `Formula grade for ${job.status} job based on ${factors.length} factors.`;
+    return { score, grade, factors, summary };
+  }
+
   // Helper: gather all context for a job
   async function gatherJobContext(job) {
     const ctx = { job };
@@ -193,40 +251,52 @@ Respond with ONLY valid JSON (no markdown, no backticks):
 
       const ctx = await gatherJobContext(job);
 
-      if (!process.env.ANTHROPIC_API_KEY) {
-        // No AI key — use formula fallback instead of stale cache
-        return res.status(503).json({ error: 'AI not configured — set ANTHROPIC_API_KEY' });
+      // Attempt AI grading if configured
+      if (process.env.ANTHROPIC_API_KEY && Anthropic) {
+        try {
+          const client = new Anthropic();
+          const prompt = buildGradePrompt(ctx);
+          console.log(`[GRADE] Job ${job.name} (${job.id}): calling AI... Financial data: ${ctx.plexxisFin ? 'Plexxis' : ctx.budget ? 'Worksheet' : ctx.intake?.contract_value ? 'Intake CV=$'+ctx.intake.contract_value : 'NONE'}`);
+
+          let response;
+          try {
+            response = await client.messages.create({
+              model: 'claude-sonnet-4-6',
+              max_tokens: 1500,
+              messages: [{ role: 'user', content: prompt }],
+            });
+          } catch (modelErr) {
+            console.warn(`[GRADE] Primary model failed (${modelErr.status}), trying fallback...`);
+            response = await client.messages.create({
+              model: 'claude-sonnet-4-20250514',
+              max_tokens: 1500,
+              messages: [{ role: 'user', content: prompt }],
+            });
+          }
+
+          const text = response.content.map(b => b.text || '').join('');
+          const clean = text.replace(/```json|```/g, '').trim();
+          const result = JSON.parse(clean);
+          console.log(`[GRADE] Job ${job.name}: AI returned ${result.score}/100 (${result.grade})`);
+
+          stmts.updateJobGrade.run({
+            id: job.id,
+            grade_score: result.score,
+            grade_letter: result.grade,
+            grade_factors: JSON.stringify(result.factors),
+            grade_summary: result.summary,
+          });
+
+          return res.json(result);
+        } catch (aiErr) {
+          console.error('[GRADE] AI failed, falling back to formula:', aiErr.status, aiErr.message);
+        }
+      } else {
+        console.warn('[GRADE] AI not configured, using formula grading');
       }
 
-      if (!Anthropic) {
-        return res.status(503).json({ error: '@anthropic-ai/sdk not installed on server' });
-      }
-      const client = new Anthropic();
-      const prompt = buildGradePrompt(ctx);
-      console.log(`[GRADE] Job ${job.name} (${job.id}): calling AI... Financial data: ${ctx.plexxisFin ? 'Plexxis' : ctx.budget ? 'Worksheet' : ctx.intake?.contract_value ? 'Intake CV=$'+ctx.intake.contract_value : 'NONE'}`);
-
-      let response;
-      try {
-        response = await client.messages.create({
-          model: 'claude-sonnet-4-6',
-          max_tokens: 1500,
-          messages: [{ role: 'user', content: prompt }],
-        });
-      } catch (modelErr) {
-        console.warn(`[GRADE] Primary model failed (${modelErr.status}), trying fallback model...`);
-        response = await client.messages.create({
-          model: 'claude-sonnet-4-20250514',
-          max_tokens: 1500,
-          messages: [{ role: 'user', content: prompt }],
-        });
-      }
-
-      const text = response.content.map(b => b.text || '').join('');
-      const clean = text.replace(/```json|```/g, '').trim();
-      const result = JSON.parse(clean);
-      console.log(`[GRADE] Job ${job.name}: AI returned ${result.score}/100 (${result.grade})`);
-
-      // Persist grade to DB
+      // ── Formula fallback — always return a grade, never an error ──
+      const result = formulaGrade(job);
       stmts.updateJobGrade.run({
         id: job.id,
         grade_score: result.score,
@@ -234,18 +304,10 @@ Respond with ONLY valid JSON (no markdown, no backticks):
         grade_factors: JSON.stringify(result.factors),
         grade_summary: result.summary,
       });
-
       res.json(result);
     } catch (err) {
-      console.error('Grade error for job', req.params.id, ':', err.status, err.message, err.error?.message);
-      const detail = err.error?.message || err.message || 'Unknown error';
-      const msg = err.status === 401 ? 'API key invalid — check ANTHROPIC_API_KEY' :
-                  err.status === 429 ? 'Rate limited — try again in a minute' :
-                  err.status === 404 ? 'Model not found — check ANTHROPIC_API_KEY plan access' :
-                  err.status >= 500 ? 'AI service temporarily unavailable' :
-                  err.message?.includes('JSON') ? 'AI returned invalid response' :
-                  detail;
-      res.status(500).json({ error: msg });
+      console.error('Grade error for job', req.params.id, ':', err.message);
+      res.status(500).json({ error: err.message || 'Unknown error' });
     }
   });
 
@@ -255,32 +317,44 @@ Respond with ONLY valid JSON (no markdown, no backticks):
       return res.status(403).json({ error: 'Admin or office only' });
     }
 
-    if (!process.env.ANTHROPIC_API_KEY) {
-      return res.status(503).json({ error: 'AI not configured — set ANTHROPIC_API_KEY' });
-    }
-
-    // Get jobs needing grading (stale or never graded)
     const jobs = stmts.getJobsNeedingGrade.all();
     res.json({ queued: jobs.length, message: `Grading ${jobs.length} jobs in background...` });
 
-    // Process in background
-    const Anthropic = require('@anthropic-ai/sdk');
-    const client = new Anthropic();
+    const aiAvailable = process.env.ANTHROPIC_API_KEY && Anthropic;
+    const client = aiAvailable ? new Anthropic() : null;
 
     for (const job of jobs) {
       try {
-        const ctx = await gatherJobContext(job);
-        const prompt = buildGradePrompt(ctx);
-
-        const response = await client.messages.create({
-          model: 'claude-sonnet-4-6',
-          max_tokens: 1500,
-          messages: [{ role: 'user', content: prompt }],
-        });
-
-        const text = response.content.map(b => b.text || '').join('');
-        const clean = text.replace(/```json|```/g, '').trim();
-        const result = JSON.parse(clean);
+        let result;
+        if (client) {
+          try {
+            const ctx = await gatherJobContext(job);
+            const prompt = buildGradePrompt(ctx);
+            let response;
+            try {
+              response = await client.messages.create({
+                model: 'claude-sonnet-4-6',
+                max_tokens: 1500,
+                messages: [{ role: 'user', content: prompt }],
+              });
+            } catch (modelErr) {
+              console.warn(`[GRADE-ALL] Primary model failed (${modelErr.status}), trying fallback...`);
+              response = await client.messages.create({
+                model: 'claude-sonnet-4-20250514',
+                max_tokens: 1500,
+                messages: [{ role: 'user', content: prompt }],
+              });
+            }
+            const text = response.content.map(b => b.text || '').join('');
+            const clean = text.replace(/```json|```/g, '').trim();
+            result = JSON.parse(clean);
+          } catch (aiErr) {
+            console.warn(`[GRADE-ALL] AI failed for ${job.name}, using formula:`, aiErr.message);
+            result = formulaGrade(job);
+          }
+        } else {
+          result = formulaGrade(job);
+        }
 
         stmts.updateJobGrade.run({
           id: job.id,
@@ -289,7 +363,6 @@ Respond with ONLY valid JSON (no markdown, no backticks):
           grade_factors: JSON.stringify(result.factors),
           grade_summary: result.summary,
         });
-
         console.log(`  Graded: ${job.name} → ${result.grade} (${result.score})`);
       } catch (err) {
         console.error(`  Grade failed for ${job.name}:`, err.message);
