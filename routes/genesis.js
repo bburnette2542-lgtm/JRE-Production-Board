@@ -655,6 +655,7 @@ Job context: ${jobName}`;
       // 1. Ensure job exists in Plexxis — resolve customer code from gc_name
       const gcName = intake ? (intake.gc_name || null) : null;
       let customerCode = null;
+      let cachedCustomerId = null;
       if (plexxis && gcName) {
         try {
           // Use getCustomers() which includes newly added customers (not just those with existing jobs)
@@ -664,7 +665,10 @@ Job context: ${jobName}`;
           const startsWith = customers.find(c => c.name.toLowerCase().startsWith(gcLower) || gcLower.startsWith(c.name.toLowerCase()));
           const includes   = customers.find(c => c.name.toLowerCase().includes(gcLower) || gcLower.includes(c.name.toLowerCase()));
           const match      = exact || startsWith || includes;
-          if (match) customerCode = match.code;
+          if (match) {
+            customerCode = match.code;
+            cachedCustomerId = match.customer_id || null;
+          }
         } catch (e) {
           console.warn('Customer lookup failed (non-fatal):', e.message);
         }
@@ -796,8 +800,18 @@ Job context: ${jobName}`;
             // Use stored Plexxis item code if available, otherwise try inventory lookup
             if (item.plexxis_item_code) {
               line.item_code      = item.plexxis_item_code;
-              line.dimension_code = item.item_dimension || item.cost_uom || item.unit || 'EA';
-              line.uom            = item.cost_uom || item.unit || 'EA';
+              // Check inventory for the correct dimension_code; fall back to stored values
+              const invMatch = itemLookup[item.plexxis_item_code.toUpperCase()];
+              if (invMatch) {
+                line.dimension_code = invMatch.dimension_code;
+                line.uom            = invMatch.uom;
+              } else {
+                // Only use recognized Plexxis dimension codes
+                const dim = item.item_dimension || item.cost_uom || item.unit || 'EA';
+                const validDims = ['EA','SQFT','LF','SF','CY','GAL','TON','BAG','LS','MO','RL','QT','PAIL','HR','LB','FT'];
+                line.dimension_code = validDims.includes(dim.toUpperCase()) ? dim.toUpperCase() : 'EA';
+                line.uom            = item.cost_uom || item.unit || 'EA';
+              }
             } else {
               // Fallback: try to match against Plexxis inventory by description
               const invMatch = itemLookup[item.description.toUpperCase()];
@@ -897,7 +911,8 @@ Job context: ${jobName}`;
       if (!contractId) {
         try {
           // contract_upsert requires numeric job_id and customer_id — resolve both
-          const customerId = customerCode ? await plexxis.resolveCustomerId(customerCode) : null;
+          // Use cached customer_id from initial lookup, fall back to API resolution
+          const customerId = cachedCustomerId || (customerCode ? await plexxis.resolveCustomerId(customerCode) : null);
           // Look up the Plexxis job_id for the job we just created
           let plexxisJobId = null;
           try {

@@ -396,7 +396,8 @@ const getCustomers = cached('customers', async function () {
       for (const c of customers) {
         const name = c.customer_name || c.name;
         const code = c.customer_code || c.code;
-        if (name && code && !seen.has(code)) seen.set(code, { name, code });
+        const id   = c.customer_id || c.id || null;
+        if (name && code && !seen.has(code)) seen.set(code, { name, code, customer_id: id });
       }
       return Array.from(seen.values()).sort((a, b) => a.name.localeCompare(b.name));
     }
@@ -1150,7 +1151,13 @@ async function resolveCustomerId(customerCode) {
   try {
     // Try AR customers endpoint first (has customer_id)
     const customers = await plexxisFetch('/customers', { customer_code: { $eq: customerCode } });
-    if (customers.length > 0) return customers[0].customer_id;
+    if (customers.length > 0 && customers[0].customer_id) return customers[0].customer_id;
+    // If filter didn't work, try fetching all and matching
+    if (customers.length === 0) {
+      const all = await plexxisFetch('/customers', {});
+      const match = all.find(c => (c.customer_code || c.code) === customerCode);
+      if (match && (match.customer_id || match.id)) return match.customer_id || match.id;
+    }
   } catch (_) {
     // AR module not in scope — fall back to jobs lookup
   }
