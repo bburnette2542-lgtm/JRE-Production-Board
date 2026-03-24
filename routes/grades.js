@@ -174,7 +174,18 @@ Respond with ONLY valid JSON (no markdown, no backticks):
   }
 
   // ── Grade a single job ──
+  // ── Diagnostic endpoint — hit /api/grade-debug in browser to check config ──
+  router.get('/api/grade-debug', (req, res) => {
+    res.json({
+      sdk_loaded: !!Anthropic,
+      api_key_set: !!process.env.ANTHROPIC_API_KEY,
+      api_key_prefix: process.env.ANTHROPIC_API_KEY ? process.env.ANTHROPIC_API_KEY.substring(0, 10) + '...' : 'NOT SET',
+      node_version: process.version,
+    });
+  });
+
   router.post('/api/jobs/:id/grade', requireAuth, async (req, res) => {
+    console.log(`[GRADE] Route hit for job ${req.params.id}`);
     try {
       const job = stmts.getJobById.get(req.params.id);
       if (!job) return res.status(404).json({ error: 'Job not found' });
