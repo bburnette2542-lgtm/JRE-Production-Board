@@ -277,7 +277,7 @@ function GradeBadge({job,size,showTooltip,onRegrade}){
           <span style={{color:'#e8eaed',fontWeight:600}}>{f.label}</span>
           <span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:f.pts>=f.max*0.7?'#00ff88':f.pts>=f.max*0.4?'#ffaa00':'#ff3366'}}>{f.pts}/{f.max}</span>
         </div>
-        {f.detail&&<div style={{fontSize:9,color:'#4a5a6a',marginTop:1}}>{f.detail}</div>}
+        {f.detail&&<div style={{fontSize:11,color:'#8b95a5',marginTop:1}}>{f.detail}</div>}
       </div>)}
       {onRegrade&&<button onClick={e=>{e.stopPropagation();onRegrade()}} style={{marginTop:6,width:'100%',padding:'4px',borderRadius:4,border:'1px solid #00d4ff22',background:'#00d4ff08',color:'#00d4ff',fontSize:9,fontWeight:600,cursor:'pointer',fontFamily:"'Rajdhani',sans-serif"}}>◆ Regrade with AI</button>}
       <div style={{position:'absolute',bottom:-5,left:'50%',transform:'translateX(-50%) rotate(45deg)',width:10,height:10,background:'#18181b',borderRight:'1px solid #27272a',borderBottom:'1px solid #27272a'}}/>
@@ -607,7 +607,7 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
                     <span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,fontSize:10,color:f.pts>=f.max*0.7?'#00ff88':f.pts>=f.max*0.4?'#ffaa00':'#ff3366',minWidth:32,textAlign:'right'}}>{f.pts}/{f.max}</span>
                   </div>
                 </div>
-                {f.detail&&<div style={{fontSize:9,color:'#4a5a6a',marginTop:1}}>{f.detail}</div>}
+                {f.detail&&<div style={{fontSize:11,color:'#8b95a5',marginTop:2}}>{f.detail}</div>}
               </div>)}
               {bucketReasons.length>0&&<div style={{marginTop:8,paddingTop:8,borderTop:'1px solid #27272a',display:'flex',flexWrap:'wrap',gap:6}}>
                 {bucketReasons.map((r,i)=><span key={i} style={{fontSize:10,fontWeight:600,color:r.color,padding:'2px 8px',borderRadius:4,border:`1px solid ${r.color}33`,background:`${r.color}11`}}>{r.icon} {r.text}</span>)}
@@ -1704,24 +1704,24 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
               {builderMode&&builderMode!=='estimate'&&(
                 <div>
                   <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}>
-                    <div style={{fontSize:11,fontWeight:700,color:'#a1a1aa'}}>
+                    <div style={{fontSize:14,fontWeight:700,color:'#e5e7eb'}}>
                       {builderMode==='template'&&selectedTemplate?selectedTemplate.template.name+' Template':'Build Estimate'}
                     </div>
                     <button onClick={()=>{setBuilderMode(null);setBuilderLines([]);setSelectedTemplate(null);}} style={{padding:'2px 8px',borderRadius:4,border:'1px solid #d1d5db',background:'#18181b',fontSize:9,cursor:'pointer',color:'#6b7280'}}>Cancel</button>
                   </div>
 
                   {/* Builder lines table */}
-                  <div style={{maxHeight:340,overflowY:'auto',border:'1px solid #e5e7eb',borderRadius:5,marginBottom:8}}>
-                    <table style={{width:'100%',borderCollapse:'collapse',fontSize:9}}>
+                  <div style={{maxHeight:400,overflowY:'auto',border:'1px solid #27272a',borderRadius:5,marginBottom:8}}>
+                    <table style={{width:'100%',borderCollapse:'collapse',fontSize:12}}>
                       <thead style={{position:'sticky',top:0,backgroundColor:'#27272a',zIndex:1}}>
                         <tr>
-                          <th style={{padding:'4px 5px',textAlign:'left',fontWeight:700,color:'#a1a1aa',width:'35%'}}>Description</th>
-                          <th style={{padding:'4px 5px',textAlign:'right',fontWeight:700,color:'#a1a1aa',width:'12%'}}>Qty</th>
-                          <th style={{padding:'4px 5px',textAlign:'center',fontWeight:700,color:'#a1a1aa',width:'10%'}}>Unit</th>
-                          <th style={{padding:'4px 5px',textAlign:'right',fontWeight:700,color:'#a1a1aa',width:'15%'}}>Rate</th>
-                          <th style={{padding:'4px 5px',textAlign:'right',fontWeight:700,color:'#a1a1aa',width:'15%'}}>Total</th>
-                          <th style={{padding:'4px 5px',textAlign:'center',fontWeight:700,color:'#a1a1aa',width:'8%'}}>Type</th>
-                          <th style={{padding:'4px 3px',width:'5%'}}></th>
+                          <th style={{padding:'6px 8px',textAlign:'left',fontWeight:700,color:'#a1a1aa',width:'35%'}}>Description</th>
+                          <th style={{padding:'6px 8px',textAlign:'right',fontWeight:700,color:'#a1a1aa',width:'12%'}}>Qty</th>
+                          <th style={{padding:'6px 8px',textAlign:'center',fontWeight:700,color:'#a1a1aa',width:'10%'}}>Unit</th>
+                          <th style={{padding:'6px 8px',textAlign:'right',fontWeight:700,color:'#a1a1aa',width:'15%'}}>Rate</th>
+                          <th style={{padding:'6px 8px',textAlign:'right',fontWeight:700,color:'#a1a1aa',width:'15%'}}>Total</th>
+                          <th style={{padding:'6px 8px',textAlign:'center',fontWeight:700,color:'#a1a1aa',width:'8%'}}>Type</th>
+                          <th style={{padding:'6px 4px',width:'5%'}}></th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1730,42 +1730,42 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                           const isEdit=editingLine===i;
                           const catLabel=i===0||builderLines[i-1].category!==line.category;
                           return React.createElement(React.Fragment,{key:i},
-                            catLabel&&React.createElement('tr',{style:{backgroundColor:'#eef2ff'}},
-                              React.createElement('td',{colSpan:7,style:{padding:'3px 5px',fontSize:9,fontWeight:700,color:'#4338ca'}},line.category||'Custom')
+                            catLabel&&React.createElement('tr',{style:{backgroundColor:'#1e1b4b'}},
+                              React.createElement('td',{colSpan:7,style:{padding:'5px 8px',fontSize:12,fontWeight:700,color:'#a5b4fc'}},line.category||'Custom')
                             ),
-                            React.createElement('tr',{style:{borderTop:'1px solid #f3f4f6',backgroundColor:isEdit?'#2a2006':i%2===0?'#18181b':'#1e1e22'}},
-                              React.createElement('td',{style:{padding:'2px 5px'}},
-                                isEdit?React.createElement('input',{value:line.description,onChange:e=>updateBuilderLine(i,'description',e.target.value),style:{width:'100%',fontSize:9,padding:'2px 4px',border:'1px solid #d1d5db',borderRadius:3}}):
-                                React.createElement('span',{onClick:()=>setEditingLine(i),style:{cursor:'pointer',color:'#a1a1aa'}},line.description||React.createElement('em',{style:{color:'#9ca3af'}},'click to edit'))
+                            React.createElement('tr',{style:{borderTop:'1px solid #27272a',backgroundColor:isEdit?'#2a2006':i%2===0?'#18181b':'#1e1e22'}},
+                              React.createElement('td',{style:{padding:'4px 8px'}},
+                                isEdit?React.createElement('input',{value:line.description,onChange:e=>updateBuilderLine(i,'description',e.target.value),style:{width:'100%',fontSize:12,padding:'3px 6px',border:'1px solid #3f3f46',borderRadius:3,background:'#09090b',color:'#e5e7eb'}}):
+                                React.createElement('span',{onClick:()=>setEditingLine(i),style:{cursor:'pointer',color:'#d1d5db'}},line.description||React.createElement('em',{style:{color:'#71717a'}},'click to edit'))
                               ),
-                              React.createElement('td',{style:{padding:'2px 5px',textAlign:'right'}},
-                                React.createElement('input',{type:'number',value:line.qty||'',onChange:e=>updateBuilderLine(i,'qty',Number(e.target.value)||0),style:{width:50,fontSize:9,padding:'2px 4px',border:'1px solid #e5e7eb',borderRadius:3,textAlign:'right'},placeholder:'0'})
+                              React.createElement('td',{style:{padding:'4px 8px',textAlign:'right'}},
+                                React.createElement('input',{type:'number',value:line.qty||'',onChange:e=>updateBuilderLine(i,'qty',Number(e.target.value)||0),style:{width:55,fontSize:12,padding:'3px 6px',border:'1px solid #3f3f46',borderRadius:3,textAlign:'right',background:'#09090b',color:'#e5e7eb'},placeholder:'0'})
                               ),
-                              React.createElement('td',{style:{padding:'2px 5px',textAlign:'center'}},
-                                isEdit?React.createElement('select',{value:line.unit,onChange:e=>updateBuilderLine(i,'unit',e.target.value),style:{fontSize:9,padding:'1px 2px',border:'1px solid #e5e7eb',borderRadius:3}},
+                              React.createElement('td',{style:{padding:'4px 8px',textAlign:'center'}},
+                                isEdit?React.createElement('select',{value:line.unit,onChange:e=>updateBuilderLine(i,'unit',e.target.value),style:{fontSize:11,padding:'2px 4px',border:'1px solid #3f3f46',borderRadius:3,background:'#09090b',color:'#e5e7eb'}},
                                   ['EA','SQFT','LF','LS','MO','BAG','GAL','TON','CY','PAIL','RL','QT'].map(u=>React.createElement('option',{key:u,value:u},u))
-                                ):React.createElement('span',{style:{color:'#6b7280',fontSize:8}},line.unit)
+                                ):React.createElement('span',{style:{color:'#a1a1aa',fontSize:11}},line.unit)
                               ),
-                              React.createElement('td',{style:{padding:'2px 5px',textAlign:'right'}},
-                                React.createElement('input',{type:'number',value:line.unitCost||'',onChange:e=>updateBuilderLine(i,'unitCost',Number(e.target.value)||0),style:{width:65,fontSize:9,padding:'2px 4px',border:'1px solid #e5e7eb',borderRadius:3,textAlign:'right'},placeholder:'0.00',step:'0.01'})
+                              React.createElement('td',{style:{padding:'4px 8px',textAlign:'right'}},
+                                React.createElement('input',{type:'number',value:line.unitCost||'',onChange:e=>updateBuilderLine(i,'unitCost',Number(e.target.value)||0),style:{width:70,fontSize:12,padding:'3px 6px',border:'1px solid #3f3f46',borderRadius:3,textAlign:'right',background:'#09090b',color:'#e5e7eb'},placeholder:'0.00',step:'0.01'})
                               ),
-                              React.createElement('td',{style:{padding:'2px 5px',textAlign:'right',fontWeight:600,color:ext>0?'#111827':'#3f3f46'}},
+                              React.createElement('td',{style:{padding:'4px 8px',textAlign:'right',fontWeight:600,color:ext>0?'#e5e7eb':'#3f3f46'}},
                                 '$'+ext.toLocaleString('en-US',{maximumFractionDigits:0})
                               ),
-                              React.createElement('td',{style:{padding:'2px 5px',textAlign:'center'}},
+                              React.createElement('td',{style:{padding:'4px 8px',textAlign:'center'}},
                                 isEdit?React.createElement('select',{value:line.expenseType,onChange:e=>{
                                   const v=e.target.value;
                                   const tabMap={'Material':'MAT','Equipment':'EQP','Sub-Contract':'SUB'};
                                   updateBuilderLine(i,'expenseType',v);
                                   updateBuilderLine(i,'tab',tabMap[v]||'MAT');
-                                },style:{fontSize:8,padding:'1px 2px',border:'1px solid #e5e7eb',borderRadius:3}},
+                                },style:{fontSize:10,padding:'2px 4px',border:'1px solid #3f3f46',borderRadius:3,background:'#09090b',color:'#e5e7eb'}},
                                   ['Material','Equipment','Sub-Contract'].map(t=>React.createElement('option',{key:t,value:t},t))
-                                ):React.createElement('span',{style:{fontSize:8,padding:'1px 4px',borderRadius:3,backgroundColor:line.expenseType==='Material'?'#0a1628':line.expenseType==='Equipment'?'#2a2006':'#0a2615',color:line.expenseType==='Material'?'#00d4ff':line.expenseType==='Equipment'?'#ffaa00':'#00ff88'}},
+                                ):React.createElement('span',{style:{fontSize:10,padding:'2px 6px',borderRadius:3,backgroundColor:line.expenseType==='Material'?'#0a1628':line.expenseType==='Equipment'?'#2a2006':'#0a2615',color:line.expenseType==='Material'?'#00d4ff':line.expenseType==='Equipment'?'#ffaa00':'#00ff88'}},
                                   line.expenseType==='Material'?'MAT':line.expenseType==='Equipment'?'EQP':'SUB'
                                 )
                               ),
-                              React.createElement('td',{style:{padding:'2px 3px',textAlign:'center'}},
-                                React.createElement('button',{onClick:()=>removeBuilderLine(i),style:{background:'none',border:'none',cursor:'pointer',color:'#ff3366',fontSize:10,padding:0},title:'Remove'},'×')
+                              React.createElement('td',{style:{padding:'4px 4px',textAlign:'center'}},
+                                React.createElement('button',{onClick:()=>removeBuilderLine(i),style:{background:'none',border:'none',cursor:'pointer',color:'#ff3366',fontSize:13,padding:0},title:'Remove'},'×')
                               )
                             )
                           );
@@ -1782,15 +1782,15 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                     const grandTotal=matTotal+eqpTotal+subTotal;
                     const filledLines=builderLines.filter(l=>l.description&&((Number(l.qty)||0)*(Number(l.unitCost)||0))>0).length;
                     return React.createElement('div',null,
-                      React.createElement('div',{style:{display:'flex',gap:8,fontSize:9,marginBottom:8,padding:'6px 8px',backgroundColor:dark?'#27272a':'#f9fafb',borderRadius:5,border:dark?'1px solid #3f3f46':'1px solid #e5e7eb'}},
+                      React.createElement('div',{style:{display:'flex',gap:10,fontSize:12,marginBottom:10,padding:'8px 10px',backgroundColor:'#27272a',borderRadius:5,border:'1px solid #3f3f46'}},
                         React.createElement('span',{style:{color:'#00d4ff',fontWeight:600}},'MAT $'+matTotal.toLocaleString('en-US',{maximumFractionDigits:0})),
                         React.createElement('span',{style:{color:'#ffaa00',fontWeight:600}},'EQP $'+eqpTotal.toLocaleString('en-US',{maximumFractionDigits:0})),
                         React.createElement('span',{style:{color:'#00ff88',fontWeight:600}},'SUB $'+subTotal.toLocaleString('en-US',{maximumFractionDigits:0})),
-                        React.createElement('span',{style:{marginLeft:'auto',fontWeight:700,color:dark?'#e8eaed':'#111827'}},'TOTAL $'+grandTotal.toLocaleString('en-US',{maximumFractionDigits:0}))
+                        React.createElement('span',{style:{marginLeft:'auto',fontWeight:700,color:'#e8eaed'}},'TOTAL $'+grandTotal.toLocaleString('en-US',{maximumFractionDigits:0}))
                       ),
                       React.createElement('div',{style:{display:'flex',gap:6}},
-                        React.createElement('button',{onClick:addBlankLine,style:{padding:'4px 10px',borderRadius:4,border:'1px solid #d1d5db',background:'#18181b',fontSize:10,fontWeight:600,cursor:'pointer',color:'#a1a1aa'}},'+\u00a0Add Line'),
-                        React.createElement('button',{onClick:saveBuilderLines,disabled:builderSaving||filledLines===0,style:{padding:'4px 14px',borderRadius:4,border:'none',background:filledLines>0?'#00ff88':'#3f3f46',color:'white',fontSize:10,fontWeight:700,cursor:filledLines>0?'pointer':'default',marginLeft:'auto'}},
+                        React.createElement('button',{onClick:addBlankLine,style:{padding:'5px 12px',borderRadius:4,border:'1px solid #3f3f46',background:'#18181b',fontSize:12,fontWeight:600,cursor:'pointer',color:'#a1a1aa'}},'+\u00a0Add Line'),
+                        React.createElement('button',{onClick:saveBuilderLines,disabled:builderSaving||filledLines===0,style:{padding:'5px 16px',borderRadius:4,border:'none',background:filledLines>0?'#00ff88':'#3f3f46',color:'white',fontSize:12,fontWeight:700,cursor:filledLines>0?'pointer':'default',marginLeft:'auto'}},
                           builderSaving?'Saving…':'Save '+filledLines+' Lines'
                         )
                       )
@@ -4793,7 +4793,7 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
                       <span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,fontSize:11,color:f.pts>=f.max*0.7?'#00ff88':f.pts>=f.max*0.4?'#ffaa00':'#ff3366',minWidth:36,textAlign:'right'}}>{f.pts}/{f.max}</span>
                     </div>
                   </div>
-                  {f.detail&&<div style={{fontSize:10,color:'#4a5a6a',marginTop:2}}>{f.detail}</div>}
+                  {f.detail&&<div style={{fontSize:12,color:'#8b95a5',marginTop:2}}>{f.detail}</div>}
                 </div>)}
               </div>
               {bucketReasons.length>0&&<div style={{marginTop:10,paddingTop:10,borderTop:'1px solid #27272a',display:'flex',flexWrap:'wrap',gap:6}}>
