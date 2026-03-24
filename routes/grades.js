@@ -208,14 +208,14 @@ Respond with ONLY valid JSON (no markdown, no backticks):
       let response;
       try {
         response = await client.messages.create({
-          model: 'claude-sonnet-4-20250514',
+          model: 'claude-sonnet-4-6-20250520',
           max_tokens: 1500,
           messages: [{ role: 'user', content: prompt }],
         });
       } catch (modelErr) {
         console.warn(`[GRADE] Primary model failed (${modelErr.status}), trying fallback model...`);
         response = await client.messages.create({
-          model: 'claude-3-5-sonnet-20241022',
+          model: 'claude-sonnet-4-20250514',
           max_tokens: 1500,
           messages: [{ role: 'user', content: prompt }],
         });
@@ -241,7 +241,7 @@ Respond with ONLY valid JSON (no markdown, no backticks):
       const detail = err.error?.message || err.message || 'Unknown error';
       const msg = err.status === 401 ? 'API key invalid — check ANTHROPIC_API_KEY' :
                   err.status === 429 ? 'Rate limited — try again in a minute' :
-                  err.status === 404 ? 'Model not found — claude-sonnet-4-20250514 may not be available on your plan' :
+                  err.status === 404 ? 'Model not found — check ANTHROPIC_API_KEY plan access' :
                   err.status >= 500 ? 'AI service temporarily unavailable' :
                   err.message?.includes('JSON') ? 'AI returned invalid response' :
                   detail;
@@ -273,7 +273,7 @@ Respond with ONLY valid JSON (no markdown, no backticks):
         const prompt = buildGradePrompt(ctx);
 
         const response = await client.messages.create({
-          model: 'claude-sonnet-4-20250514',
+          model: 'claude-sonnet-4-6-20250520',
           max_tokens: 1500,
           messages: [{ role: 'user', content: prompt }],
         });
