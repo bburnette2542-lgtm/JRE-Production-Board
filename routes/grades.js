@@ -208,7 +208,7 @@ Respond with ONLY valid JSON (no markdown, no backticks):
       let response;
       try {
         response = await client.messages.create({
-          model: 'claude-sonnet-4-6-20250520',
+          model: 'claude-sonnet-4-6',
           max_tokens: 1500,
           messages: [{ role: 'user', content: prompt }],
         });
@@ -273,7 +273,7 @@ Respond with ONLY valid JSON (no markdown, no backticks):
         const prompt = buildGradePrompt(ctx);
 
         const response = await client.messages.create({
-          model: 'claude-sonnet-4-6-20250520',
+          model: 'claude-sonnet-4-6',
           max_tokens: 1500,
           messages: [{ role: 'user', content: prompt }],
         });
