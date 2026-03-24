@@ -565,7 +565,8 @@ const stmts = {
     (SELECT status FROM temp_purchase_orders WHERE job_id = ?) as temp_po_status,
     (SELECT COUNT(*) FROM submittal_packages WHERE job_id = ?) as submittal_count,
     (SELECT COUNT(*) FROM genesis_steps WHERE job_id = ? AND completed = 1) as genesis_complete_count,
-    (SELECT COUNT(*) FROM billing_sov_lines WHERE job_id = ?) as sov_line_count`),
+    (SELECT COUNT(*) FROM billing_sov_lines WHERE job_id = ?) as sov_line_count,
+    (SELECT plexxis_contract_id FROM genesis_intake WHERE job_id = ?) as plexxis_contract_id`),
 
   // Material Pipeline
   updateMaterialStatus: db.prepare(`UPDATE jobs SET material_status=@material_status, submittal_sent_date=@submittal_sent_date, submittal_approved_date=@submittal_approved_date, queued_date=@queued_date, released_date=@released_date, updated_at=datetime('now') WHERE id=@id`),
