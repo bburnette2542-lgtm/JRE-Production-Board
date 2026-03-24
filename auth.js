@@ -2,11 +2,11 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const { stmts } = require('./db');
 
-const SECRET = process.env.JWT_SECRET;
-if (!SECRET) {
-  console.error('\n  ⚠  WARNING: JWT_SECRET is not set. Using an insecure default.\n  Set JWT_SECRET in your .env file before deploying to production.\n');
+const JWT_KEY = process.env.JWT_SECRET;
+if (!JWT_KEY) {
+  console.error('\n  ✖  FATAL: JWT_SECRET is not set.\n  Set JWT_SECRET in your .env file before starting the server.\n');
+  process.exit(1);
 }
-const JWT_KEY = SECRET || 'jre-production-board-secret-change-me';
 const TOKEN_EXPIRY = '7d';
 
 function hashPassword(password) {

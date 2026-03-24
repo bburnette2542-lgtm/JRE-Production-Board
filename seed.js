@@ -4,7 +4,12 @@ const { hashPassword } = require('./auth');
 
 console.log('Seeding JRE Production Portal...\n');
 
-const pw = hashPassword('jre2026');
+const seedPassword = process.env.SEED_PASSWORD;
+if (!seedPassword) {
+  console.error('\n  ✖  FATAL: SEED_PASSWORD is not set.\n  Set SEED_PASSWORD in your .env file before running the seed script.\n');
+  process.exit(1);
+}
+const pw = hashPassword(seedPassword);
 const users = [
   { u:'brian', d:'Brian', r:'admin' }, { u:'gladwell', d:'Gladwell', r:'pm' },
   { u:'weaver', d:'Weaver', r:'pm' }, { u:'butner', d:'Butner', r:'pm' },
@@ -114,5 +119,5 @@ db.transaction(() => {
 })();
 
 console.log('\nSeed complete!');
-console.log('\n  All accounts — password: jre2026');
+console.log('\n  All accounts use the password from SEED_PASSWORD env var.');
 console.log('  Admin: brian | PMs: gladwell, weaver, butner, castellanos, bankston, hunter\n');

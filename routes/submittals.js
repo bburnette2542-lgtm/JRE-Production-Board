@@ -116,7 +116,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
     if (!token) return res.status(401).json({ error: 'No token provided' });
     try {
       const jwt = require('jsonwebtoken');
-      const JWT_KEY = process.env.JWT_SECRET || 'jre-production-board-secret-change-me';
+      const JWT_KEY = process.env.JWT_SECRET;
       req.user = jwt.verify(token, JWT_KEY);
       next();
     } catch { return res.status(401).json({ error: 'Invalid token' }); }
