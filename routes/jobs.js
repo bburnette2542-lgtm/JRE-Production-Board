@@ -5,7 +5,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
 
   // Helper: attach phase-support counts to a job object
   function attachPhaseCounts(j) {
-    const c = stmts.getJobPhaseCounts.get(j.id, j.id, j.id, j.id, j.id, j.id);
+    const c = stmts.getJobPhaseCounts.get(j.id, j.id, j.id, j.id, j.id, j.id, j.id);
     if (c) { j.worksheet_item_count = c.worksheet_item_count; j.temp_po_count = c.temp_po_count; j.temp_po_status = c.temp_po_status; j.submittal_count = c.submittal_count; j.genesis_complete_count = c.genesis_complete_count; j.sov_line_count = c.sov_line_count; }
     return j;
   }
