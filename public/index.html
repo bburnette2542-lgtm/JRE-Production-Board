@@ -3570,7 +3570,7 @@ function FinancialsTab({job,apiFetch,fmtD,d}){
   // Total revised contract = SOV total (includes change orders) when available, else original contract
   const originalCv=job.contract_value||intake?.contract_value||0;
   const sovTotal=sovData&&sovData.length>0?sovData.reduce((s,l)=>s+(Number(l.total_subcontract)||0),0):0;
-  const cv=plexxisFin?.original_contract||sovTotal>0?sovTotal:originalCv;
+  const cv=plexxisFin?.original_contract||(sovTotal>0?sovTotal:originalCv);
   // Budget: prefer Plexxis BVA total, fall back to local worksheet
   const pBudget=plexxisFin?.total_budget||0;
   const wsBudget=wsData?.totals?.total||0;
