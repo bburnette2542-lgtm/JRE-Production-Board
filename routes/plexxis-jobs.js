@@ -119,26 +119,9 @@ module.exports = function({ db, stmts, safeError, requireAuth, getPlexxis, initG
         console.warn('Budget creation warning (non-fatal):', be.message);
       }
 
-      // 4 ── Create budget detail lines (T&M placeholder or known value)
-      if (budget_id) {
-        const effectiveValue = contract_value
-          || BUDGET_RANGE_MIDPOINTS[budget_range]
-          || Number(budget_value)
-          || 0;
-
-        if (effectiveValue > 0) {
-          const isResidential = (job_type === 'Residential') || (division === 'Stone');
-          const baseCode = isResidential ? '17.00' : '18.00';
-          const label    = isResidential ? 'Residential Repairs' : 'Commercial Repairs';
-          const lines    = buildBudgetLines(budget_id, baseCode, label, effectiveValue);
-
-          try {
-            await plexxis.plexxisPost('/budget_details_upsert', { data: lines });
-          } catch (de) {
-            console.warn('Budget details warning (non-fatal):', de.message);
-          }
-        }
-      }
+      // 4 ── Budget detail lines are now handled by Genesis push (routes/genesis.js)
+      // which pushes real worksheet items instead of placeholder estimates.
+      // The budget header above is kept so Genesis can reuse the budget_id.
 
       // 5 ── Create board job
       const result = stmts.createJob.run({

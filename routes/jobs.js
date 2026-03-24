@@ -5,8 +5,8 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
 
   // Helper: attach phase-support counts to a job object
   function attachPhaseCounts(j) {
-    const c = stmts.getJobPhaseCounts.get(j.id, j.id, j.id, j.id, j.id, j.id, j.id);
-    if (c) { j.worksheet_item_count = c.worksheet_item_count; j.temp_po_count = c.temp_po_count; j.temp_po_status = c.temp_po_status; j.submittal_count = c.submittal_count; j.genesis_complete_count = c.genesis_complete_count; j.sov_line_count = c.sov_line_count; }
+    const c = stmts.getJobPhaseCounts.get(j.id, j.id, j.id, j.id, j.id, j.id, j.id, j.id, j.id);
+    if (c) { j.worksheet_item_count = c.worksheet_item_count; j.temp_po_count = c.temp_po_count; j.temp_po_status = c.temp_po_status; j.submittal_count = c.submittal_count; j.genesis_complete_count = c.genesis_complete_count; j.sov_line_count = c.sov_line_count; j.sov_config_count = c.sov_config_count; j.sov_config_pushed_count = c.sov_config_pushed_count; }
     return j;
   }
 
@@ -49,7 +49,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
   router.get('/api/jobs/:id/setup-checklist', requireAuth, (req, res) => {
     const job = stmts.getJobById.get(req.params.id);
     if (!job) return res.status(404).json({ error: 'Job not found' });
-    const c = stmts.getJobPhaseCounts.get(job.id, job.id, job.id, job.id, job.id, job.id, job.id);
+    const c = stmts.getJobPhaseCounts.get(job.id, job.id, job.id, job.id, job.id, job.id, job.id, job.id, job.id);
     const overrides = job.setup_overrides ? JSON.parse(job.setup_overrides) : {};
     const createdAt = new Date(job.created_at);
     const deadline = new Date(createdAt.getTime() + 7 * 24 * 60 * 60 * 1000);
@@ -59,9 +59,11 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
       budget_uploaded: overrides.budget_uploaded || (c?.worksheet_item_count || 0) > 0,
       budget_pushed_to_plexxis: overrides.budget_pushed_to_plexxis || !!(job.job_number && (c?.worksheet_item_count || 0) > 0),
       mobilization_date_set: overrides.mobilization_date_set || !!(job.start_date && job.start_date !== '2025-01-01'),
-      sov_configured: overrides.sov_configured || (c?.sov_line_count || 0) > 0 || !!c?.plexxis_contract_id,
+      sov_configured: overrides.sov_configured || job.sov_config_status === 'pushed',
       temp_pos_created: overrides.temp_pos_created || (c?.temp_po_count || 0) > 0,
       submittals_generated: overrides.submittals_generated || (c?.submittal_count || 0) > 0,
+      sov_config_count: c?.sov_config_count || 0,
+      sov_config_pushed_count: c?.sov_config_pushed_count || 0,
       overrides,
       setup_started_at: job.created_at,
       setup_deadline: deadline.toISOString(),

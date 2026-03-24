@@ -387,6 +387,8 @@ addCol('jobs','grade_factors','TEXT');             // JSON array of {label, pts,
 addCol('jobs','grade_summary','TEXT');             // Claude AI narrative summary
 addCol('jobs','grade_updated_at','TEXT');          // last graded timestamp
 addCol('jobs','setup_overrides','TEXT');           // JSON: {"budget_uploaded":true,...} — manual bypass for legacy jobs
+addCol('jobs','sov_config_status',"TEXT DEFAULT 'not_started'");  // not_started | in_progress | complete | pushed
+addCol('jobs','plexxis_setup_status','TEXT');      // JSON tracking what succeeded in Plexxis push
 
 // Migrate old status values to new scheme
 db.exec(`UPDATE jobs SET status = 'demobilized' WHERE status = 'demobilizing'`);
@@ -528,6 +530,59 @@ db.exec(`
   );
 `);
 
+// ═══════════════════════════════════════════
+// SOV CONFIG — Strategic billing line editor
+// ═══════════════════════════════════════════
+db.exec(`
+  CREATE TABLE IF NOT EXISTS sov_config_lines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    line_number INTEGER,
+    description TEXT NOT NULL,
+    code TEXT,
+    group_name TEXT,
+    contract_amount REAL NOT NULL DEFAULT 0,
+    actual_cost_ref REAL,
+    margin_pct REAL,
+    notes TEXT,
+    pushed_to_plexxis INTEGER DEFAULT 0,
+    plexxis_contract_detail_id INTEGER,
+    created_by TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+`);
+
+// ═══════════════════════════════════════════
+// PRODUCT SPECS — Brand/product specification per material line
+// ═══════════════════════════════════════════
+db.exec(`
+  CREATE TABLE IF NOT EXISTS product_specs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    worksheet_item_id INTEGER REFERENCES job_worksheet_items(id) ON DELETE SET NULL,
+    generic_description TEXT NOT NULL,
+    brand TEXT,
+    product_name TEXT,
+    product_notes TEXT,
+    spec_status TEXT DEFAULT 'unspecified',
+    specified_by TEXT,
+    specified_at TEXT,
+    sort_order INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS brand_catalog (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    category TEXT NOT NULL,
+    brand_name TEXT NOT NULL,
+    common_products TEXT,
+    is_active INTEGER DEFAULT 1,
+    UNIQUE(category, brand_name)
+  );
+`);
+
 const stmts = {
   getUserByUsername: db.prepare('SELECT * FROM users WHERE username = ?'),
   getUserById: db.prepare('SELECT id, username, display_name, role FROM users WHERE id = ?'),
@@ -566,7 +621,9 @@ const stmts = {
     (SELECT COUNT(*) FROM submittal_packages WHERE job_id = ?) as submittal_count,
     (SELECT COUNT(*) FROM genesis_steps WHERE job_id = ? AND completed = 1) as genesis_complete_count,
     (SELECT COUNT(*) FROM billing_sov_lines WHERE job_id = ?) as sov_line_count,
-    (SELECT plexxis_contract_id FROM genesis_intake WHERE job_id = ?) as plexxis_contract_id`),
+    (SELECT plexxis_contract_id FROM genesis_intake WHERE job_id = ?) as plexxis_contract_id,
+    (SELECT COUNT(*) FROM sov_config_lines WHERE job_id = ?) as sov_config_count,
+    (SELECT SUM(CASE WHEN pushed_to_plexxis = 1 THEN 1 ELSE 0 END) FROM sov_config_lines WHERE job_id = ?) as sov_config_pushed_count`),
 
   // Material Pipeline
   updateMaterialStatus: db.prepare(`UPDATE jobs SET material_status=@material_status, submittal_sent_date=@submittal_sent_date, submittal_approved_date=@submittal_approved_date, queued_date=@queued_date, released_date=@released_date, updated_at=datetime('now') WHERE id=@id`),
@@ -821,6 +878,43 @@ const stmts = {
   getLibraryDocs: db.prepare('SELECT id, name, division, doc_type, file_name, mime_type, description, uploaded_by, created_at FROM submittal_library ORDER BY created_at DESC'),
   getLibraryDoc: db.prepare('SELECT * FROM submittal_library WHERE id = ?'),
   deleteLibraryDoc: db.prepare('DELETE FROM submittal_library WHERE id = ?'),
+
+  // ═══ SOV CONFIG (Strategic Billing Lines) ═══
+  insertSovConfigLine: db.prepare(`INSERT INTO sov_config_lines (job_id, line_number, description, code, group_name, contract_amount, actual_cost_ref, margin_pct, notes, created_by)
+    VALUES (@job_id, @line_number, @description, @code, @group_name, @contract_amount, @actual_cost_ref, @margin_pct, @notes, @created_by)`),
+  getSovConfigLines: db.prepare('SELECT * FROM sov_config_lines WHERE job_id = ? ORDER BY line_number, id'),
+  getSovConfigLine: db.prepare('SELECT * FROM sov_config_lines WHERE id = ?'),
+  updateSovConfigLine: db.prepare(`UPDATE sov_config_lines SET description=@description, code=@code, group_name=@group_name, contract_amount=@contract_amount, actual_cost_ref=@actual_cost_ref, margin_pct=@margin_pct, notes=@notes, updated_at=datetime('now') WHERE id=@id`),
+  deleteSovConfigLine: db.prepare('DELETE FROM sov_config_lines WHERE id = ?'),
+  deleteSovConfigLinesByJob: db.prepare('DELETE FROM sov_config_lines WHERE job_id = ?'),
+  updateSovConfigLinePushed: db.prepare(`UPDATE sov_config_lines SET pushed_to_plexxis=1, plexxis_contract_detail_id=@plexxis_contract_detail_id, updated_at=datetime('now') WHERE id=@id`),
+  reorderSovConfigLines: db.prepare('UPDATE sov_config_lines SET line_number=@line_number, updated_at=datetime(\'now\') WHERE id=@id'),
+  getSovConfigStats: db.prepare(`SELECT
+    COUNT(*) as total_lines,
+    SUM(contract_amount) as total_amount,
+    SUM(CASE WHEN pushed_to_plexxis = 1 THEN 1 ELSE 0 END) as pushed_count
+    FROM sov_config_lines WHERE job_id = ?`),
+
+  // ═══ PRODUCT SPECS (Brand/Product per material line) ═══
+  insertProductSpec: db.prepare(`INSERT INTO product_specs (job_id, worksheet_item_id, generic_description, brand, product_name, product_notes, spec_status, specified_by, sort_order)
+    VALUES (@job_id, @worksheet_item_id, @generic_description, @brand, @product_name, @product_notes, @spec_status, @specified_by, @sort_order)`),
+  getProductSpecs: db.prepare('SELECT * FROM product_specs WHERE job_id = ? ORDER BY sort_order, id'),
+  getProductSpec: db.prepare('SELECT * FROM product_specs WHERE id = ?'),
+  updateProductSpec: db.prepare(`UPDATE product_specs SET brand=@brand, product_name=@product_name, product_notes=@product_notes, spec_status=@spec_status, specified_by=@specified_by, specified_at=@specified_at, updated_at=datetime('now') WHERE id=@id`),
+  deleteProductSpecsByJob: db.prepare('DELETE FROM product_specs WHERE job_id = ?'),
+  getProductSpecStats: db.prepare(`SELECT
+    COUNT(*) as total,
+    SUM(CASE WHEN spec_status = 'specified' THEN 1 ELSE 0 END) as specified_count,
+    SUM(CASE WHEN spec_status = 'not_applicable' THEN 1 ELSE 0 END) as na_count,
+    SUM(CASE WHEN spec_status = 'unspecified' THEN 1 ELSE 0 END) as unspecified_count
+    FROM product_specs WHERE job_id = ?`),
+  bulkUpdateProductSpecBrand: db.prepare(`UPDATE product_specs SET brand=@brand, product_name=@product_name, spec_status='specified', specified_by=@specified_by, specified_at=datetime('now'), updated_at=datetime('now') WHERE job_id=@job_id AND generic_description LIKE @description_pattern`),
+
+  // Brand Catalog
+  insertBrandCatalog: db.prepare(`INSERT OR IGNORE INTO brand_catalog (category, brand_name, common_products) VALUES (@category, @brand_name, @common_products)`),
+  getBrandCatalog: db.prepare('SELECT * FROM brand_catalog WHERE is_active = 1 ORDER BY category, brand_name'),
+  getBrandCatalogByCategory: db.prepare('SELECT * FROM brand_catalog WHERE is_active = 1 AND category = ? ORDER BY brand_name'),
+  searchBrandCatalog: db.prepare('SELECT * FROM brand_catalog WHERE is_active = 1 AND (category LIKE ? OR brand_name LIKE ?) ORDER BY category, brand_name LIMIT 50'),
 
 };
 

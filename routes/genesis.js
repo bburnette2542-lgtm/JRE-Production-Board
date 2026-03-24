@@ -788,6 +788,8 @@ Job context: ${jobName}`;
 
           // Add subsection if stored on the item
           if (item.subsection) base.subsection = item.subsection;
+          // Add detail_section from category (helps Plexxis organize budget lines)
+          if (item.category) base.detail_section = item.category;
 
           if (isMaterial) {
             const line = {
@@ -954,6 +956,13 @@ Job context: ${jobName}`;
             } catch (attachErr) {
               console.warn('[Genesis] jobAttachMainContract failed (non-fatal):', attachErr.message);
             }
+            // Activate contract (move from DRAFT to ACTIVE)
+            try {
+              await plexxis.contractChangeStatus({ contract_id: contractId, status: 'ACTIVE' });
+              console.log('[Genesis] Contract activated:', contractId);
+            } catch (activateErr) {
+              console.warn('[Genesis] contractChangeStatus failed (non-fatal):', activateErr.message);
+            }
           } else {
             console.warn('[Genesis] contract_upsert returned no contract_id:', JSON.stringify(contractResp));
           }
@@ -966,6 +975,20 @@ Job context: ${jobName}`;
       }
 
       stmts.markIntakePushed.run({ plexxis_budget_id: String(budgetId), plexxis_contract_id: contractId != null ? String(contractId) : null, pushed_by: req.user.display_name || 'system', job_id: String(jobId) });
+
+      // Track Plexxis setup status on job
+      const setupStatus = {
+        job_created: true,
+        budget_created: !!budgetId,
+        budget_lines_pushed: lines.length,
+        contract_created: !!contractId,
+        contract_attached: !!contractId,
+        last_push_at: new Date().toISOString(),
+        pushed_by: req.user.display_name || 'system',
+      };
+      db.prepare("UPDATE jobs SET plexxis_setup_status = ?, updated_at = datetime('now') WHERE id = ?")
+        .run(JSON.stringify(setupStatus), jobId);
+
       res.json({ ok: true, budget_id: budgetId, contract_id: contractId || null, lines_pushed: lines.length, mode: wsItems.length > 0 ? 'worksheet' : 'estimates' });
     } catch (err) {
       console.error('Push to Plexxis error:', err);
