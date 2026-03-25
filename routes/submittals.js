@@ -1069,43 +1069,52 @@ Return ONLY valid JSON:
   });
 
   // POST /api/submittals/:jobId/package/:pkgId/docs/:docId/upload — Upload a doc to a slot
+  // If the slot is a "missing" placeholder, fills it. Otherwise adds a new doc alongside existing ones.
   router.post('/api/submittals/:jobId/package/:pkgId/docs/:docId/upload', requireAuth, upload.single('file'), (req, res) => {
     try {
       const docId = parseInt(req.params.docId);
+      const pkgId = parseInt(req.params.pkgId);
       const doc = stmts.getPackageDoc.get(docId);
       if (!doc) return res.status(404).json({ error: 'Doc slot not found' });
       if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
 
-      stmts.updatePackageDocAttach.run({
-        id: docId,
-        doc_source: 'upload',
-        library_doc_id: null,
-        file_name: req.file.originalname,
-        file_data: req.file.buffer.toString('base64'),
-        mime_type: req.file.mimetype,
-        status: 'attached',
-        attached_by: req.user.display_name,
-        attached_at: new Date().toISOString(),
-      });
+      const fileData = req.file.buffer.toString('base64');
 
-      // Also save to library for reuse
-      const pkg = stmts.getSubmittalPackage.get(parseInt(req.params.pkgId));
-      if (pkg) {
-        stmts.insertSubmittalDoc.run({
-          manufacturer: req.body.manufacturer || 'Unknown',
-          product_line: req.body.product_line || null,
-          doc_type: doc.doc_type,
-          doc_name: req.file.originalname,
-          file_name: req.file.originalname,
-          file_data: req.file.buffer.toString('base64'),
-          mime_type: req.file.mimetype,
-          file_size: req.file.size,
-          tags: null,
-          uploaded_by: req.user.display_name,
+      // Save to library for reuse
+      const libResult = stmts.insertSubmittalDoc.run({
+        manufacturer: req.body.manufacturer || 'Unknown',
+        product_line: req.body.product_line || null,
+        doc_type: doc.doc_type,
+        doc_name: req.file.originalname,
+        file_name: req.file.originalname,
+        file_data: fileData,
+        mime_type: req.file.mimetype,
+        file_size: req.file.size,
+        tags: null,
+        uploaded_by: req.user.display_name,
+      });
+      const libDocId = libResult.lastInsertRowid;
+
+      if (doc.status === 'missing') {
+        // Fill the placeholder slot
+        stmts.updatePackageDocAttach.run({
+          id: docId, doc_source: 'upload', library_doc_id: Number(libDocId),
+          file_name: req.file.originalname, file_data: fileData,
+          mime_type: req.file.mimetype, status: 'attached',
+          attached_by: req.user.display_name, attached_at: new Date().toISOString(),
+        });
+      } else {
+        // Slot already has a doc — add a NEW row for the same doc_type
+        stmts.insertPackageDoc.run({
+          package_id: pkgId, doc_type: doc.doc_type, doc_source: 'upload',
+          library_doc_id: Number(libDocId), file_name: req.file.originalname,
+          file_data: fileData, mime_type: req.file.mimetype, status: 'attached',
+          notes: null, attached_by: req.user.display_name, attached_at: new Date().toISOString(),
         });
       }
 
-      res.json(stmts.getPackageDoc.get(docId));
+      const docs = stmts.getPackageDocs.all(pkgId);
+      res.json({ docs });
     } catch (e) { res.status(500).json({ error: safeError(e) }); }
   });
 
@@ -1136,15 +1145,30 @@ Return ONLY valid JSON:
   });
 
   // POST /api/submittals/:jobId/package/:pkgId/docs/:docId/remove — Remove attachment
+  // If this is the last doc for its type, recreate a "missing" placeholder
   router.post('/api/submittals/:jobId/package/:pkgId/docs/:docId/remove', requireAuth, (req, res) => {
     try {
       const docId = parseInt(req.params.docId);
-      stmts.updatePackageDocAttach.run({
-        id: docId, doc_source: 'missing', library_doc_id: null,
-        file_name: null, file_data: null, mime_type: 'application/pdf',
-        status: 'missing', attached_by: null, attached_at: null,
-      });
-      res.json(stmts.getPackageDoc.get(docId));
+      const pkgId = parseInt(req.params.pkgId);
+      const doc = stmts.getPackageDoc.get(docId);
+      if (!doc) return res.status(404).json({ error: 'Not found' });
+
+      const allForType = stmts.getPackageDocs.all(pkgId).filter(d => d.doc_type === doc.doc_type);
+
+      if (allForType.length <= 1) {
+        // Last doc for this type — reset to missing placeholder
+        stmts.updatePackageDocAttach.run({
+          id: docId, doc_source: 'missing', library_doc_id: null,
+          file_name: null, file_data: null, mime_type: 'application/pdf',
+          status: 'missing', attached_by: null, attached_at: null,
+        });
+      } else {
+        // Multiple docs for this type — just delete this row
+        stmts.deletePackageDoc.run(docId);
+      }
+
+      const docs = stmts.getPackageDocs.all(pkgId);
+      res.json({ docs });
     } catch (e) { res.status(500).json({ error: safeError(e) }); }
   });
 
