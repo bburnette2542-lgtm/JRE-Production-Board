@@ -106,6 +106,8 @@ app.use(require('./routes/grades')(deps));
 app.use(require('./routes/sov-config')(deps));
 app.use(require('./routes/product-specs')(deps));
 app.use(require('./routes/logistics')(deps));
+app.use(require('./routes/submittal-docs')(deps));
+app.use(require('./routes/submittal-coworker')(deps));
 
 // ── SPA FALLBACK ──
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
