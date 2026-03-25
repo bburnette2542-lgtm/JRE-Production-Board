@@ -3998,6 +3998,296 @@ function FinancialsTab({job,apiFetch,fmtD,d}){
 }
 
 // ═══════════════════════════════════════════
+// LOGISTICS TAB — Deliveries, Lay Down Map, Scaffolding, Equipment
+// ═══════════════════════════════════════════
+function LogisticsTab({job,apiFetch,d}){
+  const[subTab,setSubTab]=useState('deliveries');
+  const[deliveries,setDeliveries]=useState([]);
+  const[scaffolding,setScaffolding]=useState([]);
+  const[equipment,setEquipment]=useState([]);
+  const[zones,setZones]=useState([]);
+  const[loading,setLoading]=useState(true);
+  const[showForm,setShowForm]=useState(null); // 'delivery'|'scaffold'|'equipment'|'zone'|null
+  const[form,setForm]=useState({});
+  const[saving,setSaving]=useState(false);
+
+  const load=()=>{
+    setLoading(true);
+    Promise.all([
+      apiFetch('/api/deliveries/'+job.id).catch(()=>[]),
+      apiFetch('/api/scaffolding/'+job.id).catch(()=>[]),
+      apiFetch('/api/equipment/'+job.id).catch(()=>[]),
+      apiFetch('/api/laydown/'+job.id).catch(()=>[]),
+    ]).then(([del,scaf,eq,z])=>{
+      setDeliveries(del||[]);setScaffolding(scaf||[]);setEquipment(eq||[]);setZones(z||[]);setLoading(false);
+    });
+  };
+  useEffect(load,[job.id]);
+
+  const fmtCur=(v)=>v!=null?'$'+Number(v).toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}):'—';
+  const fmtDate=(d)=>d?new Date(d+'T00:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'}):'—';
+  const statusColor=(s)=>({scheduled:'#00d4ff',in_transit:'#ffaa00',delivered:'#00ff88',cancelled:'#71717a',requested:'#ffaa00',approved:'#00d4ff',on_site:'#00ff88',on_order:'#bf5af2',returned:'#71717a',dismantled:'#71717a',purchased:'#00ff88'})[s]||'#71717a';
+  const statusBg=(s)=>({scheduled:'#0a1628',in_transit:'#2a2006',delivered:'#0a2615',cancelled:'#27272a',requested:'#2a2006',approved:'#0a1628',on_site:'#0a2615',on_order:'#1a0a2e',returned:'#27272a',dismantled:'#27272a',purchased:'#0a2615'})[s]||'#27272a';
+  const inputStyle={padding:'6px 10px',fontSize:12,background:'#27272a',border:'1px solid #3f3f46',borderRadius:4,color:'#e8eaed',width:'100%',boxSizing:'border-box'};
+  const btnStyle=(active)=>({padding:'8px 16px',fontSize:11,fontWeight:active?700:500,color:active?d.color:'#a1a1aa',borderBottom:active?`2px solid ${d.color}`:'2px solid transparent',background:'none',border:'none',borderBottomStyle:'solid',cursor:'pointer'});
+
+  const handleSubmit=(type)=>{
+    setSaving(true);
+    const url=type==='delivery'?'/api/deliveries/'+job.id:type==='scaffold'?'/api/scaffolding/'+job.id:type==='equipment'?'/api/equipment/'+job.id:'/api/laydown/'+job.id;
+    apiFetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(form)}).then(()=>{
+      setShowForm(null);setForm({});load();setSaving(false);
+    }).catch(e=>{alert(e.message||'Failed');setSaving(false);});
+  };
+
+  const handleStatus=(type,id,status)=>{
+    const url=type==='delivery'?`/api/deliveries/${job.id}/${id}/status`:type==='scaffold'?`/api/scaffolding/${job.id}/${id}`:`/api/equipment/${job.id}/${id}`;
+    apiFetch(url,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status})}).then(()=>load());
+  };
+
+  const handleDelete=(type,id)=>{
+    if(!confirm('Delete this item?'))return;
+    const url=type==='delivery'?`/api/deliveries/${job.id}/${id}`:type==='scaffold'?`/api/scaffolding/${job.id}/${id}`:`/api/equipment/${job.id}/${id}`;
+    apiFetch(url,{method:'DELETE'}).then(()=>load());
+  };
+
+  const el=React.createElement;
+
+  // ─── DELIVERY FORM ───
+  const deliveryForm=()=>el('div',{style:{background:'#0f0f10',border:'1px solid #27272a',borderRadius:8,padding:16,marginBottom:16}},
+    el('div',{style:{fontSize:13,fontWeight:700,color:'#e8eaed',marginBottom:12}},'Schedule Delivery'),
+    el('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}},
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Description *'),el('input',{value:form.description||'',onChange:e=>setForm({...form,description:e.target.value}),placeholder:'e.g. EIFS base coat delivery',style:inputStyle})),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Vendor'),el('input',{value:form.vendor||'',onChange:e=>setForm({...form,vendor:e.target.value}),style:inputStyle})),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Date'),el('input',{type:'date',value:form.delivery_date||'',onChange:e=>setForm({...form,delivery_date:e.target.value}),style:inputStyle})),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Time Window'),el('input',{value:form.delivery_time||'',onChange:e=>setForm({...form,delivery_time:e.target.value}),placeholder:'7:00 AM - 9:00 AM',style:inputStyle})),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Type'),el('select',{value:form.delivery_type||'one_time',onChange:e=>setForm({...form,delivery_type:e.target.value}),style:inputStyle},el('option',{value:'one_time'},'One-Time'),el('option',{value:'recurring_weekly'},'Recurring Weekly'))),
+      form.delivery_type==='recurring_weekly'&&el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Day'),el('select',{value:form.recurrence_day||'',onChange:e=>setForm({...form,recurrence_day:e.target.value}),style:inputStyle},el('option',{value:''},'Select...'),['MON','TUE','WED','THU','FRI'].map(d=>el('option',{key:d,value:d},d)))),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Lay Down Zone'),el('input',{value:form.laydown_zone||'',onChange:e=>setForm({...form,laydown_zone:e.target.value}),placeholder:'Zone A',style:inputStyle})),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'PO Reference'),el('input',{value:form.po_reference||'',onChange:e=>setForm({...form,po_reference:e.target.value}),style:inputStyle})),
+    ),
+    el('div',{style:{marginTop:8}},el('label',{style:{fontSize:10,color:'#71717a'}},'Notes'),el('textarea',{value:form.notes||'',onChange:e=>setForm({...form,notes:e.target.value}),rows:2,style:{...inputStyle,resize:'vertical'}})),
+    el('div',{style:{marginTop:12,display:'flex',gap:8}},
+      el('button',{onClick:()=>handleSubmit('delivery'),disabled:saving||!form.description,style:{padding:'6px 14px',borderRadius:4,background:d.color,color:'#000',fontSize:11,fontWeight:700,border:'none',cursor:'pointer'}},saving?'Saving...':'Schedule'),
+      el('button',{onClick:()=>{setShowForm(null);setForm({})},style:{padding:'6px 14px',borderRadius:4,background:'transparent',color:'#71717a',fontSize:11,border:'1px solid #3f3f46',cursor:'pointer'}},'Cancel')
+    )
+  );
+
+  // ─── SCAFFOLD FORM ───
+  const scaffoldForm=()=>el('div',{style:{background:'#0f0f10',border:'1px solid #27272a',borderRadius:8,padding:16,marginBottom:16}},
+    el('div',{style:{fontSize:13,fontWeight:700,color:'#e8eaed',marginBottom:12}},'New Scaffold Request'),
+    el('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:8}},
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Location *'),el('input',{value:form.location_description||'',onChange:e=>setForm({...form,location_description:e.target.value}),placeholder:'North elevation, floors 2-4',style:inputStyle})),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Type'),el('select',{value:form.access_type||'',onChange:e=>setForm({...form,access_type:e.target.value}),style:inputStyle},el('option',{value:''},'Select...'),['frame','system','mast_climber','swing_stage'].map(t=>el('option',{key:t,value:t},t.replace('_',' '))))),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Height'),el('input',{value:form.height||'',onChange:e=>setForm({...form,height:e.target.value}),placeholder:'40ft',style:inputStyle})),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Length (LF)'),el('input',{value:form.length||'',onChange:e=>setForm({...form,length:e.target.value}),style:inputStyle})),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Needed By'),el('input',{type:'date',value:form.needed_by||'',onChange:e=>setForm({...form,needed_by:e.target.value}),style:inputStyle})),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Duration (weeks)'),el('input',{type:'number',value:form.duration_weeks||'',onChange:e=>setForm({...form,duration_weeks:parseInt(e.target.value)||null}),style:inputStyle})),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Vendor'),el('input',{value:form.vendor||'',onChange:e=>setForm({...form,vendor:e.target.value}),style:inputStyle})),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Weekly Rate'),el('input',{type:'number',value:form.weekly_rate||'',onChange:e=>setForm({...form,weekly_rate:parseFloat(e.target.value)||null}),style:inputStyle})),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Install Cost'),el('input',{type:'number',value:form.install_cost||'',onChange:e=>setForm({...form,install_cost:parseFloat(e.target.value)||null}),style:inputStyle})),
+    ),
+    el('div',{style:{marginTop:8}},el('label',{style:{fontSize:10,color:'#71717a'}},'Notes'),el('textarea',{value:form.notes||'',onChange:e=>setForm({...form,notes:e.target.value}),rows:2,style:{...inputStyle,resize:'vertical'}})),
+    el('div',{style:{marginTop:12,display:'flex',gap:8}},
+      el('button',{onClick:()=>handleSubmit('scaffold'),disabled:saving||!form.location_description,style:{padding:'6px 14px',borderRadius:4,background:d.color,color:'#000',fontSize:11,fontWeight:700,border:'none',cursor:'pointer'}},saving?'Saving...':'Submit Request'),
+      el('button',{onClick:()=>{setShowForm(null);setForm({})},style:{padding:'6px 14px',borderRadius:4,background:'transparent',color:'#71717a',fontSize:11,border:'1px solid #3f3f46',cursor:'pointer'}},'Cancel')
+    )
+  );
+
+  // ─── EQUIPMENT FORM ───
+  const equipForm=()=>el('div',{style:{background:'#0f0f10',border:'1px solid #27272a',borderRadius:8,padding:16,marginBottom:16}},
+    el('div',{style:{fontSize:13,fontWeight:700,color:'#e8eaed',marginBottom:12}},'New Equipment Request'),
+    el('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:8}},
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Type *'),el('select',{value:form.equipment_type||'',onChange:e=>setForm({...form,equipment_type:e.target.value}),style:inputStyle},el('option',{value:''},'Select...'),['forklift','boom_lift','scissor_lift','skid_steer','mixer','pump','generator','other'].map(t=>el('option',{key:t,value:t},t.replace('_',' '))))),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Description *'),el('input',{value:form.description||'',onChange:e=>setForm({...form,description:e.target.value}),placeholder:'36ft boom lift',style:inputStyle})),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Request Type'),el('select',{value:form.request_type||'rental',onChange:e=>setForm({...form,request_type:e.target.value}),style:inputStyle},el('option',{value:'rental'},'Rental'),el('option',{value:'purchase'},'Purchase'),el('option',{value:'internal'},'Internal'))),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Vendor'),el('input',{value:form.vendor||'',onChange:e=>setForm({...form,vendor:e.target.value}),style:inputStyle})),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Needed By'),el('input',{type:'date',value:form.needed_by||'',onChange:e=>setForm({...form,needed_by:e.target.value}),style:inputStyle})),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Return By'),el('input',{type:'date',value:form.return_by||'',onChange:e=>setForm({...form,return_by:e.target.value}),style:inputStyle})),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Daily Rate'),el('input',{type:'number',value:form.daily_rate||'',onChange:e=>setForm({...form,daily_rate:parseFloat(e.target.value)||null}),style:inputStyle})),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Weekly Rate'),el('input',{type:'number',value:form.weekly_rate||'',onChange:e=>setForm({...form,weekly_rate:parseFloat(e.target.value)||null}),style:inputStyle})),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Monthly Rate'),el('input',{type:'number',value:form.monthly_rate||'',onChange:e=>setForm({...form,monthly_rate:parseFloat(e.target.value)||null}),style:inputStyle})),
+    ),
+    el('div',{style:{marginTop:8}},el('label',{style:{fontSize:10,color:'#71717a'}},'Notes'),el('textarea',{value:form.notes||'',onChange:e=>setForm({...form,notes:e.target.value}),rows:2,style:{...inputStyle,resize:'vertical'}})),
+    el('div',{style:{marginTop:12,display:'flex',gap:8}},
+      el('button',{onClick:()=>handleSubmit('equipment'),disabled:saving||!form.description||!form.equipment_type,style:{padding:'6px 14px',borderRadius:4,background:d.color,color:'#000',fontSize:11,fontWeight:700,border:'none',cursor:'pointer'}},saving?'Saving...':'Submit Request'),
+      el('button',{onClick:()=>{setShowForm(null);setForm({})},style:{padding:'6px 14px',borderRadius:4,background:'transparent',color:'#71717a',fontSize:11,border:'1px solid #3f3f46',cursor:'pointer'}},'Cancel')
+    )
+  );
+
+  // ─── LAY DOWN MAP ───
+  const laydownMap=()=>el('div',{style:{position:'relative',width:'100%',height:400,background:'#0f0f10',borderRadius:8,border:'1px solid #27272a',overflow:'hidden'}},
+    // Grid background
+    el('div',{style:{position:'absolute',inset:0,backgroundImage:'linear-gradient(#1f1f2333 1px, transparent 1px), linear-gradient(90deg, #1f1f2333 1px, transparent 1px)',backgroundSize:'50px 50px'}}),
+    // Site label
+    el('div',{style:{position:'absolute',top:10,left:10,fontSize:10,fontWeight:700,color:'#52525b',textTransform:'uppercase'}},'LAY DOWN AREA — '+job.name),
+    // Zones
+    ...zones.map(z=>{
+      let contents=[];
+      try{contents=z.current_contents?JSON.parse(z.current_contents):[];}catch(e){}
+      return el('div',{key:z.id,style:{position:'absolute',left:z.x_position+'%',top:z.y_position+'%',width:z.width+'%',height:z.height+'%',background:z.color+'22',border:'2px solid '+z.color,borderRadius:6,padding:6,cursor:'pointer',overflow:'hidden'},title:z.notes||z.zone_name},
+        el('div',{style:{fontSize:9,fontWeight:700,color:z.color,textTransform:'uppercase',marginBottom:2}},z.zone_name),
+        el('div',{style:{fontSize:8,color:'#a1a1aa'}},z.zone_type),
+        z.capacity_description&&el('div',{style:{fontSize:8,color:'#71717a',marginTop:2}},z.capacity_description),
+        ...contents.map((c,i)=>el('div',{key:i,style:{fontSize:8,color:'#e8eaed',marginTop:1}},c.item+(c.qty?' ('+c.qty+')':'')))
+      );
+    }),
+    zones.length===0&&el('div',{style:{position:'absolute',inset:0,display:'flex',alignItems:'center',justifyContent:'center',color:'#52525b',fontSize:12}},'No lay down zones configured. Add zones below.'),
+    // Upcoming deliveries overlay
+    deliveries.filter(d=>d.status==='scheduled').length>0&&el('div',{style:{position:'absolute',bottom:10,right:10,background:'#18181bee',borderRadius:6,padding:8,border:'1px solid #27272a',maxWidth:200}},
+      el('div',{style:{fontSize:9,fontWeight:700,color:'#ffaa00',marginBottom:4}},'UPCOMING DELIVERIES'),
+      ...deliveries.filter(d=>d.status==='scheduled').slice(0,3).map((d,i)=>el('div',{key:i,style:{fontSize:9,color:'#a1a1aa',marginTop:2}},fmtDate(d.delivery_date)+' — '+d.description))
+    )
+  );
+
+  // ─── ZONE FORM ───
+  const zoneForm=()=>el('div',{style:{background:'#0f0f10',border:'1px solid #27272a',borderRadius:8,padding:16,marginBottom:16}},
+    el('div',{style:{fontSize:13,fontWeight:700,color:'#e8eaed',marginBottom:12}},'Add Lay Down Zone'),
+    el('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr 1fr 1fr',gap:8}},
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Zone Name *'),el('input',{value:form.zone_name||'',onChange:e=>setForm({...form,zone_name:e.target.value}),placeholder:'Zone A - North Lot',style:inputStyle})),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Type'),el('select',{value:form.zone_type||'outdoor',onChange:e=>setForm({...form,zone_type:e.target.value}),style:inputStyle},el('option',{value:'outdoor'},'Outdoor'),el('option',{value:'covered'},'Covered'),el('option',{value:'indoor'},'Indoor'))),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Capacity'),el('input',{value:form.capacity_description||'',onChange:e=>setForm({...form,capacity_description:e.target.value}),placeholder:'6 pallets',style:inputStyle})),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Color'),el('input',{type:'color',value:form.color||'#00d4ff',onChange:e=>setForm({...form,color:e.target.value}),style:{...inputStyle,height:32,padding:2}})),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'X Position (%)'),el('input',{type:'number',min:0,max:85,value:form.x_position||0,onChange:e=>setForm({...form,x_position:parseFloat(e.target.value)||0}),style:inputStyle})),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Y Position (%)'),el('input',{type:'number',min:0,max:85,value:form.y_position||0,onChange:e=>setForm({...form,y_position:parseFloat(e.target.value)||0}),style:inputStyle})),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Width (%)'),el('input',{type:'number',min:5,max:50,value:form.width||15,onChange:e=>setForm({...form,width:parseFloat(e.target.value)||15}),style:inputStyle})),
+      el('div',null,el('label',{style:{fontSize:10,color:'#71717a'}},'Height (%)'),el('input',{type:'number',min:5,max:50,value:form.height||15,onChange:e=>setForm({...form,height:parseFloat(e.target.value)||15}),style:inputStyle})),
+    ),
+    el('div',{style:{marginTop:12,display:'flex',gap:8}},
+      el('button',{onClick:()=>handleSubmit('zone'),disabled:saving||!form.zone_name,style:{padding:'6px 14px',borderRadius:4,background:d.color,color:'#000',fontSize:11,fontWeight:700,border:'none',cursor:'pointer'}},'Add Zone'),
+      el('button',{onClick:()=>{setShowForm(null);setForm({})},style:{padding:'6px 14px',borderRadius:4,background:'transparent',color:'#71717a',fontSize:11,border:'1px solid #3f3f46',cursor:'pointer'}},'Cancel')
+    )
+  );
+
+  // ─── ITEM TABLE RENDERER ───
+  const itemTable=(type,items,cols)=>el('div',{style:{overflowX:'auto'}},
+    el('table',{style:{width:'100%',borderCollapse:'collapse',fontSize:11}},
+      el('thead',null,el('tr',{style:{borderBottom:'2px solid #27272a'}},
+        ...cols.map(c=>el('th',{key:c.label,style:{padding:'8px 6px',textAlign:c.align||'left',fontSize:9,fontWeight:700,color:'#71717a',textTransform:'uppercase',whiteSpace:'nowrap'}},c.label))
+      )),
+      el('tbody',null,
+        items.length===0?el('tr',null,el('td',{colSpan:cols.length,style:{padding:24,textAlign:'center',color:'#52525b',fontSize:12}},'No '+type+' yet')):
+        ...items.map((item,i)=>el('tr',{key:item.id,style:{borderBottom:'1px solid #1f1f23'}},
+          ...cols.map(c=>el('td',{key:c.label,style:{padding:'8px 6px',textAlign:c.align||'left',...(c.style||{})}},c.render(item,i)))
+        ))
+      )
+    )
+  );
+
+  return el('div',{style:{display:'flex',flexDirection:'column',gap:16}},
+    // Sub-tabs
+    el('div',{style:{display:'flex',gap:0}},
+      ...['deliveries','laydown','scaffolding','equipment'].map(t=>el('button',{key:t,onClick:()=>setSubTab(t),style:btnStyle(subTab===t)},t.charAt(0).toUpperCase()+t.slice(1)))
+    ),
+
+    loading?el('div',{style:{padding:30,textAlign:'center',color:'#71717a',fontSize:12}},'Loading...'):null,
+
+    // ─── DELIVERIES ───
+    !loading&&subTab==='deliveries'&&el('div',{style:{background:'#18181b',borderRadius:10,border:'1px solid #27272a',padding:24}},
+      el('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:16}},
+        el('div',null,
+          el('h3',{style:{fontSize:15,fontWeight:700,color:'#e8eaed',margin:0}},'Delivery Schedule'),
+          el('div',{style:{fontSize:11,color:'#a1a1aa',marginTop:4}},'Schedule one-time or recurring weekly deliveries with Sky')
+        ),
+        el('button',{onClick:()=>{setShowForm('delivery');setForm({delivery_type:'one_time'})},style:{padding:'6px 14px',borderRadius:6,background:d.color,color:'#000',fontSize:11,fontWeight:700,border:'none',cursor:'pointer'}},'+ Schedule Delivery')
+      ),
+      showForm==='delivery'&&deliveryForm(),
+      itemTable('deliveries',deliveries,[
+        {label:'Date',render:d=>el('span',{style:{fontFamily:"'IBM Plex Mono',monospace",color:'#e8eaed'}},fmtDate(d.delivery_date))},
+        {label:'Description',render:d=>el('span',{style:{fontWeight:600,color:'#e8eaed'}},d.description)},
+        {label:'Vendor',render:d=>el('span',{style:{color:'#a1a1aa'}},d.vendor||'—')},
+        {label:'Type',render:d=>el('span',{style:{fontSize:9,fontWeight:600,padding:'2px 6px',borderRadius:3,background:d.delivery_type==='recurring_weekly'?'#1a0a2e':'#27272a',color:d.delivery_type==='recurring_weekly'?'#bf5af2':'#71717a'}},d.delivery_type==='recurring_weekly'?'Weekly '+d.recurrence_day:'One-Time')},
+        {label:'Zone',render:d=>el('span',{style:{color:'#71717a',fontSize:10}},d.laydown_zone||'—')},
+        {label:'Status',render:item=>el('span',{style:{fontSize:9,fontWeight:600,padding:'2px 6px',borderRadius:3,background:statusBg(item.status),color:statusColor(item.status)}},item.status)},
+        {label:'',render:item=>el('div',{style:{display:'flex',gap:4}},
+          item.status==='scheduled'&&el('button',{onClick:()=>handleStatus('delivery',item.id,'delivered'),style:{padding:'3px 6px',fontSize:9,background:'#0a2615',color:'#00ff88',border:'1px solid #166534',borderRadius:3,cursor:'pointer'}},'Received'),
+          el('button',{onClick:()=>handleDelete('delivery',item.id),style:{padding:'3px 6px',fontSize:9,background:'transparent',color:'#71717a',border:'1px solid #3f3f46',borderRadius:3,cursor:'pointer'}},'x')
+        )},
+      ])
+    ),
+
+    // ─── LAYDOWN MAP ───
+    !loading&&subTab==='laydown'&&el('div',{style:{background:'#18181b',borderRadius:10,border:'1px solid #27272a',padding:24}},
+      el('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:16}},
+        el('div',null,
+          el('h3',{style:{fontSize:15,fontWeight:700,color:'#e8eaed',margin:0}},'Lay Down Area Map'),
+          el('div',{style:{fontSize:11,color:'#a1a1aa',marginTop:4}},'Visual map of material storage zones with active balances and delivery schedule')
+        ),
+        el('button',{onClick:()=>{setShowForm('zone');setForm({zone_type:'outdoor',x_position:10,y_position:10,width:15,height:15,color:'#00d4ff'})},style:{padding:'6px 14px',borderRadius:6,background:d.color,color:'#000',fontSize:11,fontWeight:700,border:'none',cursor:'pointer'}},'+ Add Zone')
+      ),
+      showForm==='zone'&&zoneForm(),
+      laydownMap(),
+      // Zone list below map
+      zones.length>0&&el('div',{style:{marginTop:16}},
+        el('div',{style:{fontSize:11,fontWeight:700,color:'#71717a',marginBottom:8,textTransform:'uppercase'}},'Zones'),
+        ...zones.map(z=>el('div',{key:z.id,style:{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'8px 12px',borderRadius:6,border:'1px solid #27272a',marginBottom:4}},
+          el('div',{style:{display:'flex',alignItems:'center',gap:8}},
+            el('div',{style:{width:12,height:12,borderRadius:3,background:z.color}}),
+            el('span',{style:{fontSize:12,fontWeight:600,color:'#e8eaed'}},z.zone_name),
+            el('span',{style:{fontSize:10,color:'#71717a'}},z.zone_type),
+            z.capacity_description&&el('span',{style:{fontSize:10,color:'#52525b'}},' — '+z.capacity_description)
+          ),
+          el('button',{onClick:()=>{apiFetch(`/api/laydown/${job.id}/${z.id}`,{method:'DELETE'}).then(()=>load())},style:{padding:'3px 6px',fontSize:9,background:'transparent',color:'#71717a',border:'1px solid #3f3f46',borderRadius:3,cursor:'pointer'}},'x')
+        ))
+      )
+    ),
+
+    // ─── SCAFFOLDING ───
+    !loading&&subTab==='scaffolding'&&el('div',{style:{background:'#18181b',borderRadius:10,border:'1px solid #27272a',padding:24}},
+      el('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:16}},
+        el('div',null,
+          el('h3',{style:{fontSize:15,fontWeight:700,color:'#e8eaed',margin:0}},'Scaffolding Requests'),
+          el('div',{style:{fontSize:11,color:'#a1a1aa',marginTop:4}},'Request, track, and manage scaffolding for the job')
+        ),
+        el('button',{onClick:()=>{setShowForm('scaffold');setForm({request_type:'install'})},style:{padding:'6px 14px',borderRadius:6,background:d.color,color:'#000',fontSize:11,fontWeight:700,border:'none',cursor:'pointer'}},'+ New Request')
+      ),
+      showForm==='scaffold'&&scaffoldForm(),
+      itemTable('scaffold requests',scaffolding,[
+        {label:'Location',render:s=>el('span',{style:{fontWeight:600,color:'#e8eaed',maxWidth:180,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',display:'block'}},s.location_description)},
+        {label:'Type',render:s=>el('span',{style:{fontSize:9,fontWeight:600,padding:'2px 6px',borderRadius:3,background:'#27272a',color:'#a1a1aa'}},s.access_type||s.request_type)},
+        {label:'Height',render:s=>el('span',{style:{color:'#a1a1aa',fontFamily:"'IBM Plex Mono',monospace"}},s.height||'—')},
+        {label:'Needed By',render:s=>el('span',{style:{color:'#a1a1aa'}},fmtDate(s.needed_by))},
+        {label:'Duration',render:s=>el('span',{style:{color:'#a1a1aa'}},s.duration_weeks?s.duration_weeks+'w':'—')},
+        {label:'Rate',render:s=>el('span',{style:{fontFamily:"'IBM Plex Mono',monospace",color:'#e8eaed'}},s.weekly_rate?fmtCur(s.weekly_rate)+'/wk':'—')},
+        {label:'Status',render:s=>el('span',{style:{fontSize:9,fontWeight:600,padding:'2px 6px',borderRadius:3,background:statusBg(s.status),color:statusColor(s.status)}},s.status)},
+        {label:'',render:s=>el('div',{style:{display:'flex',gap:4}},
+          s.status==='requested'&&el('button',{onClick:()=>handleStatus('scaffold',s.id,'approved'),style:{padding:'3px 6px',fontSize:9,background:'#0a1628',color:'#00d4ff',border:'1px solid #1e3a5f',borderRadius:3,cursor:'pointer'}},'Approve'),
+          s.status==='approved'&&el('button',{onClick:()=>handleStatus('scaffold',s.id,'on_site'),style:{padding:'3px 6px',fontSize:9,background:'#0a2615',color:'#00ff88',border:'1px solid #166534',borderRadius:3,cursor:'pointer'}},'On Site'),
+          s.status==='on_site'&&el('button',{onClick:()=>handleStatus('scaffold',s.id,'dismantled'),style:{padding:'3px 6px',fontSize:9,background:'#27272a',color:'#71717a',border:'1px solid #3f3f46',borderRadius:3,cursor:'pointer'}},'Dismantled'),
+          el('button',{onClick:()=>handleDelete('scaffold',s.id),style:{padding:'3px 6px',fontSize:9,background:'transparent',color:'#71717a',border:'1px solid #3f3f46',borderRadius:3,cursor:'pointer'}},'x')
+        )},
+      ])
+    ),
+
+    // ─── EQUIPMENT ───
+    !loading&&subTab==='equipment'&&el('div',{style:{background:'#18181b',borderRadius:10,border:'1px solid #27272a',padding:24}},
+      el('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:16}},
+        el('div',null,
+          el('h3',{style:{fontSize:15,fontWeight:700,color:'#e8eaed',margin:0}},'Equipment Manager'),
+          el('div',{style:{fontSize:11,color:'#a1a1aa',marginTop:4}},'Request, track, and manage equipment rentals and purchases')
+        ),
+        el('button',{onClick:()=>{setShowForm('equipment');setForm({request_type:'rental'})},style:{padding:'6px 14px',borderRadius:6,background:d.color,color:'#000',fontSize:11,fontWeight:700,border:'none',cursor:'pointer'}},'+ New Request')
+      ),
+      showForm==='equipment'&&equipForm(),
+      itemTable('equipment',equipment,[
+        {label:'Equipment',render:e=>el('span',{style:{fontWeight:600,color:'#e8eaed'}},e.description)},
+        {label:'Type',render:e=>el('span',{style:{fontSize:9,fontWeight:600,padding:'2px 6px',borderRadius:3,background:'#27272a',color:'#a1a1aa'}},(e.equipment_type||'').replace('_',' '))},
+        {label:'Vendor',render:e=>el('span',{style:{color:'#a1a1aa'}},e.vendor||'—')},
+        {label:'Needed',render:e=>el('span',{style:{color:'#a1a1aa'}},fmtDate(e.needed_by))},
+        {label:'Return',render:e=>el('span',{style:{color:e.return_by?'#ffaa00':'#3f3f46'}},fmtDate(e.return_by))},
+        {label:'Rate',render:e=>el('span',{style:{fontFamily:"'IBM Plex Mono',monospace",color:'#e8eaed'}},e.daily_rate?fmtCur(e.daily_rate)+'/day':e.weekly_rate?fmtCur(e.weekly_rate)+'/wk':e.monthly_rate?fmtCur(e.monthly_rate)+'/mo':'—')},
+        {label:'Status',render:e=>el('span',{style:{fontSize:9,fontWeight:600,padding:'2px 6px',borderRadius:3,background:statusBg(e.status),color:statusColor(e.status)}},e.status)},
+        {label:'',render:item=>el('div',{style:{display:'flex',gap:4}},
+          item.status==='requested'&&el('button',{onClick:()=>handleStatus('equipment',item.id,'approved'),style:{padding:'3px 6px',fontSize:9,background:'#0a1628',color:'#00d4ff',border:'1px solid #1e3a5f',borderRadius:3,cursor:'pointer'}},'Approve'),
+          item.status==='approved'&&el('button',{onClick:()=>handleStatus('equipment',item.id,'on_site'),style:{padding:'3px 6px',fontSize:9,background:'#0a2615',color:'#00ff88',border:'1px solid #166534',borderRadius:3,cursor:'pointer'}},'On Site'),
+          item.status==='on_site'&&el('button',{onClick:()=>handleStatus('equipment',item.id,'returned'),style:{padding:'3px 6px',fontSize:9,background:'#27272a',color:'#71717a',border:'1px solid #3f3f46',borderRadius:3,cursor:'pointer'}},'Returned'),
+          el('button',{onClick:()=>handleDelete('equipment',item.id),style:{padding:'3px 6px',fontSize:9,background:'transparent',color:'#71717a',border:'1px solid #3f3f46',borderRadius:3,cursor:'pointer'}},'x')
+        )},
+      ])
+    ),
+  );
+}
+
+// ═══════════════════════════════════════════
 // MATERIALS TAB — Pipeline, confirmation, Temp PO
 // ═══════════════════════════════════════════
 // ═══════════════════════════════════════════
@@ -4041,7 +4331,7 @@ function ProductSpecsPanel({job,apiFetch,d}){
 
   const handleEdit=(spec)=>{
     setEditingId(spec.id);
-    setEditForm({brand:spec.brand||'',product_name:spec.product_name||'',product_notes:spec.product_notes||''});
+    setEditForm({brand:spec.brand||'',product_name:spec.product_name||'',product_notes:spec.product_notes||'',vendor:spec.vendor||'',pm_notes:spec.pm_notes||''});
   };
 
   const handleSave=()=>{
@@ -4120,7 +4410,7 @@ function ProductSpecsPanel({job,apiFetch,d}){
         React.createElement('table',{style:{width:'100%',borderCollapse:'collapse',fontSize:11}},
           React.createElement('thead',null,
             React.createElement('tr',{style:{borderBottom:'2px solid #27272a'}},
-              ...['#','Material Item','Brand','Product','Status',''].map(h=>
+              ...['#','Material Item','Brand','Product','Vendor','PM Notes','Status',''].map(h=>
                 React.createElement('th',{key:h,style:{padding:'8px 6px',textAlign:'left',fontSize:9,fontWeight:700,color:'#71717a',textTransform:'uppercase'}},h)
               )
             )
@@ -4148,6 +4438,12 @@ function ProductSpecsPanel({job,apiFetch,d}){
                       ...products.map((p,pi)=>React.createElement('option',{key:pi,value:p}))
                     )
                   ),
+                  React.createElement('td',{style:{padding:'4px'}},
+                    React.createElement('input',{value:editForm.vendor||'',onChange:e=>setEditForm({...editForm,vendor:e.target.value}),placeholder:'Vendor...',style:{...inputStyle,width:100}})
+                  ),
+                  React.createElement('td',{style:{padding:'4px'}},
+                    React.createElement('textarea',{value:editForm.pm_notes||'',onChange:e=>setEditForm({...editForm,pm_notes:e.target.value}),placeholder:'Notes for AI submittal generation...',rows:1,style:{...inputStyle,width:160,resize:'vertical',fontSize:10}})
+                  ),
                   React.createElement('td',null),
                   React.createElement('td',{style:{padding:'4px',display:'flex',gap:4}},
                     React.createElement('button',{onClick:handleSave,disabled:saving,style:{padding:'4px 8px',fontSize:10,background:'#0a2615',color:'#00ff88',border:'1px solid #166534',borderRadius:4,cursor:'pointer'}},'Save'),
@@ -4160,6 +4456,8 @@ function ProductSpecsPanel({job,apiFetch,d}){
                 React.createElement('td',{style:{padding:'8px 6px',color:'#e8eaed',fontWeight:600,maxWidth:220,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},spec.generic_description),
                 React.createElement('td',{style:{padding:'8px 6px',color:spec.brand?'#00d4ff':'#3f3f46',fontWeight:spec.brand?600:400}},spec.brand||'—'),
                 React.createElement('td',{style:{padding:'8px 6px',color:spec.product_name?'#e8eaed':'#3f3f46'}},spec.product_name||'—'),
+                React.createElement('td',{style:{padding:'8px 6px',color:spec.vendor?'#a1a1aa':'#3f3f46',fontSize:10}},spec.vendor||'—'),
+                React.createElement('td',{style:{padding:'8px 6px',color:spec.pm_notes?'#a1a1aa':'#3f3f46',fontSize:10,maxWidth:150,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'},title:spec.pm_notes||''},spec.pm_notes||'—'),
                 React.createElement('td',{style:{padding:'8px 6px'}},
                   React.createElement('span',{style:{fontSize:9,fontWeight:600,padding:'2px 6px',borderRadius:3,background:statusBg(spec.spec_status),color:statusColor(spec.spec_status)}},spec.spec_status==='specified'?'Specified':spec.spec_status==='not_applicable'?'N/A':'Unspecified')
                 ),
@@ -5254,13 +5552,7 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
       {tab==="materials"&&<MaterialsTab job={job} apiFetch={apiFetch} fmtD={fmtD} d={d}/>}
 
       {/* ── LOGISTICS TAB (Phase III) ── */}
-      {tab==="logistics"&&<div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:24}}>
-        <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",marginBottom:8}}>Execution & Logistics</h3>
-        <div style={{fontSize:12,color:"#71717a",lineHeight:1.6}}>
-          <p style={{marginBottom:12}}>Phase III — Coordinate deliveries and mobilization with Sky.</p>
-          <p>Additional functionality coming soon.</p>
-        </div>
-      </div>}
+      {tab==="logistics"&&<LogisticsTab job={job} apiFetch={apiFetch} d={d}/>}
 
       {tab==="genesis"&&<div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:24}}>
         <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",marginBottom:16}}>Genesis Onboarding</h3>

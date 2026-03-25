@@ -70,7 +70,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth }) {
       if (!spec) return res.status(404).json({ error: 'Product spec not found' });
       if (spec.job_id !== parseInt(req.params.jobId)) return res.status(403).json({ error: 'Spec does not belong to this job' });
 
-      const { brand, product_name, product_notes, spec_status } = req.body;
+      const { brand, product_name, product_notes, vendor, pm_notes, spec_status } = req.body;
 
       const newStatus = spec_status || (brand ? 'specified' : spec.spec_status);
 
@@ -79,6 +79,8 @@ module.exports = function ({ db, stmts, safeError, requireAuth }) {
         brand: brand !== undefined ? brand : spec.brand,
         product_name: product_name !== undefined ? product_name : spec.product_name,
         product_notes: product_notes !== undefined ? product_notes : spec.product_notes,
+        vendor: vendor !== undefined ? vendor : spec.vendor,
+        pm_notes: pm_notes !== undefined ? pm_notes : spec.pm_notes,
         spec_status: newStatus,
         specified_by: req.user.display_name,
         specified_at: new Date().toISOString(),
