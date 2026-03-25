@@ -4491,6 +4491,12 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
   const[loading,setLoading]=useState(true);
   const[saving,setSaving]=useState(false);
   const[generating,setGenerating]=useState(false);
+  const[vendors,setVendors]=useState([]);
+
+  // Load Plexxis vendors once
+  useEffect(()=>{
+    apiFetch('/api/plexxis/vendors').then(v=>setVendors(Array.isArray(v)?v:[])).catch(()=>setVendors([]));
+  },[]);
 
   const loadData=()=>{
     setLoading(true);
@@ -4549,6 +4555,10 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
   const poCount=pos?pos.length:0;
 
   return<div style={{display:"flex",flexDirection:"column",gap:16}}>
+    {/* Plexxis vendor datalist for autocomplete */}
+    <datalist id="plexxis-vendors">
+      {vendors.map((v,i)=><option key={v.vendor_code||i} value={v.vendor_name||v.name||v.vendor_code}/>)}
+    </datalist>
     {/* Sub-tabs */}
     <div style={{display:"flex",gap:0}}>
       {[{id:"materials",label:"Material Lines"+(totalCount?" ("+specifiedCount+"/"+totalCount+")":"")},{id:"pos",label:"Purchase Orders"+(poCount?" ("+poCount+")":"")}].map(t=><button key={t.id} onClick={()=>setMatSubTab(t.id)} style={{padding:"8px 16px",fontSize:11,fontWeight:matSubTab===t.id?700:500,color:matSubTab===t.id?d.color:"#a1a1aa",borderBottom:matSubTab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>)}
@@ -4606,8 +4616,9 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
                 <input
                   defaultValue={spec.vendor||""}
                   onBlur={e=>{if(e.target.value!==(spec.vendor||""))handleSaveLine(spec.id,'vendor',e.target.value)}}
-                  placeholder="Vendor name..."
-                  style={{padding:"4px 8px",fontSize:11,background:"#0f0f10",border:"1px solid #27272a",borderRadius:4,color:"#e8eaed",width:160}}
+                  list="plexxis-vendors"
+                  placeholder="Select vendor..."
+                  style={{padding:"4px 8px",fontSize:11,background:"#0f0f10",border:"1px solid #27272a",borderRadius:4,color:"#e8eaed",width:180}}
                 />
               </div>
               {spec.spec_status!=='not_applicable'&&<button onClick={()=>handleSaveLine(spec.id,'spec_status','not_applicable')} style={{padding:"2px 6px",fontSize:9,background:"transparent",color:"#52525b",border:"1px solid #3f3f46",borderRadius:3,cursor:"pointer"}}>N/A</button>}
