@@ -2,10 +2,17 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const { stmts } = require('./db');
 
-const JWT_KEY = process.env.JWT_SECRET;
-if (!JWT_KEY) {
-  console.error('\n  ✖  FATAL: JWT_SECRET is not set.\n  Set JWT_SECRET in your .env file before starting the server.\n');
-  process.exit(1);
+const crypto = require('crypto');
+const SECRET = process.env.JWT_SECRET;
+let JWT_KEY;
+if (SECRET) {
+  JWT_KEY = SECRET;
+} else {
+  // Generate a random secret for this process — tokens won't survive restarts
+  JWT_KEY = crypto.randomBytes(32).toString('hex');
+  console.error('\n  ⚠  WARNING: JWT_SECRET is not set. Using a random ephemeral secret.');
+  console.error('  Sessions will NOT survive server restarts.');
+  console.error('  Set JWT_SECRET in your .env file or Render environment variables.\n');
 }
 const TOKEN_EXPIRY = '7d';
 
@@ -19,35 +26,29 @@ function verifyPassword(password, hash) {
 
 function generateToken(user) {
   return jwt.sign(
-    { id: user.id, username: user.username, role: user.role, display_name: user.display_name },
+    { id: user.id, username: user.username, display_name: user.display_name, role: user.role },
     JWT_KEY,
     { expiresIn: TOKEN_EXPIRY }
   );
 }
 
-// Middleware: require valid token
 function requireAuth(req, res, next) {
   const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'No token provided' });
-  }
-
+  if (!authHeader) return res.status(401).json({ error: 'No token provided' });
+  const token = authHeader.replace('Bearer ', '');
   try {
-    const token = authHeader.split(' ')[1];
-    const decoded = jwt.verify(token, JWT_KEY);
-    req.user = decoded;
+    req.user = jwt.verify(token, JWT_KEY);
     next();
-  } catch (err) {
+  } catch (e) {
     return res.status(401).json({ error: 'Invalid or expired token' });
   }
 }
 
-// Middleware: require admin role
 function requireAdmin(req, res, next) {
-  if (req.user.role !== 'admin') {
+  if (!req.user || req.user.role !== 'admin') {
     return res.status(403).json({ error: 'Admin access required' });
   }
   next();
 }
 
-module.exports = { hashPassword, verifyPassword, generateToken, requireAuth, requireAdmin };
+module.exports = { hashPassword, verifyPassword, generateToken, requireAuth, requireAdmin, JWT_KEY };
