@@ -4162,12 +4162,12 @@ function LogisticsTab({job,apiFetch,d}){
   const itemTable=(type,items,cols)=>el('div',{style:{overflowX:'auto'}},
     el('table',{style:{width:'100%',borderCollapse:'collapse',fontSize:11}},
       el('thead',null,el('tr',{style:{borderBottom:'2px solid #27272a'}},
-        ...cols.map(c=>el('th',{key:c.label,style:{padding:'8px 6px',textAlign:c.align||'left',fontSize:9,fontWeight:700,color:'#71717a',textTransform:'uppercase',whiteSpace:'nowrap'}},c.label))
+        cols.map(c=>el('th',{key:c.label,style:{padding:'8px 6px',textAlign:c.align||'left',fontSize:9,fontWeight:700,color:'#71717a',textTransform:'uppercase',whiteSpace:'nowrap'}},c.label))
       )),
       el('tbody',null,
         items.length===0?el('tr',null,el('td',{colSpan:cols.length,style:{padding:24,textAlign:'center',color:'#52525b',fontSize:12}},'No '+type+' yet')):
-        ...items.map((item,i)=>el('tr',{key:item.id,style:{borderBottom:'1px solid #1f1f23'}},
-          ...cols.map(c=>el('td',{key:c.label,style:{padding:'8px 6px',textAlign:c.align||'left',...(c.style||{})}},c.render(item,i)))
+        items.map((item,i)=>el('tr',{key:item.id,style:{borderBottom:'1px solid #1f1f23'}},
+          cols.map(c=>el('td',{key:c.label,style:{padding:'8px 6px',textAlign:c.align||'left',...(c.style||{})}},c.render(item,i)))
         ))
       )
     )
