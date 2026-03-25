@@ -529,6 +529,7 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
     ...(drawerPhase<=1?[{id:"setup",label:"Setup"}]:[]),
     {id:"financials",label:"Financials"},
     ...(job.job_track!=='B'?[{id:"materials",label:"Materials"}]:[]),
+    {id:"logistics",label:"Logistics"},
     {id:"contacts",label:"Contacts"},
   ];
 
@@ -715,6 +716,9 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
           </div>:
           <div style={{padding:20,textAlign:"center",color:"#71717a",fontSize:12}}>No documents uploaded yet</div>}
         </div>}
+
+        {/* ── LOGISTICS TAB (Drawer) ── */}
+        {tab==="logistics"&&<LogisticsTab job={job} apiFetch={apiFetch} d={d}/>}
 
         {/* ── CONTACTS TAB ── */}
         {tab==="contacts"&&<div>
@@ -5395,7 +5399,7 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
     ...(phase<=1?[{id:"setup",label:"Setup",icon:"✓"}]:[]),
     {id:"materials",label:"Materials",icon:"◧"},
     {id:"submittals",label:"Submittals",icon:"◎"},
-    ...(phase>=3?[{id:"logistics",label:"Logistics",icon:"▶"}]:[]),
+    {id:"logistics",label:"Logistics",icon:"▶"},
     {id:"financials",label:"Financials",icon:"$"},
     {id:"admin",label:"Project Admin",icon:"☰"},
     {id:"history",label:"History",icon:"↻"},
