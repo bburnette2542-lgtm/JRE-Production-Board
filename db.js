@@ -394,6 +394,40 @@ addCol('jobs','plexxis_setup_status','TEXT');      // JSON tracking what succeed
 addCol('product_specs','vendor','TEXT');            // vendor for this material line
 addCol('product_specs','pm_notes','TEXT');          // flexible PM comment box — AI reads this for submittal data
 
+// Migration: Remove UNIQUE(job_id) on temp_purchase_orders to support multi-PO per job
+// Check if UNIQUE constraint exists by checking if vendor_name column is missing (migration marker)
+{
+  const cols = db.prepare('PRAGMA table_info(temp_purchase_orders)').all();
+  if (!cols.find(c => c.name === 'vendor_name')) {
+    console.log('  Migrating temp_purchase_orders: removing UNIQUE(job_id), adding vendor_name/scope_group...');
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS temp_purchase_orders_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+        vendor_name TEXT,
+        scope_group TEXT,
+        status TEXT DEFAULT 'draft',
+        total REAL DEFAULT 0,
+        confirm_deadline TEXT,
+        created_by TEXT,
+        approved_at TEXT,
+        pushed_to_plexxis INTEGER DEFAULT 0,
+        plexxis_po_id TEXT,
+        created_at TEXT DEFAULT (datetime('now')),
+        updated_at TEXT DEFAULT (datetime('now'))
+      );
+      INSERT INTO temp_purchase_orders_new (id,job_id,vendor_name,scope_group,status,total,confirm_deadline,created_by,approved_at,pushed_to_plexxis,plexxis_po_id,created_at,updated_at)
+        SELECT id,job_id,NULL,NULL,status,total,confirm_deadline,created_by,approved_at,pushed_to_plexxis,plexxis_po_id,created_at,updated_at FROM temp_purchase_orders;
+      DROP TABLE temp_purchase_orders;
+      ALTER TABLE temp_purchase_orders_new RENAME TO temp_purchase_orders;
+    `);
+    console.log('  Migration complete: temp_purchase_orders now supports multi-PO per job');
+  }
+}
+addCol('temp_po_items','product_spec_id','INTEGER');  // links back to product_specs
+addCol('temp_po_items','pm_notes','TEXT');             // PM notes copied from product_specs
+addCol('temp_po_items','vendor','TEXT');               // vendor copied from product_specs
+
 // Migrate old status values to new scheme
 db.exec(`UPDATE jobs SET status = 'demobilized' WHERE status = 'demobilizing'`);
 db.exec(`UPDATE jobs SET status = 'archived' WHERE status IN ('delayed', 'done')`);
@@ -909,18 +943,22 @@ const stmts = {
   getWorksheetSummary: db.prepare(`SELECT cost_code, tab, expense_type, COUNT(*) as line_count, SUM(extended_cost) as total_cost, SUM(COALESCE(cost_with_tax, extended_cost)) as total_with_tax FROM job_worksheet_items WHERE job_id = ? GROUP BY cost_code, tab ORDER BY cost_code, tab`),
   getWorksheetOverview: db.prepare(`SELECT w.job_id, j.name as job_name, j.division, j.pm, j.status, j.job_number, b.event_id as bid_event_id, b.result as bid_result, COUNT(*) as line_count, SUM(w.extended_cost) as total_cost, MAX(w.created_at) as last_updated FROM job_worksheet_items w JOIN jobs j ON w.job_id=j.id LEFT JOIN bids b ON b.linked_job_id=j.id GROUP BY w.job_id ORDER BY MAX(w.created_at) DESC`),
 
-  // ═══ TEMP PURCHASE ORDERS ═══
-  getTempPO: db.prepare('SELECT * FROM temp_purchase_orders WHERE job_id = ?'),
+  // ═══ TEMP PURCHASE ORDERS (multi-PO per job) ═══
+  getTempPO: db.prepare('SELECT * FROM temp_purchase_orders WHERE job_id = ? ORDER BY id LIMIT 1'),  // backward compat: returns first PO
+  getTempPOsByJob: db.prepare('SELECT * FROM temp_purchase_orders WHERE job_id = ? ORDER BY vendor_name, id'),  // returns ALL POs for job
+  getTempPOById: db.prepare('SELECT * FROM temp_purchase_orders WHERE id = ?'),
+  getTempPOByVendor: db.prepare('SELECT * FROM temp_purchase_orders WHERE job_id = ? AND vendor_name = ?'),
   getTempPOItems: db.prepare('SELECT * FROM temp_po_items WHERE temp_po_id = ? ORDER BY id'),
-  upsertTempPO: db.prepare(`INSERT INTO temp_purchase_orders (job_id, status, total, confirm_deadline, created_by, updated_at)
-    VALUES (@job_id, @status, @total, @confirm_deadline, @created_by, datetime('now'))
-    ON CONFLICT(job_id) DO UPDATE SET status=@status, total=@total, confirm_deadline=@confirm_deadline, updated_at=datetime('now')`),
+  insertTempPO: db.prepare(`INSERT INTO temp_purchase_orders (job_id, vendor_name, scope_group, status, total, confirm_deadline, created_by, updated_at)
+    VALUES (@job_id, @vendor_name, @scope_group, @status, @total, @confirm_deadline, @created_by, datetime('now'))`),
+  deleteTempPO: db.prepare('DELETE FROM temp_purchase_orders WHERE id = ?'),
+  deleteTempPOsByJob: db.prepare('DELETE FROM temp_purchase_orders WHERE job_id = ?'),
   deleteTempPOItems: db.prepare('DELETE FROM temp_po_items WHERE temp_po_id = ?'),
-  insertTempPOItem: db.prepare(`INSERT INTO temp_po_items (temp_po_id, worksheet_item_id, description, resolved_product, resolved_manufacturer, qty, unit, unit_cost, extended_cost, cost_code)
-    VALUES (@temp_po_id, @worksheet_item_id, @description, @resolved_product, @resolved_manufacturer, @qty, @unit, @unit_cost, @extended_cost, @cost_code)`),
-  updateTempPOStatus: db.prepare(`UPDATE temp_purchase_orders SET status=?, updated_at=datetime('now') WHERE job_id=?`),
-  updateTempPOApproved: db.prepare(`UPDATE temp_purchase_orders SET status='approved', approved_at=datetime('now'), updated_at=datetime('now') WHERE job_id=?`),
-  updateTempPOPushed: db.prepare(`UPDATE temp_purchase_orders SET pushed_to_plexxis=1, plexxis_po_id=?, updated_at=datetime('now') WHERE job_id=?`),
+  insertTempPOItem: db.prepare(`INSERT INTO temp_po_items (temp_po_id, worksheet_item_id, description, resolved_product, resolved_manufacturer, qty, unit, unit_cost, extended_cost, cost_code, product_spec_id, pm_notes, vendor)
+    VALUES (@temp_po_id, @worksheet_item_id, @description, @resolved_product, @resolved_manufacturer, @qty, @unit, @unit_cost, @extended_cost, @cost_code, @product_spec_id, @pm_notes, @vendor)`),
+  updateTempPOStatus: db.prepare(`UPDATE temp_purchase_orders SET status=?, updated_at=datetime('now') WHERE id=?`),
+  updateTempPOApproved: db.prepare(`UPDATE temp_purchase_orders SET status='approved', approved_at=datetime('now'), updated_at=datetime('now') WHERE id=?`),
+  updateTempPOPushed: db.prepare(`UPDATE temp_purchase_orders SET pushed_to_plexxis=1, plexxis_po_id=?, updated_at=datetime('now') WHERE id=?`),
   getJobsNeedingConfirmation: db.prepare(`SELECT j.*, tpo.status as po_status, tpo.confirm_deadline FROM jobs j LEFT JOIN temp_purchase_orders tpo ON j.id = tpo.job_id WHERE j.parent_id IS NULL AND j.status IN ('active','pending') AND j.material_status IN ('not_started','submittals_pending') AND (tpo.id IS NULL OR tpo.status = 'draft') ORDER BY j.created_at ASC`),
 
   // ═══ JOB USERS (role-based visibility) ═══

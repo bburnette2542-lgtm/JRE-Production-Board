@@ -4,11 +4,10 @@ const router = express.Router();
 module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
 
   // ═══════════════════════════════════════════════════════════
-  // TEMP PURCHASE ORDERS — Material confirmation → PO pipeline
+  // TEMP PURCHASE ORDERS — Material specs → vendor-grouped POs
   // ═══════════════════════════════════════════════════════════
 
   // GET /api/temp-po/dashboard/sla — Jobs needing material confirmation (for dashboard)
-  // NOTE: Must be before :jobId routes to avoid "dashboard" being parsed as jobId
   router.get('/api/temp-po/dashboard/sla', requireAuth, (req, res) => {
     try {
       const jobs = stmts.getJobsNeedingConfirmation.all();
@@ -17,64 +16,51 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
         const created = new Date(j.created_at);
         const daysSince = Math.floor((now - created) / (1000 * 60 * 60 * 24));
         const daysLeft = Math.max(0, 2 - daysSince);
-        return {
-          ...j,
-          days_since_created: daysSince,
-          days_left: daysLeft,
-          overdue: daysLeft === 0,
-          po_status: j.po_status || 'none',
-        };
+        return { ...j, days_since_created: daysSince, days_left: daysLeft, overdue: daysLeft === 0, po_status: j.po_status || 'none' };
       });
       res.json({ jobs: results, overdue: results.filter(r => r.overdue).length, pending: results.length });
-    } catch (e) {
-      res.status(500).json({ error: safeError(e) });
-    }
+    } catch (e) { res.status(500).json({ error: safeError(e) }); }
   });
 
-  // GET /api/temp-po/:jobId — Get temp PO for a job (with items)
+  // GET /api/temp-po/:jobId — Get ALL temp POs for a job (with items)
   router.get('/api/temp-po/:jobId', requireAuth, (req, res) => {
     try {
       const jobId = parseInt(req.params.jobId);
-      const po = stmts.getTempPO.get(jobId);
-      if (!po) return res.json(null);
-
-      po.items = stmts.getTempPOItems.all(po.id);
-      res.json(po);
-    } catch (e) {
-      res.status(500).json({ error: safeError(e) });
-    }
+      const pos = stmts.getTempPOsByJob.all(jobId);
+      for (const po of pos) {
+        po.items = stmts.getTempPOItems.all(po.id);
+      }
+      // Return array of POs (backward compat: frontend can check if array)
+      res.json(pos.length > 0 ? pos : null);
+    } catch (e) { res.status(500).json({ error: safeError(e) }); }
   });
 
-  // POST /api/temp-po/:jobId — Create or update temp PO with confirmed items
+  // POST /api/temp-po/:jobId — Create a single temp PO with provided items (legacy/manual)
   router.post('/api/temp-po/:jobId', requireAuth, (req, res) => {
     try {
       const jobId = parseInt(req.params.jobId);
       const job = stmts.getJobById.get(jobId);
       if (!job) return res.status(404).json({ error: 'Job not found' });
 
-      const { items } = req.body;
+      const { items, vendor_name } = req.body;
       if (!items || items.length === 0) return res.status(400).json({ error: 'No items provided' });
 
-      // Calculate total
       const total = items.reduce((sum, item) => sum + ((item.qty || 0) * (item.unit_cost || 0)), 0);
-
-      // 2-day deadline from now
       const deadline = new Date();
       deadline.setDate(deadline.getDate() + 2);
 
-      // Upsert the temp PO
-      stmts.upsertTempPO.run({
+      const result = stmts.insertTempPO.run({
         job_id: jobId,
+        vendor_name: vendor_name || null,
+        scope_group: null,
         status: 'draft',
         total,
         confirm_deadline: deadline.toISOString(),
         created_by: req.user.display_name,
       });
 
-      const po = stmts.getTempPO.get(jobId);
+      const po = stmts.getTempPOById.get(result.lastInsertRowid);
 
-      // Clear old items and insert new
-      stmts.deleteTempPOItems.run(po.id);
       for (const item of items) {
         stmts.insertTempPOItem.run({
           temp_po_id: po.id,
@@ -87,71 +73,173 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
           unit_cost: item.unit_cost || null,
           extended_cost: (item.qty || 0) * (item.unit_cost || 0),
           cost_code: item.cost_code || null,
+          product_spec_id: item.product_spec_id || null,
+          pm_notes: item.pm_notes || null,
+          vendor: item.vendor || null,
         });
       }
 
-      // Update total
       db.prepare('UPDATE temp_purchase_orders SET total = ?, updated_at = datetime(\'now\') WHERE id = ?').run(total, po.id);
 
-      // Return updated PO with items
-      const updated = stmts.getTempPO.get(jobId);
+      const updated = stmts.getTempPOById.get(po.id);
       updated.items = stmts.getTempPOItems.all(updated.id);
       res.json(updated);
-    } catch (e) {
-      res.status(500).json({ error: safeError(e) });
-    }
+    } catch (e) { res.status(500).json({ error: safeError(e) }); }
   });
 
-  // PATCH /api/temp-po/:jobId/status — Update temp PO status
+  // POST /api/temp-po/:jobId/generate-from-specs — Auto-generate POs grouped by vendor
+  router.post('/api/temp-po/:jobId/generate-from-specs', requireAuth, (req, res) => {
+    try {
+      const jobId = parseInt(req.params.jobId);
+      const job = stmts.getJobById.get(jobId);
+      if (!job) return res.status(404).json({ error: 'Job not found' });
+
+      // Get product specs (excluding N/A items)
+      const specs = stmts.getProductSpecs.all(jobId).filter(s => s.spec_status !== 'not_applicable');
+      if (specs.length === 0) return res.status(400).json({ error: 'No material specs found. Load material lines first.' });
+
+      // Get worksheet items for qty/cost lookup
+      const wsItems = stmts.getWorksheetItems.all(jobId);
+      const wsLookup = {};
+      for (const w of wsItems) { wsLookup[w.id] = w; }
+
+      // Group specs by vendor
+      const groups = {};
+      for (const spec of specs) {
+        const vendor = spec.vendor || 'General';
+        if (!groups[vendor]) groups[vendor] = [];
+        groups[vendor].push(spec);
+      }
+
+      // Delete existing auto-generated POs for this job (regenerate fresh)
+      const existingPOs = stmts.getTempPOsByJob.all(jobId);
+      for (const po of existingPOs) {
+        stmts.deleteTempPOItems.run(po.id);
+        stmts.deleteTempPO.run(po.id);
+      }
+
+      const deadline = new Date();
+      deadline.setDate(deadline.getDate() + 2);
+
+      const created = [];
+
+      for (const [vendor, vendorSpecs] of Object.entries(groups)) {
+        // Calculate total for this vendor group
+        let groupTotal = 0;
+        const items = vendorSpecs.map(spec => {
+          const ws = spec.worksheet_item_id ? wsLookup[spec.worksheet_item_id] : null;
+          const qty = ws ? ws.qty : null;
+          const unit = ws ? ws.unit : null;
+          const unitCost = ws ? ws.unit_cost : null;
+          const extCost = (qty || 0) * (unitCost || 0);
+          groupTotal += extCost;
+          return {
+            worksheet_item_id: spec.worksheet_item_id,
+            description: spec.generic_description,
+            resolved_product: spec.pm_notes || null,   // PM notes become the product specification
+            resolved_manufacturer: spec.brand || null,
+            qty, unit, unit_cost: unitCost,
+            extended_cost: extCost,
+            cost_code: ws ? ws.cost_code : null,
+            product_spec_id: spec.id,
+            pm_notes: spec.pm_notes || null,
+            vendor: spec.vendor || null,
+          };
+        });
+
+        // Create the PO
+        const poResult = stmts.insertTempPO.run({
+          job_id: jobId,
+          vendor_name: vendor === 'General' ? null : vendor,
+          scope_group: vendor,
+          status: 'draft',
+          total: groupTotal,
+          confirm_deadline: deadline.toISOString(),
+          created_by: req.user.display_name,
+        });
+
+        const po = stmts.getTempPOById.get(poResult.lastInsertRowid);
+
+        // Insert items
+        for (const item of items) {
+          stmts.insertTempPOItem.run({ temp_po_id: po.id, ...item });
+        }
+
+        po.items = stmts.getTempPOItems.all(po.id);
+        created.push(po);
+      }
+
+      res.json({ pos: created, message: `Created ${created.length} PO(s) grouped by vendor` });
+    } catch (e) { res.status(500).json({ error: safeError(e) }); }
+  });
+
+  // PATCH /api/temp-po/:jobId/status — Update temp PO status (accepts po_id in body)
   router.patch('/api/temp-po/:jobId/status', requireAuth, async (req, res) => {
     try {
       const jobId = parseInt(req.params.jobId);
-      const { status } = req.body;
+      const { status, po_id } = req.body;
       const validStatuses = ['draft', 'pending_submittal', 'submitted', 'approved', 'ordered'];
       if (!validStatuses.includes(status)) return res.status(400).json({ error: 'Invalid status' });
 
-      const po = stmts.getTempPO.get(jobId);
-      if (!po) return res.status(404).json({ error: 'No temp PO found for this job' });
+      // Find the PO — by po_id if provided, otherwise first PO for job
+      let po;
+      if (po_id) {
+        po = stmts.getTempPOById.get(po_id);
+      } else {
+        po = stmts.getTempPO.get(jobId);
+      }
+      if (!po) return res.status(404).json({ error: 'No temp PO found' });
 
       if (status === 'approved') {
-        // Mark approved
-        stmts.updateTempPOApproved.run(jobId);
+        stmts.updateTempPOApproved.run(po.id);
 
-        // Update job material status to 'approved'
         db.prepare('UPDATE jobs SET material_status = ?, submittal_approved_date = datetime(\'now\'), updated_at = datetime(\'now\') WHERE id = ?')
           .run('approved', jobId);
 
-        // Try to push to Plexxis as a PO
+        // Push to Plexxis using real poUpsert + poDetailsUpsert
         const job = stmts.getJobById.get(jobId);
         const plexxis = getPlexxis();
         if (plexxis && job && job.job_number) {
           try {
-            const poItems = stmts.getTempPOItems.all(po.id);
-            // Push PO to Plexxis
-            const plexxisPO = await plexxis.createPurchaseOrder({
-              job_number: job.job_number,
-              description: `Material PO — ${job.name}`,
-              items: poItems.map(item => ({
-                description: `${item.resolved_product} (${item.resolved_manufacturer})`,
-                quantity: item.qty || 0,
-                unit: item.unit || 'EA',
-                unit_cost: item.unit_cost || 0,
-                cost_code: item.cost_code || '',
-              })),
-            });
+            // Resolve Plexxis job_id
+            let plexxisJobId = null;
+            try {
+              const pJob = await plexxis.getJobByNumber(job.job_number);
+              plexxisJobId = pJob?.job_id || pJob?.id;
+            } catch (e) { console.warn('[TempPO] Could not resolve Plexxis job_id:', e.message); }
 
-            if (plexxisPO && plexxisPO.po_id) {
-              stmts.updateTempPOPushed.run(plexxisPO.po_id, jobId);
+            if (plexxisJobId) {
+              const poItems = stmts.getTempPOItems.all(po.id);
+              const poResp = await plexxis.poUpsert({
+                job_id: plexxisJobId,
+                po_type: 'PO',
+                vendor_code: po.vendor_name || 'MISC',
+              });
+
+              const plexxisPoId = poResp?.po_id || poResp?.id;
+              if (plexxisPoId) {
+                for (const item of poItems) {
+                  try {
+                    await plexxis.poDetailsUpsert({
+                      po_id: plexxisPoId,
+                      item_id: item.cost_code || 'MISC',
+                      dimension_id: item.unit || 'EA',
+                      qty: item.qty || 0,
+                    });
+                  } catch (detailErr) {
+                    console.warn('[TempPO] PO detail push failed:', detailErr.message);
+                  }
+                }
+                stmts.updateTempPOPushed.run(String(plexxisPoId), po.id);
+              }
             }
           } catch (err) {
             console.error('Plexxis PO push failed (non-fatal):', err.message);
-            // Non-fatal — PO still approved locally
           }
         }
       } else {
-        stmts.updateTempPOStatus.run(status, jobId);
+        stmts.updateTempPOStatus.run(status, po.id);
 
-        // Update material status based on PO status
         if (status === 'pending_submittal') {
           db.prepare('UPDATE jobs SET material_status = ?, updated_at = datetime(\'now\') WHERE id = ?')
             .run('submittals_pending', jobId);
@@ -161,24 +249,20 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
         }
       }
 
-      const updated = stmts.getTempPO.get(jobId);
+      const updated = stmts.getTempPOById.get(po.id);
       updated.items = stmts.getTempPOItems.all(updated.id);
       res.json(updated);
-    } catch (e) {
-      res.status(500).json({ error: safeError(e) });
-    }
+    } catch (e) { res.status(500).json({ error: safeError(e) }); }
   });
 
   // ═══════════════════════════════════════════════════════════
   // WORKSHEET API — Summary endpoints for Financials tab
   // ═══════════════════════════════════════════════════════════
 
-  // GET /api/worksheet/:jobId/summary — Cost breakdown for financials
   router.get('/api/worksheet/:jobId/summary', requireAuth, (req, res) => {
     try {
       const jobId = parseInt(req.params.jobId);
       const summary = stmts.getWorksheetSummary.all(jobId);
-
       const totals = { material: 0, labor: 0, equipment: 0, sub: 0, total: 0 };
       for (const row of summary) {
         const cost = row.total_with_tax || row.total_cost || 0;
@@ -188,21 +272,15 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
         else if (row.tab === 'SUB' || row.expense_type === 'Sub-Contract') totals.sub += cost;
         totals.total += cost;
       }
-
       res.json({ summary, totals, line_count: summary.reduce((s, r) => s + r.line_count, 0) });
-    } catch (e) {
-      res.status(500).json({ error: safeError(e) });
-    }
+    } catch (e) { res.status(500).json({ error: safeError(e) }); }
   });
 
-  // GET /api/worksheet/:jobId/items — Material items for confirmation
   router.get('/api/worksheet/:jobId/items', requireAuth, (req, res) => {
     try {
       const items = stmts.getWorksheetItems.all(parseInt(req.params.jobId));
       res.json(items);
-    } catch (e) {
-      res.status(500).json({ error: safeError(e) });
-    }
+    } catch (e) { res.status(500).json({ error: safeError(e) }); }
   });
 
   return router;
