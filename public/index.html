@@ -4484,206 +4484,182 @@ function ProductSpecsPanel({job,apiFetch,d}){
 }
 
 function MaterialsTab({job,apiFetch,fmtD,d}){
-  const[wsItems,setWsItems]=useState(null);
-  const[tempPO,setTempPO]=useState(null);
-  const[matSubTab,setMatSubTab]=useState("confirm");
+  const[specs,setSpecs]=useState([]);
+  const[stats,setStats]=useState({});
+  const[pos,setPos]=useState(null);
+  const[matSubTab,setMatSubTab]=useState("materials");
   const[loading,setLoading]=useState(true);
-  const[confirmations,setConfirmations]=useState({});
   const[saving,setSaving]=useState(false);
-  const[catalogRec,setCatalogRec]=useState(null);
+  const[generating,setGenerating]=useState(false);
 
-  useEffect(()=>{
+  const loadData=()=>{
+    setLoading(true);
     Promise.all([
-      apiFetch('/api/worksheet/'+job.id+'/items').catch(()=>[]),
+      apiFetch('/api/product-specs/'+job.id).catch(()=>({specs:[],stats:{}})),
       apiFetch('/api/temp-po/'+job.id).catch(()=>null),
-      apiFetch('/api/submittal-catalog/'+job.id+'/recommend').catch(()=>null),
-    ]).then(([items,po,cat])=>{
-      setWsItems(items||[]);setTempPO(po);setCatalogRec(cat);
-      // Initialize confirmations from existing temp PO
-      if(po&&po.items){
-        const c={};po.items.forEach(i=>{c[i.worksheet_item_id]={product:i.resolved_product,manufacturer:i.resolved_manufacturer,confirmed:true};});
-        setConfirmations(c);
-      }
+    ]).then(([specData,poData])=>{
+      setSpecs(specData.specs||[]);setStats(specData.stats||{});
+      setPos(Array.isArray(poData)?poData:poData?[poData]:null);
       setLoading(false);
     });
-  },[job.id]);
-
-  const materialItems=(wsItems||[]).filter(w=>w.expense_type==='Material'||w.tab==='MAT');
-  const confirmedCount=Object.values(confirmations).filter(c=>c.confirmed).length;
-  const allConfirmed=materialItems.length>0&&confirmedCount>=materialItems.length;
-
-  // Get product options for a generic item
-  const getOptions=(item)=>{
-    if(!catalogRec||!catalogRec.recommended)return[];
-    return catalogRec.recommended;
   };
+  useEffect(loadData,[job.id]);
 
-  const handleConfirm=(itemId,product,manufacturer)=>{
-    setConfirmations(prev=>({...prev,[itemId]:{product,manufacturer,confirmed:true}}));
-  };
-
-  const handleApplyStandard=()=>{
-    if(!catalogRec||!catalogRec.recommended)return;
-    const c={};
-    materialItems.forEach(item=>{
-      // Try to match by keyword
-      const desc=(item.description||'').toLowerCase();
-      const match=catalogRec.recommended.find(p=>
-        p.keywords&&p.keywords.some(kw=>desc.includes(kw)) ||
-        (p.product||'').toLowerCase().includes(desc) ||
-        desc.includes((p.product||'').toLowerCase().split(' ')[0])
-      );
-      if(match){
-        c[item.id]={product:match.product,manufacturer:match.manufacturer,confirmed:true};
-      }
-    });
-    setConfirmations(prev=>({...prev,...c}));
-  };
-
-  const handleSaveConfirmations=async()=>{
+  const handleGenerate=()=>{
     setSaving(true);
-    try{
-      const items=materialItems.filter(i=>confirmations[i.id]&&confirmations[i.id].confirmed).map(i=>({
-        worksheet_item_id:i.id,
-        description:i.description,
-        qty:i.qty,
-        unit:i.unit,
-        unit_cost:i.unit_cost,
-        cost_code:i.cost_code,
-        resolved_product:confirmations[i.id].product,
-        resolved_manufacturer:confirmations[i.id].manufacturer,
-      }));
-      const result=await apiFetch('/api/temp-po/'+job.id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items})});
-      setTempPO(result);
-    }catch(e){console.error(e);}
-    setSaving(false);
+    apiFetch('/api/product-specs/'+job.id+'/generate',{method:'POST'}).then(()=>{
+      loadData();setSaving(false);
+    }).catch(e=>{alert(e.message||'Failed');setSaving(false);});
   };
+
+  const handleSaveLine=(specId,field,value)=>{
+    const body={};body[field]=value;
+    apiFetch('/api/product-specs/'+job.id+'/lines/'+specId,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(updated=>{
+      setSpecs(prev=>prev.map(s=>s.id===specId?updated:s));
+      // Refresh stats
+      apiFetch('/api/product-specs/'+job.id).then(d=>setStats(d.stats||{}));
+    });
+  };
+
+  const handleGeneratePOs=()=>{
+    setGenerating(true);
+    apiFetch('/api/temp-po/'+job.id+'/generate-from-specs',{method:'POST'}).then(result=>{
+      setPos(result.pos||[]);setMatSubTab('pos');setGenerating(false);
+    }).catch(e=>{alert(e.message||'Failed');setGenerating(false);});
+  };
+
+  const handleGenerateSubmittal=()=>{
+    const title=prompt('Submittal title (e.g. "Material Submittal - EIFS"):');
+    if(!title)return;
+    setGenerating(true);
+    apiFetch('/api/submittals/'+job.id+'/generate-from-notes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title})}).then(result=>{
+      alert('Submittal generation started ('+result.lines_with_notes+' lines). Check the Submittals tab.');
+      setGenerating(false);
+    }).catch(e=>{alert(e.message||'Failed');setGenerating(false);});
+  };
+
+  const handlePOStatus=async(poId,status)=>{
+    await apiFetch('/api/temp-po/'+job.id+'/status',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status,po_id:poId})});
+    loadData();
+  };
+
+  const fmtCur=(v)=>v!=null?"$"+Number(v).toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}):"—";
+  const specifiedCount=(stats.specified_count||0)+(stats.na_count||0);
+  const totalCount=stats.total||0;
+  const poCount=pos?pos.length:0;
 
   return<div style={{display:"flex",flexDirection:"column",gap:16}}>
     {/* Sub-tabs */}
     <div style={{display:"flex",gap:0}}>
-      {[{id:"specs",label:"Brand/Product Specs"},{id:"confirm",label:"Material Confirmation"+(materialItems.length?" ("+confirmedCount+"/"+materialItems.length+")":"")},{id:"temppo",label:"Temp PO"+(tempPO?" — "+tempPO.status.toUpperCase():"")}].map(t=><button key={t.id} onClick={()=>setMatSubTab(t.id)} style={{padding:"8px 16px",fontSize:11,fontWeight:matSubTab===t.id?700:500,color:matSubTab===t.id?d.color:"#a1a1aa",borderBottom:matSubTab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>)}
+      {[{id:"materials",label:"Material Lines"+(totalCount?" ("+specifiedCount+"/"+totalCount+")":"")},{id:"pos",label:"Purchase Orders"+(poCount?" ("+poCount+")":"")}].map(t=><button key={t.id} onClick={()=>setMatSubTab(t.id)} style={{padding:"8px 16px",fontSize:11,fontWeight:matSubTab===t.id?700:500,color:matSubTab===t.id?d.color:"#a1a1aa",borderBottom:matSubTab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>)}
     </div>
 
-    {/* Brand/Product Specs */}
-    {matSubTab==="specs"&&<ProductSpecsPanel job={job} apiFetch={apiFetch} d={d}/>}
-
-    {/* Material Confirmation */}
-    {matSubTab==="confirm"&&<div>
-      <div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:24,marginBottom:16}}>
-        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
-          <div>
-            <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",margin:0}}>Confirm Material Selections</h3>
-            <p style={{fontSize:12,color:"#a1a1aa",margin:"4px 0 0"}}>Resolve each generic worksheet item to a specific product. Apply the standard package or select line-by-line.</p>
-          </div>
-          <div style={{display:"flex",gap:8}}>
-            <button onClick={handleApplyStandard} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #3f3f46",background:"#27272a",color:"#00d4ff",fontSize:11,fontWeight:700,cursor:"pointer"}}>Apply Standard Package</button>
-            {confirmedCount>0&&<button onClick={handleSaveConfirmations} disabled={saving} style={{padding:"6px 14px",borderRadius:6,border:"none",background:allConfirmed?"linear-gradient(135deg, #00ff88, #00d4ff)":"linear-gradient(135deg, #2563eb, #7c3aed)",color:allConfirmed?"#0f0f10":"white",fontSize:11,fontWeight:700,cursor:saving?"default":"pointer",opacity:saving?.5:1}}>{saving?"Saving...":allConfirmed?"Create Temp PO":"Save "+confirmedCount+" Confirmations"}</button>}
-          </div>
+    {/* ── UNIFIED MATERIAL LINES ── */}
+    {matSubTab==="materials"&&<div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:24}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+        <div>
+          <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",margin:0}}>Material Lines</h3>
+          <div style={{fontSize:11,color:"#a1a1aa",marginTop:4}}>Add PM notes and vendor for each material. Notes feed submittal generation and PO creation.</div>
         </div>
-
-        {/* SLA Warning */}
-        {job.created_at&&(()=>{
-          const created=new Date(job.created_at);const now=new Date();const daysSince=Math.floor((now-created)/(1000*60*60*24));
-          const daysLeft=Math.max(0,2-daysSince);
-          return daysLeft<=2&&!allConfirmed?<div style={{padding:"8px 14px",borderRadius:6,backgroundColor:daysLeft===0?"#2a1215":"#2a2006",border:`1px solid ${daysLeft===0?"#7f1d1d":"#854d0e"}`,color:daysLeft===0?"#ff3366":"#ffaa00",fontSize:12,fontWeight:600,marginBottom:16}}>
-            {daysLeft===0?"OVERDUE: Material confirmations needed ASAP":""+daysLeft+" day"+(daysLeft!==1?"s":"")+" remaining to confirm materials"}
-          </div>:null;
-        })()}
-
-        {loading?<div style={{color:"#71717a",fontSize:12}}>Loading worksheet items...</div>:
-        materialItems.length===0?<div style={{padding:24,textAlign:"center",color:"#71717a",fontSize:12}}>No material items in worksheet — upload a pricing module in Genesis first</div>:
-        <div style={{display:"flex",flexDirection:"column",gap:2}}>
-          {/* Header */}
-          <div style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr 2fr 1fr 40px",gap:8,padding:"8px 12px",borderBottom:"2px solid #27272a"}}>
-            {["Generic Item","Qty","Unit Cost","Resolve To","Manufacturer",""].map(h=><div key={h} style={{fontSize:9,fontWeight:700,color:"#71717a",textTransform:"uppercase"}}>{h}</div>)}
-          </div>
-
-          {materialItems.map(item=>{
-            const conf=confirmations[item.id];
-            const options=getOptions(item);
-            return<div key={item.id} style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr 2fr 1fr 40px",gap:8,padding:"10px 12px",borderBottom:"1px solid #1f1f23",backgroundColor:conf?.confirmed?"#0a261509":"transparent",alignItems:"center"}}>
-              <div>
-                <div style={{fontSize:12,fontWeight:600,color:"#e8eaed"}}>{item.description}</div>
-                {item.plexxis_item_code&&<div style={{fontSize:9,fontFamily:"'IBM Plex Mono',monospace",color:"#52525b"}}>{item.plexxis_item_code}</div>}
-              </div>
-              <div style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",color:"#a1a1aa"}}>{item.qty||"—"} {item.unit||""}</div>
-              <div style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",color:"#a1a1aa"}}>{item.unit_cost?"$"+Number(item.unit_cost).toFixed(2):"—"}</div>
-              <div>
-                <select value={conf?.product||""} onChange={e=>{
-                  const sel=options.find(o=>o.product===e.target.value);
-                  if(sel)handleConfirm(item.id,sel.product,sel.manufacturer);
-                }} style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #3f3f46",backgroundColor:"#27272a",color:"#e8eaed",fontSize:11,cursor:"pointer"}}>
-                  <option value="">— Select product —</option>
-                  {options.map(o=><option key={o.product} value={o.product}>{o.product}</option>)}
-                </select>
-              </div>
-              <div style={{fontSize:11,color:conf?.manufacturer?"#a1a1aa":"#3f3f46"}}>{conf?.manufacturer||"—"}</div>
-              <div style={{textAlign:"center"}}>
-                {conf?.confirmed&&<span style={{color:"#00ff88",fontSize:14}}>✓</span>}
-              </div>
-            </div>;
-          })}
-        </div>}
+        <div style={{display:"flex",gap:8}}>
+          {specs.length>0&&<button onClick={handleGeneratePOs} disabled={generating||specifiedCount===0} style={{padding:"6px 14px",borderRadius:6,border:"none",background:specifiedCount>0?d.color:"#3f3f46",color:specifiedCount>0?"#000":"#71717a",fontSize:11,fontWeight:700,cursor:specifiedCount>0?"pointer":"not-allowed",opacity:generating?0.5:1}}>{generating?"Generating...":"Generate POs by Vendor"}</button>}
+          {specs.length>0&&specifiedCount>0&&<button onClick={handleGenerateSubmittal} disabled={generating} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #7c3aed44",background:"#1a0a2e",color:"#bf5af2",fontSize:11,fontWeight:700,cursor:"pointer",opacity:generating?0.5:1}}>Generate Submittal</button>}
+        </div>
       </div>
+
+      {loading?<div style={{padding:30,textAlign:"center",color:"#71717a",fontSize:12}}>Loading...</div>:
+      specs.length===0?<div style={{padding:40,textAlign:"center"}}>
+        <div style={{fontSize:13,color:"#71717a",marginBottom:16}}>No material lines loaded. Generate from your budget worksheet.</div>
+        <button onClick={handleGenerate} disabled={saving} style={{padding:"8px 16px",borderRadius:6,background:d.color,color:"#000",fontSize:11,fontWeight:700,border:"none",cursor:"pointer",opacity:saving?0.5:1}}>{saving?"Loading...":"Load Material Lines from Budget"}</button>
+      </div>:
+      <div style={{display:"flex",flexDirection:"column",gap:0}}>
+        {specs.map((spec,i)=>{
+          const extCost=(spec.worksheet_item_id)?specs._wsLookup?.[spec.worksheet_item_id]?.extended_cost:null;
+          return<div key={spec.id} style={{borderBottom:"1px solid #27272a",padding:"12px 0"}}>
+            {/* Top row: generic description + qty/cost */}
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
+              <div style={{display:"flex",alignItems:"center",gap:8}}>
+                <span style={{fontSize:10,fontFamily:"'IBM Plex Mono',monospace",color:"#52525b",width:20}}>{i+1}</span>
+                <span style={{fontSize:13,fontWeight:600,color:"#e8eaed"}}>{spec.generic_description}</span>
+              </div>
+              <div style={{display:"flex",gap:12,alignItems:"center"}}>
+                <span style={{fontSize:9,fontWeight:600,padding:"2px 6px",borderRadius:3,
+                  background:spec.spec_status==='specified'?"#0a2615":spec.spec_status==='not_applicable'?"#27272a":"#2a2006",
+                  color:spec.spec_status==='specified'?"#00ff88":spec.spec_status==='not_applicable'?"#71717a":"#ffaa00"
+                }}>{spec.spec_status==='specified'?"Specified":spec.spec_status==='not_applicable'?"N/A":"Unspecified"}</span>
+              </div>
+            </div>
+            {/* PM Notes textarea */}
+            <div style={{marginLeft:28,marginBottom:6}}>
+              <textarea
+                defaultValue={spec.pm_notes||""}
+                onBlur={e=>{if(e.target.value!==(spec.pm_notes||""))handleSaveLine(spec.id,'pm_notes',e.target.value)}}
+                placeholder="PM notes: brand, product, spec ref, install details — anything AI should know for submittals..."
+                rows={2}
+                style={{width:"100%",padding:"8px 10px",fontSize:12,background:"#0f0f10",border:"1px solid #27272a",borderRadius:6,color:"#e8eaed",resize:"vertical",boxSizing:"border-box",fontFamily:"inherit",lineHeight:1.4}}
+              />
+            </div>
+            {/* Vendor */}
+            <div style={{marginLeft:28,display:"flex",gap:12,alignItems:"center"}}>
+              <div style={{display:"flex",alignItems:"center",gap:4}}>
+                <span style={{fontSize:10,color:"#71717a"}}>Vendor:</span>
+                <input
+                  defaultValue={spec.vendor||""}
+                  onBlur={e=>{if(e.target.value!==(spec.vendor||""))handleSaveLine(spec.id,'vendor',e.target.value)}}
+                  placeholder="Vendor name..."
+                  style={{padding:"4px 8px",fontSize:11,background:"#0f0f10",border:"1px solid #27272a",borderRadius:4,color:"#e8eaed",width:160}}
+                />
+              </div>
+              {spec.spec_status!=='not_applicable'&&<button onClick={()=>handleSaveLine(spec.id,'spec_status','not_applicable')} style={{padding:"2px 6px",fontSize:9,background:"transparent",color:"#52525b",border:"1px solid #3f3f46",borderRadius:3,cursor:"pointer"}}>N/A</button>}
+            </div>
+          </div>;
+        })}
+      </div>}
     </div>}
 
-    {/* Temp PO View */}
-    {matSubTab==="temppo"&&<div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:24}}>
-      <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",marginBottom:4}}>Temporary Purchase Order</h3>
-      <p style={{fontSize:12,color:"#a1a1aa",margin:"0 0 16px"}}>Pending architect approval via submittal. Once approved, this becomes a real PO and pushes to Plexxis.</p>
-
-      {!tempPO?<div style={{padding:24,textAlign:"center",color:"#71717a",fontSize:12}}>
-        No Temp PO yet — confirm materials first, then a Temp PO will be auto-created.
-        <div style={{marginTop:8}}><button onClick={()=>setMatSubTab("confirm")} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #3f3f46",background:"#27272a",color:d.color,fontSize:11,fontWeight:700,cursor:"pointer"}}>Go to Material Confirmation</button></div>
+    {/* ── PURCHASE ORDERS (grouped by vendor) ── */}
+    {matSubTab==="pos"&&<div style={{display:"flex",flexDirection:"column",gap:16}}>
+      {!pos||pos.length===0?<div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:40,textAlign:"center"}}>
+        <div style={{fontSize:13,color:"#71717a",marginBottom:16}}>No POs generated yet. Add PM notes and vendors to material lines, then click "Generate POs by Vendor".</div>
+        <button onClick={()=>setMatSubTab("materials")} style={{padding:"8px 16px",borderRadius:6,border:"1px solid #3f3f46",background:"#27272a",color:d.color,fontSize:11,fontWeight:700,cursor:"pointer"}}>Go to Material Lines</button>
       </div>:
-      <div>
-        {/* PO Header */}
-        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:12,marginBottom:16}}>
-          {[
-            ["Status",tempPO.status?.toUpperCase()||"DRAFT"],
-            ["Items",tempPO.items?.length||0],
-            ["Total","$"+(tempPO.total?Number(tempPO.total).toLocaleString():"0")],
-            ["Created",fmtD(tempPO.created_at)],
-          ].map(([l,v])=><div key={l} style={{padding:12,borderRadius:6,backgroundColor:"#27272a"}}><div style={{fontSize:9,fontWeight:600,color:"#71717a",textTransform:"uppercase"}}>{l}</div><div style={{fontSize:14,fontWeight:700,color:"#e8eaed",marginTop:2}}>{v}</div></div>)}
-        </div>
-
-        {/* PO Status Badge */}
-        <div style={{display:"flex",gap:4,marginBottom:16}}>
-          {["draft","pending_submittal","submitted","approved","ordered"].map(s=>{
-            const active=tempPO.status===s;
-            const colors={draft:{c:"#71717a"},pending_submittal:{c:"#ffaa00"},submitted:{c:"#00d4ff"},approved:{c:"#00ff88"},ordered:{c:"#ff6b00"}};
-            return<div key={s} style={{flex:1,padding:"8px",borderRadius:6,backgroundColor:active?colors[s].c+"18":"#0f0f10",border:active?`2px solid ${colors[s].c}`:"1px solid #27272a",textAlign:"center"}}>
-              <div style={{fontSize:9,fontWeight:active?700:500,color:active?colors[s].c:"#52525b",textTransform:"uppercase"}}>{s.replace(/_/g,' ')}</div>
-            </div>;
-          })}
-        </div>
-
-        {/* PO Line Items */}
-        {tempPO.items&&tempPO.items.length>0&&<div>
-          <div style={{display:"grid",gridTemplateColumns:"2fr 2fr 1fr 1fr 1fr 1fr",gap:8,padding:"8px 12px",borderBottom:"2px solid #27272a"}}>
-            {["Generic Item","Resolved Product","Manufacturer","Qty","Unit Cost","Ext"].map(h=><div key={h} style={{fontSize:9,fontWeight:700,color:"#71717a",textTransform:"uppercase"}}>{h}</div>)}
+      pos.map(po=>{
+        const vendorLabel=po.vendor_name||po.scope_group||"General";
+        const statusColors={draft:"#71717a",pending_submittal:"#ffaa00",submitted:"#00d4ff",approved:"#00ff88",ordered:"#ff6b00"};
+        const sc=statusColors[po.status]||"#71717a";
+        return<div key={po.id} style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",overflow:"hidden"}}>
+          {/* PO Header */}
+          <div style={{padding:"14px 20px",display:"flex",justifyContent:"space-between",alignItems:"center",borderBottom:"1px solid #27272a",background:"#0f0f10"}}>
+            <div style={{display:"flex",alignItems:"center",gap:10}}>
+              <span style={{fontSize:14,fontWeight:700,color:"#e8eaed"}}>{vendorLabel}</span>
+              <span style={{fontSize:10,color:"#71717a"}}>{(po.items||[]).length} item{(po.items||[]).length!==1?"s":""}</span>
+              <span style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:d.color}}>{fmtCur(po.total)}</span>
+            </div>
+            <span style={{fontSize:10,fontWeight:700,padding:"3px 10px",borderRadius:4,background:sc+"18",color:sc,border:"1px solid "+sc+"44",textTransform:"uppercase"}}>{(po.status||"draft").replace(/_/g," ")}</span>
           </div>
-          {tempPO.items.map((item,i)=><div key={i} style={{display:"grid",gridTemplateColumns:"2fr 2fr 1fr 1fr 1fr 1fr",gap:8,padding:"10px 12px",borderBottom:"1px solid #1f1f23"}}>
-            <div style={{fontSize:12,color:"#a1a1aa"}}>{item.description}</div>
-            <div style={{fontSize:12,fontWeight:600,color:"#e8eaed"}}>{item.resolved_product}</div>
-            <div style={{fontSize:11,color:"#71717a"}}>{item.resolved_manufacturer}</div>
-            <div style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",color:"#a1a1aa"}}>{item.qty||"—"} {item.unit||""}</div>
-            <div style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",color:"#a1a1aa"}}>{item.unit_cost?"$"+Number(item.unit_cost).toFixed(2):"—"}</div>
-            <div style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#e8eaed"}}>${Number((item.qty||0)*(item.unit_cost||0)).toLocaleString()}</div>
-          </div>)}
-        </div>}
-
-        {/* Actions */}
-        {tempPO.status==='draft'&&<div style={{display:"flex",gap:8,marginTop:16}}>
-          <button onClick={async()=>{await apiFetch('/api/temp-po/'+job.id+'/status',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:'pending_submittal'})});const po=await apiFetch('/api/temp-po/'+job.id);setTempPO(po);}} style={{flex:1,padding:"10px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #2563eb, #7c3aed)",color:"white",fontSize:12,fontWeight:700,cursor:"pointer"}}>Submit for Approval (Generate Submittal)</button>
-        </div>}
-        {tempPO.status==='submitted'&&<div style={{display:"flex",gap:8,marginTop:16}}>
-          <button onClick={async()=>{await apiFetch('/api/temp-po/'+job.id+'/status',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:'approved'})});const po=await apiFetch('/api/temp-po/'+job.id);setTempPO(po);}} style={{flex:1,padding:"10px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #00ff88, #00d4ff)",color:"#0f0f10",fontSize:12,fontWeight:700,cursor:"pointer"}}>Mark Approved — Push to Plexxis PO</button>
-          <button onClick={async()=>{await apiFetch('/api/temp-po/'+job.id+'/status',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:'draft'})});const po=await apiFetch('/api/temp-po/'+job.id);setTempPO(po);}} style={{padding:"10px 16px",borderRadius:6,border:"1px solid #7f1d1d",background:"#18181b",color:"#ff3366",fontSize:12,fontWeight:700,cursor:"pointer"}}>Rejected — Revise</button>
-        </div>}
-        {tempPO.status==='approved'&&<div style={{padding:12,borderRadius:6,backgroundColor:"#0a2615",border:"1px solid #166534",color:"#00ff88",fontSize:12,fontWeight:600,marginTop:16,textAlign:"center"}}>PO approved and pushed to Plexxis. Materials ready to order.</div>}
-      </div>}
+          {/* PO Items */}
+          <div style={{padding:"0 20px"}}>
+            {(po.items||[]).map((item,i)=><div key={i} style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",padding:"10px 0",borderBottom:i<(po.items||[]).length-1?"1px solid #1f1f23":"none"}}>
+              <div style={{flex:1}}>
+                <div style={{fontSize:12,color:"#a1a1aa"}}>{item.description}</div>
+                {item.pm_notes&&<div style={{fontSize:11,color:"#e8eaed",marginTop:2,fontStyle:"italic"}}>{item.pm_notes}</div>}
+              </div>
+              <div style={{display:"flex",gap:16,alignItems:"center",marginLeft:16}}>
+                <span style={{fontSize:11,fontFamily:"'IBM Plex Mono',monospace",color:"#a1a1aa"}}>{item.qty||"—"} {item.unit||""}</span>
+                <span style={{fontSize:11,fontFamily:"'IBM Plex Mono',monospace",color:"#a1a1aa"}}>{item.unit_cost?"$"+Number(item.unit_cost).toFixed(2):"—"}</span>
+                <span style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#e8eaed",minWidth:70,textAlign:"right"}}>{fmtCur((item.qty||0)*(item.unit_cost||0))}</span>
+              </div>
+            </div>)}
+          </div>
+          {/* PO Actions */}
+          <div style={{padding:"12px 20px",borderTop:"1px solid #27272a",display:"flex",gap:8}}>
+            {po.status==='draft'&&<button onClick={()=>handlePOStatus(po.id,'pending_submittal')} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #2563eb, #7c3aed)",color:"white",fontSize:11,fontWeight:700,cursor:"pointer"}}>Submit for Approval</button>}
+            {po.status==='submitted'&&<button onClick={()=>handlePOStatus(po.id,'approved')} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #00ff88, #00d4ff)",color:"#0f0f10",fontSize:11,fontWeight:700,cursor:"pointer"}}>Approve — Push to Plexxis</button>}
+            {po.status==='submitted'&&<button onClick={()=>handlePOStatus(po.id,'draft')} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #7f1d1d",background:"transparent",color:"#ff3366",fontSize:11,fontWeight:700,cursor:"pointer"}}>Rejected — Revise</button>}
+            {po.status==='approved'&&<div style={{padding:"6px 14px",borderRadius:6,background:"#0a2615",border:"1px solid #166534",color:"#00ff88",fontSize:11,fontWeight:600}}>Approved — Pushed to Plexxis</div>}
+          </div>
+        </div>;
+      })}
     </div>}
   </div>;
 }

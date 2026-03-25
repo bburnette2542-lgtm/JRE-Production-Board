@@ -689,6 +689,83 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
     });
   });
 
+  // POST /api/submittals/:jobId/generate-from-notes — Generate submittal from PM material notes
+  router.post('/api/submittals/:jobId/generate-from-notes', requireAuth, async (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    const job = stmts.getJobById.get(jobId);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+
+    if (!process.env.ANTHROPIC_API_KEY) {
+      return res.status(503).json({ error: 'AI not configured — set ANTHROPIC_API_KEY' });
+    }
+
+    const { title, spec_section } = req.body;
+    if (!title) return res.status(400).json({ error: 'title is required' });
+
+    // Get product specs with PM notes
+    const specs = stmts.getProductSpecs.all(jobId).filter(s => s.pm_notes || s.brand);
+    if (specs.length === 0) return res.status(400).json({ error: 'No material specs with PM notes found. Add notes to material lines first.' });
+
+    // Get worksheet items for qty/cost context
+    const worksheetItems = stmts.getWorksheetItems.all(jobId);
+    const wsLookup = {};
+    for (const w of worksheetItems) { wsLookup[w.id] = w; }
+
+    // Build PM notes context for AI
+    let pmNotesContext = '\n\nPM MATERIAL SPECIFICATIONS (Primary source — use these exact products):';
+    specs.forEach((spec, i) => {
+      const ws = spec.worksheet_item_id ? wsLookup[spec.worksheet_item_id] : null;
+      pmNotesContext += `\nLine ${i + 1}: ${spec.generic_description}`;
+      if (spec.pm_notes) pmNotesContext += `\n  PM Notes: "${spec.pm_notes}"`;
+      if (spec.brand) pmNotesContext += `\n  Brand: ${spec.brand}`;
+      if (spec.product_name) pmNotesContext += `\n  Product: ${spec.product_name}`;
+      if (spec.vendor) pmNotesContext += `\n  Vendor: ${spec.vendor}`;
+      if (ws) {
+        if (ws.qty) pmNotesContext += `\n  Qty: ${Number(ws.qty).toLocaleString()} ${ws.unit || ''}`;
+        if (ws.unit_cost) pmNotesContext += ` | Unit Cost: $${Number(ws.unit_cost).toFixed(2)}`;
+      }
+    });
+
+    // Get genesis data
+    let genesisData = null;
+    try {
+      genesisData = db.prepare('SELECT * FROM genesis_intake WHERE job_id = ? ORDER BY id DESC LIMIT 1').get(jobId);
+    } catch {}
+
+    // Use catalog as fallback context
+    const catalogProducts = catalog.buildRecommendation({
+      division: job.division,
+      scopeNotes: genesisData ? genesisData.scope_notes : '',
+      specText: spec_section || '',
+      worksheetItems,
+    }).recommended;
+
+    // Create package record
+    const pkgId = stmts.createSubmittalPackage.run({
+      job_id: jobId,
+      title,
+      spec_section: spec_section || null,
+      status: 'generating',
+      source_docs: JSON.stringify([{ name: 'PM Material Notes', type: 'pm_notes', lines: specs.length }]),
+      generated_package: null,
+      cover_sheet: null,
+      compliance_matrix: null,
+      product_data: null,
+      ai_model: 'claude-sonnet-4-20250514',
+      generated_by: req.user.display_name,
+      generated_at: null,
+    }).lastInsertRowid;
+
+    res.json({ id: Number(pkgId), status: 'generating', message: 'Submittal generation from PM notes started', lines_with_notes: specs.length });
+
+    // Background generation with PM notes as primary context
+    smartGenerateAsync(pkgId, job, title, spec_section, [], catalogProducts, worksheetItems, genesisData, pmNotesContext).catch(err => {
+      console.error('PM notes submittal generation error:', err.message);
+      db.prepare('UPDATE submittal_packages SET status = ?, generated_package = ?, updated_at = datetime(\'now\') WHERE id = ?')
+        .run('error', JSON.stringify({ error: err.message }), pkgId);
+    });
+  });
+
   // ═══════════════════════════════════════════════════════════
   // AI GENERATION — Background processor
   // ═══════════════════════════════════════════════════════════
@@ -804,7 +881,7 @@ Return ONLY valid JSON in this exact format (no markdown, no preamble):
   // SMART GENERATION — Uses catalog + worksheet + genesis data
   // ═══════════════════════════════════════════════════════════
 
-  async function smartGenerateAsync(pkgId, job, title, specSection, sourceDocs, catalogProducts, worksheetItems, genesisData) {
+  async function smartGenerateAsync(pkgId, job, title, specSection, sourceDocs, catalogProducts, worksheetItems, genesisData, pmNotesContext) {
     const Anthropic = require('@anthropic-ai/sdk');
     const client = new Anthropic();
 
@@ -860,11 +937,12 @@ ${specSection ? `- Spec Section: ${specSection}` : ''}
 ${genesisContext}
 ${catalogContext}
 ${worksheetContext}
+${pmNotesContext || ''}
 ${libraryContext}
 
 TASK: Generate a professional submittal package for "${title}".
 
-CRITICAL: You MUST use the products from the JRE PRODUCT CATALOG above as the primary materials. These are the actual products JRE installs. Do NOT substitute generic products or guess manufacturers. If the job material list includes specific quantities, reference those quantities.
+${pmNotesContext ? 'CRITICAL: The PM MATERIAL SPECIFICATIONS above are the PRIMARY source for product selection. Use the exact products, brands, and specifications the PM wrote in their notes. The JRE Product Catalog is a secondary reference. Do NOT substitute generic products or override PM selections.' : 'CRITICAL: You MUST use the products from the JRE PRODUCT CATALOG above as the primary materials. These are the actual products JRE installs. Do NOT substitute generic products or guess manufacturers.'} If the job material list includes specific quantities, reference those quantities.
 
 The package must include:
 

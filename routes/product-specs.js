@@ -72,7 +72,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth }) {
 
       const { brand, product_name, product_notes, vendor, pm_notes, spec_status } = req.body;
 
-      const newStatus = spec_status || (brand ? 'specified' : spec.spec_status);
+      const newStatus = spec_status || ((brand || pm_notes) ? 'specified' : spec.spec_status);
 
       stmts.updateProductSpec.run({
         id: lineId,
