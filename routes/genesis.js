@@ -929,8 +929,21 @@ Job context: ${jobName}`;
           }
 
           if (!customerId) {
-            console.warn('[Genesis] Could not resolve customer_id for', customerCode, '— skipping contract creation');
-            throw new Error('customer_id is required for contract_upsert');
+            // Auto-create customer in Plexxis
+            const gcName = intake?.gc_name || customerCode || job.name;
+            const custCode = (customerCode || gcName.substring(0, 8)).toUpperCase().replace(/[^A-Z0-9]/g, '');
+            console.log('[Genesis] Customer not found, auto-creating:', gcName, '(code:', custCode, ')');
+            try {
+              await plexxis.customersUpsert({ data: [{ code: custCode, name: gcName }] });
+              // Retry resolution after creation
+              customerId = await plexxis.resolveCustomerId(custCode);
+              if (customerId) console.log('[Genesis] Customer auto-created, customer_id:', customerId);
+            } catch (createErr) {
+              console.warn('[Genesis] Auto-create customer failed:', createErr.message);
+            }
+            if (!customerId) {
+              throw new Error(`Cannot push to Plexxis: no customer match found for GC "${gcName}". Please set the GC/Owner in Genesis intake.`);
+            }
           }
 
           const contractPayload = {

@@ -49,6 +49,19 @@ module.exports = function({ db, stmts, safeError, requireAuth, getPlexxis, initG
     }
   });
 
+  // GET /api/plexxis/vendors — vendor autocomplete list for material lines
+  router.get('/api/plexxis/vendors', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const vendors = await plexxis.getVendors();
+      res.json(vendors);
+    } catch (e) {
+      console.error('Vendors fetch error:', e.message);
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
   // POST /api/plexxis/create-job — generate number, create in Plexxis + board
   router.post('/api/plexxis/create-job', requireAuth, async (req, res) => {
     const plexxis = getPlexxis();
