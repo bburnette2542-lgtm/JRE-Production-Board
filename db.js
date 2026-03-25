@@ -390,6 +390,10 @@ addCol('jobs','setup_overrides','TEXT');           // JSON: {"budget_uploaded":t
 addCol('jobs','sov_config_status',"TEXT DEFAULT 'not_started'");  // not_started | in_progress | complete | pushed
 addCol('jobs','plexxis_setup_status','TEXT');      // JSON tracking what succeeded in Plexxis push
 
+// Logistics: product_specs vendor/notes additions
+addCol('product_specs','vendor','TEXT');            // vendor for this material line
+addCol('product_specs','pm_notes','TEXT');          // flexible PM comment box — AI reads this for submittal data
+
 // Migrate old status values to new scheme
 db.exec(`UPDATE jobs SET status = 'demobilized' WHERE status = 'demobilizing'`);
 db.exec(`UPDATE jobs SET status = 'archived' WHERE status IN ('delayed', 'done')`);
@@ -580,6 +584,107 @@ db.exec(`
     common_products TEXT,
     is_active INTEGER DEFAULT 1,
     UNIQUE(category, brand_name)
+  );
+`);
+
+// ═══════════════════════════════════════════
+// LOGISTICS: DELIVERIES, SCAFFOLDING, EQUIPMENT
+// ═══════════════════════════════════════════
+db.exec(`
+  -- Delivery scheduling: one-time and recurring weekly deliveries
+  CREATE TABLE IF NOT EXISTS deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    delivery_type TEXT NOT NULL DEFAULT 'one_time',  -- one_time | recurring_weekly
+    description TEXT NOT NULL,
+    vendor TEXT,
+    po_reference TEXT,
+    material_items TEXT,                              -- JSON array of item descriptions
+    delivery_date TEXT,                               -- for one_time: specific date; for recurring: start date
+    delivery_time TEXT,                               -- preferred time window e.g. "7:00 AM - 9:00 AM"
+    recurrence_day TEXT,                              -- for recurring: MON,TUE,WED,THU,FRI
+    recurrence_end_date TEXT,                         -- when recurring deliveries stop
+    laydown_zone TEXT,                                -- where to place at Sky/site
+    status TEXT DEFAULT 'scheduled',                  -- scheduled | in_transit | delivered | cancelled
+    received_by TEXT,
+    received_at TEXT,
+    notes TEXT,
+    created_by TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+
+  -- Scaffolding requests and tracking
+  CREATE TABLE IF NOT EXISTS scaffolding_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    request_type TEXT NOT NULL DEFAULT 'install',     -- install | modify | dismantle
+    location_description TEXT NOT NULL,               -- where on the building
+    height TEXT,                                      -- e.g. "40ft", "3 stories"
+    length TEXT,                                      -- linear footage
+    access_type TEXT,                                 -- frame | system | mast_climber | swing_stage
+    needed_by TEXT,                                   -- date needed
+    duration_weeks INTEGER,                           -- how long scaffold stays up
+    status TEXT DEFAULT 'requested',                  -- requested | approved | scheduled | on_site | modified | dismantled
+    vendor TEXT,                                      -- scaffold company
+    daily_rate REAL,
+    weekly_rate REAL,
+    install_cost REAL,
+    dismantle_cost REAL,
+    on_site_date TEXT,
+    off_site_date TEXT,
+    notes TEXT,
+    requested_by TEXT,
+    approved_by TEXT,
+    approved_at TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+
+  -- Equipment requests and tracking
+  CREATE TABLE IF NOT EXISTS equipment_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    request_type TEXT NOT NULL DEFAULT 'rental',      -- rental | purchase | internal
+    equipment_type TEXT NOT NULL,                     -- forklift | boom_lift | scissor_lift | skid_steer | mixer | pump | generator | other
+    description TEXT NOT NULL,
+    make_model TEXT,
+    vendor TEXT,
+    needed_by TEXT,
+    return_by TEXT,
+    daily_rate REAL,
+    weekly_rate REAL,
+    monthly_rate REAL,
+    purchase_cost REAL,
+    status TEXT DEFAULT 'requested',                  -- requested | approved | on_order | on_site | returned | purchased
+    on_site_date TEXT,
+    off_site_date TEXT,
+    po_reference TEXT,
+    cost_code TEXT,
+    notes TEXT,
+    requested_by TEXT,
+    approved_by TEXT,
+    approved_at TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+
+  -- Lay down area zones: tracked positions for material storage on site
+  CREATE TABLE IF NOT EXISTS laydown_zones (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    zone_name TEXT NOT NULL,                          -- e.g. "Zone A - North Lot", "Zone B - Loading Dock"
+    zone_type TEXT DEFAULT 'outdoor',                 -- outdoor | covered | indoor
+    x_position REAL DEFAULT 0,                       -- relative position for visual map (0-100)
+    y_position REAL DEFAULT 0,
+    width REAL DEFAULT 15,
+    height REAL DEFAULT 15,
+    color TEXT DEFAULT '#00d4ff',
+    capacity_description TEXT,                        -- e.g. "6 pallets", "20 bundles"
+    current_contents TEXT,                            -- JSON array of {item, qty, po_ref, delivery_date}
+    notes TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
   );
 `);
 
@@ -900,7 +1005,7 @@ const stmts = {
     VALUES (@job_id, @worksheet_item_id, @generic_description, @brand, @product_name, @product_notes, @spec_status, @specified_by, @sort_order)`),
   getProductSpecs: db.prepare('SELECT * FROM product_specs WHERE job_id = ? ORDER BY sort_order, id'),
   getProductSpec: db.prepare('SELECT * FROM product_specs WHERE id = ?'),
-  updateProductSpec: db.prepare(`UPDATE product_specs SET brand=@brand, product_name=@product_name, product_notes=@product_notes, spec_status=@spec_status, specified_by=@specified_by, specified_at=@specified_at, updated_at=datetime('now') WHERE id=@id`),
+  updateProductSpec: db.prepare(`UPDATE product_specs SET brand=@brand, product_name=@product_name, product_notes=@product_notes, vendor=@vendor, pm_notes=@pm_notes, spec_status=@spec_status, specified_by=@specified_by, specified_at=@specified_at, updated_at=datetime('now') WHERE id=@id`),
   deleteProductSpecsByJob: db.prepare('DELETE FROM product_specs WHERE job_id = ?'),
   getProductSpecStats: db.prepare(`SELECT
     COUNT(*) as total,
@@ -915,6 +1020,42 @@ const stmts = {
   getBrandCatalog: db.prepare('SELECT * FROM brand_catalog WHERE is_active = 1 ORDER BY category, brand_name'),
   getBrandCatalogByCategory: db.prepare('SELECT * FROM brand_catalog WHERE is_active = 1 AND category = ? ORDER BY brand_name'),
   searchBrandCatalog: db.prepare('SELECT * FROM brand_catalog WHERE is_active = 1 AND (category LIKE ? OR brand_name LIKE ?) ORDER BY category, brand_name LIMIT 50'),
+
+  // ═══ DELIVERIES ═══
+  insertDelivery: db.prepare(`INSERT INTO deliveries (job_id, delivery_type, description, vendor, po_reference, material_items, delivery_date, delivery_time, recurrence_day, recurrence_end_date, laydown_zone, status, notes, created_by)
+    VALUES (@job_id, @delivery_type, @description, @vendor, @po_reference, @material_items, @delivery_date, @delivery_time, @recurrence_day, @recurrence_end_date, @laydown_zone, @status, @notes, @created_by)`),
+  getDeliveries: db.prepare('SELECT * FROM deliveries WHERE job_id = ? ORDER BY delivery_date ASC, id'),
+  getDelivery: db.prepare('SELECT * FROM deliveries WHERE id = ?'),
+  updateDelivery: db.prepare(`UPDATE deliveries SET delivery_type=@delivery_type, description=@description, vendor=@vendor, po_reference=@po_reference, material_items=@material_items, delivery_date=@delivery_date, delivery_time=@delivery_time, recurrence_day=@recurrence_day, recurrence_end_date=@recurrence_end_date, laydown_zone=@laydown_zone, status=@status, notes=@notes, updated_at=datetime('now') WHERE id=@id`),
+  updateDeliveryStatus: db.prepare(`UPDATE deliveries SET status=@status, received_by=@received_by, received_at=@received_at, updated_at=datetime('now') WHERE id=@id`),
+  deleteDelivery: db.prepare('DELETE FROM deliveries WHERE id = ?'),
+  getUpcomingDeliveries: db.prepare(`SELECT d.*, j.name as job_name, j.job_number FROM deliveries d JOIN jobs j ON d.job_id=j.id WHERE d.status IN ('scheduled','in_transit') AND d.delivery_date >= date('now','-1 day') ORDER BY d.delivery_date ASC LIMIT 50`),
+
+  // ═══ SCAFFOLDING ═══
+  insertScaffoldRequest: db.prepare(`INSERT INTO scaffolding_requests (job_id, request_type, location_description, height, length, access_type, needed_by, duration_weeks, status, vendor, daily_rate, weekly_rate, install_cost, dismantle_cost, notes, requested_by)
+    VALUES (@job_id, @request_type, @location_description, @height, @length, @access_type, @needed_by, @duration_weeks, @status, @vendor, @daily_rate, @weekly_rate, @install_cost, @dismantle_cost, @notes, @requested_by)`),
+  getScaffoldRequests: db.prepare('SELECT * FROM scaffolding_requests WHERE job_id = ? ORDER BY created_at DESC'),
+  getScaffoldRequest: db.prepare('SELECT * FROM scaffolding_requests WHERE id = ?'),
+  updateScaffoldRequest: db.prepare(`UPDATE scaffolding_requests SET request_type=@request_type, location_description=@location_description, height=@height, length=@length, access_type=@access_type, needed_by=@needed_by, duration_weeks=@duration_weeks, status=@status, vendor=@vendor, daily_rate=@daily_rate, weekly_rate=@weekly_rate, install_cost=@install_cost, dismantle_cost=@dismantle_cost, on_site_date=@on_site_date, off_site_date=@off_site_date, notes=@notes, approved_by=@approved_by, approved_at=@approved_at, updated_at=datetime('now') WHERE id=@id`),
+  deleteScaffoldRequest: db.prepare('DELETE FROM scaffolding_requests WHERE id = ?'),
+  getActiveScaffolding: db.prepare(`SELECT sr.*, j.name as job_name, j.job_number FROM scaffolding_requests sr JOIN jobs j ON sr.job_id=j.id WHERE sr.status IN ('on_site','scheduled','approved') ORDER BY sr.needed_by ASC`),
+
+  // ═══ EQUIPMENT ═══
+  insertEquipmentItem: db.prepare(`INSERT INTO equipment_items (job_id, request_type, equipment_type, description, make_model, vendor, needed_by, return_by, daily_rate, weekly_rate, monthly_rate, purchase_cost, status, po_reference, cost_code, notes, requested_by)
+    VALUES (@job_id, @request_type, @equipment_type, @description, @make_model, @vendor, @needed_by, @return_by, @daily_rate, @weekly_rate, @monthly_rate, @purchase_cost, @status, @po_reference, @cost_code, @notes, @requested_by)`),
+  getEquipmentItems: db.prepare('SELECT * FROM equipment_items WHERE job_id = ? ORDER BY created_at DESC'),
+  getEquipmentItem: db.prepare('SELECT * FROM equipment_items WHERE id = ?'),
+  updateEquipmentItem: db.prepare(`UPDATE equipment_items SET request_type=@request_type, equipment_type=@equipment_type, description=@description, make_model=@make_model, vendor=@vendor, needed_by=@needed_by, return_by=@return_by, daily_rate=@daily_rate, weekly_rate=@weekly_rate, monthly_rate=@monthly_rate, purchase_cost=@purchase_cost, status=@status, on_site_date=@on_site_date, off_site_date=@off_site_date, po_reference=@po_reference, cost_code=@cost_code, notes=@notes, approved_by=@approved_by, approved_at=@approved_at, updated_at=datetime('now') WHERE id=@id`),
+  deleteEquipmentItem: db.prepare('DELETE FROM equipment_items WHERE id = ?'),
+  getActiveEquipment: db.prepare(`SELECT ei.*, j.name as job_name, j.job_number FROM equipment_items ei JOIN jobs j ON ei.job_id=j.id WHERE ei.status IN ('on_site','on_order','approved') ORDER BY ei.needed_by ASC`),
+
+  // ═══ LAYDOWN ZONES ═══
+  insertLaydownZone: db.prepare(`INSERT INTO laydown_zones (job_id, zone_name, zone_type, x_position, y_position, width, height, color, capacity_description, current_contents, notes)
+    VALUES (@job_id, @zone_name, @zone_type, @x_position, @y_position, @width, @height, @color, @capacity_description, @current_contents, @notes)`),
+  getLaydownZones: db.prepare('SELECT * FROM laydown_zones WHERE job_id = ? ORDER BY zone_name'),
+  getLaydownZone: db.prepare('SELECT * FROM laydown_zones WHERE id = ?'),
+  updateLaydownZone: db.prepare(`UPDATE laydown_zones SET zone_name=@zone_name, zone_type=@zone_type, x_position=@x_position, y_position=@y_position, width=@width, height=@height, color=@color, capacity_description=@capacity_description, current_contents=@current_contents, notes=@notes, updated_at=datetime('now') WHERE id=@id`),
+  deleteLaydownZone: db.prepare('DELETE FROM laydown_zones WHERE id = ?'),
 
 };
 
