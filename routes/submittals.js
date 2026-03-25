@@ -997,5 +997,195 @@ Return ONLY valid JSON:
     );
   }
 
+  // ═══════════════════════════════════════════════════════════
+  // PACKAGE BUILDER — Create submittal with doc slots, attach docs
+  // ═══════════════════════════════════════════════════════════
+
+  const DOC_TYPES = ['cover_sheet', 'product_data', 'color_chart', 'install_guide', 'warranty'];
+
+  // POST /api/submittals/:jobId/create-package — Create a new submittal package with doc slots
+  router.post('/api/submittals/:jobId/create-package', requireAuth, (req, res) => {
+    try {
+      const jobId = parseInt(req.params.jobId);
+      const job = stmts.getJobById.get(jobId);
+      if (!job) return res.status(404).json({ error: 'Job not found' });
+
+      const { title, manufacturer, product_line, spec_section } = req.body;
+      if (!title) return res.status(400).json({ error: 'title required' });
+
+      // Create the package
+      const pkgId = stmts.createSubmittalPackage.run({
+        job_id: jobId, title,
+        spec_section: spec_section || null,
+        status: 'building',
+        source_docs: null, generated_package: null,
+        cover_sheet: null, compliance_matrix: null, product_data: null,
+        ai_model: null, generated_by: req.user.display_name,
+        generated_at: null,
+      }).lastInsertRowid;
+
+      // Create doc slots for each required doc type
+      for (const docType of DOC_TYPES) {
+        // Try to auto-find in library
+        let libraryDoc = null;
+        if (manufacturer && docType !== 'cover_sheet') {
+          const q = `%${manufacturer}%`;
+          const matches = stmts.searchSubmittalDocs.all({ q, doc_type: docType });
+          if (product_line) {
+            libraryDoc = matches.find(m => m.product_line && m.product_line.toLowerCase().includes(product_line.toLowerCase()));
+          }
+          if (!libraryDoc && matches.length > 0) libraryDoc = matches[0];
+        }
+
+        stmts.insertPackageDoc.run({
+          package_id: Number(pkgId),
+          doc_type: docType,
+          doc_source: libraryDoc ? 'library' : 'missing',
+          library_doc_id: libraryDoc ? libraryDoc.id : null,
+          file_name: libraryDoc ? libraryDoc.file_name : null,
+          file_data: null,
+          mime_type: libraryDoc ? libraryDoc.mime_type : 'application/pdf',
+          status: libraryDoc ? 'attached' : 'missing',
+          notes: null,
+          attached_by: libraryDoc ? 'Auto-matched from library' : null,
+          attached_at: libraryDoc ? new Date().toISOString() : null,
+        });
+      }
+
+      const pkg = stmts.getSubmittalPackage.get(Number(pkgId));
+      const docs = stmts.getPackageDocs.all(Number(pkgId));
+      res.json({ package: pkg, docs });
+    } catch (e) { res.status(500).json({ error: safeError(e) }); }
+  });
+
+  // GET /api/submittals/:jobId/package/:pkgId/docs — Get package with doc slots
+  router.get('/api/submittals/:jobId/package/:pkgId/docs', requireAuth, (req, res) => {
+    try {
+      const pkg = stmts.getSubmittalPackage.get(parseInt(req.params.pkgId));
+      if (!pkg) return res.status(404).json({ error: 'Package not found' });
+      const docs = stmts.getPackageDocs.all(pkg.id);
+      res.json({ package: pkg, docs });
+    } catch (e) { res.status(500).json({ error: safeError(e) }); }
+  });
+
+  // POST /api/submittals/:jobId/package/:pkgId/docs/:docId/upload — Upload a doc to a slot
+  router.post('/api/submittals/:jobId/package/:pkgId/docs/:docId/upload', requireAuth, upload.single('file'), (req, res) => {
+    try {
+      const docId = parseInt(req.params.docId);
+      const doc = stmts.getPackageDoc.get(docId);
+      if (!doc) return res.status(404).json({ error: 'Doc slot not found' });
+      if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+
+      stmts.updatePackageDocAttach.run({
+        id: docId,
+        doc_source: 'upload',
+        library_doc_id: null,
+        file_name: req.file.originalname,
+        file_data: req.file.buffer.toString('base64'),
+        mime_type: req.file.mimetype,
+        status: 'attached',
+        attached_by: req.user.display_name,
+        attached_at: new Date().toISOString(),
+      });
+
+      // Also save to library for reuse
+      const pkg = stmts.getSubmittalPackage.get(parseInt(req.params.pkgId));
+      if (pkg) {
+        stmts.insertSubmittalDoc.run({
+          manufacturer: req.body.manufacturer || 'Unknown',
+          product_line: req.body.product_line || null,
+          doc_type: doc.doc_type,
+          doc_name: req.file.originalname,
+          file_name: req.file.originalname,
+          file_data: req.file.buffer.toString('base64'),
+          mime_type: req.file.mimetype,
+          file_size: req.file.size,
+          tags: null,
+          uploaded_by: req.user.display_name,
+        });
+      }
+
+      res.json(stmts.getPackageDoc.get(docId));
+    } catch (e) { res.status(500).json({ error: safeError(e) }); }
+  });
+
+  // POST /api/submittals/:jobId/package/:pkgId/docs/:docId/attach-from-library — Attach from library
+  router.post('/api/submittals/:jobId/package/:pkgId/docs/:docId/attach-from-library', requireAuth, (req, res) => {
+    try {
+      const docId = parseInt(req.params.docId);
+      const { library_doc_id } = req.body;
+      if (!library_doc_id) return res.status(400).json({ error: 'library_doc_id required' });
+
+      const libDoc = stmts.getSubmittalDocMeta.get(library_doc_id);
+      if (!libDoc) return res.status(404).json({ error: 'Library document not found' });
+
+      stmts.updatePackageDocAttach.run({
+        id: docId,
+        doc_source: 'library',
+        library_doc_id: libDoc.id,
+        file_name: libDoc.file_name,
+        file_data: null, // reference library, don't duplicate
+        mime_type: libDoc.mime_type,
+        status: 'attached',
+        attached_by: req.user.display_name,
+        attached_at: new Date().toISOString(),
+      });
+
+      res.json(stmts.getPackageDoc.get(docId));
+    } catch (e) { res.status(500).json({ error: safeError(e) }); }
+  });
+
+  // POST /api/submittals/:jobId/package/:pkgId/docs/:docId/remove — Remove attachment
+  router.post('/api/submittals/:jobId/package/:pkgId/docs/:docId/remove', requireAuth, (req, res) => {
+    try {
+      const docId = parseInt(req.params.docId);
+      stmts.updatePackageDocAttach.run({
+        id: docId, doc_source: 'missing', library_doc_id: null,
+        file_name: null, file_data: null, mime_type: 'application/pdf',
+        status: 'missing', attached_by: null, attached_at: null,
+      });
+      res.json(stmts.getPackageDoc.get(docId));
+    } catch (e) { res.status(500).json({ error: safeError(e) }); }
+  });
+
+  // GET /api/submittals/:jobId/package/:pkgId/export — Export combined PDF
+  router.get('/api/submittals/:jobId/package/:pkgId/export', requireAuth, async (req, res) => {
+    try {
+      const { PDFDocument } = require('pdf-lib');
+      const pkg = stmts.getSubmittalPackage.get(parseInt(req.params.pkgId));
+      if (!pkg) return res.status(404).json({ error: 'Package not found' });
+
+      const docs = stmts.getPackageDocs.all(pkg.id);
+      const attachedDocs = docs.filter(d => d.status === 'attached');
+      if (attachedDocs.length === 0) return res.status(400).json({ error: 'No documents attached to export' });
+
+      const mergedPdf = await PDFDocument.create();
+
+      for (const doc of attachedDocs) {
+        let pdfBytes = null;
+        if (doc.file_data) {
+          pdfBytes = Buffer.from(doc.file_data, 'base64');
+        } else if (doc.library_doc_id) {
+          const libDoc = stmts.getSubmittalDoc.get(doc.library_doc_id);
+          if (libDoc && libDoc.file_data) pdfBytes = Buffer.from(libDoc.file_data, 'base64');
+        }
+        if (pdfBytes && (doc.mime_type === 'application/pdf' || doc.file_name?.endsWith('.pdf'))) {
+          try {
+            const srcPdf = await PDFDocument.load(pdfBytes);
+            const pages = await mergedPdf.copyPages(srcPdf, srcPdf.getPageIndices());
+            for (const page of pages) mergedPdf.addPage(page);
+          } catch (e) {
+            console.warn(`[Export] Could not merge ${doc.file_name}:`, e.message);
+          }
+        }
+      }
+
+      const pdfBytes = await mergedPdf.save();
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${pkg.title.replace(/[^a-zA-Z0-9 ]/g, '')}.pdf"`);
+      res.send(Buffer.from(pdfBytes));
+    } catch (e) { res.status(500).json({ error: safeError(e) }); }
+  });
+
   return router;
 };

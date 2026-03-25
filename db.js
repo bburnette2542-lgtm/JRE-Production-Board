@@ -722,6 +722,61 @@ db.exec(`
   );
 `);
 
+// ═══════════════════════════════════════════
+// SUBMITTAL DOCUMENT LIBRARY + PACKAGE BUILDER + COWORKER
+// ═══════════════════════════════════════════
+db.exec(`
+  -- Reusable manufacturer document library (PDFs uploaded once, used across jobs)
+  CREATE TABLE IF NOT EXISTS submittal_documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    manufacturer TEXT NOT NULL,
+    product_line TEXT,
+    doc_type TEXT NOT NULL,
+    doc_name TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    file_data TEXT,
+    mime_type TEXT DEFAULT 'application/pdf',
+    file_size INTEGER DEFAULT 0,
+    tags TEXT,
+    uploaded_by TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+
+  -- Links individual docs to submittal packages (one row per required doc slot)
+  CREATE TABLE IF NOT EXISTS submittal_package_docs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    package_id INTEGER NOT NULL REFERENCES submittal_packages(id) ON DELETE CASCADE,
+    doc_type TEXT NOT NULL,
+    doc_source TEXT DEFAULT 'missing',
+    library_doc_id INTEGER REFERENCES submittal_documents(id),
+    file_name TEXT,
+    file_data TEXT,
+    mime_type TEXT DEFAULT 'application/pdf',
+    status TEXT DEFAULT 'missing',
+    notes TEXT,
+    attached_by TEXT,
+    attached_at TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+
+  -- Claude coworker task tracking
+  CREATE TABLE IF NOT EXISTS coworker_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    package_id INTEGER REFERENCES submittal_packages(id),
+    package_doc_id INTEGER REFERENCES submittal_package_docs(id),
+    manufacturer TEXT NOT NULL,
+    product TEXT NOT NULL,
+    doc_types_requested TEXT,
+    urls_found TEXT,
+    status TEXT DEFAULT 'dispatched',
+    ai_response TEXT,
+    error TEXT,
+    dispatched_by TEXT,
+    dispatched_at TEXT DEFAULT (datetime('now')),
+    completed_at TEXT
+  );
+`);
+
 const stmts = {
   getUserByUsername: db.prepare('SELECT * FROM users WHERE username = ?'),
   getUserById: db.prepare('SELECT id, username, display_name, role FROM users WHERE id = ?'),
@@ -1094,6 +1149,34 @@ const stmts = {
   getLaydownZone: db.prepare('SELECT * FROM laydown_zones WHERE id = ?'),
   updateLaydownZone: db.prepare(`UPDATE laydown_zones SET zone_name=@zone_name, zone_type=@zone_type, x_position=@x_position, y_position=@y_position, width=@width, height=@height, color=@color, capacity_description=@capacity_description, current_contents=@current_contents, notes=@notes, updated_at=datetime('now') WHERE id=@id`),
   deleteLaydownZone: db.prepare('DELETE FROM laydown_zones WHERE id = ?'),
+
+  // ═══ SUBMITTAL DOCUMENT LIBRARY ═══
+  insertSubmittalDoc: db.prepare(`INSERT INTO submittal_documents (manufacturer, product_line, doc_type, doc_name, file_name, file_data, mime_type, file_size, tags, uploaded_by)
+    VALUES (@manufacturer, @product_line, @doc_type, @doc_name, @file_name, @file_data, @mime_type, @file_size, @tags, @uploaded_by)`),
+  getSubmittalDoc: db.prepare('SELECT * FROM submittal_documents WHERE id = ?'),
+  getSubmittalDocMeta: db.prepare('SELECT id, manufacturer, product_line, doc_type, doc_name, file_name, mime_type, file_size, tags, uploaded_by, created_at FROM submittal_documents WHERE id = ?'),
+  searchSubmittalDocs: db.prepare(`SELECT id, manufacturer, product_line, doc_type, doc_name, file_name, mime_type, file_size, tags, uploaded_by, created_at FROM submittal_documents
+    WHERE (manufacturer LIKE @q OR product_line LIKE @q OR doc_name LIKE @q OR tags LIKE @q)
+    AND (@doc_type IS NULL OR doc_type = @doc_type)
+    ORDER BY manufacturer, product_line, doc_type LIMIT 50`),
+  getAllSubmittalDocs: db.prepare('SELECT id, manufacturer, product_line, doc_type, doc_name, file_name, mime_type, file_size, tags, uploaded_by, created_at FROM submittal_documents ORDER BY manufacturer, product_line, doc_type'),
+  deleteSubmittalDoc: db.prepare('DELETE FROM submittal_documents WHERE id = ?'),
+
+  // ═══ SUBMITTAL PACKAGE DOCS (slots within a package) ═══
+  insertPackageDoc: db.prepare(`INSERT INTO submittal_package_docs (package_id, doc_type, doc_source, library_doc_id, file_name, file_data, mime_type, status, notes, attached_by, attached_at)
+    VALUES (@package_id, @doc_type, @doc_source, @library_doc_id, @file_name, @file_data, @mime_type, @status, @notes, @attached_by, @attached_at)`),
+  getPackageDocs: db.prepare('SELECT * FROM submittal_package_docs WHERE package_id = ? ORDER BY CASE doc_type WHEN \'cover_sheet\' THEN 0 WHEN \'product_data\' THEN 1 WHEN \'color_chart\' THEN 2 WHEN \'install_guide\' THEN 3 WHEN \'warranty\' THEN 4 ELSE 5 END'),
+  getPackageDoc: db.prepare('SELECT * FROM submittal_package_docs WHERE id = ?'),
+  updatePackageDocAttach: db.prepare(`UPDATE submittal_package_docs SET doc_source=@doc_source, library_doc_id=@library_doc_id, file_name=@file_name, file_data=@file_data, mime_type=@mime_type, status=@status, attached_by=@attached_by, attached_at=@attached_at WHERE id=@id`),
+  updatePackageDocStatus: db.prepare(`UPDATE submittal_package_docs SET status=@status, notes=@notes WHERE id=@id`),
+  deletePackageDoc: db.prepare('DELETE FROM submittal_package_docs WHERE id = ?'),
+
+  // ═══ COWORKER TASKS ═══
+  insertCoworkerTask: db.prepare(`INSERT INTO coworker_tasks (package_id, package_doc_id, manufacturer, product, doc_types_requested, status, dispatched_by)
+    VALUES (@package_id, @package_doc_id, @manufacturer, @product, @doc_types_requested, @status, @dispatched_by)`),
+  getCoworkerTask: db.prepare('SELECT * FROM coworker_tasks WHERE id = ?'),
+  getCoworkerTasksByPackage: db.prepare('SELECT * FROM coworker_tasks WHERE package_id = ? ORDER BY dispatched_at DESC'),
+  updateCoworkerTask: db.prepare(`UPDATE coworker_tasks SET status=@status, urls_found=@urls_found, ai_response=@ai_response, error=@error, completed_at=@completed_at WHERE id=@id`),
 
 };
 
