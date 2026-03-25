@@ -4923,68 +4923,88 @@ function SubmittalTab({job,apiFetch,fmtD,d,docRequirements,setDocRequirements,re
           </div>
           <div style={{display:"flex",gap:8}}>
             <span style={{fontSize:10,fontWeight:600,padding:"3px 8px",borderRadius:4,background:"#0a1628",color:"#00d4ff"}}>{pkgDocs.filter(d=>d.status==='attached').length}/{pkgDocs.length} docs</span>
-            {pkgDocs.filter(d=>d.status==='attached').length>0&&<a href={"/api/submittals/"+job.id+"/package/"+activePkg.id+"/export"} target="_blank" style={{padding:"4px 10px",borderRadius:4,background:d.color,color:"#000",fontSize:10,fontWeight:700,textDecoration:"none",display:"flex",alignItems:"center"}}>Export PDF</a>}
+            {pkgDocs.filter(d=>d.status==='attached').length>0&&<button onClick={async()=>{try{const resp=await fetch('/api/submittals/'+job.id+'/package/'+activePkg.id+'/export',{headers:{'Authorization':'Bearer '+authToken}});if(!resp.ok){alert('Export failed');return}const blob=await resp.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=(activePkg.title||'submittal')+'.pdf';a.click();URL.revokeObjectURL(url)}catch(e){alert(e.message)}}} style={{padding:"4px 10px",borderRadius:4,background:d.color,color:"#000",fontSize:10,fontWeight:700,border:"none",cursor:"pointer"}}>Export PDF</button>}
           </div>
         </div>
 
-        {/* Doc slots */}
+        {/* Doc sections — grouped by type, multiple docs per section */}
         <div style={{display:"flex",flexDirection:"column",gap:8}}>
-          {pkgDocs.map(doc=>{
+          {(()=>{
             const typeLabels={cover_sheet:"Cover Sheet",product_data:"Product Data",color_chart:"Color Chart / Selection",install_guide:"Installation Guidelines",warranty:"Warranty"};
-            const isAttached=doc.status==='attached'||doc.status==='pending_review';
-            const isPending=doc.status==='pending_review';
-            return<div key={doc.id} style={{padding:"14px 16px",borderRadius:8,border:isAttached?"1px solid #166534":"1px solid #3f3f46",background:isAttached?"#0a261508":"#0f0f10"}}>
-              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-                <div style={{display:"flex",alignItems:"center",gap:8}}>
-                  <span style={{fontSize:16,color:isAttached?"#00ff88":"#3f3f46"}}>{isAttached?"✓":"☐"}</span>
-                  <span style={{fontSize:13,fontWeight:600,color:"#e8eaed"}}>{typeLabels[doc.doc_type]||doc.doc_type}</span>
-                  {isPending&&<span style={{fontSize:9,fontWeight:600,padding:"2px 6px",borderRadius:3,background:"#2a2006",color:"#ffaa00"}}>PENDING REVIEW</span>}
-                </div>
-                <div style={{display:"flex",gap:6}}>
-                  {isAttached&&<a href={doc.library_doc_id?"/api/submittal-docs/"+doc.library_doc_id+"/download":"#"} target="_blank" style={{padding:"3px 8px",fontSize:9,borderRadius:3,background:"#27272a",color:"#a1a1aa",border:"1px solid #3f3f46",textDecoration:"none",cursor:"pointer"}}>View</a>}
-                  {isAttached&&<button onClick={async()=>{
-                    await apiFetch('/api/submittals/'+job.id+'/package/'+activePkg.id+'/docs/'+doc.id+'/remove',{method:'POST'});
-                    const r=await apiFetch('/api/submittals/'+job.id+'/package/'+activePkg.id+'/docs');setPkgDocs(r.docs);
-                  }} style={{padding:"3px 8px",fontSize:9,borderRadius:3,background:"transparent",color:"#71717a",border:"1px solid #3f3f46",cursor:"pointer"}}>Remove</button>}
-                  {!isAttached&&<button onClick={()=>setShowLibrary(doc.id)} style={{padding:"3px 8px",fontSize:9,borderRadius:3,background:"#0a1628",color:"#00d4ff",border:"1px solid #1e3a5f",cursor:"pointer"}}>Search Library</button>}
-                  {!isAttached&&<label style={{padding:"3px 8px",fontSize:9,borderRadius:3,background:"#27272a",color:"#a1a1aa",border:"1px solid #3f3f46",cursor:"pointer"}}><input type="file" accept=".pdf,.png,.jpg" style={{display:"none"}} onChange={async e=>{
-                    if(!e.target.files[0])return;
-                    const fd=new FormData();fd.append('file',e.target.files[0]);fd.append('manufacturer',newPkgForm.manufacturer||activePkg.title);
-                    await fetch('/api/submittals/'+job.id+'/package/'+activePkg.id+'/docs/'+doc.id+'/upload',{method:'POST',headers:{'Authorization':'Bearer '+authToken},body:fd});
-                    const r=await apiFetch('/api/submittals/'+job.id+'/package/'+activePkg.id+'/docs');setPkgDocs(r.docs);
-                  }}/>Upload</label>}
-                  {!isAttached&&<button onClick={async()=>{
-                    const task=await apiFetch('/api/submittal-coworker/dispatch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({package_id:activePkg.id,package_doc_id:doc.id,manufacturer:newPkgForm.manufacturer||activePkg.title.split(' - ')[0]||'',product:newPkgForm.product_line||activePkg.title,doc_types:[doc.doc_type]})});
-                    setCoworkerStatus(prev=>({...prev,[doc.id]:{taskId:task.task_id,status:'dispatched'}}));
-                    // Poll for completion
-                    const poll=setInterval(async()=>{
-                      const s=await apiFetch('/api/submittal-coworker/status/'+task.task_id);
-                      setCoworkerStatus(prev=>({...prev,[doc.id]:{taskId:task.task_id,...s}}));
-                      if(s.status==='found'||s.status==='completed'||s.status==='failed'){
-                        clearInterval(poll);
-                        if(s.status==='found'){const r=await apiFetch('/api/submittals/'+job.id+'/package/'+activePkg.id+'/docs');setPkgDocs(r.docs);}
+            const typeOrder=['cover_sheet','product_data','color_chart','install_guide','warranty'];
+            // Group docs by type
+            const byType={};
+            for(const dt of typeOrder)byType[dt]=[];
+            for(const doc of pkgDocs){if(!byType[doc.doc_type])byType[doc.doc_type]=[];byType[doc.doc_type].push(doc)}
+            // Find first doc per type for upload/search target (prefer missing placeholder)
+            return typeOrder.map(docType=>{
+              const docs=byType[docType]||[];
+              const attached=docs.filter(d=>d.status==='attached'||d.status==='pending_review');
+              const hasAttached=attached.length>0;
+              const placeholder=docs.find(d=>d.status==='missing');
+              const targetDocId=placeholder?placeholder.id:(docs[0]?docs[0].id:null);
+              const anyCoworker=docs.some(d=>coworkerStatus[d.id]);
+              const cwKey=docs.find(d=>coworkerStatus[d.id]);
+              return<div key={docType} style={{padding:"14px 16px",borderRadius:8,border:hasAttached?"1px solid #166534":"1px solid #3f3f46",background:hasAttached?"#0a261508":"#0f0f10"}}>
+                {/* Section header with action buttons */}
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                  <div style={{display:"flex",alignItems:"center",gap:8}}>
+                    <span style={{fontSize:16,color:hasAttached?"#00ff88":"#3f3f46"}}>{hasAttached?"✓":"☐"}</span>
+                    <span style={{fontSize:13,fontWeight:600,color:"#e8eaed"}}>{typeLabels[docType]||docType}</span>
+                    {attached.length>1&&<span style={{fontSize:9,fontWeight:600,padding:"2px 6px",borderRadius:3,background:"#0a1628",color:"#00d4ff"}}>{attached.length} files</span>}
+                  </div>
+                  <div style={{display:"flex",gap:6}}>
+                    {targetDocId&&<button onClick={()=>setShowLibrary(targetDocId+'_'+docType)} style={{padding:"3px 8px",fontSize:9,borderRadius:3,background:"#0a1628",color:"#00d4ff",border:"1px solid #1e3a5f",cursor:"pointer"}}>Search Library</button>}
+                    {targetDocId&&<label style={{padding:"3px 8px",fontSize:9,borderRadius:3,background:"#27272a",color:"#a1a1aa",border:"1px solid #3f3f46",cursor:"pointer"}}><input type="file" accept=".pdf,.png,.jpg" multiple style={{display:"none"}} onChange={async e=>{
+                      if(!e.target.files||!e.target.files.length)return;
+                      for(const file of e.target.files){
+                        const fd=new FormData();fd.append('file',file);fd.append('manufacturer',newPkgForm.manufacturer||activePkg.title);
+                        await fetch('/api/submittals/'+job.id+'/package/'+activePkg.id+'/docs/'+targetDocId+'/upload',{method:'POST',headers:{'Authorization':'Bearer '+authToken},body:fd});
                       }
-                    },3000);
-                  }} style={{padding:"3px 8px",fontSize:9,borderRadius:3,background:"#1a0a2e",color:"#bf5af2",border:"1px solid #5b21b6",cursor:"pointer"}}>Dispatch Agent</button>}
+                      const r=await apiFetch('/api/submittals/'+job.id+'/package/'+activePkg.id+'/docs');setPkgDocs(r.docs);
+                    }}/>Upload</label>}
+                    {targetDocId&&<button onClick={async()=>{
+                      const task=await apiFetch('/api/submittal-coworker/dispatch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({package_id:activePkg.id,package_doc_id:targetDocId,manufacturer:newPkgForm.manufacturer||activePkg.title.split(' - ')[0]||'',product:newPkgForm.product_line||activePkg.title,doc_types:[docType]})});
+                      setCoworkerStatus(prev=>({...prev,[targetDocId]:{taskId:task.task_id,status:'dispatched'}}));
+                      const poll=setInterval(async()=>{
+                        const s=await apiFetch('/api/submittal-coworker/status/'+task.task_id);
+                        setCoworkerStatus(prev=>({...prev,[targetDocId]:{taskId:task.task_id,...s}}));
+                        if(s.status==='found'||s.status==='completed'||s.status==='failed'){
+                          clearInterval(poll);
+                          if(s.status==='found'){const r=await apiFetch('/api/submittals/'+job.id+'/package/'+activePkg.id+'/docs');setPkgDocs(r.docs);}
+                        }
+                      },3000);
+                    }} style={{padding:"3px 8px",fontSize:9,borderRadius:3,background:"#1a0a2e",color:"#bf5af2",border:"1px solid #5b21b6",cursor:"pointer"}}>Dispatch Agent</button>}
+                  </div>
                 </div>
-              </div>
-              {isAttached&&<div style={{marginTop:6,marginLeft:24,fontSize:11,color:"#71717a"}}>{doc.file_name} <span style={{fontSize:9,color:"#52525b"}}>({doc.doc_source})</span></div>}
-              {coworkerStatus[doc.id]&&<div style={{marginTop:6,marginLeft:24,fontSize:11,color:coworkerStatus[doc.id].status==='found'?"#00ff88":coworkerStatus[doc.id].status==='failed'?"#ff3366":"#ffaa00"}}>
-                Agent: {coworkerStatus[doc.id].status==='dispatched'?'Searching...':coworkerStatus[doc.id].status==='searching'?'Searching manufacturer website...':coworkerStatus[doc.id].status==='found'?'Documents found!':coworkerStatus[doc.id].status==='failed'?'Not found — try manual upload':'Processing...'}
-                {coworkerStatus[doc.id].urls_found&&(()=>{try{const urls=JSON.parse(coworkerStatus[doc.id].urls_found);return urls.filter(u=>u.url).map((u,i)=><div key={i} style={{marginTop:4}}><a href={u.url} target="_blank" style={{color:"#00d4ff",fontSize:10}}>{u.title||u.url}</a> <button onClick={async()=>{await apiFetch('/api/submittal-coworker/'+coworkerStatus[doc.id].taskId+'/fetch-url',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:u.url,doc_type:u.doc_type||doc.doc_type,doc_name:u.title})});const r=await apiFetch('/api/submittals/'+job.id+'/package/'+activePkg.id+'/docs');setPkgDocs(r.docs);}} style={{padding:"2px 6px",fontSize:8,borderRadius:3,background:"#0a2615",color:"#00ff88",border:"1px solid #166534",cursor:"pointer",marginLeft:4}}>Fetch & Attach</button></div>)}catch(e){return null}})()}
-              </div>}
-
-              {/* Library search overlay */}
-              {showLibrary===doc.id&&<div style={{marginTop:8,padding:12,background:"#18181b",borderRadius:6,border:"1px solid #27272a"}}>
-                <input value={libSearch} onChange={e=>{setLibSearch(e.target.value);apiFetch('/api/submittal-docs?q='+encodeURIComponent(e.target.value)+'&type='+doc.doc_type).then(r=>setLibrary(r)).catch(()=>{})}} placeholder={"Search library for "+typeLabels[doc.doc_type]+"..."} style={{padding:"6px 10px",fontSize:12,background:"#27272a",border:"1px solid #3f3f46",borderRadius:4,color:"#e8eaed",width:"100%",boxSizing:"border-box",marginBottom:8}}/>
-                {library.length>0?library.map(ld=><div key={ld.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"6px 8px",borderBottom:"1px solid #1f1f23"}}>
-                  <div><span style={{fontSize:11,fontWeight:600,color:"#e8eaed"}}>{ld.doc_name}</span><span style={{fontSize:9,color:"#71717a",marginLeft:8}}>{ld.manufacturer} — {ld.product_line||''}</span></div>
-                  <button onClick={async()=>{await apiFetch('/api/submittals/'+job.id+'/package/'+activePkg.id+'/docs/'+doc.id+'/attach-from-library',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({library_doc_id:ld.id})});const r=await apiFetch('/api/submittals/'+job.id+'/package/'+activePkg.id+'/docs');setPkgDocs(r.docs);setShowLibrary(null)}} style={{padding:"3px 8px",fontSize:9,borderRadius:3,background:"#0a2615",color:"#00ff88",border:"1px solid #166534",cursor:"pointer"}}>Attach</button>
-                </div>):<div style={{fontSize:11,color:"#52525b",padding:8}}>{libSearch?'No matches':'Type to search...'}</div>}
-                <button onClick={()=>setShowLibrary(null)} style={{marginTop:6,padding:"3px 8px",fontSize:9,borderRadius:3,background:"transparent",color:"#71717a",border:"1px solid #3f3f46",cursor:"pointer"}}>Close</button>
-              </div>}
-            </div>;
-          })}
+                {/* List all attached docs for this type */}
+                {attached.length>0&&<div style={{marginTop:8,marginLeft:24}}>
+                  {attached.map(doc=><div key={doc.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"4px 0",borderBottom:"1px solid #1f1f2322"}}>
+                    <span style={{fontSize:11,color:"#a1a1aa"}}>{doc.file_name} <span style={{fontSize:9,color:"#52525b"}}>({doc.doc_source})</span></span>
+                    <div style={{display:"flex",gap:4}}>
+                      <button onClick={async()=>{const did=doc.library_doc_id||doc.id;const resp=await fetch('/api/submittal-docs/'+did+'/download',{headers:{'Authorization':'Bearer '+authToken}});if(!resp.ok){alert('Failed');return}window.open(URL.createObjectURL(await resp.blob()),'_blank')}} style={{padding:"2px 6px",fontSize:8,borderRadius:3,background:"#27272a",color:"#a1a1aa",border:"1px solid #3f3f46",cursor:"pointer"}}>View</button>
+                      <button onClick={async()=>{await apiFetch('/api/submittals/'+job.id+'/package/'+activePkg.id+'/docs/'+doc.id+'/remove',{method:'POST'});const r=await apiFetch('/api/submittals/'+job.id+'/package/'+activePkg.id+'/docs');setPkgDocs(r.docs)}} style={{padding:"2px 6px",fontSize:8,borderRadius:3,background:"transparent",color:"#71717a",border:"1px solid #3f3f46",cursor:"pointer"}}>Remove</button>
+                    </div>
+                  </div>)}
+                </div>}
+                {!hasAttached&&<div style={{marginTop:6,marginLeft:24,fontSize:11,color:"#52525b"}}>No documents attached</div>}
+                {/* Coworker status */}
+                {cwKey&&coworkerStatus[cwKey.id]&&<div style={{marginTop:6,marginLeft:24,fontSize:11,color:coworkerStatus[cwKey.id].status==='found'?"#00ff88":coworkerStatus[cwKey.id].status==='failed'?"#ff3366":"#ffaa00"}}>
+                  Agent: {coworkerStatus[cwKey.id].status==='dispatched'?'Searching...':coworkerStatus[cwKey.id].status==='searching'?'Searching manufacturer website...':coworkerStatus[cwKey.id].status==='found'?'Documents found!':coworkerStatus[cwKey.id].status==='failed'?'Not found — try manual upload':'Processing...'}
+                  {coworkerStatus[cwKey.id].urls_found&&(()=>{try{const urls=JSON.parse(coworkerStatus[cwKey.id].urls_found);return urls.filter(u=>u.url).map((u,i)=><div key={i} style={{marginTop:4}}><a href={u.url} target="_blank" style={{color:"#00d4ff",fontSize:10}}>{u.title||u.url}</a> <button onClick={async()=>{await apiFetch('/api/submittal-coworker/'+coworkerStatus[cwKey.id].taskId+'/fetch-url',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:u.url,doc_type:u.doc_type||docType,doc_name:u.title})});const r=await apiFetch('/api/submittals/'+job.id+'/package/'+activePkg.id+'/docs');setPkgDocs(r.docs)}} style={{padding:"2px 6px",fontSize:8,borderRadius:3,background:"#0a2615",color:"#00ff88",border:"1px solid #166534",cursor:"pointer",marginLeft:4}}>Fetch & Attach</button></div>)}catch(e){return null}})()}
+                </div>}
+                {/* Library search overlay */}
+                {showLibrary===(targetDocId+'_'+docType)&&<div style={{marginTop:8,padding:12,background:"#18181b",borderRadius:6,border:"1px solid #27272a"}}>
+                  <input value={libSearch} onChange={e=>{setLibSearch(e.target.value);apiFetch('/api/submittal-docs?q='+encodeURIComponent(e.target.value)+'&type='+docType).then(r=>setLibrary(r)).catch(()=>{})}} placeholder={"Search library for "+(typeLabels[docType]||docType)+"..."} style={{padding:"6px 10px",fontSize:12,background:"#27272a",border:"1px solid #3f3f46",borderRadius:4,color:"#e8eaed",width:"100%",boxSizing:"border-box",marginBottom:8}}/>
+                  {library.length>0?library.map(ld=><div key={ld.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"6px 8px",borderBottom:"1px solid #1f1f23"}}>
+                    <div><span style={{fontSize:11,fontWeight:600,color:"#e8eaed"}}>{ld.doc_name}</span><span style={{fontSize:9,color:"#71717a",marginLeft:8}}>{ld.manufacturer} — {ld.product_line||''}</span></div>
+                    <button onClick={async()=>{await apiFetch('/api/submittals/'+job.id+'/package/'+activePkg.id+'/docs/'+targetDocId+'/attach-from-library',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({library_doc_id:ld.id})});const r=await apiFetch('/api/submittals/'+job.id+'/package/'+activePkg.id+'/docs');setPkgDocs(r.docs);setShowLibrary(null)}} style={{padding:"3px 8px",fontSize:9,borderRadius:3,background:"#0a2615",color:"#00ff88",border:"1px solid #166534",cursor:"pointer"}}>Attach</button>
+                  </div>):<div style={{fontSize:11,color:"#52525b",padding:8}}>{libSearch?'No matches':'Type to search...'}</div>}
+                  <button onClick={()=>setShowLibrary(null)} style={{marginTop:6,padding:"3px 8px",fontSize:9,borderRadius:3,background:"transparent",color:"#71717a",border:"1px solid #3f3f46",cursor:"pointer"}}>Close</button>
+                </div>}
+              </div>;
+            });
+          })()}
         </div>
       </div>}
     </div>}
@@ -5015,7 +5035,7 @@ function SubmittalTab({job,apiFetch,fmtD,d,docRequirements,setDocRequirements,re
             <div style={{fontSize:10,color:"#71717a",marginTop:2}}>{ld.manufacturer}{ld.product_line?" — "+ld.product_line:""} — <span style={{textTransform:"uppercase",fontWeight:600,color:{"product_data":"#00d4ff","color_chart":"#bf5af2","install_guide":"#ffaa00","warranty":"#00ff88"}[ld.doc_type]||"#71717a"}}>{ld.doc_type.replace(/_/g," ")}</span></div>
           </div>
           <div style={{display:"flex",gap:6}}>
-            <a href={"/api/submittal-docs/"+ld.id+"/download"} target="_blank" style={{padding:"3px 8px",fontSize:9,borderRadius:3,background:"#27272a",color:"#a1a1aa",border:"1px solid #3f3f46",textDecoration:"none"}}>View</a>
+            <button onClick={async()=>{const resp=await fetch('/api/submittal-docs/'+ld.id+'/download',{headers:{'Authorization':'Bearer '+authToken}});if(!resp.ok){alert('Download failed');return}const blob=await resp.blob();window.open(URL.createObjectURL(blob),'_blank')}} style={{padding:"3px 8px",fontSize:9,borderRadius:3,background:"#27272a",color:"#a1a1aa",border:"1px solid #3f3f46",cursor:"pointer"}}>View</button>
             <button onClick={async()=>{if(!confirm('Delete this document?'))return;await apiFetch('/api/submittal-docs/'+ld.id,{method:'DELETE'});apiFetch('/api/submittal-docs').then(r=>setLibrary(r)).catch(()=>{})}} style={{padding:"3px 8px",fontSize:9,borderRadius:3,background:"transparent",color:"#71717a",border:"1px solid #3f3f46",cursor:"pointer"}}>x</button>
           </div>
         </div>)}
