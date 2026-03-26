@@ -258,10 +258,12 @@ Job context: ${jobName}`;
     let sort = 0;
 
     // ── Read cost codes from Quick Reference sheet (or derive from division) ──
-    const divCodes = divisionHint ? pricingTemplates.getCostCodes(divisionHint) : null;
+    // If division is "Package Project", don't use it for cost code lookup — let QR sheet or auto-detection handle it
+    const effectiveDivHint = (divisionHint && divisionHint !== 'Package Project') ? divisionHint : null;
+    const divCodes = effectiveDivHint ? pricingTemplates.getCostCodes(effectiveDivHint) : null;
     const costCodes = {
-      material:  divCodes ? divCodes.material  : '07.46.02',
-      equipment: divCodes ? divCodes.equipment : '07.46.00',
+      material:  divCodes ? divCodes.material  : '07.20.02',  // Default to EIFS (most common), overridden by QR sheet
+      equipment: divCodes ? divCodes.equipment : '07.20.00',
     };
     let costCodesFromQR = false;
     const qrSheet = wb.Sheets['Quick Reference'];
