@@ -1144,6 +1144,36 @@ async function getJobSummary(payload) {
   return plexxisPost('/get_job_summary', payload);
 }
 
+// Resolve a PM display name to Plexxis internal username (required by jobs_upsert project_manager field).
+// Tries to match by last name against /employees endpoint.
+async function resolveEmployeeUsername(displayName) {
+  if (!displayName) return null;
+  try {
+    const employees = await getEmployees();
+    const items = Array.isArray(employees) ? employees : (employees?.items || []);
+    if (items.length === 0) return null;
+    const nameLower = displayName.toLowerCase().trim();
+    // Try exact match on employee_code, then last name match, then partial name match
+    const exact = items.find(e => (e.employee_code || '').toLowerCase() === nameLower);
+    if (exact) return exact.employee_code;
+    const lastNameMatch = items.find(e => {
+      const lastName = (e.last_name || '').toLowerCase();
+      const firstName = (e.first_name || '').toLowerCase();
+      return lastName === nameLower || firstName === nameLower || `${firstName} ${lastName}` === nameLower || `${lastName}, ${firstName}` === nameLower;
+    });
+    if (lastNameMatch) return lastNameMatch.employee_code;
+    // Partial match
+    const partial = items.find(e => {
+      const fullName = `${e.first_name || ''} ${e.last_name || ''}`.toLowerCase();
+      return fullName.includes(nameLower) || nameLower.includes((e.last_name || '').toLowerCase());
+    });
+    if (partial) return partial.employee_code;
+  } catch (e) {
+    console.warn('[Plexxis] Employee username resolution failed:', e.message);
+  }
+  return null;
+}
+
 // Resolve a customer_code (from /jobs) to a customer_id (required by contract_upsert).
 // Falls back to null if no customer endpoint is available.
 async function resolveCustomerId(customerCode) {
@@ -1662,7 +1692,7 @@ module.exports = {
   jobAttachMainContract, contactsUpsert,
   jobCustomInfoUpsert, jobDocRequirementsUpsert,
   jobReferenceDocumentUpload, jobSpecialPricingUpsert,
-  getJobSummary, resolveCustomerId,
+  getJobSummary, resolveCustomerId, resolveEmployeeUsername,
   // AR Functions
   customersUpsert, customerAddressesUpsert,
   // AP Functions
