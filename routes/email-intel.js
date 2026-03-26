@@ -1,0 +1,220 @@
+const express = require('express');
+const router = express.Router();
+
+module.exports = function ({ db, stmts, requireAuth, broadcastToJob }) {
+
+  // ── AI PROCESSING PIPELINE ──
+  async function processInboundEmail(emailId) {
+    const email = stmts.getInboundEmail.get(emailId);
+    if (!email) return;
+
+    const activeJobs = db.prepare(`
+      SELECT id, job_number, name, division, pm, location
+      FROM jobs WHERE status IN ('active','pending')
+    `).all();
+
+    const jobList = activeJobs.map(j =>
+      `${j.job_number || 'N/A'} | ${j.name} | ${j.division} | PM: ${j.pm} | ${j.location || ''}`
+    ).join('\n');
+
+    const Anthropic = require('@anthropic-ai/sdk');
+    const anthropic = new Anthropic();
+
+    const response = await anthropic.messages.create({
+      model: 'claude-sonnet-4-20250514',
+      max_tokens: 2000,
+      messages: [{
+        role: 'user',
+        content: `You are an assistant for Brian Burnette, owner of James River Exteriors (JRE), a specialty exterior subcontractor in Richmond, VA.
+
+Brian received this email:
+
+<email>
+From: ${email.from_addr}
+Subject: ${email.subject}
+Body:
+${email.body_text || '(no body)'}
+</email>
+
+Active JRE jobs:
+<jobs>
+${jobList}
+</jobs>
+
+Analyze this email and return a JSON object:
+
+{
+  "job_number": "best matching job number from the list, or null if no match",
+  "action_needed": true or false,
+  "urgency": "high" or "medium" or "low",
+  "headline": "One-line plain English summary (max 15 words)",
+  "body": "2-3 sentences. What does this mean for JRE? What should Brian do?",
+  "people": ["Names and companies of people involved"],
+  "tags": ["2-3 short category tags"],
+  "source_type": "procore_submittal" or "procore_rfi" or "procore_co" or "gc_email" or "supplier_email" or "other"
+}
+
+Rules:
+- "action_needed" = true ONLY if Brian or his team must DO something
+- "urgency": high = needs response today, medium = this week, low = FYI only
+- Write the headline like a text message, not a corporate memo
+- Match to a job using project names, job numbers, addresses, GC names, or context clues
+- If the email is from Procore, detect the event type from the subject/body
+
+Return ONLY JSON. No markdown.`
+      }],
+    });
+
+    const text = response.content[0].text;
+    const jsonMatch = text.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      stmts.updateEmailProcessed.run({ id: emailId, status: 'error', matched_job_number: null, ai_summary: null, action_needed: 0, urgency: 'low' });
+      return;
+    }
+
+    const summary = JSON.parse(jsonMatch[0]);
+
+    stmts.updateEmailProcessed.run({
+      id: emailId,
+      status: 'processed',
+      matched_job_number: summary.job_number || null,
+      ai_summary: JSON.stringify(summary),
+      action_needed: summary.action_needed ? 1 : 0,
+      urgency: summary.urgency || 'low',
+    });
+
+    // Post to job thread if matched
+    if (summary.job_number) {
+      const job = activeJobs.find(j => j.job_number === summary.job_number);
+      if (job) {
+        const msgResult = stmts.insertMessage.run({
+          job_id: job.id, username: 'ai-intel',
+          message: summary.headline,
+          via: 'email-intel', mentions: '[]',
+          image_url: null, image_caption: null,
+          metadata: JSON.stringify({
+            email_id: emailId,
+            summary: summary,
+            from: email.from_addr,
+            subject: email.subject,
+          }),
+        });
+
+        // Increment unread for all team members
+        const allUsers = stmts.getAllDistinctCommsUsers.all();
+        const incUnread = stmts.incrementUnread;
+        for (const u of allUsers) incUnread.run(job.id, u.username);
+
+        if (broadcastToJob) broadcastToJob(job.id, 'new_message', { message_id: msgResult.lastInsertRowid, via: 'email-intel' });
+      }
+    }
+  }
+
+  // ── MAILGUN INBOUND WEBHOOK ──
+  router.post('/api/email/inbound', express.urlencoded({ extended: false }), async (req, res) => {
+    try {
+      const from = req.body.from || req.body.sender || '';
+      const subject = req.body.subject || '';
+      const bodyText = req.body['stripped-text'] || req.body['body-plain'] || '';
+      const bodyHtml = req.body['body-html'] || '';
+
+      const emailId = stmts.insertInboundEmail.run({
+        from_addr: from, subject, body_text: bodyText, body_html: bodyHtml,
+        source: 'forwarded', procore_event_type: null, status: 'processing',
+      }).lastInsertRowid;
+
+      processInboundEmail(emailId).catch(err => {
+        console.error('Email processing failed:', err);
+        stmts.updateEmailProcessed.run({ id: emailId, status: 'error', matched_job_number: null, ai_summary: null, action_needed: 0, urgency: 'low' });
+      });
+
+      res.json({ success: true, email_id: emailId });
+    } catch (e) {
+      console.error('Email inbound error:', e);
+      res.status(500).json({ error: 'Failed to process email' });
+    }
+  });
+
+  // ── PROCORE WEBHOOK ──
+  router.post('/api/procore/webhook', express.json(), async (req, res) => {
+    try {
+      const event = req.body;
+      const eventType = event.event_type || event.resource_name || 'unknown';
+
+      const emailId = stmts.insertInboundEmail.run({
+        from_addr: 'procore', subject: `${event.resource_name || 'Procore'}: ${eventType}`,
+        body_text: JSON.stringify(event, null, 2), body_html: null,
+        source: 'procore', procore_event_type: eventType, status: 'processing',
+      }).lastInsertRowid;
+
+      processInboundEmail(emailId).catch(err => {
+        console.error('Procore event processing failed:', err);
+        stmts.updateEmailProcessed.run({ id: emailId, status: 'error', matched_job_number: null, ai_summary: null, action_needed: 0, urgency: 'low' });
+      });
+
+      res.json({ ok: true });
+    } catch (e) {
+      console.error('Procore webhook error:', e);
+      res.status(500).json({ error: 'Failed to process event' });
+    }
+  });
+
+  // ── LIST EMAILS ──
+  router.get('/api/emails', requireAuth, (req, res) => {
+    try {
+      const filter = req.query.filter;
+      let emails;
+      if (filter === 'action') emails = stmts.getActionEmails.all();
+      else if (filter === 'fyi') emails = stmts.getFyiEmails.all();
+      else if (filter === 'unmatched') emails = stmts.getUnmatchedEmails.all();
+      else emails = stmts.getProcessedEmails.all();
+
+      res.json({ emails: emails.map(e => ({ ...e, ai_summary: JSON.parse(e.ai_summary || '{}') })) });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to get emails' });
+    }
+  });
+
+  // ── JOB EMAILS ──
+  router.get('/api/jobs/:jobId/emails', requireAuth, (req, res) => {
+    try {
+      const job = stmts.getJobById.get(parseInt(req.params.jobId));
+      if (!job) return res.status(404).json({ error: 'Job not found' });
+      const emails = stmts.getEmailsByJobNumber.all(job.job_number);
+      res.json({ emails: emails.map(e => ({ ...e, ai_summary: JSON.parse(e.ai_summary || '{}') })) });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to get job emails' });
+    }
+  });
+
+  // ── ASSIGN UNMATCHED EMAIL ──
+  router.post('/api/emails/:emailId/assign', requireAuth, async (req, res) => {
+    try {
+      const { job_id } = req.body;
+      const job = stmts.getJobById.get(parseInt(job_id));
+      if (!job) return res.status(404).json({ error: 'Job not found' });
+
+      stmts.updateEmailJobMatch.run(job.job_number, parseInt(req.params.emailId));
+
+      // Post to job thread
+      const email = stmts.getInboundEmail.get(parseInt(req.params.emailId));
+      const summary = JSON.parse(email.ai_summary || '{}');
+      stmts.insertMessage.run({
+        job_id: job.id, username: 'ai-intel',
+        message: summary.headline || email.subject,
+        via: 'email-intel', mentions: '[]', image_url: null, image_caption: null,
+        metadata: JSON.stringify({
+          email_id: email.id, summary, from: email.from_addr, subject: email.subject,
+        }),
+      });
+
+      if (broadcastToJob) broadcastToJob(job.id, 'new_message', { via: 'email-intel' });
+
+      res.json({ success: true });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to assign email' });
+    }
+  });
+
+  return router;
+};

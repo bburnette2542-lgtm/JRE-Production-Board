@@ -110,6 +110,13 @@ app.use(require('./routes/submittal-docs')(deps));
 app.use(require('./routes/submittal-coworker')(deps));
 app.use(require('./routes/change-orders')(deps));
 
+// ── COMMS HUB + EMAIL INTELLIGENCE ──
+const commsModule = require('./routes/comms');
+app.use(commsModule(deps));
+const commsExports = { broadcastToJob: commsModule.broadcastToJob, broadcastToAll: commsModule.broadcastToAll };
+app.use(require('./routes/meetings')({ ...deps, ...commsExports }));
+app.use(require('./routes/email-intel')({ ...deps, broadcastToJob: commsModule.broadcastToJob }));
+
 // ── SPA FALLBACK ──
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
