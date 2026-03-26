@@ -689,13 +689,21 @@ Job context: ${jobName}`;
       } catch (e) {
         console.warn('Branch lookup failed, using default JRE:', e.message);
       }
+      // Resolve PM display name → Plexxis internal username
+      let pmUsername = null;
+      try {
+        pmUsername = await plexxis.resolveEmployeeUsername(job.pm);
+        if (pmUsername) console.log(`[Genesis] PM resolved: "${job.pm}" → "${pmUsername}"`);
+        else console.warn(`[Genesis] Could not resolve PM "${job.pm}" — field will be omitted`);
+      } catch (e) { console.warn('[Genesis] PM resolution failed:', e.message); }
+
       const jobUpsertPayload = {
         job_number:          jobNumber,
         job_name:            job.name,
         job_type:            'Commercial',
         branch_name:         branchCode,
         customer_code:       customerCode,
-        // project_manager intentionally omitted — Plexxis requires exact PM username, not display name
+        project_manager:     pmUsername || undefined,  // Resolved from /employees; omitted if not found
         address1:            intake ? (intake.location || null) : null,
         start_date:          job.start_date || null,
         est_completion_date: job.end_date   || null,
@@ -710,7 +718,54 @@ Job context: ${jobName}`;
         throw new Error('jobs_upsert failed: ' + (jobUpsertResp.error || JSON.stringify(jobUpsertResp)));
       }
 
-      // 2. Create budget header — reuse stored budget_id if already pushed; never create duplicates
+      // 2. Create contract FIRST (Plexxis requires contract before budget attachment)
+      //    Resolve job_id and customer_id, create contract, attach to job, then create budget
+      let contractId = intake?.plexxis_contract_id ? parseInt(intake.plexxis_contract_id) : null;
+      if (!contractId) {
+        try {
+          const customerId = cachedCustomerId || (customerCode ? await plexxis.resolveCustomerId(customerCode) : null);
+          let plexxisJobId = null;
+          try {
+            const plexxisJob = await plexxis.getJobByNumber(jobNumber);
+            if (plexxisJob) plexxisJobId = plexxisJob.job_id;
+          } catch (e) { console.warn('[Genesis] job_id lookup failed:', e.message); }
+          if (!plexxisJobId) throw new Error('Could not resolve Plexxis job_id for contract creation');
+
+          let resolvedCustomerId = customerId;
+          if (!resolvedCustomerId) {
+            const gcName = intake?.gc_name || customerCode || job.name;
+            const custCode = (customerCode || gcName.substring(0, 8)).toUpperCase().replace(/[^A-Z0-9]/g, '');
+            console.log('[Genesis] Customer not found, auto-creating:', gcName, '(code:', custCode, ')');
+            try {
+              await plexxis.customersUpsert({ data: [{ code: custCode, name: gcName }] });
+              resolvedCustomerId = await plexxis.resolveCustomerId(custCode);
+              if (resolvedCustomerId) console.log('[Genesis] Customer auto-created, customer_id:', resolvedCustomerId);
+            } catch (createErr) { console.warn('[Genesis] Auto-create customer failed:', createErr.message); }
+            if (!resolvedCustomerId) throw new Error(`Cannot create contract: no customer match for GC "${gcName}"`);
+          }
+
+          const contractResp = await plexxis.contractUpsert({ data: [{
+            job_id: plexxisJobId, customer_id: resolvedCustomerId,
+            contract_name: `${jobNumber} - ${job.name}`,
+            contract_type: 'FIXED_PRICE', contract_amount: contractValue, status: 'ACTIVE',
+          }] });
+          if (contractResp && (contractResp.success === false || contractResp.success === 'false')) {
+            throw new Error(`contract_upsert failed: ${contractResp.error || JSON.stringify(contractResp)}`);
+          }
+          contractId = contractResp?.contract_id || contractResp?.result?.contract_id || contractResp?.items?.[0]?.contract_id || contractResp?.id;
+          if (contractId) {
+            console.log('[Genesis] Contract created:', contractId);
+            try { await plexxis.jobAttachMainContract({ job_id: plexxisJobId, contract_id: contractId }); console.log('[Genesis] Main contract attached'); } catch (e) { console.warn('[Genesis] Attach failed (non-fatal):', e.message); }
+            try { await plexxis.contractChangeStatus({ contract_id: contractId, status: 'ACTIVE' }); console.log('[Genesis] Contract activated'); } catch (e) { console.warn('[Genesis] Activate failed (non-fatal):', e.message); }
+          }
+        } catch (contractErr) {
+          console.warn('[Genesis] Contract creation failed (non-fatal):', contractErr.message);
+        }
+      } else {
+        console.log('[Genesis] Reusing existing contract_id:', contractId);
+      }
+
+      // 3. Create budget header — reuse stored budget_id if already pushed; never create duplicates
       let budgetId = intake?.plexxis_budget_id ? parseInt(intake.plexxis_budget_id) : null;
       if (!budgetId) {
         const budgetData = await plexxis.plexxisPost('/budget_upsert', {
@@ -773,7 +828,7 @@ Job context: ${jobName}`;
           const isMaterial = expType.toLowerCase() === 'material' ||
                              item.tab === 'MAT' || item.tab === 'Material';
           const isEquip    = expType.toLowerCase() === 'equipment' ||
-                             item.tab === 'EQP' || item.tab === 'EGP' || item.tab === 'EQUIP' || item.tab === 'Equipment';
+                             item.tab === 'EQP' || item.tab === 'EGP' || item.tab === 'EQUIP' || item.tab === 'Equipment' || item.tab === 'Other Costs';
           const isSub      = expType.toLowerCase().includes('sub') ||
                              item.tab === 'SUB' || item.tab === 'Sub Trades';
           const isLab      = expType.toLowerCase() === 'labor' || expType.toLowerCase() === 'labour' ||
@@ -837,10 +892,9 @@ Job context: ${jobName}`;
           if (isEquip) {
             return {
               ...base,
-              tab:       'EQUIP',
-              quantity:  Number(item.qty) > 0 ? Number(item.qty) : 1,
-              unit_cost: Number(item.unit_cost) > 0 ? Number(item.unit_cost) : extCost,
-              uom:       item.cost_uom || item.unit || 'EA',
+              tab:          'Other Costs',
+              expense_type: 'Equipment',
+              cost:         extCost,  // Other Costs uses lump sum 'cost' field, not quantity/unit_cost
             };
           }
 
@@ -913,87 +967,7 @@ Job context: ${jobName}`;
         console.log('[Genesis] Retry budget_details_upsert response:', JSON.stringify(detailsResp));
       }
 
-      // 6. Create contract and attach to job — reuse stored contract_id if already pushed
-      let contractId = intake?.plexxis_contract_id ? parseInt(intake.plexxis_contract_id) : null;
-      if (!contractId) {
-        try {
-          // contract_upsert requires numeric job_id and customer_id — resolve both
-          // Use cached customer_id from initial lookup, fall back to API resolution
-          const customerId = cachedCustomerId || (customerCode ? await plexxis.resolveCustomerId(customerCode) : null);
-          // Look up the Plexxis job_id for the job we just created
-          let plexxisJobId = null;
-          try {
-            const plexxisJob = await plexxis.getJobByNumber(jobNumber);
-            if (plexxisJob) plexxisJobId = plexxisJob.job_id;
-          } catch (e) {
-            console.warn('[Genesis] job_id lookup failed:', e.message);
-          }
-          if (!plexxisJobId) {
-            console.warn('[Genesis] Could not resolve job_id for', jobNumber, '— skipping contract creation');
-            throw new Error('Could not resolve Plexxis job_id for contract creation');
-          }
-
-          if (!customerId) {
-            // Auto-create customer in Plexxis
-            const gcName = intake?.gc_name || customerCode || job.name;
-            const custCode = (customerCode || gcName.substring(0, 8)).toUpperCase().replace(/[^A-Z0-9]/g, '');
-            console.log('[Genesis] Customer not found, auto-creating:', gcName, '(code:', custCode, ')');
-            try {
-              await plexxis.customersUpsert({ data: [{ code: custCode, name: gcName }] });
-              // Retry resolution after creation
-              customerId = await plexxis.resolveCustomerId(custCode);
-              if (customerId) console.log('[Genesis] Customer auto-created, customer_id:', customerId);
-            } catch (createErr) {
-              console.warn('[Genesis] Auto-create customer failed:', createErr.message);
-            }
-            if (!customerId) {
-              throw new Error(`Cannot push to Plexxis: no customer match found for GC "${gcName}". Please set the GC/Owner in Genesis intake.`);
-            }
-          }
-
-          const contractPayload = {
-            job_id:           plexxisJobId,
-            customer_id:      customerId,
-            contract_name:    `${jobNumber} - ${job.name}`,
-            contract_type:    'FIXED_PRICE',
-            contract_amount:  contractValue,
-            status:           'DRAFT',
-          };
-
-          const contractResp = await plexxis.contractUpsert({ data: [contractPayload] });
-          if (contractResp && (contractResp.success === false || contractResp.success === 'false')) {
-            throw new Error(`contract_upsert failed: ${contractResp.error || JSON.stringify(contractResp)}`);
-          }
-          contractId = contractResp?.contract_id
-            || contractResp?.result?.contract_id
-            || contractResp?.items?.[0]?.contract_id
-            || contractResp?.id;
-          if (contractId) {
-            console.log('[Genesis] Contract created:', contractId);
-            // Attach as main contract on the job
-            try {
-              await plexxis.jobAttachMainContract({ job_id: plexxisJobId, contract_id: contractId });
-              console.log('[Genesis] Main contract attached to job', jobNumber);
-            } catch (attachErr) {
-              console.warn('[Genesis] jobAttachMainContract failed (non-fatal):', attachErr.message);
-            }
-            // Activate contract (move from DRAFT to ACTIVE)
-            try {
-              await plexxis.contractChangeStatus({ contract_id: contractId, status: 'ACTIVE' });
-              console.log('[Genesis] Contract activated:', contractId);
-            } catch (activateErr) {
-              console.warn('[Genesis] contractChangeStatus failed (non-fatal):', activateErr.message);
-            }
-          } else {
-            console.warn('[Genesis] contract_upsert returned no contract_id:', JSON.stringify(contractResp));
-          }
-        } catch (contractErr) {
-          // Non-fatal — budget + details already pushed successfully
-          console.warn('[Genesis] Contract creation failed (non-fatal):', contractErr.message);
-        }
-      } else {
-        console.log('[Genesis] Reusing existing contract_id:', contractId);
-      }
+      // Contract already created above (step 2) — contractId is set
 
       stmts.markIntakePushed.run({ plexxis_budget_id: String(budgetId), plexxis_contract_id: contractId != null ? String(contractId) : null, pushed_by: req.user.display_name || 'system', job_id: String(jobId) });
 
