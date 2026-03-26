@@ -529,6 +529,7 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
     ...(drawerPhase<=1?[{id:"setup",label:"Setup"}]:[]),
     {id:"financials",label:"Financials"},
     ...(job.job_track!=='B'?[{id:"materials",label:"Materials"}]:[]),
+    {id:"changeorders",label:"Change Orders"},
     {id:"logistics",label:"Logistics"},
     {id:"contacts",label:"Contacts"},
   ];
@@ -719,6 +720,9 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
 
         {/* ── LOGISTICS TAB (Drawer) ── */}
         {tab==="logistics"&&<LogisticsTab job={job} apiFetch={apiFetch} d={d}/>}
+
+        {/* ── CHANGE ORDERS TAB (Drawer) ── */}
+        {tab==="changeorders"&&<ChangeOrdersTab job={job} apiFetch={apiFetch} d={d}/>}
 
         {/* ── CONTACTS TAB ── */}
         {tab==="contacts"&&<div>
@@ -4002,6 +4006,138 @@ function FinancialsTab({job,apiFetch,fmtD,d}){
 }
 
 // ═══════════════════════════════════════════
+// ═══════════════════════════════════════════
+// CHANGE ORDERS TAB — Dual-sided CO management + Plexxis push
+// ═══════════════════════════════════════════
+function ChangeOrdersTab({job,apiFetch,d}){
+  const[cos,setCos]=useState([]);
+  const[totals,setTotals]=useState({});
+  const[loading,setLoading]=useState(true);
+  const[showForm,setShowForm]=useState(false);
+  const[form,setForm]=useState({description:'',budget_amount:0,charge_amount:0});
+  const[editId,setEditId]=useState(null);
+  const[saving,setSaving]=useState(false);
+  const[pushing,setPushing]=useState(null);
+
+  const load=()=>{setLoading(true);apiFetch('/api/change-orders/'+job.id).then(data=>{setCos(data.change_orders||[]);setTotals(data.totals||{});setLoading(false)}).catch(()=>setLoading(false))};
+  useEffect(load,[job.id]);
+
+  const fmtCur=(v)=>v!=null?'$'+Number(v).toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}):'—';
+
+  const handleCreate=()=>{
+    if(!form.description)return alert('Description required');
+    setSaving(true);
+    apiFetch('/api/change-orders/'+job.id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(form)}).then(()=>{
+      setShowForm(false);setForm({description:'',budget_amount:0,charge_amount:0});load();setSaving(false);
+    }).catch(e=>{alert(e.message);setSaving(false)});
+  };
+
+  const handleEdit=(co)=>{setEditId(co.id);setForm({description:co.description,budget_amount:co.budget_amount||0,charge_amount:co.charge_amount||0})};
+
+  const handleSaveEdit=()=>{
+    setSaving(true);
+    apiFetch('/api/change-orders/'+job.id+'/'+editId,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(form)}).then(()=>{
+      setEditId(null);load();setSaving(false);
+    }).catch(e=>{alert(e.message);setSaving(false)});
+  };
+
+  const handleDelete=(coId)=>{if(!confirm('Delete this change order draft?'))return;apiFetch('/api/change-orders/'+job.id+'/'+coId,{method:'DELETE'}).then(()=>load())};
+
+  const handlePush=(coId)=>{
+    if(!confirm('Push this CO to Plexxis? This will create a contract extra.'))return;
+    setPushing(coId);
+    apiFetch('/api/change-orders/'+job.id+'/'+coId+'/push',{method:'POST'}).then(result=>{
+      if(result.ok)alert('CO pushed to Plexxis (Contract ID: '+result.contract_id+')');
+      else alert(result.error||'Push failed');
+      load();setPushing(null);
+    }).catch(e=>{alert(e.message);setPushing(null)});
+  };
+
+  const markup=(b,c)=>b>0?((c-b)/b*100).toFixed(1)+'%':'—';
+  const inputStyle={padding:'6px 10px',fontSize:12,background:'#27272a',border:'1px solid #3f3f46',borderRadius:4,color:'#e8eaed',width:'100%',boxSizing:'border-box'};
+
+  return<div style={{display:"flex",flexDirection:"column",gap:16}}>
+    <div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:24}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+        <div>
+          <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",margin:0}}>Change Orders</h3>
+          <div style={{fontSize:11,color:"#a1a1aa",marginTop:4}}>Dual-sided: Budget (JRE cost) + Charge (client pays). Push to Plexxis as contract extras.</div>
+        </div>
+        <button onClick={()=>setShowForm(!showForm)} style={{padding:"6px 14px",borderRadius:6,background:d.color,color:"#000",fontSize:11,fontWeight:700,border:"none",cursor:"pointer"}}>{showForm?"Cancel":"+ New CO"}</button>
+      </div>
+
+      {/* Summary bar */}
+      {totals.count>0&&<div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:8,marginBottom:16}}>
+        {[["Count",totals.count,"#a1a1aa"],["Total Budget",totals.budget,"#ffaa00"],["Total Charge",totals.charge,d.color],["Avg Markup",totals.markup_pct!=null?totals.markup_pct.toFixed(1)+"%":"—","#00ff88"]].map(([l,v,c])=><div key={l} style={{padding:10,borderRadius:6,background:"#0f0f10",border:"1px solid #27272a",textAlign:"center"}}>
+          <div style={{fontSize:9,fontWeight:600,color:"#71717a",textTransform:"uppercase",marginBottom:4}}>{l}</div>
+          <div style={{fontSize:16,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:c}}>{typeof v==='number'&&l!=='Count'?fmtCur(v):v}</div>
+        </div>)}
+      </div>}
+
+      {/* New CO form */}
+      {showForm&&<div style={{background:"#0f0f10",border:"1px solid #27272a",borderRadius:8,padding:16,marginBottom:16}}>
+        <div style={{fontSize:13,fontWeight:700,color:"#e8eaed",marginBottom:12}}>New Change Order</div>
+        <div style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr",gap:8,marginBottom:8}}>
+          <div><div style={{fontSize:10,color:"#71717a"}}>Description *</div><input value={form.description} onChange={e=>setForm({...form,description:e.target.value})} placeholder="e.g. Additional EIFS scope — north elevation" style={inputStyle}/></div>
+          <div><div style={{fontSize:10,color:"#71717a"}}>Budget (JRE Cost)</div><input type="number" value={form.budget_amount} onChange={e=>setForm({...form,budget_amount:parseFloat(e.target.value)||0})} style={{...inputStyle,textAlign:"right",fontFamily:"'IBM Plex Mono',monospace"}}/></div>
+          <div><div style={{fontSize:10,color:"#71717a"}}>Charge (Client Pays)</div><input type="number" value={form.charge_amount} onChange={e=>setForm({...form,charge_amount:parseFloat(e.target.value)||0})} style={{...inputStyle,textAlign:"right",fontFamily:"'IBM Plex Mono',monospace"}}/></div>
+        </div>
+        {form.budget_amount>0&&<div style={{fontSize:11,color:"#71717a",marginBottom:8}}>Markup: <span style={{fontWeight:600,color:form.charge_amount>form.budget_amount?"#00ff88":"#ff3366"}}>{markup(form.budget_amount,form.charge_amount)}</span></div>}
+        <button onClick={handleCreate} disabled={saving||!form.description} style={{padding:"6px 14px",borderRadius:4,background:d.color,color:"#000",fontSize:11,fontWeight:700,border:"none",cursor:"pointer"}}>{saving?"Creating...":"Create CO"}</button>
+      </div>}
+
+      {/* CO list */}
+      {loading?<div style={{padding:30,textAlign:"center",color:"#71717a",fontSize:12}}>Loading...</div>:
+      cos.length===0?<div style={{padding:30,textAlign:"center",color:"#52525b",fontSize:12}}>No change orders yet.</div>:
+      <div style={{display:"flex",flexDirection:"column",gap:8}}>
+        {cos.map(co=>{
+          const isDraft=co.status==='draft';
+          const isPushed=co.status==='pushed';
+          const isEditing=editId===co.id;
+          const statusColor=isPushed?"#00ff88":isDraft?"#ffaa00":"#71717a";
+          const statusBg=isPushed?"#0a2615":isDraft?"#2a2006":"#27272a";
+
+          if(isEditing){
+            return<div key={co.id} style={{padding:16,borderRadius:8,border:"1px solid #7c3aed",background:"#1a0a2e22"}}>
+              <div style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr",gap:8,marginBottom:8}}>
+                <div><div style={{fontSize:10,color:"#71717a"}}>Description</div><input value={form.description} onChange={e=>setForm({...form,description:e.target.value})} style={inputStyle}/></div>
+                <div><div style={{fontSize:10,color:"#71717a"}}>Budget</div><input type="number" value={form.budget_amount} onChange={e=>setForm({...form,budget_amount:parseFloat(e.target.value)||0})} style={{...inputStyle,textAlign:"right"}}/></div>
+                <div><div style={{fontSize:10,color:"#71717a"}}>Charge</div><input type="number" value={form.charge_amount} onChange={e=>setForm({...form,charge_amount:parseFloat(e.target.value)||0})} style={{...inputStyle,textAlign:"right"}}/></div>
+              </div>
+              <div style={{display:"flex",gap:6}}>
+                <button onClick={handleSaveEdit} disabled={saving} style={{padding:"4px 10px",fontSize:10,background:"#0a2615",color:"#00ff88",border:"1px solid #166534",borderRadius:4,cursor:"pointer"}}>Save</button>
+                <button onClick={()=>setEditId(null)} style={{padding:"4px 10px",fontSize:10,background:"transparent",color:"#71717a",border:"1px solid #3f3f46",borderRadius:4,cursor:"pointer"}}>Cancel</button>
+              </div>
+            </div>;
+          }
+
+          return<div key={co.id||co.plexxis_contract_id} style={{padding:16,borderRadius:8,border:"1px solid #27272a",background:"#0f0f10"}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
+              <div style={{display:"flex",alignItems:"center",gap:8}}>
+                {co.co_number&&<span style={{fontSize:11,fontWeight:700,color:"#71717a"}}>CO #{co.co_number}</span>}
+                <span style={{fontSize:13,fontWeight:600,color:"#e8eaed"}}>{co.description}</span>
+              </div>
+              <span style={{fontSize:9,fontWeight:700,padding:"3px 8px",borderRadius:4,background:statusBg,color:statusColor,textTransform:"uppercase"}}>{co.status}</span>
+            </div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:12,marginBottom:8}}>
+              <div><div style={{fontSize:9,color:"#71717a",textTransform:"uppercase"}}>Budget (JRE Cost)</div><div style={{fontSize:14,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#ffaa00"}}>{fmtCur(co.budget_amount)}</div></div>
+              <div><div style={{fontSize:9,color:"#71717a",textTransform:"uppercase"}}>Charge (Client)</div><div style={{fontSize:14,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:d.color}}>{fmtCur(co.charge_amount)}</div></div>
+              <div><div style={{fontSize:9,color:"#71717a",textTransform:"uppercase"}}>Markup</div><div style={{fontSize:14,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:(co.charge_amount||0)>(co.budget_amount||0)?"#00ff88":"#ff3366"}}>{markup(co.budget_amount,co.charge_amount)}</div></div>
+            </div>
+            {isDraft&&<div style={{display:"flex",gap:6}}>
+              <button onClick={()=>handleEdit(co)} style={{padding:"4px 10px",fontSize:10,background:"transparent",color:"#a1a1aa",border:"1px solid #3f3f46",borderRadius:4,cursor:"pointer"}}>Edit</button>
+              <button onClick={()=>handlePush(co.id)} disabled={pushing===co.id} style={{padding:"4px 10px",fontSize:10,background:"#0a1628",color:"#00d4ff",border:"1px solid #1e3a5f",borderRadius:4,cursor:"pointer"}}>{pushing===co.id?"Pushing...":"Push to Plexxis"}</button>
+              <button onClick={()=>handleDelete(co.id)} style={{padding:"4px 10px",fontSize:10,background:"transparent",color:"#71717a",border:"1px solid #3f3f46",borderRadius:4,cursor:"pointer"}}>Delete</button>
+            </div>}
+            {isPushed&&co.plexxis_contract_id&&<div style={{fontSize:10,color:"#52525b",marginTop:4}}>Plexxis Contract ID: {co.plexxis_contract_id}</div>}
+          </div>;
+        })}
+      </div>}
+    </div>
+  </div>;
+}
+
+// ═══════════════════════════════════════════
 // LOGISTICS TAB — Deliveries, Lay Down Map, Scaffolding, Equipment
 // ═══════════════════════════════════════════
 function LogisticsTab({job,apiFetch,d}){
@@ -5575,6 +5711,7 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
     ...(phase<=1?[{id:"setup",label:"Setup",icon:"✓"}]:[]),
     {id:"materials",label:"Materials",icon:"◧"},
     {id:"submittals",label:"Submittals",icon:"◎"},
+    {id:"changeorders",label:"Change Orders",icon:"±"},
     {id:"logistics",label:"Logistics",icon:"▶"},
     {id:"financials",label:"Financials",icon:"$"},
     {id:"admin",label:"Project Admin",icon:"☰"},
@@ -5731,7 +5868,10 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
 
       {tab==="materials"&&<MaterialsTab job={job} apiFetch={apiFetch} fmtD={fmtD} d={d}/>}
 
-      {/* ── LOGISTICS TAB (Phase III) ── */}
+      {/* ── CHANGE ORDERS TAB ── */}
+      {tab==="changeorders"&&<ChangeOrdersTab job={job} apiFetch={apiFetch} d={d}/>}
+
+      {/* ── LOGISTICS TAB ── */}
       {tab==="logistics"&&<LogisticsTab job={job} apiFetch={apiFetch} d={d}/>}
 
       {tab==="genesis"&&<div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:24}}>

@@ -777,6 +777,30 @@ db.exec(`
   );
 `);
 
+// ═══════════════════════════════════════════
+// CHANGE ORDERS — Dual-sided (budget + charge) CO drafts
+// ═══════════════════════════════════════════
+db.exec(`
+  CREATE TABLE IF NOT EXISTS change_orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    co_number INTEGER,
+    description TEXT NOT NULL,
+    budget_amount REAL DEFAULT 0,
+    charge_amount REAL DEFAULT 0,
+    markup_pct REAL,
+    detail_lines TEXT,
+    status TEXT DEFAULT 'draft',
+    plexxis_contract_id INTEGER,
+    pushed_at TEXT,
+    created_by TEXT,
+    approved_by TEXT,
+    approved_at TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+`);
+
 const stmts = {
   getUserByUsername: db.prepare('SELECT * FROM users WHERE username = ?'),
   getUserById: db.prepare('SELECT id, username, display_name, role FROM users WHERE id = ?'),
@@ -1177,6 +1201,16 @@ const stmts = {
   getCoworkerTask: db.prepare('SELECT * FROM coworker_tasks WHERE id = ?'),
   getCoworkerTasksByPackage: db.prepare('SELECT * FROM coworker_tasks WHERE package_id = ? ORDER BY dispatched_at DESC'),
   updateCoworkerTask: db.prepare(`UPDATE coworker_tasks SET status=@status, urls_found=@urls_found, ai_response=@ai_response, error=@error, completed_at=@completed_at WHERE id=@id`),
+
+  // ═══ CHANGE ORDERS ═══
+  insertCO: db.prepare(`INSERT INTO change_orders (job_id, co_number, description, budget_amount, charge_amount, markup_pct, detail_lines, status, created_by)
+    VALUES (@job_id, @co_number, @description, @budget_amount, @charge_amount, @markup_pct, @detail_lines, @status, @created_by)`),
+  getCOsByJob: db.prepare('SELECT * FROM change_orders WHERE job_id = ? ORDER BY co_number, id'),
+  getCO: db.prepare('SELECT * FROM change_orders WHERE id = ?'),
+  updateCO: db.prepare(`UPDATE change_orders SET description=@description, budget_amount=@budget_amount, charge_amount=@charge_amount, markup_pct=@markup_pct, detail_lines=@detail_lines, status=@status, approved_by=@approved_by, approved_at=@approved_at, updated_at=datetime('now') WHERE id=@id`),
+  deleteCO: db.prepare('DELETE FROM change_orders WHERE id = ?'),
+  updateCOPushed: db.prepare(`UPDATE change_orders SET status='pushed', plexxis_contract_id=@plexxis_contract_id, pushed_at=datetime('now'), updated_at=datetime('now') WHERE id=@id`),
+  getNextCONumber: db.prepare('SELECT COALESCE(MAX(co_number), 0) + 1 as next_num FROM change_orders WHERE job_id = ?'),
 
 };
 
