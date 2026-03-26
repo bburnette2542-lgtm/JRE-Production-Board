@@ -531,6 +531,7 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
     ...(job.job_track!=='B'?[{id:"materials",label:"Materials"}]:[]),
     {id:"changeorders",label:"Change Orders"},
     {id:"logistics",label:"Logistics"},
+    {id:"comms",label:"Comms"},
     {id:"contacts",label:"Contacts"},
   ];
 
@@ -753,6 +754,9 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
           </div>:
           <div style={{padding:12,textAlign:"center",color:"#a1a1aa",fontSize:12}}>No GC contact info — upload a contract in Genesis to populate</div>}
         </div>}
+
+        {/* ── COMMS TAB ── */}
+        {tab==="comms"&&<CommsTab job={job} apiFetch={apiFetch} user={user} d={d}/>}
       </div>
 
       {/* Footer actions */}
@@ -768,7 +772,7 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
 }
 
 // ── Job Card ──
-function JobCard({job,onToggle,canEdit,refData,viewMode}){
+function JobCard({job,onToggle,canEdit,refData,viewMode,unreadCount}){
   const d=DIVISIONS[job.division]||{color:"#a1a1aa",bg:"#18181b"};
   const isPkg=job.division==="Package Project";
   const scopes=job.scopes||[];
@@ -803,6 +807,7 @@ function JobCard({job,onToggle,canEdit,refData,viewMode}){
       </div>
       {/* Material pipeline badge — hidden on status board */}
       {viewMode!=='board'&&job.material_status&&job.material_status!=='not_started'&&(()=>{const ms=MAT_STAGES[job.material_status]||MAT_STAGES.not_started;return<div style={{marginBottom:6}}><span style={{fontSize:12,fontWeight:700,padding:"2px 7px",borderRadius:4,backgroundColor:ms.bg,color:ms.color,textTransform:"uppercase",letterSpacing:"0.04em",border:`1px solid ${ms.color}33`}}>MAT: {ms.short}</span></div>})()}
+      {unreadCount>0&&<div style={{marginBottom:6}}><span style={{fontSize:12,fontWeight:700,padding:"2px 8px",borderRadius:10,backgroundColor:"#2a1215",color:"#ff3366"}}>{unreadCount} unread</span></div>}
       {job.next_milestone&&!isPkg&&(
         <div style={{fontSize:12,padding:"5px 8px",borderRadius:5,backgroundColor:"#27272a",border:"1px solid #27272a",color:"#a1a1aa",display:"flex",alignItems:"center",gap:4}}>
           <span style={{color:"#ffaa00",fontSize:12}}>→</span>{job.next_milestone}
@@ -4428,6 +4433,266 @@ function LogisticsTab({job,apiFetch,d}){
 }
 
 // ═══════════════════════════════════════════
+// COMMS TAB — Job thread, meeting recaps, email intel
+// ═══════════════════════════════════════════
+function CommsTab({job,apiFetch,user,d}){
+  const[subTab,setSubTab]=useState("thread");
+  const[messages,setMessages]=useState([]);
+  const[recaps,setRecaps]=useState([]);
+  const[newMsg,setNewMsg]=useState("");
+  const[sending,setSending]=useState(false);
+  const[teamMembers,setTeamMembers]=useState([]);
+  const[showMention,setShowMention]=useState(false);
+  const[mentionFilter,setMentionFilter]=useState("");
+  const[meetings,setMeetings]=useState([]);
+  const[uploadingAudio,setUploadingAudio]=useState(false);
+  const[meetingChannel,setMeetingChannel]=useState("production");
+  const[expandedRecap,setExpandedRecap]=useState(null);
+  const msgEndRef=useRef(null);
+
+  const loadMessages=()=>apiFetch("/api/jobs/"+job.id+"/messages").then(r=>r.json()).then(d=>setMessages(d.messages||[])).catch(()=>{});
+  const loadRecaps=()=>apiFetch("/api/jobs/"+job.id+"/recaps").then(r=>r.json()).then(d=>setRecaps(d.recaps||[])).catch(()=>{});
+  const loadTeam=()=>apiFetch("/api/team-phones").then(r=>r.json()).then(d=>setTeamMembers(d.team||[])).catch(()=>{});
+  const loadMeetings=()=>apiFetch("/api/meetings").then(r=>r.json()).then(d=>setMeetings(d.meetings||[])).catch(()=>{});
+
+  useEffect(()=>{loadMessages();loadRecaps();loadTeam();loadMeetings()},[job.id]);
+  useEffect(()=>{if(msgEndRef.current)msgEndRef.current.scrollIntoView({behavior:"smooth"})},[messages]);
+
+  const sendMessage=async()=>{
+    if(!newMsg.trim()||sending)return;
+    setSending(true);
+    try{
+      await apiFetch("/api/jobs/"+job.id+"/messages",{method:"POST",body:JSON.stringify({message:newMsg})});
+      setNewMsg("");loadMessages();
+    }catch(e){alert("Failed: "+e.message)}
+    setSending(false);
+  };
+
+  const handleKeyDown=(e)=>{
+    if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();sendMessage()}
+    if(e.key==="@"){setShowMention(true);setMentionFilter("")}
+  };
+
+  const insertMention=(username)=>{
+    setNewMsg(prev=>prev+"@"+username+" ");
+    setShowMention(false);
+  };
+
+  const handleAudioUpload=async(e)=>{
+    const file=e.target.files[0];
+    if(!file)return;
+    setUploadingAudio(true);
+    try{
+      const fd=new FormData();
+      fd.append("audio",file);
+      fd.append("channel",meetingChannel);
+      fd.append("title",meetingChannel.charAt(0).toUpperCase()+meetingChannel.slice(1)+" Meeting");
+      fd.append("date",new Date().toISOString().split("T")[0]);
+      const r=await fetch("/api/meetings/upload",{method:"POST",headers:{Authorization:"Bearer "+localStorage.getItem("token")},body:fd});
+      const data=await r.json();
+      if(data.success)alert("Meeting uploaded. Processing will take a few minutes.");
+      else alert("Upload failed");
+      loadMeetings();
+    }catch(err){alert("Upload error: "+err.message)}
+    setUploadingAudio(false);
+  };
+
+  const fmtTime=(ts)=>{
+    if(!ts)return"";
+    const d=new Date(ts+"Z");
+    const now=new Date();
+    const diffMs=now-d;
+    if(diffMs<60000)return"just now";
+    if(diffMs<3600000)return Math.floor(diffMs/60000)+"m ago";
+    if(diffMs<86400000)return Math.floor(diffMs/3600000)+"h ago";
+    return d.toLocaleDateString("en-US",{month:"short",day:"numeric"});
+  };
+
+  const URGENCY_COLORS={high:{bg:"#7f1d1d",color:"#ff3366"},medium:{bg:"#78350f",color:"#f59e0b"},low:{bg:"#1a2332",color:"#a1a1aa"}};
+  const VIA_LABELS={board:"Board",sms:"SMS",mms:"MMS",system:"System","email-intel":"Email Intel"};
+  const VIA_COLORS={board:"#3b82f6",sms:"#22c55e",mms:"#a855f7",system:"#52525b","email-intel":"#f59e0b"};
+  const CHANNEL_COLORS={production:"#3b82f6",estimating:"#f59e0b",accounting:"#22c55e"};
+
+  return(<div>
+    {/* Sub-tab bar */}
+    <div style={{display:"flex",gap:4,marginBottom:12}}>
+      {["thread","recaps","meetings"].map(t=><button key={t} onClick={()=>setSubTab(t)} style={{padding:"6px 14px",borderRadius:6,border:"none",background:subTab===t?"#2563eb":"transparent",color:subTab===t?"#fff":"#a1a1aa",fontSize:12,fontWeight:600,cursor:"pointer",textTransform:"capitalize"}}>{t==="thread"?"Thread ("+messages.length+")":t==="recaps"?"Recaps ("+recaps.length+")":"Meetings"}</button>)}
+    </div>
+
+    {/* ── THREAD SUB-TAB ── */}
+    {subTab==="thread"&&<div>
+      {/* Message list */}
+      <div style={{maxHeight:420,overflowY:"auto",marginBottom:12,display:"flex",flexDirection:"column",gap:6}}>
+        {messages.length===0&&<div style={{padding:24,textAlign:"center",color:"#52525b",fontSize:13}}>No messages yet. Start the conversation.</div>}
+        {messages.map(m=>{
+          const isMe=m.username===user.username;
+          const isSys=m.via==="system";
+          const isIntel=m.via==="email-intel";
+          const meta=isIntel&&m.metadata?JSON.parse(m.metadata):{};
+          const summary=meta.summary||{};
+          const urg=URGENCY_COLORS[summary.urgency]||URGENCY_COLORS.low;
+
+          if(isSys)return(<div key={m.id} style={{textAlign:"center",padding:"4px 8px"}}>
+            <span style={{fontSize:11,color:"#52525b",fontStyle:"italic"}}>{m.message} · {fmtTime(m.created_at)}</span>
+          </div>);
+
+          if(isIntel)return(<div key={m.id} style={{padding:"10px 12px",borderRadius:8,border:"1px solid #3f3f46",backgroundColor:"#1a1a2e",marginBottom:4}}>
+            <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:6}}>
+              <span style={{fontSize:10,fontWeight:700,padding:"2px 6px",borderRadius:4,backgroundColor:urg.bg,color:urg.color,textTransform:"uppercase"}}>{summary.urgency||"low"}</span>
+              {summary.action_needed&&<span style={{fontSize:10,fontWeight:700,padding:"2px 6px",borderRadius:4,backgroundColor:"#7f1d1d",color:"#ff3366"}}>ACTION</span>}
+              <span style={{fontSize:10,fontWeight:600,padding:"2px 6px",borderRadius:4,backgroundColor:"#1e3a5f",color:"#f59e0b"}}>{VIA_LABELS[m.via]}</span>
+              <span style={{flex:1}}/>
+              <span style={{fontSize:10,color:"#52525b"}}>{fmtTime(m.created_at)}</span>
+            </div>
+            <div style={{fontSize:13,fontWeight:700,color:"#e4e4e7",marginBottom:4}}>{summary.headline||m.message}</div>
+            {summary.body&&<div style={{fontSize:12,color:"#a1a1aa",marginBottom:6,lineHeight:"1.4"}}>{summary.body}</div>}
+            <div style={{display:"flex",gap:4,flexWrap:"wrap"}}>
+              {(summary.tags||[]).map((tag,i)=><span key={i} style={{fontSize:10,padding:"2px 6px",borderRadius:4,backgroundColor:"#27272a",color:"#a1a1aa"}}>{tag}</span>)}
+              {meta.from&&<span style={{fontSize:10,color:"#52525b"}}>from: {meta.from}</span>}
+            </div>
+          </div>);
+
+          return(<div key={m.id} style={{display:"flex",justifyContent:isMe?"flex-end":"flex-start"}}>
+            <div style={{maxWidth:"80%",padding:"8px 12px",borderRadius:12,backgroundColor:isMe?"#1e3a5f":"#27272a",borderBottomRightRadius:isMe?4:12,borderBottomLeftRadius:isMe?12:4}}>
+              {!isMe&&<div style={{fontSize:10,fontWeight:700,color:d.color||"#a1a1aa",marginBottom:2}}>{m.username}
+                <span style={{fontWeight:400,color:VIA_COLORS[m.via]||"#52525b",marginLeft:6,fontSize:9}}>{VIA_LABELS[m.via]||m.via}</span>
+              </div>}
+              {m.image_url&&<img src={m.image_url} alt="photo" style={{maxWidth:"100%",borderRadius:6,marginBottom:4}} onError={e=>{e.target.style.display="none"}}/>}
+              {m.message&&<div style={{fontSize:13,color:"#e4e4e7",lineHeight:"1.4",whiteSpace:"pre-wrap"}}>{m.message}</div>}
+              <div style={{fontSize:10,color:"#52525b",marginTop:2,textAlign:isMe?"right":"left"}}>{fmtTime(m.created_at)}
+                {m.read_by&&<span style={{marginLeft:4}} title={"Read by: "+m.read_by}>✓</span>}
+              </div>
+            </div>
+          </div>);
+        })}
+        <div ref={msgEndRef}/>
+      </div>
+
+      {/* Mention autocomplete */}
+      {showMention&&<div style={{padding:4,border:"1px solid #3f3f46",borderRadius:6,backgroundColor:"#27272a",marginBottom:4}}>
+        {teamMembers.filter(t=>!mentionFilter||t.username.includes(mentionFilter)||t.display_name.toLowerCase().includes(mentionFilter.toLowerCase())).map(t=><div key={t.username} onClick={()=>insertMention(t.username)} style={{padding:"4px 8px",cursor:"pointer",fontSize:12,borderRadius:4,color:"#d4d4d8"}} onMouseEnter={e=>e.target.style.backgroundColor="#3f3f46"} onMouseLeave={e=>e.target.style.backgroundColor="transparent"}>
+          <strong>@{t.username}</strong> <span style={{color:"#a1a1aa"}}>{t.display_name}</span>
+          {t.sms_enabled?<span style={{color:"#22c55e",fontSize:10,marginLeft:4}}>SMS</span>:null}
+        </div>)}
+        <div style={{fontSize:10,color:"#52525b",padding:"2px 8px"}}>Click to mention · SMS will be sent if enabled</div>
+      </div>}
+
+      {/* Message input */}
+      <div style={{display:"flex",gap:8,alignItems:"flex-end"}}>
+        <textarea value={newMsg} onChange={e=>{setNewMsg(e.target.value);if(e.target.value.endsWith("@")){setShowMention(true);setMentionFilter("")}else{setShowMention(false)}}} onKeyDown={handleKeyDown} placeholder="Type a message... (@mention to SMS)" rows={2} style={{flex:1,padding:"8px 12px",borderRadius:8,border:"1px solid #3f3f46",background:"#09090b",color:"#e4e4e7",fontSize:13,resize:"none",fontFamily:"inherit"}}/>
+        <button onClick={sendMessage} disabled={sending||!newMsg.trim()} style={{padding:"8px 16px",borderRadius:8,border:"none",background:sending?"#27272a":"#2563eb",color:"#fff",fontSize:12,fontWeight:600,cursor:sending?"not-allowed":"pointer",height:38}}>
+          {sending?"...":"Send"}
+        </button>
+      </div>
+    </div>}
+
+    {/* ── RECAPS SUB-TAB ── */}
+    {subTab==="recaps"&&<div>
+      {recaps.length===0&&<div style={{padding:24,textAlign:"center",color:"#52525b",fontSize:13}}>No meeting recaps for this job yet.</div>}
+      {recaps.map(r=>{
+        const isExpanded=expandedRecap===r.id;
+        const sections=r.custom_sections?JSON.parse(r.custom_sections):{};
+        const chColor=CHANNEL_COLORS[r.channel]||"#a1a1aa";
+        return(<div key={r.id} style={{padding:"10px 12px",borderRadius:8,border:"1px solid #27272a",marginBottom:8,cursor:"pointer"}} onClick={()=>setExpandedRecap(isExpanded?null:r.id)}>
+          <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:isExpanded?8:0}}>
+            <span style={{fontSize:10,fontWeight:700,padding:"2px 6px",borderRadius:4,backgroundColor:chColor+"22",color:chColor,textTransform:"uppercase"}}>{r.channel}</span>
+            <span style={{fontSize:12,fontWeight:600,color:"#e4e4e7"}}>{r.title}</span>
+            <span style={{flex:1}}/>
+            <span style={{fontSize:11,color:"#a1a1aa"}}>{r.meeting_date}</span>
+            <span style={{fontSize:11,color:"#52525b"}}>{isExpanded?"▼":"▶"}</span>
+          </div>
+          {isExpanded&&<div style={{marginTop:8,display:"flex",flexDirection:"column",gap:8}}>
+            {r.speakers&&JSON.parse(r.speakers).length>0&&<div>
+              <div style={{fontSize:10,fontWeight:700,color:"#a1a1aa",marginBottom:2}}>SPEAKERS</div>
+              <div style={{fontSize:12,color:"#d4d4d8"}}>{JSON.parse(r.speakers).join(", ")}</div>
+            </div>}
+            {r.time_range&&<div>
+              <div style={{fontSize:10,fontWeight:700,color:"#a1a1aa",marginBottom:2}}>TIME</div>
+              <div style={{fontSize:12,color:"#d4d4d8"}}>{r.time_range}</div>
+            </div>}
+            {r.status_update&&<div>
+              <div style={{fontSize:10,fontWeight:700,color:"#a1a1aa",marginBottom:2}}>STATUS UPDATE</div>
+              <div style={{fontSize:12,color:"#d4d4d8",lineHeight:"1.4"}}>{r.status_update}</div>
+            </div>}
+            {r.key_decisions&&<div>
+              <div style={{fontSize:10,fontWeight:700,color:"#a1a1aa",marginBottom:2}}>KEY DECISIONS</div>
+              <div style={{fontSize:12,color:"#d4d4d8",lineHeight:"1.4"}}>{r.key_decisions}</div>
+            </div>}
+            {r.issues_risks&&<div>
+              <div style={{fontSize:10,fontWeight:700,color:"#ff3366",marginBottom:2}}>ISSUES / RISKS</div>
+              <div style={{fontSize:12,color:"#d4d4d8",lineHeight:"1.4"}}>{r.issues_risks}</div>
+            </div>}
+            {r.owner_direction&&<div>
+              <div style={{fontSize:10,fontWeight:700,color:"#f59e0b",marginBottom:2}}>OWNER DIRECTION</div>
+              <div style={{fontSize:12,color:"#d4d4d8",lineHeight:"1.4"}}>{r.owner_direction}</div>
+            </div>}
+            {/* Channel-specific sections */}
+            {sections.bid_status&&<div>
+              <div style={{fontSize:10,fontWeight:700,color:"#a1a1aa",marginBottom:2}}>BID STATUS</div>
+              <div style={{fontSize:12,color:"#d4d4d8",lineHeight:"1.4"}}>{sections.bid_status}</div>
+            </div>}
+            {sections.pricing_discussion&&<div>
+              <div style={{fontSize:10,fontWeight:700,color:"#a1a1aa",marginBottom:2}}>PRICING</div>
+              <div style={{fontSize:12,color:"#d4d4d8",lineHeight:"1.4"}}>{sections.pricing_discussion}</div>
+            </div>}
+            {sections.ar_status&&<div>
+              <div style={{fontSize:10,fontWeight:700,color:"#a1a1aa",marginBottom:2}}>AR STATUS</div>
+              <div style={{fontSize:12,color:"#d4d4d8",lineHeight:"1.4"}}>{sections.ar_status}</div>
+            </div>}
+            {sections.collection_actions&&<div>
+              <div style={{fontSize:10,fontWeight:700,color:"#22c55e",marginBottom:2}}>COLLECTION ACTIONS</div>
+              <div style={{fontSize:12,color:"#d4d4d8",lineHeight:"1.4"}}>{sections.collection_actions}</div>
+            </div>}
+            <div style={{fontSize:10,color:"#52525b"}}>Confidence: {Math.round((r.confidence||0.95)*100)}%</div>
+          </div>}
+        </div>);
+      })}
+    </div>}
+
+    {/* ── MEETINGS SUB-TAB ── */}
+    {subTab==="meetings"&&<div>
+      {/* Upload meeting audio */}
+      <div style={{padding:"12px 14px",borderRadius:8,border:"1px solid #27272a",backgroundColor:"#27272a",marginBottom:12}}>
+        <div style={{fontSize:12,fontWeight:700,color:"#e4e4e7",marginBottom:8}}>Upload Meeting Recording</div>
+        <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+          <select value={meetingChannel} onChange={e=>setMeetingChannel(e.target.value)} style={{padding:"6px 10px",borderRadius:6,border:"1px solid #3f3f46",background:"#09090b",color:"#e4e4e7",fontSize:12}}>
+            <option value="production">Production (Tue)</option>
+            <option value="estimating">Estimating (Wed)</option>
+            <option value="accounting">Accounting (Thu)</option>
+          </select>
+          <label style={{padding:"6px 12px",borderRadius:6,border:"1px solid #2563eb",background:"#1e3a5f",color:"#00d4ff",fontSize:12,fontWeight:600,cursor:uploadingAudio?"not-allowed":"pointer"}}>
+            {uploadingAudio?"Uploading...":"Choose Audio File"}
+            <input type="file" accept="audio/*,.mp3,.m4a,.wav,.webm,.ogg" onChange={handleAudioUpload} style={{display:"none"}} disabled={uploadingAudio}/>
+          </label>
+        </div>
+        <div style={{fontSize:10,color:"#52525b",marginTop:6}}>Supports .mp3, .m4a, .wav, .webm · Max 200MB · Requires OPENAI_API_KEY</div>
+      </div>
+
+      {/* Meeting history */}
+      <div style={{fontSize:12,fontWeight:700,color:"#a1a1aa",textTransform:"uppercase",marginBottom:8}}>Recent Meetings</div>
+      {meetings.length===0&&<div style={{padding:16,textAlign:"center",color:"#52525b",fontSize:12}}>No meetings uploaded yet.</div>}
+      {meetings.map(mt=>{
+        const chColor=CHANNEL_COLORS[mt.channel]||"#a1a1aa";
+        const STATUS_LABEL={uploading:"Uploading...",transcribing:"Transcribing...",processing:"AI Processing...",generating:"Generating Recaps...",complete:"Complete",error:"Error"};
+        const STATUS_COLOR={uploading:"#f59e0b",transcribing:"#3b82f6",processing:"#a855f7",generating:"#a855f7",complete:"#22c55e",error:"#ff3366"};
+        return(<div key={mt.id} style={{padding:"10px 12px",borderRadius:8,border:"1px solid #27272a",marginBottom:6}}>
+          <div style={{display:"flex",alignItems:"center",gap:6}}>
+            <span style={{fontSize:10,fontWeight:700,padding:"2px 6px",borderRadius:4,backgroundColor:chColor+"22",color:chColor,textTransform:"uppercase"}}>{mt.channel}</span>
+            <span style={{fontSize:12,fontWeight:600,color:"#e4e4e7",flex:1}}>{mt.title}</span>
+            <span style={{fontSize:11,color:"#a1a1aa"}}>{mt.meeting_date}</span>
+          </div>
+          <div style={{display:"flex",alignItems:"center",gap:6,marginTop:4}}>
+            <span style={{fontSize:10,fontWeight:600,color:STATUS_COLOR[mt.status]||"#a1a1aa"}}>{STATUS_LABEL[mt.status]||mt.status}</span>
+            {mt.status==="complete"&&<span style={{fontSize:10,color:"#52525b"}}>{mt.jobs_found} job{mt.jobs_found!==1?"s":""} found</span>}
+            {mt.duration_sec&&<span style={{fontSize:10,color:"#52525b"}}>{Math.round(mt.duration_sec/60)}min</span>}
+          </div>
+        </div>);
+      })}
+    </div>}
+  </div>);
+}
+
+// ═══════════════════════════════════════════
 // MATERIALS TAB — Pipeline, confirmation, Temp PO
 // ═══════════════════════════════════════════
 // ═══════════════════════════════════════════
@@ -5720,6 +5985,7 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
     {id:"submittals",label:"Submittals",icon:"◎"},
     {id:"changeorders",label:"Change Orders",icon:"±"},
     {id:"logistics",label:"Logistics",icon:"▶"},
+    {id:"comms",label:"Comms",icon:"◈"},
     {id:"financials",label:"Financials",icon:"$"},
     {id:"admin",label:"Project Admin",icon:"☰"},
     {id:"history",label:"History",icon:"↻"},
@@ -5880,6 +6146,11 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
 
       {/* ── LOGISTICS TAB ── */}
       {tab==="logistics"&&<LogisticsTab job={job} apiFetch={apiFetch} d={d}/>}
+
+      {/* ── COMMS TAB ── */}
+      {tab==="comms"&&<div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:24}}>
+        <CommsTab job={job} apiFetch={apiFetch} user={user} d={d}/>
+      </div>}
 
       {tab==="genesis"&&<div style={{background:"#18181b",borderRadius:10,border:"1px solid #27272a",padding:24}}>
         <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",marginBottom:16}}>Genesis Onboarding</h3>
@@ -6288,7 +6559,29 @@ function Dashboard(){
   const[showCreateModal,setShowCreateModal]=useState(false);const[loading,setLoading]=useState(true);
   const[portalInitialTab,setPortalInitialTab]=useState(null);
 
-  useEffect(()=>{Promise.all([apiFetch('/api/jobs'),apiFetch('/api/reference')]).then(([j,r])=>{setJobs(j);setRefData(r);setLoading(false)}).catch(e=>{console.error(e);setLoading(false)})},[apiFetch]);
+  const[unreadCounts,setUnreadCounts]=useState({});
+
+  // Load unread counts
+  const loadUnreadCounts=useCallback(()=>{
+    apiFetch('/api/unread-counts').then(d=>{
+      const m={};(d.counts||[]).forEach(c=>{m[c.job_id]=c.count});setUnreadCounts(m);
+    }).catch(()=>{});
+  },[apiFetch]);
+
+  useEffect(()=>{Promise.all([apiFetch('/api/jobs'),apiFetch('/api/reference')]).then(([j,r])=>{setJobs(j);setRefData(r);setLoading(false);loadUnreadCounts()}).catch(e=>{console.error(e);setLoading(false)})},[apiFetch]);
+
+  // SSE connection for real-time updates
+  useEffect(()=>{
+    const token=localStorage.getItem('token');
+    if(!token)return;
+    const es=new EventSource('/api/sse/messages?token='+token);
+    es.addEventListener('new_message',()=>{loadUnreadCounts()});
+    es.addEventListener('read_receipt',()=>{loadUnreadCounts()});
+    es.addEventListener('meeting_status',()=>{});
+    es.onerror=()=>{};
+    return()=>es.close();
+  },[loadUnreadCounts]);
+
   const refreshJobs=useCallback(async()=>{
     const newJobs=await apiFetch('/api/jobs');
     setJobs(newJobs);
@@ -6407,7 +6700,7 @@ function Dashboard(){
       {view==="board"&&<div style={{display:"grid",gridTemplateColumns:mob?"1fr":"repeat(2,1fr)",gap:mob?12:18,alignItems:"start"}}>
         {BOARD_COLUMNS.map((statuses,ci)=>{const primary=STATUS_CFG[statuses[0]];const colJobs=statuses.flatMap(s=>byStatus[s]||[]);const colLabel=statuses.length>1?statuses.map(s=>STATUS_CFG[s].label).join(" / "):primary.label;
           return<div key={ci}><div style={{display:"flex",alignItems:"center",gap:8,marginBottom:14,padding:"12px 16px",backgroundColor:primary.bg,borderRadius:10,border:`1px solid ${primary.border}`,boxShadow:`0 0 12px ${primary.color}15, inset 0 1px 0 ${primary.color}10`}}><span style={{fontSize:15}}>{primary.icon}</span><span style={{fontSize:13,fontWeight:700,color:primary.color,fontFamily:"'Orbitron',sans-serif",letterSpacing:"0.06em",textShadow:`0 0 8px ${primary.color}44`}}>{colLabel}</span><span style={{marginLeft:"auto",fontSize:18,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:primary.color,textShadow:`0 0 10px ${primary.color}44`}}>{colJobs.length}</span></div>
-            <div style={{display:"flex",flexDirection:"column",gap:8}}>{colJobs.map(j=><JobCard key={j.id} job={j} onToggle={()=>setDrawerJob(j)} canEdit={canEditJob(j)} refData={refData} viewMode="board"/>)}{!colJobs.length&&<div style={{padding:20,textAlign:"center",fontSize:12,color:"#a1a1aa",fontStyle:"italic"}}>No jobs</div>}</div></div>})}
+            <div style={{display:"flex",flexDirection:"column",gap:8}}>{colJobs.map(j=><JobCard key={j.id} job={j} onToggle={()=>setDrawerJob(j)} canEdit={canEditJob(j)} refData={refData} viewMode="board" unreadCount={unreadCounts[j.id]||0}/>)}{!colJobs.length&&<div style={{padding:20,textAlign:"center",fontSize:12,color:"#a1a1aa",fontStyle:"italic"}}>No jobs</div>}</div></div>})}
       </div>}
 
       {view==="calendar"&&<CalendarView jobs={filtered} calMode={calMode} setCalMode={setCalMode}/>}

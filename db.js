@@ -390,6 +390,24 @@ addCol('jobs','setup_overrides','TEXT');           // JSON: {"budget_uploaded":t
 addCol('jobs','sov_config_status',"TEXT DEFAULT 'not_started'");  // not_started | in_progress | complete | pushed
 addCol('jobs','plexxis_setup_status','TEXT');      // JSON tracking what succeeded in Plexxis push
 
+// Ensure product_specs exists before migrating columns (full schema — must match the later CREATE TABLE IF NOT EXISTS)
+db.exec(`CREATE TABLE IF NOT EXISTS product_specs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  worksheet_item_id INTEGER,
+  generic_description TEXT NOT NULL DEFAULT '',
+  brand TEXT,
+  product_name TEXT,
+  product_notes TEXT,
+  spec_status TEXT DEFAULT 'unspecified',
+  specified_by TEXT,
+  specified_at TEXT,
+  sort_order INTEGER DEFAULT 0,
+  vendor TEXT,
+  pm_notes TEXT,
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now'))
+)`);
 // Logistics: product_specs vendor/notes additions
 addCol('product_specs','vendor','TEXT');            // vendor for this material line
 addCol('product_specs','pm_notes','TEXT');          // flexible PM comment box — AI reads this for submittal data
@@ -398,7 +416,7 @@ addCol('product_specs','pm_notes','TEXT');          // flexible PM comment box �
 // Check if UNIQUE constraint exists by checking if vendor_name column is missing (migration marker)
 {
   const cols = db.prepare('PRAGMA table_info(temp_purchase_orders)').all();
-  if (!cols.find(c => c.name === 'vendor_name')) {
+  if (cols.length > 0 && !cols.find(c => c.name === 'vendor_name')) {
     console.log('  Migrating temp_purchase_orders: removing UNIQUE(job_id), adding vendor_name/scope_group...');
     db.exec(`
       CREATE TABLE IF NOT EXISTS temp_purchase_orders_new (
@@ -424,9 +442,10 @@ addCol('product_specs','pm_notes','TEXT');          // flexible PM comment box �
     console.log('  Migration complete: temp_purchase_orders now supports multi-PO per job');
   }
 }
-addCol('temp_po_items','product_spec_id','INTEGER');  // links back to product_specs
-addCol('temp_po_items','pm_notes','TEXT');             // PM notes copied from product_specs
-addCol('temp_po_items','vendor','TEXT');               // vendor copied from product_specs
+// Guard: temp_po_items may not exist yet on fresh DB
+try{addCol('temp_po_items','product_spec_id','INTEGER')}catch(e){}  // links back to product_specs
+try{addCol('temp_po_items','pm_notes','TEXT')}catch(e){}             // PM notes copied from product_specs
+try{addCol('temp_po_items','vendor','TEXT')}catch(e){}               // vendor copied from product_specs
 
 // Migrate old status values to new scheme
 db.exec(`UPDATE jobs SET status = 'demobilized' WHERE status = 'demobilizing'`);
@@ -527,6 +546,8 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS temp_purchase_orders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    vendor_name TEXT,
+    scope_group TEXT,
     status TEXT DEFAULT 'draft',
     total REAL DEFAULT 0,
     confirm_deadline TEXT,
@@ -535,14 +556,14 @@ db.exec(`
     pushed_to_plexxis INTEGER DEFAULT 0,
     plexxis_po_id TEXT,
     created_at TEXT DEFAULT (datetime('now')),
-    updated_at TEXT DEFAULT (datetime('now')),
-    UNIQUE(job_id)
+    updated_at TEXT DEFAULT (datetime('now'))
   );
 
   CREATE TABLE IF NOT EXISTS temp_po_items (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     temp_po_id INTEGER NOT NULL REFERENCES temp_purchase_orders(id) ON DELETE CASCADE,
     worksheet_item_id INTEGER,
+    product_spec_id INTEGER,
     description TEXT NOT NULL,
     resolved_product TEXT,
     resolved_manufacturer TEXT,
@@ -551,6 +572,8 @@ db.exec(`
     unit_cost REAL,
     extended_cost REAL,
     cost_code TEXT,
+    vendor TEXT,
+    pm_notes TEXT,
     created_at TEXT DEFAULT (datetime('now'))
   );
 
@@ -798,6 +821,113 @@ db.exec(`
     approved_at TEXT,
     created_at TEXT DEFAULT (datetime('now')),
     updated_at TEXT DEFAULT (datetime('now'))
+  );
+`);
+
+// ═══════════════════════════════════════════
+// COMMS HUB + EMAIL INTELLIGENCE TABLES
+// ═══════════════════════════════════════════
+
+db.exec(`
+  -- Team phone/SMS directory
+  CREATE TABLE IF NOT EXISTS team_phones (
+    username     TEXT PRIMARY KEY,
+    display_name TEXT NOT NULL,
+    phone        TEXT NOT NULL UNIQUE,
+    role         TEXT DEFAULT 'pm',
+    sms_enabled  INTEGER DEFAULT 1
+  );
+
+  -- Job messages (the thread)
+  CREATE TABLE IF NOT EXISTS job_messages (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id        INTEGER NOT NULL,
+    username      TEXT NOT NULL,
+    message       TEXT,
+    via           TEXT DEFAULT 'board',
+    mentions      TEXT DEFAULT '[]',
+    image_url     TEXT,
+    image_caption TEXT,
+    metadata      TEXT,
+    created_at    TEXT DEFAULT (datetime('now')),
+    FOREIGN KEY (job_id) REFERENCES jobs(id)
+  );
+
+  -- Read receipts
+  CREATE TABLE IF NOT EXISTS message_reads (
+    message_id  INTEGER NOT NULL,
+    username    TEXT NOT NULL,
+    read_at     TEXT DEFAULT (datetime('now')),
+    PRIMARY KEY (message_id, username),
+    FOREIGN KEY (message_id) REFERENCES job_messages(id)
+  );
+
+  -- SMS context tracker (maps phone → active job for reply routing)
+  CREATE TABLE IF NOT EXISTS sms_context (
+    phone       TEXT PRIMARY KEY,
+    job_id      INTEGER NOT NULL,
+    job_ids     TEXT DEFAULT '[]',
+    message_id  INTEGER,
+    updated_at  TEXT DEFAULT (datetime('now'))
+  );
+
+  -- Unread counts cache (denormalized for fast badge rendering)
+  CREATE TABLE IF NOT EXISTS unread_counts (
+    job_id      INTEGER NOT NULL,
+    username    TEXT NOT NULL,
+    count       INTEGER DEFAULT 0,
+    PRIMARY KEY (job_id, username)
+  );
+
+  -- Meeting records
+  CREATE TABLE IF NOT EXISTS meetings (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    channel      TEXT NOT NULL DEFAULT 'production',
+    title        TEXT NOT NULL,
+    meeting_date TEXT NOT NULL,
+    duration_sec INTEGER,
+    audio_path   TEXT,
+    transcript   TEXT,
+    status       TEXT DEFAULT 'uploading',
+    jobs_found   INTEGER DEFAULT 0,
+    attendees    TEXT DEFAULT '[]',
+    created_at   TEXT DEFAULT (datetime('now'))
+  );
+
+  -- Per-job meeting recap documents
+  CREATE TABLE IF NOT EXISTS meeting_recaps (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    meeting_id      INTEGER NOT NULL,
+    job_id          INTEGER NOT NULL,
+    job_number      TEXT,
+    speakers        TEXT DEFAULT '[]',
+    time_range      TEXT,
+    status_update   TEXT,
+    key_decisions   TEXT,
+    issues_risks    TEXT,
+    owner_direction TEXT,
+    custom_sections TEXT DEFAULT '[]',
+    confidence      REAL DEFAULT 0.95,
+    created_at      TEXT DEFAULT (datetime('now')),
+    FOREIGN KEY (meeting_id) REFERENCES meetings(id),
+    FOREIGN KEY (job_id) REFERENCES jobs(id)
+  );
+
+  -- Inbound emails (raw storage + AI results)
+  CREATE TABLE IF NOT EXISTS inbound_emails (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    from_addr          TEXT,
+    subject            TEXT,
+    body_text          TEXT,
+    body_html          TEXT,
+    source             TEXT DEFAULT 'forwarded',
+    procore_event_type TEXT,
+    matched_job_number TEXT,
+    ai_summary         TEXT,
+    action_needed      INTEGER DEFAULT 0,
+    urgency            TEXT DEFAULT 'low',
+    status             TEXT DEFAULT 'pending',
+    created_at         TEXT DEFAULT (datetime('now'))
   );
 `);
 
@@ -1211,6 +1341,58 @@ const stmts = {
   deleteCO: db.prepare('DELETE FROM change_orders WHERE id = ?'),
   updateCOPushed: db.prepare(`UPDATE change_orders SET status='pushed', plexxis_contract_id=@plexxis_contract_id, pushed_at=datetime('now'), updated_at=datetime('now') WHERE id=@id`),
   getNextCONumber: db.prepare('SELECT COALESCE(MAX(co_number), 0) + 1 as next_num FROM change_orders WHERE job_id = ?'),
+
+  // ═══ COMMS HUB ═══
+  getJobMessages: db.prepare(`SELECT m.*, GROUP_CONCAT(mr.username) as read_by
+    FROM job_messages m LEFT JOIN message_reads mr ON mr.message_id = m.id
+    WHERE m.job_id = ? GROUP BY m.id ORDER BY m.created_at ASC`),
+  insertMessage: db.prepare(`INSERT INTO job_messages (job_id, username, message, via, mentions, image_url, image_caption, metadata)
+    VALUES (@job_id, @username, @message, @via, @mentions, @image_url, @image_caption, @metadata)`),
+  markRead: db.prepare('INSERT OR IGNORE INTO message_reads (message_id, username) VALUES (?, ?)'),
+  getUnreadMessages: db.prepare(`SELECT id FROM job_messages WHERE job_id = ? AND id NOT IN (SELECT message_id FROM message_reads WHERE username = ?)`),
+  resetUnread: db.prepare('INSERT OR REPLACE INTO unread_counts (job_id, username, count) VALUES (?, ?, 0)'),
+  incrementUnread: db.prepare(`INSERT INTO unread_counts (job_id, username, count) VALUES (?, ?, 1) ON CONFLICT(job_id, username) DO UPDATE SET count = count + 1`),
+  getUnreadCounts: db.prepare('SELECT job_id, count FROM unread_counts WHERE username = ? AND count > 0'),
+  getMessageById: db.prepare('SELECT * FROM job_messages WHERE id = ?'),
+
+  // ═══ TEAM PHONES ═══
+  getTeamMember: db.prepare('SELECT * FROM team_phones WHERE username = ?'),
+  getTeamMemberByPhone: db.prepare('SELECT * FROM team_phones WHERE phone = ?'),
+  getAllTeamPhones: db.prepare('SELECT * FROM team_phones ORDER BY display_name'),
+  upsertTeamPhone: db.prepare(`INSERT INTO team_phones (username, display_name, phone, role, sms_enabled) VALUES (@username, @display_name, @phone, @role, @sms_enabled)
+    ON CONFLICT(username) DO UPDATE SET display_name=@display_name, phone=@phone, role=@role, sms_enabled=@sms_enabled`),
+
+  // ═══ SMS CONTEXT ═══
+  getSmsContext: db.prepare('SELECT * FROM sms_context WHERE phone = ?'),
+  upsertSmsContext: db.prepare(`INSERT INTO sms_context (phone, job_id, job_ids, message_id, updated_at) VALUES (@phone, @job_id, @job_ids, @message_id, datetime('now'))
+    ON CONFLICT(phone) DO UPDATE SET job_id=@job_id, job_ids=@job_ids, message_id=@message_id, updated_at=datetime('now')`),
+
+  // ═══ MEETINGS ═══
+  insertMeeting: db.prepare(`INSERT INTO meetings (channel, title, meeting_date, audio_path, status, attendees) VALUES (@channel, @title, @meeting_date, @audio_path, @status, @attendees)`),
+  getMeetings: db.prepare('SELECT * FROM meetings ORDER BY meeting_date DESC'),
+  getMeetingById: db.prepare('SELECT * FROM meetings WHERE id = ?'),
+  updateMeetingStatus: db.prepare('UPDATE meetings SET status = ? WHERE id = ?'),
+  updateMeetingTranscript: db.prepare('UPDATE meetings SET transcript = ?, duration_sec = ? WHERE id = ?'),
+  updateMeetingComplete: db.prepare('UPDATE meetings SET status = ?, jobs_found = ? WHERE id = ?'),
+
+  // ═══ MEETING RECAPS ═══
+  insertRecap: db.prepare(`INSERT INTO meeting_recaps (meeting_id, job_id, job_number, speakers, time_range, status_update, key_decisions, issues_risks, owner_direction, custom_sections, confidence)
+    VALUES (@meeting_id, @job_id, @job_number, @speakers, @time_range, @status_update, @key_decisions, @issues_risks, @owner_direction, @custom_sections, @confidence)`),
+  getRecapsByMeeting: db.prepare(`SELECT mr.*, j.name as job_name, j.division, j.pm FROM meeting_recaps mr JOIN jobs j ON j.id = mr.job_id WHERE mr.meeting_id = ? ORDER BY mr.job_number`),
+  getRecapsByJob: db.prepare(`SELECT mr.*, m.meeting_date, m.title, m.channel FROM meeting_recaps mr JOIN meetings m ON m.id = mr.meeting_id WHERE mr.job_id = ? ORDER BY m.meeting_date DESC`),
+
+  // ═══ EMAIL INTELLIGENCE ═══
+  insertInboundEmail: db.prepare(`INSERT INTO inbound_emails (from_addr, subject, body_text, body_html, source, procore_event_type, status)
+    VALUES (@from_addr, @subject, @body_text, @body_html, @source, @procore_event_type, @status)`),
+  getInboundEmail: db.prepare('SELECT * FROM inbound_emails WHERE id = ?'),
+  updateEmailProcessed: db.prepare(`UPDATE inbound_emails SET status=@status, matched_job_number=@matched_job_number, ai_summary=@ai_summary, action_needed=@action_needed, urgency=@urgency WHERE id=@id`),
+  getProcessedEmails: db.prepare(`SELECT * FROM inbound_emails WHERE status = 'processed' ORDER BY created_at DESC LIMIT 50`),
+  getActionEmails: db.prepare(`SELECT * FROM inbound_emails WHERE status = 'processed' AND action_needed = 1 ORDER BY created_at DESC LIMIT 50`),
+  getFyiEmails: db.prepare(`SELECT * FROM inbound_emails WHERE status = 'processed' AND action_needed = 0 ORDER BY created_at DESC LIMIT 50`),
+  getUnmatchedEmails: db.prepare(`SELECT * FROM inbound_emails WHERE matched_job_number IS NULL AND status = 'processed' ORDER BY created_at DESC LIMIT 50`),
+  getEmailsByJobNumber: db.prepare(`SELECT * FROM inbound_emails WHERE matched_job_number = ? AND status = 'processed' ORDER BY created_at DESC`),
+  updateEmailJobMatch: db.prepare('UPDATE inbound_emails SET matched_job_number = ? WHERE id = ?'),
+  getAllDistinctCommsUsers: db.prepare('SELECT DISTINCT username FROM team_phones'),
 
 };
 
