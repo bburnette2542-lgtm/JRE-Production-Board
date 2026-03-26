@@ -358,7 +358,7 @@ Job context: ${jobName}`;
           source: 'Equipment Calc', category: 'Equipment', description,
           qty, unit, unit_cost: unitCost,
           extended_cost: extended, cost_with_tax: extended,
-          cost_code: costCodes.equipment, tab: 'EQUIP', expense_type: 'Equipment',
+          cost_code: costCodes.equipment, tab: 'Other Costs', expense_type: 'Equipment',
           cost_uom: unit || null, labor_hours: null,
           plexxis_item_code: null, item_dimension: null, subsection: null,
           sort_order: sort++,
@@ -466,7 +466,7 @@ Job context: ${jobName}`;
             source: 'Pricing Summary', category: 'Equipment', description: label,
             qty: 1, unit: 'LS', unit_cost: amt,
             extended_cost: amt, cost_with_tax: amt,
-            cost_code: eqpCode, tab: 'EQUIP', expense_type: 'Equipment',
+            cost_code: eqpCode, tab: 'Other Costs', expense_type: 'Equipment',
             cost_uom: null, labor_hours: null,
             plexxis_item_code: null, item_dimension: null, subsection: null,
             sort_order: sort++,
@@ -678,16 +678,17 @@ Job context: ${jobName}`;
         const gcLabel = intake?.gc_name ? ` for GC "${intake.gc_name}"` : '';
         throw new Error(`Cannot push to Plexxis: no customer match found${gcLabel}. Please set the GC/Owner in Genesis intake.`);
       }
-      // Look up the default branch from Plexxis (hardcoded 'GENERAL' doesn't match)
-      let branchCode = null;
+      // Use JRE as the default branch — validate against Plexxis branch list
+      let branchCode = 'JRE';
       try {
         const branches = await plexxis.getBranches();
         const items = Array.isArray(branches) ? branches : (branches?.items || []);
-        if (items.length > 0) branchCode = items[0].name || items[0].code;
+        // Find JRE branch, fall back to first branch if JRE not found
+        const jreBranch = items.find(b => (b.name || b.code || '').toUpperCase().includes('JRE'));
+        branchCode = jreBranch ? (jreBranch.name || jreBranch.code) : (items[0]?.name || items[0]?.code || 'JRE');
       } catch (e) {
-        console.warn('Branch lookup failed:', e.message);
+        console.warn('Branch lookup failed, using default JRE:', e.message);
       }
-      if (!branchCode) throw new Error('Cannot push to Plexxis: no branch found in Plexxis system');
       const jobUpsertPayload = {
         job_number:          jobNumber,
         job_name:            job.name,
@@ -719,6 +720,9 @@ Job context: ${jobName}`;
           reference_date:    today,
           original_estimate: contractValue,
         });
+        if (budgetData && (budgetData.success === false || budgetData.success === 'false')) {
+          throw new Error(`budget_upsert failed: ${budgetData.error || JSON.stringify(budgetData)}`);
+        }
         budgetId = budgetData?.budget_id || budgetData?.items?.[0]?.budget_id || budgetData?.id;
         if (!budgetId) throw new Error(`Budget upsert returned no budget_id: ${JSON.stringify(budgetData)}`);
         console.log('[Genesis] New budget created:', budgetId);
@@ -841,12 +845,13 @@ Job context: ${jobName}`;
           }
 
           if (isLab) {
-            // In-house labor — include labor_hours for Plexxis L-type lines
+            // In-house labor — include activity_code (required by Plexxis for LAB lines)
             const line = {
               ...base,
-              tab:       'LAB',
-              quantity:  Number(item.qty) > 0 ? Number(item.qty) : 1,
-              unit_cost: Number(item.unit_cost) > 0 ? Number(item.unit_cost) : extCost,
+              tab:           'LAB',
+              activity_code: item.cost_code,
+              quantity:      Number(item.qty) > 0 ? Number(item.qty) : 1,
+              unit_cost:     Number(item.unit_cost) > 0 ? Number(item.unit_cost) : extCost,
             };
             if (item.labor_hours) line.labor_hours = Number(item.labor_hours);
             return line;
@@ -869,7 +874,7 @@ Job context: ${jobName}`;
         const codes = pricingTemplates.getCostCodes(job.division || 'EIFS/Stucco');
         lines = [
           { budget_id: budgetId, cost_code: codes.material,  description: 'Material',  tab: 'MAT',   expense_type: 'Material',     quantity: 1, unit_cost: Math.round(cv * 0.44) },
-          { budget_id: budgetId, cost_code: codes.equipment, description: 'Equipment', tab: 'EQUIP', expense_type: 'Equipment',    quantity: 1, unit_cost: Math.round(cv * 0.05) },
+          { budget_id: budgetId, cost_code: codes.equipment, description: 'Equipment', tab: 'Other Costs', expense_type: 'Equipment',    quantity: 1, unit_cost: Math.round(cv * 0.05) },
           { budget_id: budgetId, cost_code: codes.labor,     description: 'S&T Labor', tab: 'SUB',   expense_type: 'Sub-Contract', quantity: 1, unit_cost: Math.round(cv * 0.32) },
         ];
       }
@@ -956,6 +961,9 @@ Job context: ${jobName}`;
           };
 
           const contractResp = await plexxis.contractUpsert({ data: [contractPayload] });
+          if (contractResp && (contractResp.success === false || contractResp.success === 'false')) {
+            throw new Error(`contract_upsert failed: ${contractResp.error || JSON.stringify(contractResp)}`);
+          }
           contractId = contractResp?.contract_id
             || contractResp?.result?.contract_id
             || contractResp?.items?.[0]?.contract_id

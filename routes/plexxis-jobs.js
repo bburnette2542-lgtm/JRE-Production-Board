@@ -91,7 +91,7 @@ module.exports = function({ db, stmts, safeError, requireAuth, getPlexxis, initG
     const job_track = plexxis.detectTrackFromJobType(job_type || 'Commercial');
 
     try {
-      // 1 ── Generate job number (T&M gets 526T-XXX format)
+      // 1 ── Generate job number (526-XXX format)
       const job_number = await plexxis.getNextJobNumber(prefix, isTM);
 
       // 2 ── Create job in Plexxis — look up default branch dynamically

@@ -1492,11 +1492,10 @@ async function glEntryDetailsUpsert(payload) {
 }
 
 // Generate the next sequential job number for a given trade prefix
-// Standard format: {prefix}{YY}-{NNN}  e.g.  526-001
-// T&M format:      {prefix}{YY}T-{NNN} e.g.  526T-001
+// Format: {prefix}{YY}-{NNN}  e.g.  526-001
 async function getNextJobNumber(prefix, isTM = false) {
   const yy = String(new Date().getFullYear()).slice(-2);
-  const base = isTM ? `${prefix}${yy}T` : `${prefix}${yy}`;
+  const base = `${prefix}${yy}`;
 
   // Fetch all jobs whose number starts with this base
   const jobs = await plexxisFetch('/jobs', {
