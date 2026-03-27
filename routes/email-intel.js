@@ -1,5 +1,7 @@
 const express = require('express');
 const router = express.Router();
+const multer = require('multer');
+const mailgunUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
 
 module.exports = function ({ db, stmts, requireAuth, broadcastToJob }) {
 
@@ -66,13 +68,17 @@ Return ONLY JSON. No markdown.`
     });
 
     const text = response.content[0].text;
+    console.log('[EMAIL-INTEL] Claude response for email', emailId, ':', text.substring(0, 200));
+
     const jsonMatch = text.match(/\{[\s\S]*\}/);
     if (!jsonMatch) {
+      console.error('[EMAIL-INTEL] No JSON found in Claude response for email', emailId);
       stmts.updateEmailProcessed.run({ id: emailId, status: 'error', matched_job_number: null, ai_summary: null, action_needed: 0, urgency: 'low' });
       return;
     }
 
     const summary = JSON.parse(jsonMatch[0]);
+    console.log('[EMAIL-INTEL] Parsed summary for email', emailId, '— job:', summary.job_number, 'urgency:', summary.urgency, 'action:', summary.action_needed);
 
     stmts.updateEmailProcessed.run({
       id: emailId,
@@ -86,6 +92,7 @@ Return ONLY JSON. No markdown.`
     // Post to job thread if matched
     if (summary.job_number) {
       const job = activeJobs.find(j => j.job_number === summary.job_number);
+      console.log('[EMAIL-INTEL] Job match for email', emailId, '— job_number:', summary.job_number, 'found:', !!job);
       if (job) {
         const msgResult = stmts.insertMessage.run({
           job_id: job.id, username: 'ai-intel',
@@ -111,26 +118,38 @@ Return ONLY JSON. No markdown.`
   }
 
   // ── MAILGUN INBOUND WEBHOOK ──
-  router.post('/api/email/inbound', express.urlencoded({ extended: false }), async (req, res) => {
+  // Mailgun sends multipart/form-data — must use multer, not express.urlencoded
+  router.post('/api/email/inbound', mailgunUpload.any(), express.urlencoded({ extended: false }), async (req, res) => {
     try {
       const from = req.body.from || req.body.sender || '';
       const subject = req.body.subject || '';
       const bodyText = req.body['stripped-text'] || req.body['body-plain'] || '';
       const bodyHtml = req.body['body-html'] || '';
 
+      console.log('[EMAIL-INTEL] Inbound email received:', { from, subject, bodyLength: bodyText.length, contentType: req.headers['content-type'] });
+
+      if (!from && !subject && !bodyText) {
+        console.warn('[EMAIL-INTEL] Empty payload — content-type may not be parsed. Headers:', req.headers['content-type']);
+        return res.status(400).json({ error: 'Empty email payload' });
+      }
+
       const emailId = stmts.insertInboundEmail.run({
         from_addr: from, subject, body_text: bodyText, body_html: bodyHtml,
         source: 'forwarded', procore_event_type: null, status: 'processing',
       }).lastInsertRowid;
 
-      processInboundEmail(emailId).catch(err => {
-        console.error('Email processing failed:', err);
+      console.log('[EMAIL-INTEL] Stored email id:', emailId, '— starting AI processing');
+
+      processInboundEmail(emailId).then(() => {
+        console.log('[EMAIL-INTEL] Processing complete for email:', emailId);
+      }).catch(err => {
+        console.error('[EMAIL-INTEL] Processing failed for email:', emailId, err);
         stmts.updateEmailProcessed.run({ id: emailId, status: 'error', matched_job_number: null, ai_summary: null, action_needed: 0, urgency: 'low' });
       });
 
       res.json({ success: true, email_id: emailId });
     } catch (e) {
-      console.error('Email inbound error:', e);
+      console.error('[EMAIL-INTEL] Inbound error:', e);
       res.status(500).json({ error: 'Failed to process email' });
     }
   });
