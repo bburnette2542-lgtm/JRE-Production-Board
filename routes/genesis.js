@@ -675,10 +675,21 @@ Job context: ${jobName}`;
           console.warn('Customer lookup failed (non-fatal):', e.message);
         }
       }
-      // customer_code is required by Plexxis for job insert — fail early if not resolved
+      // customer_code is required by Plexxis for job insert — auto-create if not found
+      if (!customerCode && gcName) {
+        console.log('[Genesis] No customer match for "' + gcName + '" — auto-creating in Plexxis');
+        try {
+          const custCode = gcName.replace(/[^A-Za-z0-9]/g, '').substring(0, 20).toUpperCase();
+          await plexxis.customersUpsert({ data: [{ code: custCode, name: gcName }] });
+          customerCode = custCode;
+          console.log('[Genesis] Auto-created customer:', custCode, '→', gcName);
+        } catch (createErr) {
+          console.error('[Genesis] Customer auto-create failed:', createErr.message);
+        }
+      }
       if (!customerCode) {
-        const gcLabel = intake?.gc_name ? ` for GC "${intake.gc_name}"` : '';
-        throw new Error(`Cannot push to Plexxis: no customer match found${gcLabel}. Please set the GC/Owner in Genesis intake.`);
+        const gcLabel = intake ? ' for GC "' + (intake.gc_name || '') + '"' : '';
+        throw new Error('Cannot push to Plexxis: no customer match found' + gcLabel + '. Please set the GC/Owner in Genesis intake.');
       }
       // Use JRE as the default branch — validate against Plexxis branch list
       let branchCode = 'JRE';
