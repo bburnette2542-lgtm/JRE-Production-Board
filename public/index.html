@@ -4450,10 +4450,10 @@ function CommsTab({job,apiFetch,user,d}){
   const[expandedRecap,setExpandedRecap]=useState(null);
   const msgEndRef=useRef(null);
 
-  const loadMessages=()=>apiFetch("/api/jobs/"+job.id+"/messages").then(r=>r.json()).then(d=>setMessages(d.messages||[])).catch(()=>{});
-  const loadRecaps=()=>apiFetch("/api/jobs/"+job.id+"/recaps").then(r=>r.json()).then(d=>setRecaps(d.recaps||[])).catch(()=>{});
-  const loadTeam=()=>apiFetch("/api/team-phones").then(r=>r.json()).then(d=>setTeamMembers(d.team||[])).catch(()=>{});
-  const loadMeetings=()=>apiFetch("/api/meetings").then(r=>r.json()).then(d=>setMeetings(d.meetings||[])).catch(()=>{});
+  const loadMessages=()=>apiFetch("/api/jobs/"+job.id+"/messages").then(d=>setMessages(d.messages||[])).catch(()=>{});
+  const loadRecaps=()=>apiFetch("/api/jobs/"+job.id+"/recaps").then(d=>setRecaps(d.recaps||[])).catch(()=>{});
+  const loadTeam=()=>apiFetch("/api/team-phones").then(d=>setTeamMembers(d.team||[])).catch(()=>{});
+  const loadMeetings=()=>apiFetch("/api/meetings").then(d=>setMeetings(d.meetings||[])).catch(()=>{});
 
   useEffect(()=>{loadMessages();loadRecaps();loadTeam();loadMeetings()},[job.id]);
   useEffect(()=>{if(msgEndRef.current)msgEndRef.current.scrollIntoView({behavior:"smooth"})},[messages]);
