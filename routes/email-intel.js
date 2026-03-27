@@ -160,20 +160,26 @@ Return ONLY JSON. No markdown.`
       const event = req.body;
       const eventType = event.event_type || event.resource_name || 'unknown';
 
+      console.log('[PROCORE] Webhook received:', eventType, JSON.stringify(event).substring(0, 200));
+
       const emailId = stmts.insertInboundEmail.run({
         from_addr: 'procore', subject: `${event.resource_name || 'Procore'}: ${eventType}`,
         body_text: JSON.stringify(event, null, 2), body_html: null,
         source: 'procore', procore_event_type: eventType, status: 'processing',
       }).lastInsertRowid;
 
-      processInboundEmail(emailId).catch(err => {
-        console.error('Procore event processing failed:', err);
+      console.log('[PROCORE] Stored event id:', emailId, '— starting AI processing');
+
+      processInboundEmail(emailId).then(() => {
+        console.log('[PROCORE] Processing complete for event:', emailId);
+      }).catch(err => {
+        console.error('[PROCORE] Processing failed for event:', emailId, err);
         stmts.updateEmailProcessed.run({ id: emailId, status: 'error', matched_job_number: null, ai_summary: null, action_needed: 0, urgency: 'low' });
       });
 
       res.json({ ok: true });
     } catch (e) {
-      console.error('Procore webhook error:', e);
+      console.error('[PROCORE] Webhook error:', e);
       res.status(500).json({ error: 'Failed to process event' });
     }
   });
