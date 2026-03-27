@@ -290,6 +290,29 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin }) {
         }
       }
 
+      // ── BILLING COMMAND: "bill 325-016 100%" or "bill 325-016" ──
+      const billMatch = bodyText.trim().match(/^bill\s+(\d{3}-\d{3})(?:\s+(\d+)%?)?$/i);
+      if (billMatch) {
+        const jobNumber = billMatch[1];
+        const pct = billMatch[2] ? parseInt(billMatch[2]) : 100;
+        const job = stmts.getJobByNumber ? stmts.getJobByNumber.get(jobNumber) : null;
+        if (job) {
+          stmts.insertBillingRequest.run({
+            job_id: job.id, job_number: job.job_number, job_name: job.name,
+            requested_by: member.display_name || member.username,
+            via: 'sms', amount_type: 'percent', amount_value: pct,
+            notes: bodyText.trim(),
+          });
+          console.log('[BILLING-SMS] Request from', member.username, 'for', jobNumber, 'at', pct + '%');
+          try { broadcastToAll('billing_request', { job_number: jobNumber, requested_by: member.display_name }); } catch(e) {}
+          res.type('text/xml').send(`<Response><Message>Billing request created for ${jobNumber} at ${pct}%. Brian will see it.</Message></Response>`);
+          return;
+        } else {
+          res.type('text/xml').send(`<Response><Message>Job ${jobNumber} not found. Check the number and try again.</Message></Response>`);
+          return;
+        }
+      }
+
       // Handle MMS photo
       let imageUrl = null;
       if (numMedia > 0 && req.body.MediaUrl0) {

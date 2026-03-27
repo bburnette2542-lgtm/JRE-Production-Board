@@ -825,6 +825,28 @@ db.exec(`
 `);
 
 // ═══════════════════════════════════════════
+// BILLING ACTION QUEUE
+// ═══════════════════════════════════════════
+db.exec(`
+  CREATE TABLE IF NOT EXISTS billing_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id),
+    job_number TEXT,
+    job_name TEXT,
+    requested_by TEXT NOT NULL,
+    via TEXT DEFAULT 'board',
+    amount_type TEXT DEFAULT 'percent',
+    amount_value REAL DEFAULT 100,
+    notes TEXT,
+    status TEXT DEFAULT 'pending',
+    approved_by TEXT,
+    approved_at TEXT,
+    billing_cycle_id INTEGER,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+`);
+
+// ═══════════════════════════════════════════
 // COMMS HUB + EMAIL INTELLIGENCE TABLES
 // ═══════════════════════════════════════════
 
@@ -1359,6 +1381,18 @@ const stmts = {
   deleteCO: db.prepare('DELETE FROM change_orders WHERE id = ?'),
   updateCOPushed: db.prepare(`UPDATE change_orders SET status='pushed', plexxis_contract_id=@plexxis_contract_id, pushed_at=datetime('now'), updated_at=datetime('now') WHERE id=@id`),
   getNextCONumber: db.prepare('SELECT COALESCE(MAX(co_number), 0) + 1 as next_num FROM change_orders WHERE job_id = ?'),
+
+  // ═══ BILLING REQUESTS ═══
+  insertBillingRequest: db.prepare(`INSERT INTO billing_requests (job_id, job_number, job_name, requested_by, via, amount_type, amount_value, notes)
+    VALUES (@job_id, @job_number, @job_name, @requested_by, @via, @amount_type, @amount_value, @notes)`),
+  getPendingBillingRequests: db.prepare(`SELECT br.*, j.division, j.pm, j.location FROM billing_requests br JOIN jobs j ON j.id = br.job_id WHERE br.status = 'pending' ORDER BY br.created_at DESC`),
+  getAllBillingRequests: db.prepare(`SELECT br.*, j.division, j.pm, j.location FROM billing_requests br JOIN jobs j ON j.id = br.job_id ORDER BY br.created_at DESC LIMIT 50`),
+  getBillingRequestById: db.prepare('SELECT * FROM billing_requests WHERE id = ?'),
+  approveBillingRequest: db.prepare(`UPDATE billing_requests SET status='approved', approved_by=?, approved_at=datetime('now') WHERE id=?`),
+  dismissBillingRequest: db.prepare(`UPDATE billing_requests SET status='dismissed', approved_by=?, approved_at=datetime('now') WHERE id=?`),
+  getBillingRequestsByJob: db.prepare('SELECT * FROM billing_requests WHERE job_id = ? ORDER BY created_at DESC'),
+  getPendingBillingCount: db.prepare('SELECT COUNT(*) as count FROM billing_requests WHERE status = ?'),
+  getJobByNumber: db.prepare('SELECT * FROM jobs WHERE job_number = ?'),
 
   // ═══ COMMS HUB ═══
   getJobMessages: db.prepare(`SELECT m.*, GROUP_CONCAT(mr.username) as read_by

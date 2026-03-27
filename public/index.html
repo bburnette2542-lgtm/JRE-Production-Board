@@ -526,7 +526,7 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
   const drawerPhase=getProjectPhase(job);
   const TABS=[
     {id:"overview",label:"Overview"},
-    ...(drawerPhase<=1?[{id:"setup",label:"Setup"}]:[]),
+    {id:"setup",label:"Setup"},
     {id:"financials",label:"Financials"},
     ...(job.job_track!=='B'?[{id:"materials",label:"Materials"}]:[]),
     {id:"changeorders",label:"Change Orders"},
@@ -652,6 +652,9 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
 
         {/* ── FINANCIALS TAB ── */}
         {tab==="financials"&&<div>
+          {canEdit&&<div style={{marginBottom:12}}>
+            <button onClick={function(){if(!confirm("Request billing for "+job.name+" at 100%?"))return;apiFetch("/api/billing/requests",{method:"POST",body:JSON.stringify({job_id:job.id,amount_type:"percent",amount_value:100,notes:"Requested from job financials tab"})}).then(function(){alert("Billing request sent! Admin will see it in the Billing queue.")}).catch(function(e){alert("Error: "+e.message)})}} style={{padding:"8px 16px",borderRadius:6,border:"1px solid #00ff88",background:"transparent",color:"#00ff88",fontSize:13,fontWeight:700,cursor:"pointer"}}>$ Request Billing (100%)</button>
+          </div>}
           {job.job_number?<FinancialPanel jobNumber={job.job_number}/>:
             <div style={{fontSize:12,color:"#ffaa00",fontStyle:"italic",padding:"16px 0"}}>Add a Plexxis job number to see financials</div>}
           {isStone&&job.job_number&&<div style={{marginTop:12}}><StoneLotPanel jobNumber={job.job_number}/></div>}
@@ -2339,6 +2342,9 @@ function ReconciliationView({apiFetch}){
 function BillingView({apiFetch,user}){
   const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
   const now=new Date();
+  const[billingTab,setBillingTab]=useState("requests");
+  const[billingRequests,setBillingRequests]=useState([]);
+  const[brPending,setBrPending]=useState(0);
   const[cycles,setCycles]=useState([]);
   const[activeCycle,setActiveCycle]=useState(null);
   const[items,setItems]=useState([]);
@@ -2354,6 +2360,11 @@ function BillingView({apiFetch,user}){
   const[noteDraft,setNoteDraft]=useState('');
   const[editingAmtId,setEditingAmtId]=useState(null);
   const[amtDraft,setAmtDraft]=useState('');
+
+  const loadBillingRequests=function(){apiFetch("/api/billing/requests?filter=all").then(function(d){setBillingRequests(d.requests||[]);setBrPending(d.pending_count||0)}).catch(function(){})};
+  const approveBR=function(id){apiFetch("/api/billing/requests/"+id+"/approve",{method:"POST"}).then(function(){loadBillingRequests()}).catch(function(e){alert("Error: "+e.message)})};
+  const dismissBR=function(id){if(!confirm("Dismiss this billing request?"))return;apiFetch("/api/billing/requests/"+id+"/dismiss",{method:"POST"}).then(function(){loadBillingRequests()}).catch(function(e){alert("Error: "+e.message)})};
+  useEffect(function(){loadBillingRequests()},[]);
 
   const fmt=v=>v==null||v===''?'—':'$'+Number(v).toLocaleString('en-US',{minimumFractionDigits:0,maximumFractionDigits:0});
   const fmtPct=v=>v==null||v===''?'—':Number(v).toFixed(1)+'%';
@@ -2553,8 +2564,61 @@ function BillingView({apiFetch,user}){
 
   const statusColor={draft:'#f59e0b',generated:'#3b82f6',submitted:'#10b981'};
 
+  const isAdminOrOffice=user&&(user.role==='admin'||user.role==='office');
+  const VIA_BADGE={board:{label:"Board",color:"#3b82f6"},sms:{label:"SMS",color:"#22c55e"},email:{label:"Email",color:"#f59e0b"}};
+  const fmtAgo=function(ts){if(!ts)return"";var d=new Date(ts+"Z"),ms=Date.now()-d.getTime();if(ms<60000)return"just now";if(ms<3600000)return Math.floor(ms/60000)+"m ago";if(ms<86400000)return Math.floor(ms/3600000)+"h ago";return d.toLocaleDateString("en-US",{month:"short",day:"numeric"})};
+
   return(
     <div style={{padding:'0 0 40px 0'}}>
+
+    {/* Sub-tab bar */}
+    {isAdminOrOffice&&<div style={{display:"flex",gap:6,padding:"12px 20px",borderBottom:"1px solid #2a3040"}}>
+      <button onClick={function(){setBillingTab("requests")}} style={{padding:"8px 16px",borderRadius:6,border:billingTab==="requests"?"1px solid #00d4ff":"1px solid #2a3040",background:billingTab==="requests"?"#00d4ff18":"transparent",color:billingTab==="requests"?"#00d4ff":"#94a3b8",fontSize:13,fontWeight:700,cursor:"pointer"}}>Billing Requests {brPending>0?<span style={{marginLeft:4,padding:"1px 6px",borderRadius:8,backgroundColor:"#7f1d1d",color:"#ff3366",fontSize:11,fontWeight:700}}>{brPending}</span>:null}</button>
+      <button onClick={function(){setBillingTab("cycles")}} style={{padding:"8px 16px",borderRadius:6,border:billingTab==="cycles"?"1px solid #00d4ff":"1px solid #2a3040",background:billingTab==="cycles"?"#00d4ff18":"transparent",color:billingTab==="cycles"?"#00d4ff":"#94a3b8",fontSize:13,fontWeight:700,cursor:"pointer"}}>Billing Cycles</button>
+    </div>}
+
+    {/* ── BILLING REQUESTS QUEUE ── */}
+    {billingTab==="requests"&&isAdminOrOffice&&<div style={{padding:"16px 20px"}}>
+      <div style={{fontSize:18,fontWeight:700,color:"#e2e8f0",marginBottom:12}}>Ready to Bill</div>
+      {billingRequests.filter(function(r){return r.status==="pending"}).length===0&&<div style={{padding:24,textAlign:"center",color:"#5a6a7a",fontSize:14}}>No pending billing requests. PMs can request billing from job pages or text "bill [job#] [%]".</div>}
+      <div style={{display:"flex",flexDirection:"column",gap:8}}>
+      {billingRequests.filter(function(r){return r.status==="pending"}).map(function(r){
+        var vb=VIA_BADGE[r.via]||{label:r.via,color:"#94a3b8"};
+        return <div key={r.id} style={{padding:"14px 18px",borderRadius:10,border:"1px solid #2a3040",borderLeft:"4px solid #00ff88",backgroundColor:"#1a1f2e",display:"flex",alignItems:"center",gap:16,flexWrap:"wrap"}}>
+          <div style={{flex:1,minWidth:200}}>
+            <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:4}}>
+              <span style={{fontSize:12,fontWeight:700,padding:"2px 7px",borderRadius:4,backgroundColor:"#0c1f1a",color:"#00ff88"}}>{r.job_number||"—"}</span>
+              <span style={{fontSize:15,fontWeight:700,color:"#e2e8f0"}}>{r.job_name}</span>
+            </div>
+            <div style={{display:"flex",alignItems:"center",gap:8,fontSize:13,color:"#94a3b8"}}>
+              <span style={{fontWeight:600}}>{r.requested_by}</span>
+              <span style={{fontSize:11,padding:"1px 6px",borderRadius:4,backgroundColor:vb.color+"22",color:vb.color,fontWeight:600}}>{vb.label}</span>
+              <span style={{color:"#5a6a7a"}}>{fmtAgo(r.created_at)}</span>
+            </div>
+            {r.notes?<div style={{fontSize:12,color:"#5a6a7a",marginTop:2,fontStyle:"italic"}}>"{r.notes}"</div>:null}
+          </div>
+          <div style={{fontSize:18,fontWeight:700,color:"#00ff88",fontFamily:"'IBM Plex Mono',monospace",minWidth:100,textAlign:"center"}}>Bill {r.amount_value}%</div>
+          <div style={{display:"flex",gap:6}}>
+            <button onClick={function(){approveBR(r.id)}} style={{padding:"8px 18px",borderRadius:6,border:"none",background:"#00ff88",color:"#0F172A",fontSize:13,fontWeight:700,cursor:"pointer"}}>Approve</button>
+            <button onClick={function(){dismissBR(r.id)}} style={{padding:"8px 14px",borderRadius:6,border:"1px solid #3d4555",background:"transparent",color:"#94a3b8",fontSize:13,fontWeight:600,cursor:"pointer"}}>Dismiss</button>
+          </div>
+        </div>})}
+      </div>
+
+      {/* Recently processed */}
+      {billingRequests.filter(function(r){return r.status!=="pending"}).length>0&&<div style={{marginTop:24}}>
+        <div style={{fontSize:14,fontWeight:700,color:"#5a6a7a",marginBottom:8}}>Recently Processed</div>
+        {billingRequests.filter(function(r){return r.status!=="pending"}).slice(0,10).map(function(r){
+          return <div key={r.id} style={{padding:"8px 14px",borderRadius:6,border:"1px solid #2a3040",backgroundColor:"#1a1f2e",marginBottom:4,display:"flex",alignItems:"center",gap:12,opacity:0.6}}>
+            <span style={{fontSize:12,fontWeight:700,color:r.status==="approved"?"#00ff88":"#94a3b8"}}>{r.status==="approved"?"\u2713 Approved":"\u2715 Dismissed"}</span>
+            <span style={{fontSize:12,color:"#94a3b8"}}>{r.job_number} — {r.job_name}</span>
+            <span style={{fontSize:11,color:"#5a6a7a",marginLeft:"auto"}}>{r.approved_by} · {fmtAgo(r.approved_at)}</span>
+          </div>})}
+      </div>}
+    </div>}
+
+    {/* ── BILLING CYCLES (existing content) ── */}
+    {(billingTab==="cycles"||!isAdminOrOffice)&&<div>
       {/* Header bar */}
       <div style={{background:'#0f172a',padding:'14px 20px',display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:16}}>
         <div>
@@ -2799,6 +2863,7 @@ function BillingView({apiFetch,user}){
           )}
         </div>
       </div>
+    </div>}
     </div>
   );
 }
@@ -6135,7 +6200,7 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
   const phase=getProjectPhase(job);
   const PORTAL_TABS=[
     {id:"overview",label:"Overview",icon:"◉"},
-    ...(phase<=1?[{id:"setup",label:"Setup",icon:"✓"}]:[]),
+    {id:"setup",label:"Setup",icon:"✓"},
     {id:"materials",label:"Materials",icon:"◧"},
     {id:"submittals",label:"Submittals",icon:"◎"},
     {id:"changeorders",label:"Change Orders",icon:"±"},
