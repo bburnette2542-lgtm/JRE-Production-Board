@@ -717,7 +717,7 @@ Job context: ${jobName}`;
         branch_name:         branchCode,
         customer_code:       customerCode,
         project_manager:     pmUsername || undefined,  // Resolved from /employees; omitted if not found
-        address1:            intake ? (intake.location || null) : null,
+        address1:            intake && intake.location ? intake.location.substring(0, 40) : null,
         start_date:          job.start_date || null,
         est_completion_date: job.end_date   || null,
         original_contract:   contractValue,
