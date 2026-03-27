@@ -526,7 +526,7 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
   const drawerPhase=getProjectPhase(job);
   const TABS=[
     {id:"overview",label:"Overview"},
-    ...(drawerPhase<=1?[{id:"setup",label:"Setup"}]:[]),
+    {id:"setup",label:"Setup"},
     {id:"financials",label:"Financials"},
     ...(job.job_track!=='B'?[{id:"materials",label:"Materials"}]:[]),
     {id:"changeorders",label:"Change Orders"},
@@ -6200,7 +6200,7 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
   const phase=getProjectPhase(job);
   const PORTAL_TABS=[
     {id:"overview",label:"Overview",icon:"◉"},
-    ...(phase<=1?[{id:"setup",label:"Setup",icon:"✓"}]:[]),
+    {id:"setup",label:"Setup",icon:"✓"},
     {id:"materials",label:"Materials",icon:"◧"},
     {id:"submittals",label:"Submittals",icon:"◎"},
     {id:"changeorders",label:"Change Orders",icon:"±"},
