@@ -838,6 +838,24 @@ db.exec(`
     sms_enabled  INTEGER DEFAULT 1
   );
 
+  INSERT OR IGNORE INTO team_phones (username, display_name, phone, role) VALUES
+    ('brian', 'Brian Burnette', '+18046411833', 'owner'),
+    ('gladwell', 'Mike Gladwell', '+18049207627', 'pm'),
+    ('weaver', 'Jesse Weaver', '+15403702169', 'pm'),
+    ('butner', 'Clay Butner', '+18046405864', 'pm'),
+    ('castellanos', 'Arnold Castellanos', '+19199282340', 'pm'),
+    ('bankston', 'Chris Bankston', '+18048937030', 'field'),
+    ('hunter', 'Ed Hunter', '+18043342378', 'pm'),
+    ('erin', 'Erin Madison', '+18044262614', 'office'),
+    ('shane', 'Shane Burnette', '+18046414554', 'pm'),
+    ('sean', 'Sean Smethers', '+18049435842', 'warehouse'),
+    ('rusty', 'Rusty Hobson', '+18042836463', 'pm'),
+    ('paul', 'Paul Rafferty', '+18046414577', 'pm'),
+    ('andrew', 'Andrew Blazar', '+12168707004', 'pm'),
+    ('bill', 'Bill Guard', '+18043707834', 'pm'),
+    ('michelle', 'Michelle Glass', '+18043802647', 'office'),
+    ('mike', 'Mike Chaney', '+18043500582', 'pm');
+
   -- Job messages (the thread)
   CREATE TABLE IF NOT EXISTS job_messages (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1361,6 +1379,7 @@ const stmts = {
   getAllTeamPhones: db.prepare('SELECT * FROM team_phones ORDER BY display_name'),
   upsertTeamPhone: db.prepare(`INSERT INTO team_phones (username, display_name, phone, role, sms_enabled) VALUES (@username, @display_name, @phone, @role, @sms_enabled)
     ON CONFLICT(username) DO UPDATE SET display_name=@display_name, phone=@phone, role=@role, sms_enabled=@sms_enabled`),
+  deleteTeamPhone: db.prepare('DELETE FROM team_phones WHERE username = ?'),
 
   // ═══ SMS CONTEXT ═══
   getSmsContext: db.prepare('SELECT * FROM sms_context WHERE phone = ?'),

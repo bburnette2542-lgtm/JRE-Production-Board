@@ -4516,7 +4516,7 @@ function CommsTab({job,apiFetch,user,d}){
   return(<div>
     {/* Sub-tab bar */}
     <div style={{display:"flex",gap:4,marginBottom:12}}>
-      {["thread","recaps","meetings"].map(t=><button key={t} onClick={()=>setSubTab(t)} style={{padding:"6px 14px",borderRadius:6,border:"none",background:subTab===t?"#2563eb":"transparent",color:subTab===t?"#fff":"#a1a1aa",fontSize:12,fontWeight:600,cursor:"pointer",textTransform:"capitalize"}}>{t==="thread"?"Thread ("+messages.length+")":t==="recaps"?"Recaps ("+recaps.length+")":"Meetings"}</button>)}
+      {["thread","recaps","meetings",...(user.role==="admin"?["team"]:[])].map(t=><button key={t} onClick={()=>setSubTab(t)} style={{padding:"6px 14px",borderRadius:6,border:"none",background:subTab===t?"#2563eb":"transparent",color:subTab===t?"#fff":"#a1a1aa",fontSize:12,fontWeight:600,cursor:"pointer",textTransform:"capitalize"}}>{t==="thread"?"Thread ("+messages.length+")":t==="recaps"?"Recaps ("+recaps.length+")":t==="team"?"Team ("+teamMembers.length+")":t}</button>)}
     </div>
 
     {/* ── THREAD SUB-TAB ── */}
@@ -4689,6 +4689,119 @@ function CommsTab({job,apiFetch,user,d}){
         </div>);
       })}
     </div>}
+
+    {/* ── TEAM DIRECTORY SUB-TAB (admin only) ── */}
+    {subTab==="team"&&<div>
+      <TeamDirectory apiFetch={apiFetch} teamMembers={teamMembers} onRefresh={loadTeam} user={user}/>
+    </div>}
+  </div>);
+}
+
+function TeamDirectory({apiFetch,teamMembers,onRefresh,user}){
+  const[showAdd,setShowAdd]=useState(false);
+  const[editingUser,setEditingUser]=useState(null);
+  const[form,setForm]=useState({username:"",display_name:"",phone:"",role:"pm",sms_enabled:true});
+  const ROLES=["owner","admin","pm","field","office","warehouse","estimator"];
+
+  const resetForm=()=>{setForm({username:"",display_name:"",phone:"",role:"pm",sms_enabled:true});setShowAdd(false);setEditingUser(null)};
+
+  const formatPhone=(raw)=>{
+    const digits=raw.replace(/\D/g,"");
+    if(digits.length===11&&digits[0]==="1")return"+"+digits;
+    if(digits.length===10)return"+1"+digits;
+    return raw;
+  };
+
+  const handleSave=async()=>{
+    if(!form.username.trim()||!form.display_name.trim()||!form.phone.trim())return alert("Username, name, and phone are required");
+    const phone=formatPhone(form.phone);
+    if(!/^\+1\d{10}$/.test(phone))return alert("Phone must be a valid US number (10 digits)");
+    try{
+      const r=await apiFetch("/api/team-phones",{method:"POST",body:JSON.stringify({...form,phone,sms_enabled:form.sms_enabled?1:0})});
+      if(!r.ok){const d=await r.json();throw new Error(d.error||"Save failed")}
+      resetForm();onRefresh();
+    }catch(e){alert("Error: "+e.message)}
+  };
+
+  const handleEdit=(member)=>{
+    setEditingUser(member.username);
+    setForm({username:member.username,display_name:member.display_name,phone:member.phone,role:member.role||"pm",sms_enabled:member.sms_enabled!==0});
+    setShowAdd(true);
+  };
+
+  const handleDelete=async(username,name)=>{
+    if(!confirm("Remove "+name+" from team directory?"))return;
+    try{
+      const r=await apiFetch("/api/team-phones/"+username,{method:"DELETE"});
+      if(!r.ok){const d=await r.json();throw new Error(d.error||"Delete failed")}
+      onRefresh();
+    }catch(e){alert("Error: "+e.message)}
+  };
+
+  const fmtPhone=(p)=>{
+    if(!p)return"";
+    const d=p.replace(/\D/g,"");
+    if(d.length===11)return"("+d.slice(1,4)+") "+d.slice(4,7)+"-"+d.slice(7);
+    return p;
+  };
+
+  const ROLE_COLORS={owner:"#f59e0b",admin:"#ef4444",pm:"#3b82f6",field:"#22c55e",office:"#a855f7",warehouse:"#64748b",estimator:"#06b6d4"};
+
+  return(<div>
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+      <div style={{fontSize:13,fontWeight:700,color:"#e4e4e7"}}>Team Directory ({teamMembers.length})</div>
+      <button onClick={()=>{resetForm();setShowAdd(true)}} style={{padding:"5px 12px",borderRadius:6,border:"1px solid #2563eb",background:"#1e3a5f",color:"#00d4ff",fontSize:11,fontWeight:600,cursor:"pointer"}}>+ Add Member</button>
+    </div>
+
+    {/* Add/Edit form */}
+    {showAdd&&<div style={{padding:12,borderRadius:8,border:"1px solid #3f3f46",backgroundColor:"#27272a",marginBottom:12}}>
+      <div style={{fontSize:12,fontWeight:700,color:"#e4e4e7",marginBottom:8}}>{editingUser?"Edit Member":"Add New Member"}</div>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+        <div>
+          <div style={{fontSize:10,color:"#a1a1aa",marginBottom:2}}>Display Name *</div>
+          <input value={form.display_name} onChange={e=>setForm(f=>({...f,display_name:e.target.value}))} placeholder="Full name" style={{width:"100%",padding:"6px 8px",borderRadius:4,border:"1px solid #3f3f46",background:"#09090b",color:"#e4e4e7",fontSize:12,boxSizing:"border-box"}}/>
+        </div>
+        <div>
+          <div style={{fontSize:10,color:"#a1a1aa",marginBottom:2}}>Username * {editingUser?"(read-only)":""}</div>
+          <input value={form.username} onChange={e=>setForm(f=>({...f,username:e.target.value.toLowerCase().replace(/[^a-z0-9]/g,"")}))} disabled={!!editingUser} placeholder="lowercase, no spaces" style={{width:"100%",padding:"6px 8px",borderRadius:4,border:"1px solid #3f3f46",background:editingUser?"#18181b":"#09090b",color:editingUser?"#52525b":"#e4e4e7",fontSize:12,boxSizing:"border-box"}}/>
+        </div>
+        <div>
+          <div style={{fontSize:10,color:"#a1a1aa",marginBottom:2}}>Phone Number *</div>
+          <input value={form.phone} onChange={e=>setForm(f=>({...f,phone:e.target.value}))} placeholder="804-555-1234" style={{width:"100%",padding:"6px 8px",borderRadius:4,border:"1px solid #3f3f46",background:"#09090b",color:"#e4e4e7",fontSize:12,boxSizing:"border-box"}}/>
+        </div>
+        <div>
+          <div style={{fontSize:10,color:"#a1a1aa",marginBottom:2}}>Role</div>
+          <select value={form.role} onChange={e=>setForm(f=>({...f,role:e.target.value}))} style={{width:"100%",padding:"6px 8px",borderRadius:4,border:"1px solid #3f3f46",background:"#09090b",color:"#e4e4e7",fontSize:12,boxSizing:"border-box"}}>
+            {ROLES.map(r=><option key={r} value={r}>{r.charAt(0).toUpperCase()+r.slice(1)}</option>)}
+          </select>
+        </div>
+      </div>
+      <div style={{display:"flex",alignItems:"center",gap:8,marginTop:8}}>
+        <label style={{display:"flex",alignItems:"center",gap:4,fontSize:11,color:"#a1a1aa",cursor:"pointer"}}>
+          <input type="checkbox" checked={form.sms_enabled} onChange={e=>setForm(f=>({...f,sms_enabled:e.target.checked}))}/>
+          SMS Enabled
+        </label>
+        <div style={{flex:1}}/>
+        <button onClick={resetForm} style={{padding:"5px 12px",borderRadius:4,border:"1px solid #3f3f46",background:"transparent",color:"#a1a1aa",fontSize:11,cursor:"pointer"}}>Cancel</button>
+        <button onClick={handleSave} style={{padding:"5px 12px",borderRadius:4,border:"none",background:"#2563eb",color:"#fff",fontSize:11,fontWeight:600,cursor:"pointer"}}>{editingUser?"Update":"Add"}</button>
+      </div>
+    </div>}
+
+    {/* Team list */}
+    <div style={{display:"flex",flexDirection:"column",gap:4}}>
+      {teamMembers.map(m=>(<div key={m.username} style={{padding:"8px 12px",borderRadius:6,border:"1px solid #27272a",display:"flex",alignItems:"center",gap:8}}>
+        <div style={{flex:1}}>
+          <div style={{display:"flex",alignItems:"center",gap:6}}>
+            <span style={{fontSize:13,fontWeight:600,color:"#e4e4e7"}}>{m.display_name}</span>
+            <span style={{fontSize:10,fontWeight:700,padding:"1px 6px",borderRadius:4,backgroundColor:(ROLE_COLORS[m.role]||"#52525b")+"22",color:ROLE_COLORS[m.role]||"#52525b",textTransform:"uppercase"}}>{m.role}</span>
+            {m.sms_enabled?<span style={{fontSize:10,color:"#22c55e"}}>SMS</span>:<span style={{fontSize:10,color:"#52525b"}}>No SMS</span>}
+          </div>
+          <div style={{fontSize:11,color:"#a1a1aa",marginTop:2}}>@{m.username} · {fmtPhone(m.phone)}</div>
+        </div>
+        <button onClick={()=>handleEdit(m)} style={{padding:"3px 8px",borderRadius:4,border:"1px solid #3f3f46",background:"transparent",color:"#a1a1aa",fontSize:10,cursor:"pointer"}}>Edit</button>
+        <button onClick={()=>handleDelete(m.username,m.display_name)} style={{padding:"3px 8px",borderRadius:4,border:"1px solid #7f1d1d",background:"transparent",color:"#ff3366",fontSize:10,cursor:"pointer"}}>Remove</button>
+      </div>))}
+    </div>
   </div>);
 }
 

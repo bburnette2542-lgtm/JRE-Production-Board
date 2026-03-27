@@ -237,6 +237,16 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin }) {
     }
   });
 
+  router.delete('/api/team-phones/:username', requireAuth, requireAdmin, (req, res) => {
+    try {
+      const result = stmts.deleteTeamPhone.run(req.params.username);
+      if (result.changes === 0) return res.status(404).json({ error: 'Team member not found' });
+      res.json({ success: true });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to delete team member' });
+    }
+  });
+
   // ── PHOTO UPLOAD ──
   router.post('/api/photos/upload', requireAuth, photoUpload.single('photo'), (req, res) => {
     try {
