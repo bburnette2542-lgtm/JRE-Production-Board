@@ -53,10 +53,14 @@ Analyze this email and return a JSON object:
   "body": "2-3 sentences. What does this mean for JRE? What should Brian do?",
   "people": ["Names and companies of people involved"],
   "tags": ["2-3 short category tags"],
-  "source_type": "procore_submittal" or "procore_rfi" or "procore_co" or "gc_email" or "supplier_email" or "other"
+  "source_type": "procore_submittal" or "procore_rfi" or "procore_co" or "gc_email" or "supplier_email" or "other",
+  "billing_request": true or false,
+  "billing_pct": 100
 }
 
 Rules:
+- "billing_request" = true ONLY if the sender is explicitly asking to bill/invoice a job (e.g., "ready to bill", "bill this 100%", "send invoice")
+- "billing_pct" = the percentage to bill (default 100 if not specified)
 - "action_needed" = true ONLY if Brian or his team must DO something
 - "urgency": high = needs response today, medium = this week, low = FYI only
 - Write the headline like a text message, not a corporate memo
@@ -113,6 +117,21 @@ Return ONLY JSON. No markdown.`
         for (const u of allUsers) incUnread.run(job.id, u.username);
 
         if (broadcastToJob) broadcastToJob(job.id, 'new_message', { message_id: msgResult.lastInsertRowid, via: 'email-intel' });
+
+        // Auto-create billing request if AI detected billing intent
+        if (summary.billing_request && job) {
+          try {
+            stmts.insertBillingRequest.run({
+              job_id: job.id, job_number: job.job_number, job_name: job.name,
+              requested_by: email.from_addr, via: 'email',
+              amount_type: 'percent', amount_value: summary.billing_pct || 100,
+              notes: email.subject,
+            });
+            console.log('[EMAIL-INTEL] Auto-created billing request for', job.job_number, 'from email:', email.from_addr);
+          } catch (brErr) {
+            console.error('[EMAIL-INTEL] Failed to create billing request:', brErr);
+          }
+        }
       }
     }
   }

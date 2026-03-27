@@ -591,5 +591,102 @@ router.get('/api/sky/queue', requireAuth, (req, res) => {
   }
 });
 
+// ═══════════════════════════════════════════
+// BILLING ACTION QUEUE — Request / Approve / Dismiss
+// ═══════════════════════════════════════════
+
+// POST /api/billing/requests — Create billing request (any authenticated user)
+router.post('/api/billing/requests', requireAuth, (req, res) => {
+  try {
+    const { job_id, amount_type, amount_value, notes } = req.body;
+    if (!job_id) return res.status(400).json({ error: 'job_id required' });
+    const job = stmts.getJobById.get(parseInt(job_id));
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+
+    const result = stmts.insertBillingRequest.run({
+      job_id: job.id, job_number: job.job_number || '', job_name: job.name,
+      requested_by: req.user.display_name || req.user.username,
+      via: 'board', amount_type: amount_type || 'percent',
+      amount_value: amount_value || 100, notes: notes || null,
+    });
+
+    console.log('[BILLING] Request created:', result.lastInsertRowid, 'job:', job.job_number, 'by:', req.user.username);
+
+    // Broadcast via SSE if available
+    try {
+      const comms = require('./comms');
+      if (comms.broadcastToAll) comms.broadcastToAll('billing_request', { id: result.lastInsertRowid, job_number: job.job_number, requested_by: req.user.display_name });
+    } catch(e) { /* comms not loaded yet */ }
+
+    res.json({ success: true, id: result.lastInsertRowid });
+  } catch (e) {
+    console.error('[BILLING] Request error:', e);
+    res.status(500).json({ error: safeError(e) });
+  }
+});
+
+// GET /api/billing/requests — List requests (admin/office only)
+router.get('/api/billing/requests', requireAuth, (req, res) => {
+  try {
+    if (!['admin','office'].includes(req.user.role)) return res.status(403).json({ error: 'Admin or office role required' });
+    const filter = req.query.filter;
+    const requests = filter === 'all' ? stmts.getAllBillingRequests.all() : stmts.getPendingBillingRequests.all();
+    const pendingCount = stmts.getPendingBillingCount.get('pending');
+    res.json({ requests, pending_count: pendingCount ? pendingCount.count : 0 });
+  } catch (e) {
+    res.status(500).json({ error: safeError(e) });
+  }
+});
+
+// GET /api/billing/requests/count — Pending count for badge
+router.get('/api/billing/requests/count', requireAuth, (req, res) => {
+  try {
+    const row = stmts.getPendingBillingCount.get('pending');
+    res.json({ count: row ? row.count : 0 });
+  } catch (e) {
+    res.json({ count: 0 });
+  }
+});
+
+// POST /api/billing/requests/:id/approve — Approve + create billing item
+router.post('/api/billing/requests/:id/approve', requireAuth, (req, res) => {
+  try {
+    if (!['admin','office'].includes(req.user.role)) return res.status(403).json({ error: 'Admin or office role required' });
+    const br = stmts.getBillingRequestById.get(parseInt(req.params.id));
+    if (!br) return res.status(404).json({ error: 'Request not found' });
+    if (br.status !== 'pending') return res.status(400).json({ error: 'Request already ' + br.status });
+
+    stmts.approveBillingRequest.run(req.user.username, br.id);
+
+    console.log('[BILLING] Approved request:', br.id, 'job:', br.job_number, 'by:', req.user.username, 'at:', br.amount_value + '%');
+
+    // Broadcast approval
+    try {
+      const comms = require('./comms');
+      if (comms.broadcastToAll) comms.broadcastToAll('billing_approved', { id: br.id, job_number: br.job_number });
+    } catch(e) { /* comms not loaded yet */ }
+
+    res.json({ success: true });
+  } catch (e) {
+    console.error('[BILLING] Approve error:', e);
+    res.status(500).json({ error: safeError(e) });
+  }
+});
+
+// POST /api/billing/requests/:id/dismiss — Dismiss request
+router.post('/api/billing/requests/:id/dismiss', requireAuth, (req, res) => {
+  try {
+    if (!['admin','office'].includes(req.user.role)) return res.status(403).json({ error: 'Admin or office role required' });
+    const br = stmts.getBillingRequestById.get(parseInt(req.params.id));
+    if (!br) return res.status(404).json({ error: 'Request not found' });
+    if (br.status !== 'pending') return res.status(400).json({ error: 'Request already ' + br.status });
+
+    stmts.dismissBillingRequest.run(req.user.username, br.id);
+    res.json({ success: true });
+  } catch (e) {
+    res.status(500).json({ error: safeError(e) });
+  }
+});
+
 return router;
 };
