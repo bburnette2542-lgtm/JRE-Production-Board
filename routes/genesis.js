@@ -662,10 +662,11 @@ Job context: ${jobName}`;
         try {
           // Use getCustomers() which includes newly added customers (not just those with existing jobs)
           const customers = await plexxis.getCustomers();
-          const gcLower = gcName.toLowerCase().trim();
-          const exact      = customers.find(c => c.name.toLowerCase() === gcLower);
-          const startsWith = customers.find(c => c.name.toLowerCase().startsWith(gcLower) || gcLower.startsWith(c.name.toLowerCase()));
-          const includes   = customers.find(c => c.name.toLowerCase().includes(gcLower) || gcLower.includes(c.name.toLowerCase()));
+          const norm = s => s.toLowerCase().replace(/[,.\-'"]/g, '').replace(/\s+/g, ' ').trim();
+          const gcNorm = norm(gcName);
+          const exact      = customers.find(c => norm(c.name) === gcNorm);
+          const startsWith = customers.find(c => norm(c.name).startsWith(gcNorm) || gcNorm.startsWith(norm(c.name)));
+          const includes   = customers.find(c => norm(c.name).includes(gcNorm) || gcNorm.includes(norm(c.name)));
           const match      = exact || startsWith || includes;
           if (match) {
             customerCode = match.code;
@@ -717,7 +718,7 @@ Job context: ${jobName}`;
         branch_name:         branchCode,
         customer_code:       customerCode,
         project_manager:     pmUsername || undefined,  // Resolved from /employees; omitted if not found
-        address1:            intake ? (intake.location || null) : null,
+        address1:            intake && intake.location ? intake.location.substring(0, 40) : null,
         start_date:          job.start_date || null,
         est_completion_date: job.end_date   || null,
         original_contract:   contractValue,
