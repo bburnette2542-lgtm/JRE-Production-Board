@@ -662,10 +662,11 @@ Job context: ${jobName}`;
         try {
           // Use getCustomers() which includes newly added customers (not just those with existing jobs)
           const customers = await plexxis.getCustomers();
-          const gcLower = gcName.toLowerCase().trim();
-          const exact      = customers.find(c => c.name.toLowerCase() === gcLower);
-          const startsWith = customers.find(c => c.name.toLowerCase().startsWith(gcLower) || gcLower.startsWith(c.name.toLowerCase()));
-          const includes   = customers.find(c => c.name.toLowerCase().includes(gcLower) || gcLower.includes(c.name.toLowerCase()));
+          const norm = s => s.toLowerCase().replace(/[,.\-'"]/g, '').replace(/\s+/g, ' ').trim();
+          const gcNorm = norm(gcName);
+          const exact      = customers.find(c => norm(c.name) === gcNorm);
+          const startsWith = customers.find(c => norm(c.name).startsWith(gcNorm) || gcNorm.startsWith(norm(c.name)));
+          const includes   = customers.find(c => norm(c.name).includes(gcNorm) || gcNorm.includes(norm(c.name)));
           const match      = exact || startsWith || includes;
           if (match) {
             customerCode = match.code;
