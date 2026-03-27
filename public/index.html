@@ -4536,21 +4536,32 @@ function CommsTab({job,apiFetch,user,d}){
             <span style={{fontSize:11,color:"#52525b",fontStyle:"italic"}}>{m.message} · {fmtTime(m.created_at)}</span>
           </div>);
 
-          if(isIntel)return(<div key={m.id} style={{padding:"10px 12px",borderRadius:8,border:"1px solid #3f3f46",backgroundColor:"#1a1a2e",marginBottom:4}}>
-            <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:6}}>
-              <span style={{fontSize:10,fontWeight:700,padding:"2px 6px",borderRadius:4,backgroundColor:urg.bg,color:urg.color,textTransform:"uppercase"}}>{summary.urgency||"low"}</span>
-              {summary.action_needed&&<span style={{fontSize:10,fontWeight:700,padding:"2px 6px",borderRadius:4,backgroundColor:"#7f1d1d",color:"#ff3366"}}>ACTION</span>}
-              <span style={{fontSize:10,fontWeight:600,padding:"2px 6px",borderRadius:4,backgroundColor:"#1e3a5f",color:"#f59e0b"}}>{VIA_LABELS[m.via]}</span>
-              <span style={{flex:1}}/>
-              <span style={{fontSize:10,color:"#52525b"}}>{fmtTime(m.created_at)}</span>
-            </div>
-            <div style={{fontSize:13,fontWeight:700,color:"#e4e4e7",marginBottom:4}}>{summary.headline||m.message}</div>
-            {summary.body&&<div style={{fontSize:12,color:"#a1a1aa",marginBottom:6,lineHeight:"1.4"}}>{summary.body}</div>}
-            <div style={{display:"flex",gap:4,flexWrap:"wrap"}}>
-              {(summary.tags||[]).map((tag,i)=><span key={i} style={{fontSize:10,padding:"2px 6px",borderRadius:4,backgroundColor:"#27272a",color:"#a1a1aa"}}>{tag}</span>)}
-              {meta.from&&<span style={{fontSize:10,color:"#52525b"}}>from: {meta.from}</span>}
-            </div>
-          </div>);
+          if(isIntel){
+            const isProcore=(summary.source_type||"").includes("procore");
+            const urgBorder=summary.urgency==="high"?"#ff3366":summary.urgency==="medium"?"#f59e0b":"#3f3f46";
+            const fmtDate=(ts)=>{if(!ts)return"";const dt=new Date(ts+"Z");return dt.toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"})+" \u00b7 "+dt.toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"})};
+            return(<div key={m.id} style={{padding:"12px 14px",borderRadius:8,border:"1px solid #3f3f46",borderLeft:"3px solid "+urgBorder,backgroundColor:summary.urgency==="high"?"#1a1215":summary.urgency==="medium"?"#1a1710":"#1a1a2e",marginBottom:6}}>
+              {/* Row 1: Action + Source + Tags + Date */}
+              <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:8,flexWrap:"wrap"}}>
+                {summary.action_needed?<button onClick={function(){alert("Reply feature coming soon — will open email draft")}} style={{fontSize:10,fontWeight:700,padding:"3px 10px",borderRadius:4,border:"1px solid #f59e0b",background:"transparent",color:"#f59e0b",cursor:"pointer",display:"flex",alignItems:"center",gap:3}}>{"\u2192"} RESPOND</button>:null}
+                <span style={{fontSize:10,fontWeight:700,padding:"2px 8px",borderRadius:4,backgroundColor:isProcore?"#78350f":"#1e3a5f",color:isProcore?"#f59e0b":"#60a5fa"}}>{isProcore?"\u25c6 PROCORE":"\ud83d\udce7 EMAIL"}</span>
+                {(summary.tags||[]).map(function(tag,i){return <span key={i} style={{fontSize:10,padding:"2px 8px",borderRadius:4,backgroundColor:"#27272a",color:"#d4d4d8",fontWeight:500}}>{tag}</span>})}
+                <span style={{flex:1}}/>
+                <span style={{fontSize:10,color:"#71717a",whiteSpace:"nowrap"}}>{fmtDate(m.created_at)}</span>
+              </div>
+              {/* Row 2: Headline */}
+              <div style={{fontSize:14,fontWeight:700,color:"#f4f4f5",marginBottom:6,lineHeight:"1.3"}}>{summary.headline||m.message}</div>
+              {/* Row 3: Body */}
+              {summary.body?<div style={{fontSize:12,color:"#a1a1aa",marginBottom:8,lineHeight:"1.5"}}>{summary.body}</div>:null}
+              {/* Row 4: People involved */}
+              {(summary.people||[]).length>0?<div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:8}}>
+                <span style={{fontSize:10,color:"#71717a",alignSelf:"center"}}>Involves:</span>
+                {summary.people.map(function(p,i){return <span key={i} style={{fontSize:11,padding:"4px 10px",borderRadius:6,backgroundColor:"#27272a",border:"1px solid #3f3f46",color:"#e4e4e7",fontWeight:500}}>{p}</span>})}
+              </div>:null}
+              {/* Row 5: From */}
+              {meta.from?<div style={{fontSize:10,color:"#52525b"}}>from: {meta.from}</div>:null}
+            </div>);
+          }
 
           return(<div key={m.id} style={{display:"flex",justifyContent:isMe?"flex-end":"flex-start"}}>
             <div style={{maxWidth:"80%",padding:"8px 12px",borderRadius:12,backgroundColor:isMe?"#1e3a5f":"#27272a",borderBottomRightRadius:isMe?4:12,borderBottomLeftRadius:isMe?12:4}}>
@@ -4717,8 +4728,7 @@ function TeamDirectory({apiFetch,teamMembers,onRefresh,user}){
     const phone=formatPhone(form.phone);
     if(!/^\+1\d{10}$/.test(phone))return alert("Phone must be a valid US number (10 digits)");
     try{
-      const r=await apiFetch("/api/team-phones",{method:"POST",body:JSON.stringify({...form,phone,sms_enabled:form.sms_enabled?1:0})});
-      if(!r.ok){const d=await r.json();throw new Error(d.error||"Save failed")}
+      await apiFetch("/api/team-phones",{method:"POST",body:JSON.stringify({...form,phone,sms_enabled:form.sms_enabled?1:0})});
       resetForm();onRefresh();
     }catch(e){alert("Error: "+e.message)}
   };
@@ -4732,8 +4742,7 @@ function TeamDirectory({apiFetch,teamMembers,onRefresh,user}){
   const handleDelete=async(username,name)=>{
     if(!confirm("Remove "+name+" from team directory?"))return;
     try{
-      const r=await apiFetch("/api/team-phones/"+username,{method:"DELETE"});
-      if(!r.ok){const d=await r.json();throw new Error(d.error||"Delete failed")}
+      await apiFetch("/api/team-phones/"+username,{method:"DELETE"});
       onRefresh();
     }catch(e){alert("Error: "+e.message)}
   };
@@ -5193,7 +5202,7 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
             {po.status==='approved'&&<div style={{padding:"6px 14px",borderRadius:6,background:"#0a2615",border:"1px solid #166534",color:"#00ff88",fontSize:12,fontWeight:600}}>Approved — Pushed to Plexxis</div>}
             <div style={{marginLeft:"auto",display:"flex",gap:6}}>
               <button onClick={async()=>{try{const token=localStorage.jre_token;const resp=await fetch('/api/temp-po/'+job.id+'/'+po.id+'/pdf',{headers:{'Authorization':'Bearer '+token}});if(!resp.ok){alert('PDF generation failed');return}const blob=await resp.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='PO-'+(job.job_number||'DRAFT')+'-'+po.id+'.pdf';a.click();URL.revokeObjectURL(url)}catch(e){alert(e.message)}}} style={{padding:"4px 10px",fontSize:12,borderRadius:3,background:"#27272a",color:"#a1a1aa",border:"1px solid #3f3f46",cursor:"pointer"}}>Download PDF</button>
-              <button onClick={()=>{const to=prompt('Vendor email address:');if(!to)return;apiFetch('/api/temp-po/'+job.id+'/'+po.id+'/email',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to,subject:'Purchase Order — '+job.name})}).then(r=>{if(r.ok)alert('PO emailed to '+to);else if(r.pdf_base64){alert('Email not configured. Downloading PDF instead.');const a=document.createElement('a');a.href='data:application/pdf;base64,'+r.pdf_base64;a.download=r.filename;a.click()}else alert(r.error||'Failed')}).catch(e=>alert(e.message))}} style={{padding:"4px 10px",fontSize:12,borderRadius:3,background:"#0a1628",color:"#00d4ff",border:"1px solid #1e3a5f",cursor:"pointer"}}>Email to Vendor</button>
+              <button onClick={()=>{const to=prompt('Vendor email address:');if(!to)return;apiFetch('/api/temp-po/'+job.id+'/'+po.id+'/email',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to,subject:'Purchase Order — '+job.name})}).then(r=>{if(r.success)alert('PO emailed to '+to);else if(r.pdf_base64){alert('Email not configured. Downloading PDF instead.');const a=document.createElement('a');a.href='data:application/pdf;base64,'+r.pdf_base64;a.download=r.filename;a.click()}else alert(r.error||'Failed')}).catch(e=>alert(e.message))}} style={{padding:"4px 10px",fontSize:12,borderRadius:3,background:"#0a1628",color:"#00d4ff",border:"1px solid #1e3a5f",cursor:"pointer"}}>Email to Vendor</button>
             </div>
           </div>}
         </div>;
