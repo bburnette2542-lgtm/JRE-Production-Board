@@ -4523,7 +4523,7 @@ function CommsTab({job,apiFetch,user,d}){
     {subTab==="thread"&&<div>
       {/* Message list */}
       <div style={{maxHeight:420,overflowY:"auto",marginBottom:12,display:"flex",flexDirection:"column",gap:6}}>
-        {messages.length===0&&<div style={{padding:24,textAlign:"center",color:"#52525b",fontSize:13}}>No messages yet. Start the conversation.</div>}
+        {messages.length===0&&<div style={{padding:24,textAlign:"center",color:"#71717a",fontSize:15,fontWeight:600}}>No messages yet. Start the conversation.</div>}
         {messages.map(m=>{
           const isMe=m.username===user.username;
           const isSys=m.via==="system";
@@ -4532,8 +4532,8 @@ function CommsTab({job,apiFetch,user,d}){
           const summary=meta.summary||{};
           const urg=URGENCY_COLORS[summary.urgency]||URGENCY_COLORS.low;
 
-          if(isSys)return(<div key={m.id} style={{textAlign:"center",padding:"4px 8px"}}>
-            <span style={{fontSize:11,color:"#52525b",fontStyle:"italic"}}>{m.message} · {fmtTime(m.created_at)}</span>
+          if(isSys)return(<div key={m.id} style={{textAlign:"center",padding:"8px 8px"}}>
+            <span style={{fontSize:13,color:"#71717a",fontStyle:"italic",fontWeight:500}}>{m.message} · {fmtTime(m.created_at)}</span>
           </div>);
 
           if(isIntel){
@@ -4564,13 +4564,13 @@ function CommsTab({job,apiFetch,user,d}){
           }
 
           return(<div key={m.id} style={{display:"flex",justifyContent:isMe?"flex-end":"flex-start"}}>
-            <div style={{maxWidth:"80%",padding:"8px 12px",borderRadius:12,backgroundColor:isMe?"#1e3a5f":"#27272a",borderBottomRightRadius:isMe?4:12,borderBottomLeftRadius:isMe?12:4}}>
-              {!isMe&&<div style={{fontSize:10,fontWeight:700,color:d.color||"#a1a1aa",marginBottom:2}}>{m.username}
-                <span style={{fontWeight:400,color:VIA_COLORS[m.via]||"#52525b",marginLeft:6,fontSize:9}}>{VIA_LABELS[m.via]||m.via}</span>
+            <div style={{maxWidth:"80%",padding:"12px 16px",borderRadius:12,backgroundColor:isMe?"#0066ff":"#27272a",borderBottomRightRadius:isMe?4:12,borderBottomLeftRadius:isMe?12:4}}>
+              {!isMe&&<div style={{fontSize:14,fontWeight:700,color:d.color||"#a1a1aa",marginBottom:4}}>{m.username}
+                <span style={{fontWeight:600,color:VIA_COLORS[m.via]||"#52525b",marginLeft:6,fontSize:11}}>{VIA_LABELS[m.via]||m.via}</span>
               </div>}
               {m.image_url&&<img src={m.image_url} alt="photo" style={{maxWidth:"100%",borderRadius:6,marginBottom:4}} onError={e=>{e.target.style.display="none"}}/>}
-              {m.message&&<div style={{fontSize:13,color:"#e4e4e7",lineHeight:"1.4",whiteSpace:"pre-wrap"}}>{m.message}</div>}
-              <div style={{fontSize:10,color:"#52525b",marginTop:2,textAlign:isMe?"right":"left"}}>{fmtTime(m.created_at)}
+              {m.message&&<div style={{fontSize:16,color:"#fff",lineHeight:"1.5",whiteSpace:"pre-wrap",fontWeight:600}}>{m.message}</div>}
+              <div style={{fontSize:12,color:isMe?"rgba(255,255,255,0.5)":"#71717a",marginTop:4,textAlign:isMe?"right":"left"}}>{fmtTime(m.created_at)}
                 {m.read_by&&<span style={{marginLeft:4}} title={"Read by: "+m.read_by}>✓</span>}
               </div>
             </div>
@@ -4590,8 +4590,8 @@ function CommsTab({job,apiFetch,user,d}){
 
       {/* Message input */}
       <div style={{display:"flex",gap:8,alignItems:"flex-end"}}>
-        <textarea value={newMsg} onChange={e=>{setNewMsg(e.target.value);if(e.target.value.endsWith("@")){setShowMention(true);setMentionFilter("")}else{setShowMention(false)}}} onKeyDown={handleKeyDown} placeholder="Type a message... (@mention to SMS)" rows={2} style={{flex:1,padding:"8px 12px",borderRadius:8,border:"1px solid #3f3f46",background:"#09090b",color:"#e4e4e7",fontSize:13,resize:"none",fontFamily:"inherit"}}/>
-        <button onClick={sendMessage} disabled={sending||!newMsg.trim()} style={{padding:"8px 16px",borderRadius:8,border:"none",background:sending?"#27272a":"#2563eb",color:"#fff",fontSize:12,fontWeight:600,cursor:sending?"not-allowed":"pointer",height:38}}>
+        <textarea value={newMsg} onChange={e=>{setNewMsg(e.target.value);if(e.target.value.endsWith("@")){setShowMention(true);setMentionFilter("")}else{setShowMention(false)}}} onKeyDown={handleKeyDown} placeholder="Type a message... (@mention to SMS)" rows={2} style={{flex:1,padding:"12px 16px",borderRadius:8,border:"1px solid #3f3f46",background:"#09090b",color:"#fff",fontSize:16,resize:"none",fontFamily:"inherit",fontWeight:600}}/>
+        <button onClick={sendMessage} disabled={sending||!newMsg.trim()} style={{padding:"12px 22px",borderRadius:8,border:"none",background:sending?"#27272a":"#0066ff",color:"#fff",fontSize:15,fontWeight:700,cursor:sending?"not-allowed":"pointer",height:46}}>
           {sending?"...":"Send"}
         </button>
       </div>
