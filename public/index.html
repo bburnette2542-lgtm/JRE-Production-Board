@@ -7395,6 +7395,37 @@ function FinancialIntelView({apiFetch,user}){
         )
       ),
 
+      // Cost Breakdown by Expense Type
+      mt.expenseBreakdown?React.createElement("div",{style:{marginBottom:20}},
+        React.createElement("div",{style:{fontSize:14,fontWeight:700,color:"#00d4ff",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:10}},"Cost Breakdown by Type"),
+        React.createElement("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(200px,1fr))",gap:10}},
+          ["equipment","material","labor","sub","overhead"].map(function(key){
+            var d=mt.expenseBreakdown[key];if(!d)return null;
+            var label={equipment:"Equipment",material:"Material",labor:"Labor",sub:"Sub-Contract",overhead:"Overhead"}[key];
+            var pct=d.budget>0?Math.round(d.posted/d.budget*100):0;
+            var color=pct>100?"#ff3366":pct>=90?"#ffaa00":"#00ff88";
+            var totalCost=mt.totalCostToDate||1;
+            var shareOfTotal=totalCost>0?Math.round(d.posted/totalCost*100):0;
+            return React.createElement("div",{key:key,style:{padding:"12px 14px",borderRadius:8,background:"#1a1f2e",border:"1px solid #2a3040"}},
+              React.createElement("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}},
+                React.createElement("span",{style:{fontSize:12,fontWeight:700,color:"#e2e8f0"}},label),
+                React.createElement("span",{style:{fontSize:11,color:"#94a3b8"}},shareOfTotal+"% of total")
+              ),
+              React.createElement("div",{style:{fontSize:16,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:color,marginBottom:2}},f(d.posted)),
+              React.createElement("div",{style:{display:"flex",justifyContent:"space-between",fontSize:11,color:"#71717a",marginBottom:4}},
+                React.createElement("span",null,"Budget: "+f(d.budget)),
+                d.committed>0?React.createElement("span",null,"Committed: "+f(d.committed)):null
+              ),
+              // Budget consumption bar
+              React.createElement("div",{style:{height:6,borderRadius:3,backgroundColor:"#2a3040",overflow:"hidden"}},
+                React.createElement("div",{style:{height:"100%",borderRadius:3,width:Math.min(pct,120)+"%",backgroundColor:color,transition:"width 0.3s"}})
+              ),
+              React.createElement("div",{style:{fontSize:10,color:color,fontWeight:600,marginTop:2}},d.budget>0?pct+"% of budget consumed":"No budget set")
+            );
+          })
+        )
+      ):null,
+
       // Score dimensions
       React.createElement("div",{style:{fontSize:14,fontWeight:700,color:"#00d4ff",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:10}},"Score Breakdown"),
       React.createElement("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(220px,1fr))",gap:12,marginBottom:20}},
