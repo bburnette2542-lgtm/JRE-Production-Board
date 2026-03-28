@@ -134,6 +134,23 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
         LIMIT 20
       `).all();
 
+      // 4b. Stone pipeline data
+      let stonePipeline = null;
+      try {
+        const neighborhoods = db.prepare('SELECT * FROM stone_neighborhoods').all();
+        if (neighborhoods.length > 0) {
+          const totalPlanned = neighborhoods.reduce((s, n) => s + (n.total_planned_lots || 0), 0);
+          const totalAvgValue = neighborhoods.reduce((s, n) => s + (n.total_planned_lots || 0) * (n.avg_lot_value || 0), 0);
+          // We don't call Plexxis here to keep it fast — use local estimates
+          stonePipeline = {
+            total_neighborhoods: neighborhoods.length,
+            total_planned_lots: totalPlanned,
+            estimated_pipeline_value: totalAvgValue,
+            builders: [...new Set(neighborhoods.map(n => n.builder))],
+          };
+        }
+      } catch (e) { console.warn('[WEEKLY-ROLLUP] Stone pipeline data skipped:', e.message); }
+
       // 5. Build the context package for Claude
       const context = {
         pm_checkins: recapsByPM,
@@ -145,6 +162,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
           status: j.material_status,
           days_to_start: j.days_to_start,
         })),
+        stone_pipeline: stonePipeline,
         pending_tm_invoices: pendingTM.length,
         today: new Date().toISOString().slice(0, 10),
       };

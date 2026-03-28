@@ -2140,9 +2140,172 @@ function InboxView({apiFetch,user,refreshJobs}){
 }
 
 // ══════════════════════════════════════════════
+// STONE PIPELINE SIDEBAR — Neighborhood Master
+// ══════════════════════════════════════════════
+function StonePipelineSidebar({apiFetch,onClose}){
+  var[data,setData]=useState(null);var[loading,setLoading]=useState(true);
+  var[showForm,setShowForm]=useState(false);var[editItem,setEditItem]=useState(null);
+  var[expandedBuilder,setExpandedBuilder]=useState(null);
+  var BUILDERS=['HHHunt Homes','Schell Brothers','Cornerstone Homes','Shurm Homes','Craftmaster Homes','Mungo Homes','Other'];
+
+  function load(){setLoading(true);apiFetch('/api/stone-pipeline').then(function(d){setData(d);setLoading(false)}).catch(function(){setLoading(false)})}
+  useEffect(function(){load()},[]);
+
+  function fmtMoney(v){if(!v&&v!==0)return'—';if(Math.abs(v)>=1000000)return'$'+(v/1000000).toFixed(2)+'M';if(Math.abs(v)>=1000)return'$'+(v/1000).toFixed(1)+'K';return'$'+v.toLocaleString()}
+
+  function handleSave(formData){
+    var method=editItem?'PUT':'POST';
+    var url=editItem?'/api/stone-pipeline/'+editItem.id:'/api/stone-pipeline';
+    apiFetch(url,{method:method,body:JSON.stringify(formData)}).then(function(){setShowForm(false);setEditItem(null);load()}).catch(function(e){alert('Save failed: '+e.message)});
+  }
+
+  function handleDelete(id){
+    if(!confirm('Remove this neighborhood from pipeline tracking?'))return;
+    apiFetch('/api/stone-pipeline/'+id,{method:'DELETE'}).then(function(){load()}).catch(function(e){alert('Delete failed: '+e.message)});
+  }
+
+  if(loading)return React.createElement('div',{style:{width:480,height:'100vh',position:'fixed',right:0,top:0,background:'#0d1117',borderLeft:'2px solid #2a3040',zIndex:1000,display:'flex',alignItems:'center',justifyContent:'center',color:'#94a3b8'}},'Loading stone pipeline...');
+
+  var s=data&&data.summary?data.summary:{};
+  var hoods=data&&data.neighborhoods?data.neighborhoods:[];
+  var totalVisibility=(s.total_hard_outstanding||0)+(s.total_pipeline_value||0);
+
+  // Group by builder
+  var grouped={};
+  for(var i=0;i<hoods.length;i++){var n=hoods[i];if(!grouped[n.builder])grouped[n.builder]=[];grouped[n.builder].push(n)}
+
+  return React.createElement('div',{style:{width:480,height:'100vh',position:'fixed',right:0,top:0,background:'#0d1117',borderLeft:'2px solid #2a3040',zIndex:1000,display:'flex',flexDirection:'column',color:'#e8eaed'}},
+    // Header
+    React.createElement('div',{style:{padding:'16px 20px',borderBottom:'1px solid #2a3040',display:'flex',justifyContent:'space-between',alignItems:'center'}},
+      React.createElement('div',null,
+        React.createElement('h2',{style:{fontSize:16,fontWeight:700,color:'#9945ff',margin:0}},'◆ Stone Pipeline'),
+        React.createElement('div',{style:{fontSize:11,color:'#71717a'}},'Neighborhood Master — Builder PO Projections')
+      ),
+      React.createElement('div',{style:{display:'flex',gap:8}},
+        React.createElement('button',{onClick:function(){setEditItem(null);setShowForm(true)},style:{padding:'4px 12px',borderRadius:5,border:'1px solid #00d4ff33',background:'#00d4ff11',color:'#00d4ff',fontSize:12,fontWeight:600,cursor:'pointer'}},'+ Add'),
+        React.createElement('button',{onClick:onClose,style:{background:'none',border:'none',fontSize:18,cursor:'pointer',color:'#94a3b8'}},'×')
+      )
+    ),
+    // Content
+    React.createElement('div',{style:{flex:1,overflow:'auto',padding:'16px 20px'}},
+      // Summary cards
+      React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:16}},
+        React.createElement('div',{style:{padding:'10px 12px',borderRadius:8,border:'1px solid #78716c33',background:'#1e293b'}},
+          React.createElement('div',{style:{fontSize:10,color:'#94a3b8',textTransform:'uppercase',fontWeight:700,marginBottom:4}},'Hard Backlog'),
+          React.createElement('div',{style:{fontSize:18,fontWeight:700,color:'#00ff88',fontFamily:"'IBM Plex Mono',monospace"}},fmtMoney(s.total_hard_outstanding||0)),
+          React.createElement('div',{style:{fontSize:11,color:'#71717a'}},(s.total_contracted||0)+' contracted lots')
+        ),
+        React.createElement('div',{style:{padding:'10px 12px',borderRadius:8,border:'1px solid #9945ff33',background:'#1e293b'}},
+          React.createElement('div',{style:{fontSize:10,color:'#94a3b8',textTransform:'uppercase',fontWeight:700,marginBottom:4}},'Stone Pipeline'),
+          React.createElement('div',{style:{fontSize:18,fontWeight:700,color:'#9945ff',fontFamily:"'IBM Plex Mono',monospace"}},fmtMoney(s.total_pipeline_value||0)),
+          React.createElement('div',{style:{fontSize:11,color:'#71717a'}},(s.total_unreleased||0)+' unreleased lots')
+        ),
+        React.createElement('div',{style:{gridColumn:'1 / -1',padding:'10px 12px',borderRadius:8,border:'1px solid #00d4ff33',background:'#0f172a'}},
+          React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center'}},
+            React.createElement('div',null,
+              React.createElement('div',{style:{fontSize:10,color:'#94a3b8',textTransform:'uppercase',fontWeight:700,marginBottom:4}},'Total Visibility'),
+              React.createElement('div',{style:{fontSize:22,fontWeight:700,color:'#00d4ff',fontFamily:"'IBM Plex Mono',monospace"}},fmtMoney(totalVisibility))
+            ),
+            React.createElement('div',{style:{textAlign:'right'}},
+              React.createElement('div',{style:{fontSize:11,color:'#71717a'}},(s.total_planned||0)+' total lots planned'),
+              React.createElement('div',{style:{fontSize:11,color:'#71717a'}},(s.total_neighborhoods||0)+' neighborhoods')
+            )
+          ),
+          React.createElement('div',{style:{marginTop:8}},
+            React.createElement('div',{style:{display:'flex',justifyContent:'space-between',marginBottom:2}},
+              React.createElement('span',{style:{fontSize:11,color:'#94a3b8'}},'Contracted'),
+              React.createElement('span',{style:{fontSize:11,fontWeight:700,color:'#00ff88'}},s.total_planned>0?Math.round((s.total_contracted||0)/s.total_planned*100)+'%':'—')
+            ),
+            React.createElement('div',{style:{height:6,borderRadius:3,backgroundColor:'#2a3040',overflow:'hidden'}},
+              React.createElement('div',{style:{height:'100%',borderRadius:3,transition:'width 0.4s',width:(s.total_planned>0?Math.min(100,(s.total_contracted||0)/s.total_planned*100):0)+'%',background:'linear-gradient(90deg,#00ff88,#00d4ff)'}})
+            )
+          )
+        )
+      ),
+
+      // Add/Edit form
+      showForm?React.createElement('div',{style:{padding:16,borderRadius:8,border:'1px solid #00d4ff33',background:'#0f172a',marginBottom:12}},
+        React.createElement('div',{style:{fontSize:14,fontWeight:700,color:'#00d4ff',marginBottom:12}},editItem?'Edit Neighborhood':'Add Neighborhood'),
+        React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}},
+          React.createElement('div',{style:{gridColumn:'1 / -1'}},React.createElement('div',{style:{fontSize:11,fontWeight:600,color:'#94a3b8',marginBottom:2}},'Neighborhood Name'),React.createElement('input',{id:'sp-name',defaultValue:editItem?editItem.neighborhood_name:'',style:{width:'100%',padding:'6px 8px',borderRadius:5,border:'1px solid #2a3040',fontSize:12,background:'#1a1f2e',color:'#e0e0e0'},placeholder:'e.g. River Mill TH'})),
+          React.createElement('div',null,React.createElement('div',{style:{fontSize:11,fontWeight:600,color:'#94a3b8',marginBottom:2}},'Builder'),React.createElement('select',{id:'sp-builder',defaultValue:editItem?editItem.builder:BUILDERS[0],style:{width:'100%',padding:'6px 8px',borderRadius:5,border:'1px solid #2a3040',fontSize:12,background:'#1a1f2e',color:'#e0e0e0'}},BUILDERS.map(function(b){return React.createElement('option',{key:b,value:b},b)}))),
+          React.createElement('div',null,React.createElement('div',{style:{fontSize:11,fontWeight:600,color:'#94a3b8',marginBottom:2}},'Plexxis Job #'),React.createElement('input',{id:'sp-jobnumber',defaultValue:editItem?editItem.job_number:'',style:{width:'100%',padding:'6px 8px',borderRadius:5,border:'1px solid #2a3040',fontSize:12,background:'#1a1f2e',color:'#e0e0e0'},placeholder:'HHHR-12'})),
+          React.createElement('div',null,React.createElement('div',{style:{fontSize:11,fontWeight:600,color:'#94a3b8',marginBottom:2}},'Total Planned Lots'),React.createElement('input',{id:'sp-lots',type:'number',defaultValue:editItem?editItem.total_planned_lots:'',style:{width:'100%',padding:'6px 8px',borderRadius:5,border:'1px solid #2a3040',fontSize:12,background:'#1a1f2e',color:'#e0e0e0'},placeholder:'120'})),
+          React.createElement('div',null,React.createElement('div',{style:{fontSize:11,fontWeight:600,color:'#94a3b8',marginBottom:2}},'Avg Lot Value ($)'),React.createElement('input',{id:'sp-value',type:'number',defaultValue:editItem?editItem.avg_lot_value:'',style:{width:'100%',padding:'6px 8px',borderRadius:5,border:'1px solid #2a3040',fontSize:12,background:'#1a1f2e',color:'#e0e0e0'},placeholder:'4500'})),
+          React.createElement('div',null,React.createElement('div',{style:{fontSize:11,fontWeight:600,color:'#94a3b8',marginBottom:2}},'Phase'),React.createElement('input',{id:'sp-phase',defaultValue:editItem?editItem.phase||'':'',style:{width:'100%',padding:'6px 8px',borderRadius:5,border:'1px solid #2a3040',fontSize:12,background:'#1a1f2e',color:'#e0e0e0'},placeholder:'Phase 2'})),
+          React.createElement('div',{style:{gridColumn:'1 / -1'}},React.createElement('div',{style:{fontSize:11,fontWeight:600,color:'#94a3b8',marginBottom:2}},'Notes'),React.createElement('textarea',{id:'sp-notes',defaultValue:editItem?editItem.notes||'':'',style:{width:'100%',padding:'6px 8px',borderRadius:5,border:'1px solid #2a3040',fontSize:12,background:'#1a1f2e',color:'#e0e0e0',minHeight:40,resize:'vertical'},placeholder:'Phase 3 releasing Q3 2026...'}))
+        ),
+        React.createElement('div',{style:{display:'flex',gap:8,marginTop:12}},
+          React.createElement('button',{onClick:function(){
+            var form={neighborhood_name:document.getElementById('sp-name').value,builder:document.getElementById('sp-builder').value,job_number:document.getElementById('sp-jobnumber').value||null,total_planned_lots:Number(document.getElementById('sp-lots').value)||0,avg_lot_value:Number(document.getElementById('sp-value').value)||0,product_type:'stone',phase:document.getElementById('sp-phase').value||null,notes:document.getElementById('sp-notes').value||null,source_url:null,last_verified:new Date().toISOString().split('T')[0]};
+            if(!form.neighborhood_name||!form.builder){alert('Name and builder required');return}
+            handleSave(form);
+          },style:{flex:1,padding:8,borderRadius:6,border:'none',background:'#00d4ff',color:'#0F172A',fontSize:13,fontWeight:700,cursor:'pointer'}},editItem?'Update':'Add Neighborhood'),
+          React.createElement('button',{onClick:function(){setShowForm(false);setEditItem(null)},style:{padding:'8px 16px',borderRadius:6,border:'1px solid #3d4555',background:'none',color:'#94a3b8',fontSize:13,cursor:'pointer'}},'Cancel')
+        )
+      ):null,
+
+      // Builder groups
+      hoods.length===0?React.createElement('div',{style:{textAlign:'center',padding:'40px 20px',color:'#71717a'}},
+        React.createElement('div',{style:{fontSize:32,marginBottom:8}},'◇'),
+        React.createElement('div',{style:{fontSize:13}},'No neighborhoods tracked yet'),
+        React.createElement('div',{style:{fontSize:12,marginTop:4}},'Click "+ Add" to start building your pipeline view')
+      ):
+      Object.keys(grouped).sort().map(function(builder){
+        var nh=grouped[builder];
+        var isExp=expandedBuilder===builder;
+        var totPlanned=nh.reduce(function(s,n){return s+n.total_planned_lots},0);
+        var totContracted=nh.reduce(function(s,n){return s+n.contracted_lots},0);
+        var totPipeline=nh.reduce(function(s,n){return s+n.pipeline_value},0);
+        return React.createElement('div',{key:builder,style:{marginBottom:8,border:'1px solid #2a3040',borderRadius:8,overflow:'hidden'}},
+          React.createElement('div',{onClick:function(){setExpandedBuilder(isExp?null:builder)},style:{padding:'10px 12px',cursor:'pointer',background:'#1a1f2e',display:'flex',justifyContent:'space-between',alignItems:'center'}},
+            React.createElement('div',null,
+              React.createElement('span',{style:{fontSize:13,fontWeight:700,color:'#e8eaed'}},builder),
+              React.createElement('span',{style:{fontSize:11,color:'#71717a',marginLeft:8}},nh.length+' neighborhoods')
+            ),
+            React.createElement('div',{style:{display:'flex',gap:12,alignItems:'center'}},
+              React.createElement('span',{style:{fontSize:12,color:'#00ff88',fontFamily:"'IBM Plex Mono',monospace"}},totContracted+'/'+totPlanned+' lots'),
+              React.createElement('span',{style:{fontSize:12,color:'#9945ff',fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}},fmtMoney(totPipeline)),
+              React.createElement('span',{style:{fontSize:14,color:'#94a3b8',transition:'transform 0.2s',transform:isExp?'rotate(180deg)':'rotate(0)'}},'▾')
+            )
+          ),
+          isExp?nh.map(function(n){
+            return React.createElement('div',{key:n.id,style:{padding:'8px 12px 8px 20px',borderTop:'1px solid #2a3040',background:'#0f172a'}},
+              React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:4}},
+                React.createElement('div',null,
+                  React.createElement('span',{style:{fontSize:12,fontWeight:600,color:'#e8eaed'}},n.neighborhood_name),
+                  n.job_number?React.createElement('span',{style:{fontSize:11,color:'#71717a',marginLeft:6,fontFamily:"'IBM Plex Mono',monospace"}},n.job_number):null,
+                  n.phase?React.createElement('span',{style:{fontSize:10,color:'#00d4ff',marginLeft:6,padding:'1px 5px',borderRadius:3,border:'1px solid #00d4ff33'}},n.phase):null
+                ),
+                React.createElement('div',{style:{display:'flex',gap:6}},
+                  React.createElement('button',{onClick:function(){setEditItem(n);setShowForm(true)},style:{fontSize:11,color:'#00d4ff',background:'none',border:'none',cursor:'pointer',padding:'2px 6px'}},'✎'),
+                  React.createElement('button',{onClick:function(){handleDelete(n.id)},style:{fontSize:11,color:'#ff336644',background:'none',border:'none',cursor:'pointer',padding:'2px 6px'}},'✕')
+                )
+              ),
+              React.createElement('div',{style:{display:'flex',gap:16,fontSize:11,color:'#94a3b8'}},
+                React.createElement('span',null,'Planned: ',React.createElement('strong',{style:{color:'#e8eaed'}},n.total_planned_lots)),
+                React.createElement('span',null,'Contracted: ',React.createElement('strong',{style:{color:'#00ff88'}},n.contracted_lots)),
+                React.createElement('span',null,'Unreleased: ',React.createElement('strong',{style:{color:'#9945ff'}},n.unreleased_lots)),
+                React.createElement('span',null,'Pipeline: ',React.createElement('strong',{style:{color:'#9945ff',fontFamily:"'IBM Plex Mono',monospace"}},fmtMoney(n.pipeline_value)))
+              ),
+              React.createElement('div',{style:{marginTop:4,height:3,borderRadius:2,backgroundColor:'#2a3040',overflow:'hidden'}},
+                React.createElement('div',{style:{height:'100%',borderRadius:2,width:(n.total_planned_lots>0?Math.min(100,n.contracted_lots/n.total_planned_lots*100):0)+'%',backgroundColor:'#00ff88'}})
+              ),
+              n.notes?React.createElement('div',{style:{fontSize:10,color:'#71717a',marginTop:4,fontStyle:'italic'}},n.notes):null
+            );
+          }):null
+        );
+      }),
+
+      hoods.length>0?React.createElement('div',{style:{marginTop:16,padding:'10px 12px',borderRadius:6,border:'1px solid #2a304044',background:'#0f172a',fontSize:11,color:'#71717a',lineHeight:1.5}},'Contracted lot counts auto-update from Plexxis. Update "Total Planned Lots" when builders release new phases. AI weekly rollup uses these numbers for backlog projections.'):null
+    )
+  );
+}
+
+// ══════════════════════════════════════════════
 // FEATURE 1B: Stone Tracker View
 // ══════════════════════════════════════════════
-function StoneTrackerView({apiFetch}){
+function StoneTrackerView({apiFetch,onOpenPipeline}){
   const[data,setData]=useState(null);const[loading,setLoading]=useState(true);const[error,setError]=useState(null);const[expanded,setExpanded]=useState(null);
   useEffect(()=>{loadData()},[]);
   async function loadData(){setLoading(true);setError(null);try{const d=await apiFetch('/api/plexxis/stone-summary');setData(d)}catch(e){setError(e.message)}setLoading(false)}
@@ -2157,6 +2320,7 @@ function StoneTrackerView({apiFetch}){
       <h2 style={{fontSize:18,fontWeight:700}}>Stone Tracker</h2>
       <span style={{fontSize:12,fontWeight:600,padding:"3px 8px",borderRadius:5,backgroundColor:"#2a3040",color:"#8a8a8a"}}>{data.active_neighborhoods} of {data.total_neighborhoods} neighborhoods with unbilled lots</span>
       <div style={{flex:1}}/>
+      {onOpenPipeline&&<button onClick={onOpenPipeline} style={{padding:"6px 12px",borderRadius:6,border:"1px solid #9945ff33",background:"#9945ff08",fontSize:12,fontWeight:700,cursor:"pointer",color:"#9945ff"}}>◆ Stone Pipeline</button>}
       <button onClick={refresh} style={{padding:"6px 12px",borderRadius:6,border:"1px solid #3d4555",background:"#1a1f2e",fontSize:12,fontWeight:600,cursor:"pointer",color:"#d4d4d8"}}>↻ Refresh</button>
     </div>
 
@@ -7427,6 +7591,7 @@ function LockerRoomView({apiFetch,user,refreshJobs}){
   var[uploading,setUploading]=useState(false);
   var[recentCheckins,setRecentCheckins]=useState([]);
   var[checkinsLoading,setCheckinsLoading]=useState(false);
+  var[showStonePipeline,setShowStonePipeline]=useState(false);
 
   // Load recent PM check-ins when on weekly tab
   useEffect(function(){
@@ -7471,7 +7636,8 @@ function LockerRoomView({apiFetch,user,refreshJobs}){
 
   var statusColors={uploading:'#f59e0b',transcribing:'#3b82f6',processing:'#a855f7',generating:'#a855f7',complete:'#22c55e',error:'#ff3366'};
 
-  return React.createElement('div',null,
+  return React.createElement(React.Fragment,null,
+  React.createElement('div',null,
     // Header
     React.createElement('div',{style:{display:'flex',alignItems:'center',gap:12,marginBottom:16,flexWrap:'wrap'}},
       React.createElement('h2',{style:{fontSize:22,fontWeight:700,fontFamily:"'Space Grotesk',sans-serif",color:'#e2e8f0',margin:0}},'JRE LOCKER ROOM'),
@@ -7520,9 +7686,12 @@ function LockerRoomView({apiFetch,user,refreshJobs}){
     :subTab==='inbox'?React.createElement(InboxView,{apiFetch:apiFetch,user:user,refreshJobs:refreshJobs})
     :subTab==='intel'?React.createElement(IntelView,{apiFetch:apiFetch})
     :subTab==='pricing'?React.createElement(PricingView,{apiFetch:apiFetch,user:user})
-    :subTab==='stone'?React.createElement(StoneTrackerView,{apiFetch:apiFetch})
+    :subTab==='stone'?React.createElement(StoneTrackerView,{apiFetch:apiFetch,onOpenPipeline:function(){setShowStonePipeline(true)}})
     :subTab==='reconcile'?React.createElement(ReconciliationView,{apiFetch:apiFetch})
     :null
+  ),
+  // Stone Pipeline Sidebar
+  showStonePipeline?React.createElement(StonePipelineSidebar,{apiFetch:apiFetch,onClose:function(){setShowStonePipeline(false)}}):null
   );
 }
 
@@ -8035,6 +8204,7 @@ function Dashboard(){
   const[scopeParent,setScopeParent]=useState(null);
   const[showCreateModal,setShowCreateModal]=useState(false);const[loading,setLoading]=useState(true);
   const[portalInitialTab,setPortalInitialTab]=useState(null);
+  const[showStonePipeline,setShowStonePipeline]=useState(false);
 
   const[unreadCounts,setUnreadCounts]=useState({});
 
@@ -8111,6 +8281,7 @@ function Dashboard(){
     {scopeParent&&<AddScopeModal parentJob={scopeParent} refData={refData} onSave={handleAddScope} onClose={()=>setScopeParent(null)}/>}
     {drawerJob&&<JobDrawer job={drawerJob} onClose={()=>setDrawerJob(null)} onEdit={j=>{setDrawerJob(null);setEditJob(j)}} onAddScope={j=>{setDrawerJob(null);setScopeParent(j)}} onOpenPortal={j=>setPortalJob(j)} canEdit={canEditJob(drawerJob)} refData={refData} user={user} apiFetch={apiFetch} refreshJobs={refreshJobs}/>}
     {showCreateModal&&<CreateJobModal onClose={()=>setShowCreateModal(false)} apiFetch={apiFetch} user={user} refData={refData} refreshJobs={refreshJobs} onCreated={(newJob)=>{setShowCreateModal(false);setPortalJob(newJob);setPortalInitialTab("setup")}}/>}
+    {showStonePipeline&&<StonePipelineSidebar apiFetch={apiFetch} onClose={()=>setShowStonePipeline(false)}/>}
 
     {/* MOBILE NAV DRAWER */}
     {mob&&mobileNav&&<div className="mobile-nav-overlay" onClick={()=>setMobileNav(false)}>
