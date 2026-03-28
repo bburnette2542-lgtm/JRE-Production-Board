@@ -240,11 +240,13 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin }) {
       const mentionMatches = [...(message || '').matchAll(/@(\w+)/g)];
       const mentions = mentionMatches.map(m => m[1].toLowerCase());
 
-      const result = stmts.insertBidMessage.run({
-        bid_event_id: req.params.eventId, username, message,
-        via: 'board', mentions: JSON.stringify(mentions),
-        image_url: null, image_caption: null, metadata: null,
-      });
+      // job_id is NOT NULL with FK — temporarily disable FK for bid-only messages
+      db.pragma('foreign_keys = OFF');
+      const result = db.prepare(`INSERT INTO job_messages (job_id, bid_event_id, username, message, via, mentions, image_url, image_caption, metadata)
+        VALUES (0, ?, ?, ?, 'board', ?, NULL, NULL, NULL)`).run(
+        req.params.eventId, username, message, JSON.stringify(mentions)
+      );
+      db.pragma('foreign_keys = ON');
 
       broadcastToAll('bid_message', { bid_event_id: req.params.eventId, message_id: result.lastInsertRowid, username });
       res.json({ success: true, id: result.lastInsertRowid });
