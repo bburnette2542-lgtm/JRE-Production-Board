@@ -4582,7 +4582,7 @@ function CommsTab({job,apiFetch,user,d}){
       fd.append("channel",meetingChannel);
       fd.append("title",meetingChannel.charAt(0).toUpperCase()+meetingChannel.slice(1)+" Meeting");
       fd.append("date",new Date().toISOString().split("T")[0]);
-      const r=await fetch("/api/meetings/upload",{method:"POST",headers:{Authorization:"Bearer "+localStorage.getItem("token")},body:fd});
+      const r=await fetch("/api/meetings/upload",{method:"POST",headers:{Authorization:"Bearer "+localStorage.getItem("jre_token")},body:fd});
       const data=await r.json();
       if(data.success)alert("Meeting uploaded. Processing will take a few minutes.");
       else alert("Upload failed");
