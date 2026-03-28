@@ -117,6 +117,7 @@ const commsExports = { broadcastToJob: commsModule.broadcastToJob, broadcastToAl
 app.use(require('./routes/meetings')({ ...deps, ...commsExports }));
 app.use(require('./routes/email-intel')({ ...deps, broadcastToJob: commsModule.broadcastToJob }));
 app.use(require('./routes/ceo-dashboard')(deps));
+app.use(require('./routes/fi-chat')(deps));
 
 // ── FINANCIAL INTELLIGENCE — 15-min cache ──
 const _fiCache = {};
