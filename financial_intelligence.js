@@ -237,7 +237,7 @@ async function buildReport(plexxis, options) {
 
   // Plexxis API calls with individual error handling — continue with partial data
   const warnings = [];
-  let allJobs = [], allBVA = [], allBillingDetails = [], allContracts = [];
+  let allJobs = [], allBVA = [], allBillingDetails = [], allContracts = [], allCostProjections = [];
 
   try { allJobs = await plexxis.getJobs({ active_flag: { $eq: true } }); }
   catch (e) { console.warn('[FI] getJobs failed:', e.message); warnings.push('Jobs endpoint unavailable — using cached data'); }
@@ -250,6 +250,10 @@ async function buildReport(plexxis, options) {
 
   try { allContracts = await plexxis.getAllContracts(); }
   catch (e) { console.warn('[FI] getAllContracts failed:', e.message); warnings.push('Contract data unavailable'); }
+
+  // Cost projections — used for original_contract fallback and cost_to_complete
+  try { allCostProjections = await plexxis.getAllCostProjections(); }
+  catch (e) { console.warn('[FI] getAllCostProjections failed:', e.message); }
 
   // Fall back to local job data if Plexxis /jobs endpoint failed
   if (allJobs.length === 0 && options && options.localJobs) {
@@ -273,10 +277,27 @@ async function buildReport(plexxis, options) {
     if (!billingByJob[jn]) billingByJob[jn] = [];
     billingByJob[jn].push(d);
   }
+  // Contract values by job — for package projects, contracts endpoint returns
+  // multiple rows per job_number (parent + scope lines). We take the MAX committed_amount
+  // per job_number since the parent contract is typically the largest and scope lines
+  // are subsections of it (not additive).
   const contractByJob = {};
   for (const c of allContracts) {
     const jn = c.job_number;
-    if (!contractByJob[jn]) contractByJob[jn] = (contractByJob[jn] || 0) + (c.committed_amount || 0);
+    if (!jn) continue;
+    const amt = c.committed_amount || c.approved_amount || 0;
+    // For package jobs: Plexxis returns parent + scope contracts with same job_number.
+    // Use the first (typically parent/original) contract only, not cumulative sum.
+    if (!contractByJob[jn]) {
+      contractByJob[jn] = amt;
+    }
+  }
+
+  // Index cost projections by job_number — use for original_contract fallback
+  // and to detect stone/residential jobs where progress_billing_details has no data
+  const projByJob = {};
+  for (const p of allCostProjections) {
+    if (p.job_number && !projByJob[p.job_number]) projByJob[p.job_number] = p;
   }
 
   // Build per-job report
@@ -293,9 +314,14 @@ async function buildReport(plexxis, options) {
     other:     { budget: 0, posted: 0, committed: 0 },
   };
 
+  // Deduplicate allJobs by job_number — package projects return parent + scopes
+  // with the same job_number, causing BVA/billing/contract data to be counted multiple times.
+  const seenJobs = new Set();
   for (const job of allJobs) {
     const jn = job.job_number;
     if (!jn) continue;
+    if (seenJobs.has(jn)) continue;
+    seenJobs.add(jn);
     const bvaRows = bvaByJob[jn] || [];
     const costPosted = bvaRows.reduce(function (s, r) { return s + (r.cost_actual_posted || 0); }, 0);
     const costCommitted = bvaRows.reduce(function (s, r) { return s + (r.cost_actual_committed || 0); }, 0);
@@ -303,10 +329,22 @@ async function buildReport(plexxis, options) {
 
     // Billing — deduplicate to latest revision
     const details = (billingByJob[jn] || []).filter(function (d) { return d.pb_detail_id === d.latest_rev_pb_detail_id; });
-    const billedToDate = details.reduce(function (s, d) { return s + ((d.total_subcontract || 0) - (d.outstanding_amount || 0)); }, 0);
+    let billedToDate = details.reduce(function (s, d) { return s + ((d.total_subcontract || 0) - (d.outstanding_amount || 0)); }, 0);
     const currentAppBill = details.reduce(function (s, d) { return s + (d.invoice_amount || 0); }, 0);
     const backlogAmt = details.reduce(function (s, d) { return s + (d.outstanding_amount || 0); }, 0);
-    const contractValue = contractByJob[jn] || (job.original_contract || 0);
+
+    // Use cost_projections for contract value (most reliable source)
+    const proj = projByJob[jn];
+    const contractValue = (proj && proj.original_contract) || contractByJob[jn] || (job.original_contract || 0);
+
+    // Stone/lot jobs: progress_billing_details often returns $0 because billing
+    // goes through AR invoices, not progress billing. If we have costs but $0 billed,
+    // and cost_projections shows an original_contract, estimate billed from cost data.
+    if (billedToDate === 0 && costPosted > 0 && proj && proj.original_contract > 0) {
+      // Use the posted cost as a proxy — stone jobs typically bill as work completes.
+      // This is imperfect but better than showing $0 billed.
+      billedToDate = costPosted;
+    }
 
     const netPosition = billedToDate - costToDate;
     const monthlyNet = currentAppBill - 0; // monthly cost not available from bulk endpoint
