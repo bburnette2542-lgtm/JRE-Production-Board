@@ -209,11 +209,17 @@ Return ONLY the JSON array. No markdown, no code fences.`
       const { channel, title, date } = req.body;
       if (!req.file) return res.status(400).json({ error: 'Audio file required' });
 
+      // Multer saves without extension — Whisper needs it to detect format
+      const ext = path.extname(req.file.originalname || '').toLowerCase() || '.m4a';
+      const properPath = req.file.path + ext;
+      fs.renameSync(req.file.path, properPath);
+      console.log('[MEETINGS] Upload received:', req.file.originalname, '→', properPath, 'size:', req.file.size);
+
       const meetingId = stmts.insertMeeting.run({
         channel: channel || 'production',
         title: title || `${(channel || 'Production').charAt(0).toUpperCase() + (channel || 'production').slice(1)} Meeting`,
         meeting_date: date || new Date().toISOString().split('T')[0],
-        audio_path: req.file.path,
+        audio_path: properPath,
         status: 'transcribing',
         attendees: '[]',
       }).lastInsertRowid;
