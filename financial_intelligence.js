@@ -284,6 +284,15 @@ async function buildReport(plexxis, options) {
   let totalBilledToDate = 0, totalCostToDate = 0, totalMonthlyBilling = 0, totalContractValue = 0;
   let periodEquipmentCost = 0, periodSubCost = 0;
 
+  // Company-wide expense type breakdown
+  const expenseBreakdown = {
+    equipment: { budget: 0, posted: 0, committed: 0 },
+    material:  { budget: 0, posted: 0, committed: 0 },
+    labor:     { budget: 0, posted: 0, committed: 0 },
+    sub:       { budget: 0, posted: 0, committed: 0 },
+    other:     { budget: 0, posted: 0, committed: 0 },
+  };
+
   for (const job of allJobs) {
     const jn = job.job_number;
     if (!jn) continue;
@@ -306,12 +315,22 @@ async function buildReport(plexxis, options) {
     if (netPosition < 0) status = 'red';
     else if (currentAppBill > 0 && monthlyNet < -3000) status = 'yellow';
 
-    // Track equipment + sub costs
+    // Track expense type breakdown (company-wide)
     for (const r of bvaRows) {
       const posted = r.cost_actual_posted || 0;
+      const committed = r.cost_actual_committed || 0;
+      const budget = r.cost_budget_revised || r.cost_budget_original || 0;
       const et = (r.expense_type || '').toLowerCase();
-      if (et.includes('equipment') || et === 'eqp') periodEquipmentCost += posted;
-      else if (et.includes('sub')) periodSubCost += posted;
+      let bucket = 'other';
+      if (et.includes('equipment') || et === 'eqp') bucket = 'equipment';
+      else if (et.includes('material') || et === 'mat') bucket = 'material';
+      else if (et.includes('labor') || et === 'lab') bucket = 'labor';
+      else if (et.includes('sub')) bucket = 'sub';
+      expenseBreakdown[bucket].budget += budget;
+      expenseBreakdown[bucket].posted += posted;
+      expenseBreakdown[bucket].committed += committed;
+      if (bucket === 'equipment') periodEquipmentCost += posted;
+      else if (bucket === 'sub') periodSubCost += posted;
     }
 
     totalBilledToDate += billedToDate;
@@ -392,6 +411,14 @@ async function buildReport(plexxis, options) {
     greenJobCount: jobsReport.length - redJobs.length - yellowJobs.length,
     totalActiveJobs: jobsReport.length,
     totalScore: totalScore,
+    // Expense type breakdown — budget/posted/committed per category
+    expenseBreakdown: {
+      equipment: { budget: Math.round(expenseBreakdown.equipment.budget), posted: Math.round(expenseBreakdown.equipment.posted), committed: Math.round(expenseBreakdown.equipment.committed) },
+      material:  { budget: Math.round(expenseBreakdown.material.budget),  posted: Math.round(expenseBreakdown.material.posted),  committed: Math.round(expenseBreakdown.material.committed) },
+      labor:     { budget: Math.round(expenseBreakdown.labor.budget),     posted: Math.round(expenseBreakdown.labor.posted),     committed: Math.round(expenseBreakdown.labor.committed) },
+      sub:       { budget: Math.round(expenseBreakdown.sub.budget),       posted: Math.round(expenseBreakdown.sub.posted),       committed: Math.round(expenseBreakdown.sub.committed) },
+      other:     { budget: Math.round(expenseBreakdown.other.budget),     posted: Math.round(expenseBreakdown.other.posted),     committed: Math.round(expenseBreakdown.other.committed) },
+    },
   };
 
   var actions = generateActions(metrics, { margin: scoreMargin, cashflow: scoreCash, backlog: sBacklog, cost: scoreCost, billing: scoreBilling });
