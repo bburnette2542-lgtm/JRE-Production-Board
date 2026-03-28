@@ -283,5 +283,144 @@ module.exports = function ({ db, stmts, safeError, requireAuth }) {
     } catch (e) { res.status(500).json({ error: safeError(e) }); }
   });
 
+  // ═══════════════════════════════════════════════════════════
+  // LOGISTICS COMMAND CENTER — Aggregated KPIs
+  // ═══════════════════════════════════════════════════════════
+
+  router.get('/api/logistics/command-summary', requireAuth, (req, res) => {
+    try {
+      // Sky queue needs_order
+      const skyJobs = db.prepare(`SELECT material_status, CAST((julianday(start_date)-julianday('now')) AS INTEGER) as days_to_start FROM jobs WHERE material_status IN ('approved','queued','released','ordered','received') AND status IN ('active','pending') AND parent_id IS NULL`).all();
+      const needs_order = skyJobs.filter(j => ['approved','queued'].includes(j.material_status)).length;
+      const urgent_count = skyJobs.filter(j => j.days_to_start !== null && j.days_to_start >= 0 && j.days_to_start < 12 && ['approved','queued'].includes(j.material_status)).length;
+
+      // Active equipment & scaffolding
+      const active_equipment = db.prepare(`SELECT COUNT(*) as c FROM equipment_items WHERE status IN ('on_site','on_order','approved')`).get().c;
+      const active_scaffolding = db.prepare(`SELECT COUNT(*) as c FROM scaffolding_requests WHERE status IN ('on_site','approved','scheduled')`).get().c;
+
+      // Upcoming deliveries (next 7 days)
+      const upcoming_deliveries = db.prepare(`SELECT COUNT(*) as c FROM deliveries WHERE status='scheduled' AND delivery_date BETWEEN date('now') AND date('now','+7 days')`).get().c;
+
+      // Warehouse utilization
+      const storage = db.prepare(`SELECT current_utilization FROM storage_locations`).all();
+      const warehouse_utilization = storage.length > 0 ? storage.reduce((s, l) => s + (l.current_utilization || 0), 0) / storage.length : 0;
+
+      // Fishbowl sync
+      const lastSync = db.prepare(`SELECT MAX(completed_at) as last FROM sync_logs WHERE status='success'`).get();
+      const sync_status = lastSync && lastSync.last ? 'connected' : 'awaiting_first_sync';
+
+      // Urgent jobs
+      const urgentJobs = db.prepare(`SELECT name, material_status, CAST((julianday(start_date)-julianday('now')) AS INTEGER) as days_to_start FROM jobs WHERE material_status IN ('approved','queued') AND status IN ('active','pending') AND parent_id IS NULL AND CAST((julianday(start_date)-julianday('now')) AS INTEGER) BETWEEN 0 AND 11 ORDER BY start_date`).all();
+      const urgent_jobs = urgentJobs.map(j => ({
+        name: j.name,
+        reason: j.days_to_start <= 0 ? 'Starting today — needs material ordered NOW' : j.days_to_start <= 3 ? j.days_to_start + ' days to start — order immediately' : j.days_to_start + ' days to start — ' + j.material_status
+      }));
+
+      res.json({ needs_order, active_equipment, active_scaffolding, upcoming_deliveries, warehouse_utilization, sync_status, urgent_jobs, urgent_count });
+    } catch (e) {
+      console.error('[Logistics] command-summary error:', e.message);
+      res.status(500).json({ error: safeError(e, 'Failed to load command summary') });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════
+  // COMPANY-WIDE DELIVERIES
+  // ═══════════════════════════════════════════════════════════
+
+  router.get('/api/deliveries-all', requireAuth, (req, res) => {
+    try {
+      const { start, end } = req.query;
+      const deliveries = db.prepare(`
+        SELECT d.*, j.name as job_name, j.job_number
+        FROM deliveries d
+        LEFT JOIN jobs j ON d.job_id = j.id
+        WHERE d.delivery_date BETWEEN ? AND ?
+        ORDER BY d.delivery_date, d.delivery_time
+      `).all(start || '2020-01-01', end || '2099-12-31');
+      res.json(deliveries);
+    } catch (e) {
+      res.status(500).json({ error: safeError(e, 'Failed to load deliveries') });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════
+  // FLEET VEHICLES
+  // ═══════════════════════════════════════════════════════════
+
+  router.get('/api/fleet', requireAuth, (req, res) => {
+    try {
+      res.json(db.prepare('SELECT fv.*, j.name as current_job_name FROM fleet_vehicles fv LEFT JOIN jobs j ON fv.current_job_id = j.id ORDER BY fv.name').all());
+    } catch (e) { res.status(500).json({ error: safeError(e, 'Failed to load fleet') }); }
+  });
+
+  router.post('/api/fleet', requireAuth, (req, res) => {
+    try {
+      const { name, vehicle_type, make_model, year, vin, license_plate, capacity, status, current_driver, current_job_id, mileage, next_service_date, next_service_type, insurance_expiry, notes } = req.body;
+      if (!name || !vehicle_type) return res.status(400).json({ error: 'Name and vehicle_type required' });
+      const result = db.prepare(`INSERT INTO fleet_vehicles (name, vehicle_type, make_model, year, vin, license_plate, capacity, status, current_driver, current_job_id, mileage, next_service_date, next_service_type, insurance_expiry, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .run(name, vehicle_type, make_model||null, year||null, vin||null, license_plate||null, capacity||null, status||'available', current_driver||null, current_job_id||null, mileage||null, next_service_date||null, next_service_type||null, insurance_expiry||null, notes||null);
+      res.json({ id: result.lastInsertRowid, name });
+    } catch (e) { res.status(500).json({ error: safeError(e, 'Failed to create vehicle') }); }
+  });
+
+  router.patch('/api/fleet/:id', requireAuth, (req, res) => {
+    try {
+      const fields = req.body;
+      const sets = Object.keys(fields).map(k => `${k}=?`).join(',');
+      const vals = Object.values(fields);
+      db.prepare(`UPDATE fleet_vehicles SET ${sets}, updated_at=datetime('now') WHERE id=?`).run(...vals, req.params.id);
+      res.json({ updated: true });
+    } catch (e) { res.status(500).json({ error: safeError(e, 'Failed to update vehicle') }); }
+  });
+
+  router.delete('/api/fleet/:id', requireAuth, (req, res) => {
+    try {
+      db.prepare('DELETE FROM fleet_vehicles WHERE id=?').run(req.params.id);
+      res.json({ deleted: true });
+    } catch (e) { res.status(500).json({ error: safeError(e, 'Failed to delete vehicle') }); }
+  });
+
+  // ═══════════════════════════════════════════════════════════
+  // VENDOR PROFILES
+  // ═══════════════════════════════════════════════════════════
+
+  router.get('/api/vendors', requireAuth, (req, res) => {
+    try {
+      res.json(db.prepare('SELECT * FROM vendor_profiles ORDER BY preferred DESC, rating DESC, name').all());
+    } catch (e) { res.status(500).json({ error: safeError(e, 'Failed to load vendors') }); }
+  });
+
+  router.post('/api/vendors', requireAuth, (req, res) => {
+    try {
+      const { name, contact_name, email, phone, address, vendor_type, min_order_amount, min_order_qty, lead_time_days, payment_terms, rating, preferred, categories, notes } = req.body;
+      if (!name) return res.status(400).json({ error: 'Vendor name required' });
+      const result = db.prepare(`INSERT OR REPLACE INTO vendor_profiles (name, contact_name, email, phone, address, vendor_type, min_order_amount, min_order_qty, lead_time_days, payment_terms, rating, preferred, categories, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .run(name, contact_name||null, email||null, phone||null, address||null, vendor_type||null, min_order_amount||null, min_order_qty||null, lead_time_days||null, payment_terms||null, rating||3, preferred||0, categories?JSON.stringify(categories):null, notes||null);
+      res.json({ id: result.lastInsertRowid, name });
+    } catch (e) { res.status(500).json({ error: safeError(e, 'Failed to save vendor') }); }
+  });
+
+  router.delete('/api/vendors/:id', requireAuth, (req, res) => {
+    try {
+      db.prepare('DELETE FROM vendor_profiles WHERE id=?').run(req.params.id);
+      res.json({ deleted: true });
+    } catch (e) { res.status(500).json({ error: safeError(e, 'Failed to delete vendor') }); }
+  });
+
+  // Aggregate vendor names from across the system for seeding
+  router.get('/api/vendors/aggregate', requireAuth, (req, res) => {
+    try {
+      const sources = new Set();
+      db.prepare("SELECT DISTINCT vendor FROM fb_parts WHERE vendor IS NOT NULL AND vendor != ''").all().forEach(r => sources.add(r.vendor));
+      db.prepare("SELECT DISTINCT vendor FROM product_specs WHERE vendor IS NOT NULL AND vendor != ''").all().forEach(r => sources.add(r.vendor));
+      db.prepare("SELECT DISTINCT vendor_name FROM temp_purchase_orders WHERE vendor_name IS NOT NULL AND vendor_name != ''").all().forEach(r => sources.add(r.vendor_name));
+      db.prepare("SELECT DISTINCT vendor FROM equipment_items WHERE vendor IS NOT NULL AND vendor != ''").all().forEach(r => sources.add(r.vendor));
+      db.prepare("SELECT DISTINCT vendor FROM scaffolding_requests WHERE vendor IS NOT NULL AND vendor != ''").all().forEach(r => sources.add(r.vendor));
+      const existing = new Set(db.prepare("SELECT name FROM vendor_profiles").all().map(r => r.name));
+      const newVendors = [...sources].filter(v => !existing.has(v)).sort();
+      res.json({ known: [...sources].sort(), new_vendors: newVendors, existing_count: existing.size });
+    } catch (e) { res.status(500).json({ error: safeError(e, 'Failed to aggregate vendors') }); }
+  });
+
   return router;
 };
