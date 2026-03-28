@@ -10,7 +10,7 @@
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
   <style>
     *{margin:0;padding:0;box-sizing:border-box}
-    body{font-family:'Rajdhani','Segoe UI',system-ui,sans-serif;background:#0F172A;color:#e2e8f0;letter-spacing:0.02em;font-size:15px;line-height:1.5}
+    body{font-family:'Rajdhani','Segoe UI',system-ui,sans-serif;background:#0F172A;color:#e2e8f0;letter-spacing:0.02em;font-size:15px;line-height:1.5;font-weight:600}
     input,select,textarea,button{font-family:inherit;background:#1a1f2e;color:#fafafa;border-color:#3d4555}
     select option{background:#1a1f2e;color:#fafafa}
     ::-webkit-scrollbar{height:6px;width:6px}
@@ -1947,7 +1947,7 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                       {/* Editable line detail */}
                       {showPreview&&(
                         <div style={{maxHeight:350,overflowY:'auto',border:'1px solid #e5e7eb',borderRadius:5}}>
-                          <table style={{width:'100%',borderCollapse:'collapse',fontSize:9}}>
+                          <table style={{width:'100%',borderCollapse:'collapse',fontSize:13}}>
                             <thead style={{position:'sticky',top:0,backgroundColor:'#f9fafb',zIndex:1}}>
                               <tr>
                                 <th style={{padding:'3px 5px',textAlign:'left',fontWeight:700,color:'#94a3b8'}}>Description</th>
@@ -1965,7 +1965,7 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                                 const isEdit=editingLine===('ws-'+item.id);
                                 const inputSt={fontSize:12,padding:'1px 3px',border:'1px solid #d1d5db',borderRadius:3};
                                 const cells=[
-                                  React.createElement('td',{key:'desc',style:{padding:'2px 5px',color:'#94a3b8',maxWidth:140,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',cursor:'pointer'},onClick:()=>setEditingLine(isEdit?null:'ws-'+item.id)},
+                                  React.createElement('td',{key:'desc',style:{padding:'2px 5px',color:'#94a3b8',maxWidth:320,whiteSpace:'normal',wordBreak:'break-word',cursor:'pointer'},onClick:()=>setEditingLine(isEdit?null:'ws-'+item.id)},
                                     isEdit?React.createElement('input',{defaultValue:item.description||'',autoFocus:true,style:{...inputSt,width:'100%'},onBlur:e=>updateSingleLine(item.id,{description:e.target.value}),onClick:e=>e.stopPropagation()}):item.description
                                   ),
                                   React.createElement('td',{key:'qty',style:{padding:'2px 5px',textAlign:'right',color:'#6b7280'}},
@@ -1980,7 +1980,7 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                                     isEdit?React.createElement('input',{type:'number',defaultValue:item.unit_cost||'',style:{...inputSt,width:50,textAlign:'right'},step:'0.01',onBlur:e=>updateSingleLine(item.id,{unit_cost:Number(e.target.value)||0})}):
                                     (item.unit_cost?'$'+Number(item.unit_cost).toLocaleString('en-US',{maximumFractionDigits:2}):'-')
                                   ),
-                                  React.createElement('td',{key:'code',style:{padding:'2px 5px',fontFamily:'monospace',color:'#00d4ff',fontSize:8}},
+                                  React.createElement('td',{key:'code',style:{padding:'2px 5px',fontFamily:'monospace',color:'#00d4ff',fontSize:12}},
                                     isEdit?React.createElement('input',{defaultValue:item.cost_code||'',style:{...inputSt,width:50,fontFamily:'monospace'},onBlur:e=>updateSingleLine(item.id,{cost_code:e.target.value})}):
                                     item.cost_code
                                   ),
@@ -6998,13 +6998,14 @@ function Dashboard(){
     </React.Fragment>;
   }
 
-  // ── NAV VIEWS: added stone and reconcile ──
+  // ── NAV VIEWS ──
   const NAV_VIEWS=[
-    ["dashboard","Dashboard"],["board","Status Board"],
-    ["stone","Stone"],["reconcile","Reconcile"],["inbox","Inbox"],["inventory","Inventory"],["intel","Intel"],["billing","Billing"],
-    ["sky","📦 Sky Queue"],["pricing","Pricing"],["bids","🏷 Bids"],
-    ...(user&&(user.role==='admin'||user.role==='office')?[["users","👤 Users"]]:[]),
-    ...(user&&user.role==='admin'?[["ceo","⚡ CEO Portal"],["archive","⬡ Archive"]]:[]),
+    ["dashboard","Dashboard"],
+    ...(user&&user.role==='admin'?[["ceo","CEO Portal"]]:[]),
+    ["bids","Bids"],["board","Status Board"],["inbox","Inbox"],["intel","Intel"],["billing","Billing"],
+    ["pricing","Pricing"],["stone","Stone"],["reconcile","Reconcile"],["inventory","Inventory"],["sky","Sky Queue"],
+    ...(user&&(user.role==='admin'||user.role==='office')?[["users","Users"]]:[]),
+    ...(user&&user.role==='admin'?[["archive","Archive"]]:[]),
   ];
 
   return(<div style={{minHeight:"100vh"}}>
@@ -7371,7 +7372,7 @@ function PricingView({apiFetch,user}){
                   <button onClick={()=>{setBuilderMode(null);setBuilderLines([]);setSelectedTemplate(null)}} style={{padding:'2px 8px',borderRadius:4,border:'1px solid #d1d5db',background:'#1a1f2e',fontSize:12,cursor:'pointer',color:'#6b7280'}}>Cancel</button>
                 </div>
                 <div style={{maxHeight:340,overflowY:'auto',border:'1px solid #2a3040',borderRadius:5,marginBottom:8}}>
-                  <table style={{width:'100%',borderCollapse:'collapse',fontSize:9}}>
+                  <table style={{width:'100%',borderCollapse:'collapse',fontSize:13}}>
                     <thead style={{position:'sticky',top:0,backgroundColor:'#2a3040',zIndex:1}}><tr>
                       <th style={{padding:'4px 5px',textAlign:'left',fontWeight:700,color:'#94a3b8',width:'35%'}}>Description</th>
                       <th style={{padding:'4px 5px',textAlign:'right',fontWeight:700,color:'#94a3b8',width:'12%'}}>Qty</th>
@@ -7488,7 +7489,7 @@ function PricingView({apiFetch,user}){
                     </div>
                     {showPreview&&(
                       <div style={{maxHeight:350,overflowY:'auto',border:'1px solid #2a3040',borderRadius:5}}>
-                        <table style={{width:'100%',borderCollapse:'collapse',fontSize:9}}>
+                        <table style={{width:'100%',borderCollapse:'collapse',fontSize:13}}>
                           <thead style={{position:'sticky',top:0,backgroundColor:'#2a3040',zIndex:1}}><tr>
                             <th style={{padding:'3px 5px',textAlign:'left',fontWeight:700,color:'#94a3b8'}}>Description</th>
                             <th style={{padding:'3px 5px',textAlign:'right',fontWeight:700,color:'#94a3b8'}}>Qty</th>
@@ -7503,11 +7504,11 @@ function PricingView({apiFetch,user}){
                             const isEdit=editingLine===('ws-'+item.id);
                             const inputSt={fontSize:12,padding:'1px 3px',border:'1px solid #d1d5db',borderRadius:3};
                             const cells=[
-                              React.createElement('td',{key:'desc',style:{padding:'2px 5px',color:'#94a3b8',maxWidth:140,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',cursor:'pointer'},onClick:()=>setEditingLine(isEdit?null:'ws-'+item.id)},isEdit?React.createElement('input',{defaultValue:item.description||'',autoFocus:true,style:{...inputSt,width:'100%'},onBlur:e=>updateSingleLine(item.id,{description:e.target.value}),onClick:e=>e.stopPropagation()}):item.description),
+                              React.createElement('td',{key:'desc',style:{padding:'2px 5px',color:'#94a3b8',maxWidth:320,whiteSpace:'normal',wordBreak:'break-word',cursor:'pointer'},onClick:()=>setEditingLine(isEdit?null:'ws-'+item.id)},isEdit?React.createElement('input',{defaultValue:item.description||'',autoFocus:true,style:{...inputSt,width:'100%'},onBlur:e=>updateSingleLine(item.id,{description:e.target.value}),onClick:e=>e.stopPropagation()}):item.description),
                               React.createElement('td',{key:'qty',style:{padding:'2px 5px',textAlign:'right',color:'#6b7280'}},isEdit?React.createElement('input',{type:'number',defaultValue:item.qty||'',style:{...inputSt,width:40,textAlign:'right'},onBlur:e=>updateSingleLine(item.id,{qty:Number(e.target.value)||0})}):(item.qty||'-')),
                               React.createElement('td',{key:'uom',style:{padding:'2px 5px',color:'#6b7280',fontSize:8}},isEdit?React.createElement('input',{defaultValue:item.unit||'',style:{...inputSt,width:32,textTransform:'uppercase'},onBlur:e=>updateSingleLine(item.id,{unit:e.target.value.toUpperCase()})}):item.unit||'-'),
                               React.createElement('td',{key:'rate',style:{padding:'2px 5px',textAlign:'right',color:'#6b7280'}},isEdit?React.createElement('input',{type:'number',defaultValue:item.unit_cost||'',style:{...inputSt,width:50,textAlign:'right'},step:'0.01',onBlur:e=>updateSingleLine(item.id,{unit_cost:Number(e.target.value)||0})}):(item.unit_cost?'$'+Number(item.unit_cost).toLocaleString('en-US',{maximumFractionDigits:2}):'-')),
-                              React.createElement('td',{key:'code',style:{padding:'2px 5px',fontFamily:'monospace',color:'#00d4ff',fontSize:8}},isEdit?React.createElement('input',{defaultValue:item.cost_code||'',style:{...inputSt,width:50,fontFamily:'monospace'},onBlur:e=>updateSingleLine(item.id,{cost_code:e.target.value})}):item.cost_code),
+                              React.createElement('td',{key:'code',style:{padding:'2px 5px',fontFamily:'monospace',color:'#00d4ff',fontSize:12}},isEdit?React.createElement('input',{defaultValue:item.cost_code||'',style:{...inputSt,width:70,fontFamily:'monospace'},onBlur:e=>updateSingleLine(item.id,{cost_code:e.target.value})}):item.cost_code),
                               React.createElement('td',{key:'tab',style:{padding:'2px 5px',color:'#6b7280',fontSize:8}},isEdit?React.createElement('select',{defaultValue:item.tab||'MAT',style:{...inputSt,width:52},onChange:e=>updateSingleLine(item.id,{tab:e.target.value,expense_type:e.target.value==='MAT'?'Material':e.target.value==='EQUIP'?'Equipment':e.target.value==='SUB'?'Sub-Contract':e.target.value==='LAB'?'Labor':'Material'})},React.createElement('option',{value:'MAT'},'MAT'),React.createElement('option',{value:'SUB'},'SUB'),React.createElement('option',{value:'LAB'},'LAB'),React.createElement('option',{value:'EQUIP'},'EQUIP')):item.tab),
                               React.createElement('td',{key:'amt',style:{padding:'2px 5px',textAlign:'right',fontWeight:600,color:'#e5e7eb'}},'$'+(item.extended_cost||0).toLocaleString('en-US',{maximumFractionDigits:0})),
                               React.createElement('td',{key:'del',style:{padding:'2px 3px',textAlign:'center'}},React.createElement('button',{onClick:()=>deleteSingleLine(item.id),style:{background:'none',border:'none',cursor:'pointer',color:'#ff3366',fontSize:12,padding:0},title:'Delete'},'×'))
