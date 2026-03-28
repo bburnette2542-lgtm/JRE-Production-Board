@@ -6560,6 +6560,154 @@ function ActionDashboard({jobs,onSelectJob,refData,apiFetch,user,refreshJobs}){
 }
 
 // ═══════════════════════════════════════════
+// ═══════════════════════════════════════════
+// CEO PORTAL DASHBOARD
+// ═══════════════════════════════════════════
+function CEODashboard({apiFetch}){
+  const[data,setData]=useState(null);
+  const[loading,setLoading]=useState(true);
+  useEffect(function(){
+    apiFetch("/api/ceo/dashboard").then(function(d){setData(d);setLoading(false)}).catch(function(){setLoading(false)});
+  },[]);
+  const fmt=function(v){return v==null?"$0":"$"+Math.round(Number(v)).toLocaleString()};
+  const fmtK=function(v){if(!v)return"$0";var n=Number(v);return n>=1000000?"$"+Math.round(n/1000000)+"M":n>=1000?"$"+Math.round(n/1000)+"K":fmt(v)};
+  if(loading)return React.createElement("div",{style:{padding:40,textAlign:"center",color:"#94a3b8",fontSize:14}},"Loading CEO Dashboard...");
+  if(!data)return React.createElement("div",{style:{padding:40,textAlign:"center",color:"#ff3366",fontSize:14}},"Failed to load dashboard data");
+
+  var f=data.financial||{};var b=data.bids||{};var o=data.operations||{};var a=data.aging||{};
+  var CARD={padding:"16px 20px",borderRadius:12,border:"1px solid #2a3040",backgroundColor:"#1a1f2e",boxShadow:"0 2px 8px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.04)"};
+  var LBL={fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",letterSpacing:"0.06em",marginBottom:4};
+  var NUM={fontSize:32,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",lineHeight:1};
+  var SUB={fontSize:12,color:"#5a6a7a",marginTop:4,fontStyle:"italic"};
+
+  return React.createElement("div",{style:{padding:"20px 24px 40px"}},
+
+    React.createElement("div",{style:{fontSize:24,fontWeight:800,color:"#e2e8f0",marginBottom:4,fontFamily:"'Orbitron',sans-serif"}},"CEO Portal"),
+    React.createElement("div",{style:{fontSize:13,color:"#5a6a7a",marginBottom:20}},"Company health at a glance"),
+
+    // ── SECTION 1: FINANCIAL BIG NUMBERS ──
+    React.createElement("div",{style:{fontSize:14,fontWeight:700,color:"#00d4ff",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:10}},"Financial Overview"),
+    React.createElement("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(200px,1fr))",gap:12,marginBottom:24}},
+      React.createElement("div",{style:{...CARD,borderLeft:"4px solid #00ff88"}},
+        React.createElement("div",{style:LBL},"Active Contract Value"),
+        React.createElement("div",{style:{...NUM,color:"#00ff88",textShadow:"0 0 12px rgba(0,255,136,0.3)"}},fmtK(f.total_active_contract_value)),
+        React.createElement("div",{style:SUB},f.active_jobs+" active + "+f.pending_jobs+" pending")
+      ),
+      React.createElement("div",{style:{...CARD,borderLeft:"4px solid #f59e0b"}},
+        React.createElement("div",{style:LBL},"AR Outstanding"),
+        React.createElement("div",{style:{...NUM,color:"#f59e0b",textShadow:"0 0 12px rgba(245,158,11,0.3)"}},fmtK(f.total_ar_outstanding)),
+        React.createElement("div",{style:SUB},"Estimated from Plexxis AR")
+      ),
+      React.createElement("div",{style:{...CARD,borderLeft:"4px solid #00d4ff"}},
+        React.createElement("div",{style:LBL},"Active Backlog"),
+        React.createElement("div",{style:{...NUM,color:"#00d4ff",textShadow:"0 0 12px rgba(0,212,255,0.3)"}},fmtK(f.active_backlog)),
+        React.createElement("div",{style:SUB},"Total contracted work")
+      ),
+      React.createElement("div",{style:{...CARD,borderLeft:"4px solid #a855f7"}},
+        React.createElement("div",{style:LBL},"Monthly Revenue"),
+        React.createElement("div",{style:{...NUM,color:"#a855f7",textShadow:"0 0 12px rgba(168,85,247,0.3)"}},fmtK(f.monthly_revenue)),
+        React.createElement("div",{style:SUB},"Latest billing cycle")
+      )
+    ),
+
+    // ── SECTION 2: BID PIPELINE ──
+    React.createElement("div",{style:{fontSize:14,fontWeight:700,color:"#ffaa00",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:10}},"Bid Pipeline"),
+    React.createElement("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(180px,1fr))",gap:12,marginBottom:24}},
+      React.createElement("div",{style:CARD},
+        React.createElement("div",{style:LBL},"Won This Month"),
+        React.createElement("div",{style:{...NUM,color:"#00ff88"}},b.won_this_month?b.won_this_month.count:0),
+        React.createElement("div",{style:SUB},fmtK(b.won_this_month?b.won_this_month.value:0)+" value")
+      ),
+      React.createElement("div",{style:CARD},
+        React.createElement("div",{style:LBL},"Pending Bids"),
+        React.createElement("div",{style:{...NUM,color:"#ffaa00"}},b.pending?b.pending.count:0),
+        React.createElement("div",{style:SUB},fmtK(b.pending?b.pending.value:0)+" potential")
+      ),
+      React.createElement("div",{style:CARD},
+        React.createElement("div",{style:LBL},"Win Rate (90d)"),
+        React.createElement("div",{style:{...NUM,color:b.win_rate_pct>=40?"#00ff88":b.win_rate_pct>=25?"#ffaa00":"#ff3366"}},b.win_rate_pct+"%"),
+        React.createElement("div",{style:SUB},b.win_rate_pct>=40?"Strong":"Needs improvement")
+      ),
+      React.createElement("div",{style:CARD},
+        React.createElement("div",{style:LBL},"Avg Bid Size"),
+        React.createElement("div",{style:{...NUM,color:"#e2e8f0"}},fmtK(b.avg_bid_size)),
+        React.createElement("div",{style:SUB},"Last 90 days")
+      )
+    ),
+
+    // ── SECTION 3: OPERATIONS PULSE ──
+    React.createElement("div",{style:{fontSize:14,fontWeight:700,color:"#00d4ff",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:10}},"Operations Pulse"),
+    React.createElement("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(200px,1fr))",gap:12,marginBottom:24}},
+      React.createElement("div",{style:CARD},
+        React.createElement("div",{style:LBL},"Fleet Grade"),
+        React.createElement("div",{style:{...NUM,fontSize:48,color:o.fleet_grade.letter==="A"?"#00ff88":o.fleet_grade.letter==="B"?"#00d4ff":o.fleet_grade.letter==="C"?"#ffaa00":"#ff3366"}},o.fleet_grade.letter),
+        React.createElement("div",{style:SUB},"Avg score: "+o.fleet_grade.avg_score+"/100")
+      ),
+      React.createElement("div",{style:CARD},
+        React.createElement("div",{style:LBL},"Billing Queue"),
+        React.createElement("div",{style:{...NUM,color:o.billing_queue_pending>0?"#ff3366":"#00ff88"}},o.billing_queue_pending),
+        React.createElement("div",{style:SUB},o.billing_queue_pending>0?"Requests waiting":"All clear")
+      ),
+      React.createElement("div",{style:CARD},
+        React.createElement("div",{style:LBL},"Overdue Jobs"),
+        React.createElement("div",{style:{...NUM,color:o.overdue_jobs.length>0?"#ff3366":"#00ff88"}},o.overdue_jobs.length),
+        o.overdue_jobs.length>0?React.createElement("div",{style:{marginTop:6}},o.overdue_jobs.slice(0,3).map(function(j){return React.createElement("div",{key:j.id,style:{fontSize:11,color:"#ff3366",marginBottom:2}},j.job_number+" "+j.name)})):React.createElement("div",{style:SUB},"None overdue")
+      ),
+      React.createElement("div",{style:CARD},
+        React.createElement("div",{style:LBL},"Mobilizing Soon"),
+        React.createElement("div",{style:{...NUM,color:"#ffaa00"}},o.upcoming_mobilizations.length),
+        o.upcoming_mobilizations.length>0?React.createElement("div",{style:{marginTop:6}},o.upcoming_mobilizations.slice(0,3).map(function(j){return React.createElement("div",{key:j.id,style:{fontSize:11,color:"#ffaa00",marginBottom:2}},j.job_number+" "+j.name+" \u2192 "+j.start_date)})):React.createElement("div",{style:SUB},"None in next 14 days")
+      )
+    ),
+
+    // ── SECTION 3B: WORST 3 JOBS ──
+    o.worst_3&&o.worst_3.length>0?React.createElement("div",{style:{...CARD,marginBottom:24,borderLeft:"4px solid #ff3366"}},
+      React.createElement("div",{style:{...LBL,color:"#ff3366"}},"Needs Attention (Lowest Grades)"),
+      React.createElement("div",{style:{display:"flex",gap:12,flexWrap:"wrap",marginTop:8}},
+        o.worst_3.map(function(j){return React.createElement("div",{key:j.id,style:{padding:"8px 14px",borderRadius:8,backgroundColor:"#2a3040",border:"1px solid #3d4555",minWidth:160}},
+          React.createElement("div",{style:{fontSize:13,fontWeight:700,color:"#e2e8f0"}},j.job_number+" "+j.name),
+          React.createElement("div",{style:{fontSize:24,fontWeight:700,color:j.grade_score>=70?"#ffaa00":"#ff3366",fontFamily:"'IBM Plex Mono',monospace"}},j.grade_letter+" ("+j.grade_score+")")
+        )})
+      )
+    ):null,
+
+    // ── SECTION 4: MARGIN TREND + CO EXPOSURE ──
+    React.createElement("div",{style:{fontSize:14,fontWeight:700,color:"#a855f7",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:10}},"Financial Detail"),
+    React.createElement("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(200px,1fr))",gap:12,marginBottom:24}},
+      React.createElement("div",{style:{...CARD,gridColumn:"span 2"}},
+        React.createElement("div",{style:LBL},"Margin Trend (Recent Cycles)"),
+        a.margin_trend&&a.margin_trend.length>0?React.createElement("div",{style:{display:"flex",gap:16,marginTop:8}},
+          a.margin_trend.map(function(c,i){var months=["","Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];return React.createElement("div",{key:i,style:{padding:"10px 16px",borderRadius:8,backgroundColor:"#2a3040",textAlign:"center",flex:1}},
+            React.createElement("div",{style:{fontSize:11,color:"#94a3b8",fontWeight:600}},months[c.month]+" "+c.year),
+            React.createElement("div",{style:{fontSize:22,fontWeight:700,color:c.margin_pct>=20?"#00ff88":c.margin_pct>=10?"#ffaa00":"#ff3366",fontFamily:"'IBM Plex Mono',monospace"}},c.margin_pct+"%"),
+            React.createElement("div",{style:{fontSize:10,color:"#5a6a7a"}},fmtK(c.billable)+" billed")
+          )})
+        ):React.createElement("div",{style:SUB},"No billing cycles yet")
+      ),
+      React.createElement("div",{style:{...CARD,borderLeft:"4px solid #f59e0b"}},
+        React.createElement("div",{style:LBL},"CO Exposure"),
+        React.createElement("div",{style:{...NUM,color:"#f59e0b"}},fmtK(a.co_exposure)),
+        React.createElement("div",{style:SUB},"Pending change orders")
+      )
+    ),
+
+    // ── MATERIAL PIPELINE SUMMARY ──
+    React.createElement("div",{style:{fontSize:14,fontWeight:700,color:"#00d4ff",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:10}},"Material Pipeline"),
+    React.createElement("div",{style:{...CARD,marginBottom:24}},
+      React.createElement("div",{style:{display:"flex",gap:8,flexWrap:"wrap"}},
+        ["submittals_pending","submittals_sent","approved","queued","released","ordered","received","staged","billed"].map(function(s){
+          var count=o.material_pipeline[s]||0;
+          var colors={submittals_pending:"#ffaa00",submittals_sent:"#f59e0b",approved:"#00d4ff",queued:"#a855f7",released:"#3b82f6",ordered:"#00e5c8",received:"#00ff88",staged:"#22c55e",billed:"#94a3b8"};
+          return React.createElement("div",{key:s,style:{padding:"8px 14px",borderRadius:8,backgroundColor:"#2a3040",textAlign:"center",minWidth:80}},
+            React.createElement("div",{style:{fontSize:20,fontWeight:700,color:colors[s]||"#94a3b8",fontFamily:"'IBM Plex Mono',monospace"}},count),
+            React.createElement("div",{style:{fontSize:10,color:"#5a6a7a",textTransform:"capitalize"}},s.replace(/_/g," "))
+          )
+        })
+      )
+    )
+  );
+}
+
 // MAIN DASHBOARD
 // ═══════════════════════════════════════════
 function ArchiveView({jobs,apiFetch,onRestore}){
@@ -6856,7 +7004,7 @@ function Dashboard(){
     ["stone","Stone"],["reconcile","Reconcile"],["inbox","Inbox"],["inventory","Inventory"],["intel","Intel"],["billing","Billing"],
     ["sky","📦 Sky Queue"],["pricing","Pricing"],["bids","🏷 Bids"],
     ...(user&&(user.role==='admin'||user.role==='office')?[["users","👤 Users"]]:[]),
-    ...(user&&user.role==='admin'?[["archive","⬡ Archive"]]:[]),
+    ...(user&&user.role==='admin'?[["ceo","⚡ CEO Portal"],["archive","⬡ Archive"]]:[]),
   ];
 
   return(<div style={{minHeight:"100vh"}}>
@@ -6948,6 +7096,7 @@ function Dashboard(){
       {view==="bids"&&<BidCalendarView apiFetch={apiFetch} user={user} refData={refData} setView={setView} onOpenPortal={(job)=>{setPortalJob(job);setPortalInitialTab("setup");setView("dashboard");}}/>}
       {view==="users"&&user&&(user.role==='admin'||user.role==='office')&&<UserManagementView apiFetch={apiFetch} user={user}/>}
       {view==="archive"&&user&&user.role==='admin'&&<ArchiveView jobs={jobs} apiFetch={apiFetch} onRestore={refreshJobs}/>}
+      {view==="ceo"&&user&&user.role==='admin'&&<CEODashboard apiFetch={apiFetch}/>}
     </div>
 
     {/* LEGEND */}
@@ -7414,6 +7563,17 @@ function BidCalendarView({apiFetch,user,refData,setView,onOpenPortal}){
   const[bFEstimator,setBFEstimator]=useState("All");
   const[bFScope,setBFScope]=useState("All");
   const[bFResult,setBFResult]=useState("All");
+  // Bid Comms
+  const[bidMsgs,setBidMsgs]=useState([]);
+  const[bidNewMsg,setBidNewMsg]=useState("");
+  const[bidSending,setBidSending]=useState(false);
+  const loadBidMsgs=function(eid){if(!eid)return;apiFetch("/api/bids/"+eid+"/messages").then(function(d){setBidMsgs(d.messages||[])}).catch(function(){})};
+  const sendBidMsg=async function(){
+    if(!bidNewMsg.trim()||bidSending||!selected)return;
+    setBidSending(true);
+    try{await apiFetch("/api/bids/"+selected.event_id+"/messages",{method:"POST",body:JSON.stringify({message:bidNewMsg})});setBidNewMsg("");loadBidMsgs(selected.event_id)}catch(e){alert("Failed: "+e.message)}
+    setBidSending(false);
+  };
 
   async function load(){
     setLoading(true);
@@ -7440,6 +7600,7 @@ function BidCalendarView({apiFetch,user,refData,setView,onOpenPortal}){
   function openEdit(bid){
     setSelected(bid);
     setEditForm({result:bid.result||'Pending',estimator:bid.estimator||'',co_estimators:bid.co_estimators||'',division:bid.division||'',estimated_amount:bid.estimated_amount||'',board_notes:bid.board_notes||''});
+    setBidMsgs([]);loadBidMsgs(bid.event_id);
   }
 
   // Bids by calendar date (use bid_due field)
@@ -7747,6 +7908,29 @@ function BidCalendarView({apiFetch,user,refData,setView,onOpenPortal}){
                 <textarea value={editForm.board_notes} onChange={e=>setEditForm({...editForm,board_notes:e.target.value})} style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #3d4555",fontSize:12,height:70,resize:"vertical"}}/>
               </div>
             </div>
+
+            {/* ── BID COMMS THREAD ── */}
+            <div style={{borderTop:"1px solid #2a3040",paddingTop:10}}>
+              <div style={{fontSize:12,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",marginBottom:6}}>Bid Thread ({bidMsgs.length})</div>
+              <div style={{maxHeight:200,overflowY:"auto",marginBottom:8,display:"flex",flexDirection:"column",gap:4}}>
+                {bidMsgs.length===0&&<div style={{padding:12,textAlign:"center",color:"#5a6a7a",fontSize:12}}>No messages yet</div>}
+                {bidMsgs.map(function(m){
+                  var isMe=m.username===user.username;
+                  var ec=ESTIMATOR_COLORS[m.username]||{color:"#94a3b8",bg:"#2a3040"};
+                  return <div key={m.id} style={{display:"flex",justifyContent:isMe?"flex-end":"flex-start"}}>
+                    <div style={{maxWidth:"85%",padding:"6px 10px",borderRadius:10,backgroundColor:isMe?"#0066ff":"#2a3040",borderBottomRightRadius:isMe?3:10,borderBottomLeftRadius:isMe?10:3}}>
+                      {!isMe&&<div style={{fontSize:10,fontWeight:700,color:ec.color||"#94a3b8",marginBottom:1}}>{m.username}</div>}
+                      <div style={{fontSize:13,color:"#fff",fontWeight:500,whiteSpace:"pre-wrap"}}>{m.message}</div>
+                      <div style={{fontSize:9,color:isMe?"rgba(255,255,255,0.4)":"#5a6a7a",marginTop:1,textAlign:isMe?"right":"left"}}>{m.created_at?new Date(m.created_at+"Z").toLocaleString("en-US",{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):""}</div>
+                    </div>
+                  </div>})}
+              </div>
+              <div style={{display:"flex",gap:6}}>
+                <input value={bidNewMsg} onChange={function(e){setBidNewMsg(e.target.value)}} onKeyDown={function(e){if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();sendBidMsg()}}} placeholder="Message the team..." style={{flex:1,padding:"6px 10px",borderRadius:6,border:"1px solid #3d4555",fontSize:12,background:"#0F172A",color:"#fff"}}/>
+                <button onClick={sendBidMsg} disabled={bidSending||!bidNewMsg.trim()} style={{padding:"6px 14px",borderRadius:6,border:"none",background:bidSending?"#2a3040":"#0066ff",color:"#fff",fontSize:12,fontWeight:700,cursor:bidSending?"not-allowed":"pointer"}}>{bidSending?"...":"Send"}</button>
+              </div>
+            </div>
+
             {selected.linked_job_id&&(
               <div style={{padding:"8px 12px",borderRadius:6,backgroundColor:"#0a2615",border:"1px solid #14532d",fontSize:12,color:"#00ff88",fontWeight:600,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
                 <span>✓ Job #{selected.linked_job_id} created</span>

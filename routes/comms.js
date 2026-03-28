@@ -222,6 +222,38 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin }) {
   });
 
   // ── TEAM PHONES ──
+  // ── BID MESSAGES ──
+  router.get('/api/bids/:eventId/messages', requireAuth, (req, res) => {
+    try {
+      const messages = stmts.getBidMessages.all(req.params.eventId);
+      res.json({ messages });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to load bid messages' });
+    }
+  });
+
+  router.post('/api/bids/:eventId/messages', requireAuth, (req, res) => {
+    try {
+      const { message } = req.body;
+      if (!message) return res.status(400).json({ error: 'Message required' });
+      const username = req.user.username;
+      const mentionMatches = [...(message || '').matchAll(/@(\w+)/g)];
+      const mentions = mentionMatches.map(m => m[1].toLowerCase());
+
+      const result = stmts.insertBidMessage.run({
+        bid_event_id: req.params.eventId, username, message,
+        via: 'board', mentions: JSON.stringify(mentions),
+        image_url: null, image_caption: null, metadata: null,
+      });
+
+      broadcastToAll('bid_message', { bid_event_id: req.params.eventId, message_id: result.lastInsertRowid, username });
+      res.json({ success: true, id: result.lastInsertRowid });
+    } catch (e) {
+      console.error('Bid message error:', e);
+      res.status(500).json({ error: 'Failed to send bid message' });
+    }
+  });
+
   router.get('/api/team-phones', requireAuth, (req, res) => {
     res.json({ team: stmts.getAllTeamPhones.all() });
   });
