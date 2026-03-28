@@ -119,6 +119,7 @@ app.use(require('./routes/email-intel')({ ...deps, broadcastToJob: commsModule.b
 app.use(require('./routes/ceo-dashboard')(deps));
 app.use(require('./routes/fi-chat')(deps));
 app.use(require('./routes/logistics-ai')(deps));
+app.use(require('./routes/weekly-rollup')({ ...deps, getPlexxis }));
 
 // ── FINANCIAL INTELLIGENCE — 15-min cache ──
 const _fiCache = {};

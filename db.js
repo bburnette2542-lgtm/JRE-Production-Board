@@ -1033,6 +1033,18 @@ db.exec(`
     updated_at        TEXT DEFAULT (datetime('now'))
   );
 
+  -- Weekly Rollup Agendas
+  CREATE TABLE IF NOT EXISTS weekly_rollups (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    generated_at    TEXT DEFAULT (datetime('now')),
+    week_label      TEXT,
+    checkin_ids     TEXT,
+    agenda_json     TEXT,
+    summary         TEXT,
+    status          TEXT DEFAULT 'generated',
+    created_by      TEXT
+  );
+
   -- Logistics AI Suggestions
   CREATE TABLE IF NOT EXISTS logistics_ai_suggestions (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,

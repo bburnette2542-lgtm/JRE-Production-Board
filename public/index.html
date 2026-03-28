@@ -5110,6 +5110,7 @@ function CommsTab({job,apiFetch,user,d}){
         <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
           <select value={meetingChannel} onChange={e=>setMeetingChannel(e.target.value)} style={{padding:"6px 10px",borderRadius:6,border:"1px solid #3d4555",background:"#0F172A",color:"#e2e8f0",fontSize:12}}>
             <option value="production">Production (Tue)</option>
+            <option value="pm_checkin">PM Check-in (Fri-Mon)</option>
             <option value="estimating">Estimating (Wed)</option>
             <option value="accounting">Accounting (Thu)</option>
           </select>
@@ -7418,6 +7419,138 @@ function FinancialIntelView({apiFetch,user}){
 }
 
 // ═══════════════════════════════════════════
+// TUESDAY AGENDA — Weekly Rollup View
+// ═══════════════════════════════════════════
+function TuesdayAgendaView({apiFetch,user}){
+  var mob=window.innerWidth<=768;
+  var[rollup,setRollup]=useState(null);
+  var[loading,setLoading]=useState(true);
+  var[generating,setGenerating]=useState(false);
+  var[error,setError]=useState(null);
+
+  useEffect(function(){
+    apiFetch('/api/weekly-rollup/latest').then(function(d){setRollup(d);setLoading(false)}).catch(function(e){setError(e.message);setLoading(false)});
+  },[]);
+
+  function generateRollup(){
+    setGenerating(true);setError(null);
+    apiFetch('/api/weekly-rollup/generate',{method:'POST'}).then(function(d){
+      setRollup({agenda_json:d.agenda,generated_at:new Date().toISOString(),checkin_ids:[]});
+      setGenerating(false);
+    }).catch(function(e){setError(e.message);setGenerating(false)});
+  }
+
+  var a=rollup&&rollup.agenda_json?rollup.agenda_json:{};
+  var t1=a.tier_1_needs_decision||[];
+  var t2=a.tier_2_coordination||[];
+  var t3=a.tier_3_status_awareness||[];
+
+  return React.createElement('div',{style:{padding:mob?'12px':'20px 24px 40px',maxWidth:1000,margin:'0 auto'}},
+    // Header
+    React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'flex-start',marginBottom:20,flexWrap:'wrap',gap:12}},
+      React.createElement('div',null,
+        React.createElement('div',{style:{fontSize:24,fontWeight:800,color:'#e2e8f0',fontFamily:"'Space Grotesk',sans-serif"}},'Tuesday Agenda'),
+        React.createElement('div',{style:{fontSize:13,color:'#5a6a7a',marginTop:2}},a.week_label||(rollup?'Generated '+new Date(rollup.generated_at).toLocaleDateString():'No agenda generated yet'))
+      ),
+      React.createElement('button',{onClick:generateRollup,disabled:generating,style:{padding:'10px 20px',borderRadius:8,border:'none',background:generating?'#2a3040':'#00d4ff',color:generating?'#71717a':'#0F172A',fontSize:13,fontWeight:700,cursor:generating?'default':'pointer',fontFamily:"'Inter',sans-serif"}},generating?'Generating...':'⚡ Generate Agenda')
+    ),
+
+    error?React.createElement('div',{style:{padding:16,borderRadius:8,backgroundColor:'#2a1215',border:'1px solid #7f1d1d',color:'#ff3366',fontSize:13,marginBottom:16}},error):null,
+
+    loading?React.createElement('div',{style:{padding:40,textAlign:'center',color:'#94a3b8'}},'Loading...'):
+
+    !rollup?React.createElement('div',{style:{padding:40,textAlign:'center'}},
+      React.createElement('div',{style:{fontSize:48,marginBottom:16,opacity:0.3}},'📋'),
+      React.createElement('div',{style:{fontSize:16,fontWeight:700,color:'#e2e8f0',marginBottom:8}},'No Agenda Yet'),
+      React.createElement('div',{style:{fontSize:13,color:'#94a3b8',maxWidth:400,margin:'0 auto',lineHeight:1.6,marginBottom:16}},'Upload PM check-in recordings (Fri-Mon) via the Comms tab using the "PM Check-in" channel, then click Generate Agenda to create your Tuesday briefing.'),
+      React.createElement('button',{onClick:generateRollup,disabled:generating,style:{padding:'12px 24px',borderRadius:8,border:'none',background:'#00d4ff',color:'#0F172A',fontSize:14,fontWeight:700,cursor:'pointer'}},'⚡ Generate First Agenda')
+    ):
+
+    React.createElement('div',null,
+      // Executive Summary
+      a.executive_summary?React.createElement('div',{style:{padding:16,borderRadius:10,background:'linear-gradient(135deg,#0a1628,#1a1f2e)',border:'1px solid #00d4ff33',marginBottom:20}},
+        React.createElement('div',{style:{fontSize:12,fontWeight:700,color:'#00d4ff',textTransform:'uppercase',letterSpacing:'0.06em',marginBottom:6}},'Executive Summary'),
+        React.createElement('div',{style:{fontSize:14,color:'#e2e8f0',lineHeight:1.7}},a.executive_summary)
+      ):null,
+
+      // Tier 1 — Needs Decision
+      React.createElement('div',{style:{marginBottom:24}},
+        React.createElement('div',{style:{display:'flex',alignItems:'center',gap:8,marginBottom:12}},
+          React.createElement('div',{style:{width:4,height:20,borderRadius:2,backgroundColor:'#ff3366'}}),
+          React.createElement('div',{style:{fontSize:16,fontWeight:700,color:'#ff3366',fontFamily:"'Space Grotesk',sans-serif"}},'TIER 1 — Needs Decision'),
+          React.createElement('span',{style:{fontSize:12,color:'#94a3b8'}},t1.length+' items')
+        ),
+        t1.length===0?React.createElement('div',{style:{padding:16,fontSize:12,color:'#5a6a7a',fontStyle:'italic',background:'#1a1f2e',borderRadius:8,border:'1px solid #2a3040'}},'No decision items this week'):
+        t1.map(function(item,i){
+          return React.createElement('div',{key:i,style:{padding:16,borderRadius:10,background:'#1a1f2e',border:'1px solid #2a3040',borderLeft:'4px solid #ff3366',marginBottom:10}},
+            React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'flex-start',marginBottom:6}},
+              React.createElement('div',{style:{fontSize:14,fontWeight:700,color:'#e2e8f0'}},item.headline),
+              item.job_number?React.createElement('span',{style:{fontSize:11,fontFamily:"'IBM Plex Mono',monospace",color:'#00d4ff',flexShrink:0}},item.job_number):null
+            ),
+            React.createElement('div',{style:{fontSize:12,color:'#94a3b8',marginBottom:4}},'PM: '+(item.pm||'—')),
+            React.createElement('div',{style:{fontSize:13,color:'#cbd5e1',lineHeight:1.6,marginBottom:8}},item.detail),
+            item.data_flag?React.createElement('div',{style:{fontSize:12,padding:'6px 10px',borderRadius:6,backgroundColor:'#ff336611',border:'1px solid #ff336633',color:'#ff9999',marginBottom:8}},'📊 '+item.data_flag):null,
+            item.suggested_action?React.createElement('div',{style:{fontSize:12,color:'#00d4ff',fontWeight:600}},'→ '+item.suggested_action):null
+          );
+        })
+      ),
+
+      // Tier 2 — Coordination
+      React.createElement('div',{style:{marginBottom:24}},
+        React.createElement('div',{style:{display:'flex',alignItems:'center',gap:8,marginBottom:12}},
+          React.createElement('div',{style:{width:4,height:20,borderRadius:2,backgroundColor:'#ffaa00'}}),
+          React.createElement('div',{style:{fontSize:16,fontWeight:700,color:'#ffaa00',fontFamily:"'Space Grotesk',sans-serif"}},'TIER 2 — Coordination'),
+          React.createElement('span',{style:{fontSize:12,color:'#94a3b8'}},t2.length+' items')
+        ),
+        t2.length===0?React.createElement('div',{style:{padding:16,fontSize:12,color:'#5a6a7a',fontStyle:'italic',background:'#1a1f2e',borderRadius:8,border:'1px solid #2a3040'}},'No coordination items this week'):
+        t2.map(function(item,i){
+          return React.createElement('div',{key:i,style:{padding:16,borderRadius:10,background:'#1a1f2e',border:'1px solid #2a3040',borderLeft:'4px solid #ffaa00',marginBottom:10}},
+            React.createElement('div',{style:{fontSize:14,fontWeight:700,color:'#e2e8f0',marginBottom:4}},item.headline),
+            item.pms_involved?React.createElement('div',{style:{fontSize:12,color:'#94a3b8',marginBottom:4}},'PMs: '+(item.pms_involved||[]).join(', ')):null,
+            React.createElement('div',{style:{fontSize:13,color:'#cbd5e1',lineHeight:1.6,marginBottom:6}},item.detail),
+            item.suggested_action?React.createElement('div',{style:{fontSize:12,color:'#ffaa00',fontWeight:600}},'→ '+item.suggested_action):null
+          );
+        })
+      ),
+
+      // Tier 3 — Status Awareness
+      React.createElement('div',{style:{marginBottom:24}},
+        React.createElement('div',{style:{display:'flex',alignItems:'center',gap:8,marginBottom:12}},
+          React.createElement('div',{style:{width:4,height:20,borderRadius:2,backgroundColor:'#00ff88'}}),
+          React.createElement('div',{style:{fontSize:16,fontWeight:700,color:'#00ff88',fontFamily:"'Space Grotesk',sans-serif"}},'TIER 3 — Status Awareness'),
+          React.createElement('span',{style:{fontSize:12,color:'#94a3b8'}},t3.length+' jobs tracking')
+        ),
+        t3.length===0?React.createElement('div',{style:{padding:16,fontSize:12,color:'#5a6a7a',fontStyle:'italic',background:'#1a1f2e',borderRadius:8,border:'1px solid #2a3040'}},'No status items'):
+        React.createElement('div',{style:{display:'grid',gridTemplateColumns:mob?'1fr':'repeat(auto-fill,minmax(300px,1fr))',gap:8}},
+          t3.map(function(item,i){
+            return React.createElement('div',{key:i,style:{padding:'10px 14px',borderRadius:8,background:'#1a1f2e',border:'1px solid #2a3040',borderLeft:'3px solid #00ff88'}},
+              React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center'}},
+                React.createElement('span',{style:{fontSize:13,fontWeight:600,color:'#e2e8f0'}},item.job_name||item.job_number),
+                React.createElement('span',{style:{fontSize:11,color:'#94a3b8'}},item.pm)
+              ),
+              React.createElement('div',{style:{fontSize:12,color:'#71717a',marginTop:2}},item.one_liner)
+            );
+          })
+        )
+      ),
+
+      // Material Alerts & Financial Flags
+      (a.material_alerts&&a.material_alerts.length>0)||(a.financial_flags&&a.financial_flags.length>0)?
+      React.createElement('div',{style:{display:'grid',gridTemplateColumns:mob?'1fr':'1fr 1fr',gap:12}},
+        a.material_alerts&&a.material_alerts.length>0?React.createElement('div',{style:{padding:16,borderRadius:10,background:'#1a1f2e',border:'1px solid #2a3040'}},
+          React.createElement('div',{style:{fontSize:13,fontWeight:700,color:'#bf5af2',marginBottom:8}},'◧ Material Alerts'),
+          a.material_alerts.map(function(alert,i){return React.createElement('div',{key:i,style:{fontSize:12,color:'#cbd5e1',padding:'4px 0',borderBottom:i<a.material_alerts.length-1?'1px solid #2a3040':'none'}},'• '+alert)})
+        ):null,
+        a.financial_flags&&a.financial_flags.length>0?React.createElement('div',{style:{padding:16,borderRadius:10,background:'#1a1f2e',border:'1px solid #2a3040'}},
+          React.createElement('div',{style:{fontSize:13,fontWeight:700,color:'#ff3366',marginBottom:8}},'$ Financial Flags'),
+          a.financial_flags.map(function(flag,i){return React.createElement('div',{key:i,style:{fontSize:12,color:'#cbd5e1',padding:'4px 0',borderBottom:i<a.financial_flags.length-1?'1px solid #2a3040':'none'}},'• '+flag)})
+        ):null
+      ):null
+    )
+  );
+}
+
+// ═══════════════════════════════════════════
 // CEO PORTAL DASHBOARD
 // ═══════════════════════════════════════════
 function CEODashboard({apiFetch}){
@@ -7858,7 +7991,7 @@ function Dashboard(){
   // ── NAV VIEWS ──
   const NAV_VIEWS=[
     ["dashboard","Dashboard"],
-    ...(user&&user.role==='admin'?[["ceo","CEO Portal"],["financial","Financials"]]:[]),
+    ...(user&&user.role==='admin'?[["ceo","CEO Portal"],["financial","Financials"],["agenda","Tue Agenda"]]:[]),
     ["bids","Bids"],["board","Status Board"],["inbox","Inbox"],["intel","Intel"],["billing","Billing"],
     ["pricing","Pricing"],["stone","Stone"],["reconcile","Reconcile"],["logistics","Sky Logistics"],
     ...(user&&(user.role==='admin'||user.role==='office')?[["users","Users"]]:[]),
@@ -7955,6 +8088,7 @@ function Dashboard(){
       {view==="archive"&&user&&user.role==='admin'&&<ArchiveView jobs={jobs} apiFetch={apiFetch} onRestore={refreshJobs}/>}
       {view==="ceo"&&user&&user.role==='admin'&&<CEODashboard apiFetch={apiFetch}/>}
       {view==="financial"&&user&&user.role==='admin'&&<FinancialIntelView apiFetch={apiFetch} user={user}/>}
+      {view==="agenda"&&user&&user.role==='admin'&&<TuesdayAgendaView apiFetch={apiFetch} user={user}/>}
     </div>
 
     {/* LEGEND */}
