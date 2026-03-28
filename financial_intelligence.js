@@ -235,15 +235,29 @@ async function buildReport(plexxis, options) {
 
   console.log('[FI] Building report for', MONTH_NAMES[monthIdx], year, '— committed:', includeCommitted);
 
-  // Parallel Plexxis API calls
-  const [allJobs, allBVA, allBillingDetails, allContracts] = await Promise.all([
-    plexxis.getJobs({ active_flag: { $eq: true } }),
-    plexxis.getAllBudgetVsActual(),
-    plexxis.getAllProgressBillingDetails(),
-    plexxis.getAllContracts(),
-  ]);
+  // Plexxis API calls with individual error handling — continue with partial data
+  const warnings = [];
+  let allJobs = [], allBVA = [], allBillingDetails = [], allContracts = [];
 
-  console.log('[FI] Fetched:', allJobs.length, 'jobs,', allBVA.length, 'BVA rows,', allBillingDetails.length, 'billing details,', allContracts.length, 'contracts');
+  try { allJobs = await plexxis.getJobs({ active_flag: { $eq: true } }); }
+  catch (e) { console.warn('[FI] getJobs failed:', e.message); warnings.push('Jobs endpoint unavailable — using cached data'); }
+
+  try { allBVA = await plexxis.getAllBudgetVsActual(); }
+  catch (e) { console.warn('[FI] getAllBVA failed:', e.message); warnings.push('Budget vs Actual data unavailable'); }
+
+  try { allBillingDetails = await plexxis.getAllProgressBillingDetails(); }
+  catch (e) { console.warn('[FI] getAllBillingDetails failed:', e.message); warnings.push('Billing details unavailable'); }
+
+  try { allContracts = await plexxis.getAllContracts(); }
+  catch (e) { console.warn('[FI] getAllContracts failed:', e.message); warnings.push('Contract data unavailable'); }
+
+  // Fall back to local job data if Plexxis /jobs endpoint failed
+  if (allJobs.length === 0 && options && options.localJobs) {
+    allJobs = options.localJobs.map(j => ({ job_number: j.job_number, job_name: j.name, project_manager: j.pm, job_active_status: 'Active' }));
+    console.log('[FI] Using', allJobs.length, 'local jobs as fallback');
+  }
+
+  console.log('[FI] Fetched:', allJobs.length, 'jobs,', allBVA.length, 'BVA rows,', allBillingDetails.length, 'billing details,', allContracts.length, 'contracts', warnings.length > 0 ? '('+warnings.length+' warnings)' : '');
 
   // Index by job number
   const bvaByJob = {};
@@ -386,7 +400,7 @@ async function buildReport(plexxis, options) {
   console.log('[FI] Report complete — score:', totalScore, '/', 100, '(' + grade.letter + ')');
 
   return {
-    meta: { report_date: reportDateStr, month_name: MONTH_NAMES[monthIdx], month_idx: monthIdx, year: year, generated_at: new Date().toISOString(), include_committed: includeCommitted },
+    meta: { report_date: reportDateStr, month_name: MONTH_NAMES[monthIdx], month_idx: monthIdx, year: year, generated_at: new Date().toISOString(), include_committed: includeCommitted, warnings: warnings },
     score: { total: totalScore, grade: grade.letter, status_label: grade.label, traffic_light: totalScore >= 75 ? 'green' : totalScore >= 50 ? 'yellow' : 'red',
       dimensions: { margin: scoreMargin, cashflow: scoreCash, backlog: sBacklog, cost: scoreCost, billing: scoreBilling } },
     metrics: metrics, pm_summary: pmSummary, jobs_report: jobsReport, actions: actions, win_conditions: winConditions,

@@ -7419,6 +7419,114 @@ function FinancialIntelView({apiFetch,user}){
 }
 
 // ═══════════════════════════════════════════
+// JRE LOCKER ROOM — Consolidated back-office hub
+// ═══════════════════════════════════════════
+function LockerRoomView({apiFetch,user,refreshJobs}){
+  var mob=window.innerWidth<=768;
+  var[subTab,setSubTab]=useState('weekly');
+  var[uploading,setUploading]=useState(false);
+  var[recentCheckins,setRecentCheckins]=useState([]);
+  var[checkinsLoading,setCheckinsLoading]=useState(false);
+
+  // Load recent PM check-ins when on weekly tab
+  useEffect(function(){
+    if(subTab==='weekly'){
+      setCheckinsLoading(true);
+      apiFetch('/api/meetings').then(function(d){
+        var all=d&&d.meetings?d.meetings:[];
+        setRecentCheckins(all.filter(function(m){return m.channel==='pm_checkin'}).slice(0,10));
+        setCheckinsLoading(false);
+      }).catch(function(){setCheckinsLoading(false)});
+    }
+  },[subTab]);
+
+  function handleCheckinUpload(e){
+    var file=e.target.files&&e.target.files[0];
+    if(!file)return;
+    if(file.size>200*1024*1024){alert('File must be under 200MB');return}
+    setUploading(true);
+    var fd=new FormData();
+    fd.append('audio',file);
+    fd.append('channel','pm_checkin');
+    fd.append('title','PM Check-in');
+    fd.append('date',new Date().toISOString().split('T')[0]);
+    fetch('/api/meetings/upload',{method:'POST',headers:{Authorization:'Bearer '+localStorage.getItem('token')},body:fd})
+      .then(function(r){return r.json()})
+      .then(function(d){
+        if(d.error){alert(d.error);setUploading(false);return}
+        setRecentCheckins(function(prev){return[{id:d.id,title:'PM Check-in',channel:'pm_checkin',status:'transcribing',meeting_date:new Date().toISOString().split('T')[0]}].concat(prev)});
+        setUploading(false);
+        e.target.value='';
+      }).catch(function(err){alert('Upload failed: '+err.message);setUploading(false)});
+  }
+
+  var TABS=[
+    {key:'weekly',label:'Weekly Intel',icon:'⚡'},
+    {key:'inbox',label:'Inbox',icon:'✉'},
+    {key:'intel',label:'Material Intel',icon:'◉'},
+    {key:'pricing',label:'Pricing',icon:'$'},
+    {key:'stone',label:'Stone Tracker',icon:'◧'},
+    {key:'reconcile',label:'Reconcile',icon:'↔'}
+  ];
+
+  var statusColors={uploading:'#f59e0b',transcribing:'#3b82f6',processing:'#a855f7',generating:'#a855f7',complete:'#22c55e',error:'#ff3366'};
+
+  return React.createElement('div',null,
+    // Header
+    React.createElement('div',{style:{display:'flex',alignItems:'center',gap:12,marginBottom:16,flexWrap:'wrap'}},
+      React.createElement('h2',{style:{fontSize:22,fontWeight:700,fontFamily:"'Space Grotesk',sans-serif",color:'#e2e8f0',margin:0}},'JRE LOCKER ROOM'),
+      React.createElement('div',{style:{flex:1}}),
+      React.createElement('div',{style:{display:'flex',gap:4,overflowX:'auto',WebkitOverflowScrolling:'touch',paddingBottom:2}},
+        TABS.map(function(t){return React.createElement('button',{key:t.key,onClick:function(){setSubTab(t.key)},style:{padding:mob?'6px 10px':'6px 14px',borderRadius:6,border:subTab===t.key?'1px solid #00d4ff':'1px solid #2a3040',background:subTab===t.key?'#00d4ff12':'transparent',color:subTab===t.key?'#00d4ff':'#71717a',fontSize:12,fontWeight:600,cursor:'pointer',whiteSpace:'nowrap',fontFamily:"'Inter',sans-serif",letterSpacing:'0.02em',transition:'all 0.15s'}},t.icon+' '+t.label)})
+      )
+    ),
+
+    // ═══ WEEKLY INTEL ═══
+    subTab==='weekly'?React.createElement('div',null,
+      // PM Check-in Upload Section
+      React.createElement('div',{style:{background:'#1a1f2e',borderRadius:10,border:'1px solid #2a3040',padding:mob?14:20,marginBottom:20}},
+        React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12,flexWrap:'wrap',gap:8}},
+          React.createElement('div',null,
+            React.createElement('div',{style:{fontSize:14,fontWeight:700,color:'#e2e8f0',fontFamily:"'Space Grotesk',sans-serif"}},'PM Check-in Uploads'),
+            React.createElement('div',{style:{fontSize:12,color:'#5a6a7a',marginTop:2}},'Record 10-min PM updates (Fri-Mon), then generate your Tuesday agenda')
+          ),
+          React.createElement('label',{style:{padding:'8px 16px',borderRadius:8,border:'1px solid #bf5af2',background:'#bf5af208',color:'#bf5af2',fontSize:13,fontWeight:600,cursor:uploading?'default':'pointer',opacity:uploading?0.5:1}},
+            uploading?'Uploading...':'🎙 Upload Check-in',
+            React.createElement('input',{type:'file',accept:'audio/*,.mp3,.m4a,.wav,.webm,.ogg',onChange:handleCheckinUpload,disabled:uploading,style:{display:'none'}})
+          )
+        ),
+        // Recent check-ins list
+        checkinsLoading?React.createElement('div',{style:{fontSize:12,color:'#94a3b8'}},'Loading...'):
+        recentCheckins.length===0?React.createElement('div',{style:{fontSize:12,color:'#5a6a7a',fontStyle:'italic'}},'No PM check-ins uploaded yet'):
+        React.createElement('div',{style:{display:'flex',flexDirection:'column',gap:6}},
+          recentCheckins.map(function(m){
+            var sc=statusColors[m.status]||'#94a3b8';
+            return React.createElement('div',{key:m.id,style:{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'8px 12px',borderRadius:6,border:'1px solid #2a3040'}},
+              React.createElement('div',{style:{display:'flex',alignItems:'center',gap:8}},
+                React.createElement('span',{style:{fontSize:10,fontWeight:700,padding:'2px 6px',borderRadius:3,backgroundColor:sc+'22',color:sc,textTransform:'uppercase'}},m.status),
+                React.createElement('span',{style:{fontSize:12,color:'#e2e8f0'}},m.title||'PM Check-in'),
+                m.jobs_found?React.createElement('span',{style:{fontSize:11,color:'#94a3b8'}},m.jobs_found+' jobs found'):null
+              ),
+              React.createElement('span',{style:{fontSize:11,color:'#5a6a7a',fontFamily:"'IBM Plex Mono',monospace"}},m.meeting_date)
+            );
+          })
+        )
+      ),
+      // Tuesday Agenda below
+      React.createElement(TuesdayAgendaView,{apiFetch:apiFetch,user:user})
+    )
+
+    // ═══ OTHER SUB-TABS ═══
+    :subTab==='inbox'?React.createElement(InboxView,{apiFetch:apiFetch,user:user,refreshJobs:refreshJobs})
+    :subTab==='intel'?React.createElement(IntelView,{apiFetch:apiFetch})
+    :subTab==='pricing'?React.createElement(PricingView,{apiFetch:apiFetch,user:user})
+    :subTab==='stone'?React.createElement(StoneTrackerView,{apiFetch:apiFetch})
+    :subTab==='reconcile'?React.createElement(ReconciliationView,{apiFetch:apiFetch})
+    :null
+  );
+}
+
+// ═══════════════════════════════════════════
 // TUESDAY AGENDA — Weekly Rollup View
 // ═══════════════════════════════════════════
 function TuesdayAgendaView({apiFetch,user}){
@@ -7991,9 +8099,9 @@ function Dashboard(){
   // ── NAV VIEWS ──
   const NAV_VIEWS=[
     ["dashboard","Dashboard"],
-    ...(user&&user.role==='admin'?[["ceo","CEO Portal"],["financial","Financials"],["agenda","Tue Agenda"]]:[]),
-    ["bids","Bids"],["board","Status Board"],["inbox","Inbox"],["intel","Intel"],["billing","Billing"],
-    ["pricing","Pricing"],["stone","Stone"],["reconcile","Reconcile"],["logistics","Sky Logistics"],
+    ...(user&&user.role==='admin'?[["ceo","CEO Portal"],["financial","Financials"]]:[]),
+    ["bids","Bids"],["board","Status Board"],["billing","Billing"],
+    ["logistics","Sky Logistics"],["locker","JRE Locker Room"],
     ...(user&&(user.role==='admin'||user.role==='office')?[["users","Users"]]:[]),
     ...(user&&user.role==='admin'?[["archive","Archive"]]:[]),
   ];
@@ -8075,6 +8183,7 @@ function Dashboard(){
 
       {view==="calendar"&&<CalendarView jobs={filtered} calMode={calMode} setCalMode={setCalMode}/>}
 
+      {view==="locker"&&<LockerRoomView apiFetch={apiFetch} user={user} refreshJobs={refreshJobs}/>}
       {view==="stone"&&<StoneTrackerView apiFetch={apiFetch}/>}
       {view==="reconcile"&&<ReconciliationView apiFetch={apiFetch}/>}
       {view==="pipeline"&&<PipelineView apiFetch={apiFetch} user={user} jobs={jobs} refreshJobs={refreshJobs}/>}
