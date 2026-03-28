@@ -34,6 +34,15 @@ const CHANNEL_PROMPTS = {
       - "ap_issues": Payables issues, vendor invoices, disputes
       - "cash_flow_notes": Cash position, timing of payments in/out
       - "collection_actions": Collections direction, follow-up needed (null if none)`
+  },
+  pm_checkin: {
+    context: `This is a 1-on-1 PM check-in at James River Exteriors. The PM is giving Brian a quick 10-minute update on their active jobs — field status, blockers, material needs, schedule confidence, and anything they need a decision on.`,
+    sections: `For each job discussed, provide:
+      - "field_status": What the PM said is happening on site right now
+      - "blockers": Anything holding up progress (null if none)
+      - "material_needs": Orders pending, deliveries expected, material issues (null if none)
+      - "schedule_outlook": Timeline confidence, upcoming milestones, completion outlook
+      - "asks_of_brian": Anything they need a decision or action on from Brian (null if none)`
   }
 };
 
