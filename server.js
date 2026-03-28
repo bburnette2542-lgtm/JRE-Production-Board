@@ -148,6 +148,62 @@ app.post('/api/financial-intelligence/refresh', requireAuth, (req, res) => {
   res.json({ cleared: true });
 });
 
+// ── ADMIN: Fix cost codes (Siding 07.46.XX → EIFS 07.20.XX) ──
+app.post('/api/admin/fix-cost-codes', requireAuth, requireAdmin, (req, res) => {
+  try {
+    const targetJobs = [
+      '%Seminole North A%B%',
+      '%Virginia Home%EIFS%',
+      '%95 Dominion%'
+    ];
+
+    // Find matching job IDs
+    const findJob = db.prepare("SELECT id, name FROM jobs WHERE name LIKE ?");
+    const matchedJobs = [];
+    for (const pattern of targetJobs) {
+      const rows = findJob.all(pattern);
+      matchedJobs.push(...rows);
+    }
+
+    if (matchedJobs.length === 0) {
+      return res.json({ updated: 0, message: 'No matching jobs found', matchedJobs: [] });
+    }
+
+    const jobIds = matchedJobs.map(j => j.id);
+    const codeMap = {
+      '07.46.00': '07.20.00',
+      '07.46.01': '07.20.01',
+      '07.46.02': '07.20.02',
+      '07.46.04': '07.20.04'
+    };
+
+    const updateStmt = db.prepare(
+      "UPDATE job_worksheet_items SET cost_code = ? WHERE job_id = ? AND cost_code = ?"
+    );
+
+    let totalUpdated = 0;
+    const updateAll = db.transaction(() => {
+      for (const jobId of jobIds) {
+        for (const [oldCode, newCode] of Object.entries(codeMap)) {
+          const result = updateStmt.run(newCode, jobId, oldCode);
+          totalUpdated += result.changes;
+        }
+      }
+    });
+    updateAll();
+
+    console.log(`[Admin] fix-cost-codes: updated ${totalUpdated} rows across jobs: ${matchedJobs.map(j => j.name).join(', ')}`);
+    res.json({
+      updated: totalUpdated,
+      matchedJobs: matchedJobs.map(j => ({ id: j.id, name: j.name })),
+      codeMapping: codeMap
+    });
+  } catch (err) {
+    console.error('[Admin] fix-cost-codes error:', err.message);
+    res.status(500).json({ error: safeError(err, 'Failed to update cost codes') });
+  }
+});
+
 // ── SPA FALLBACK ──
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
