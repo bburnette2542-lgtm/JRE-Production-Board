@@ -4,13 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>JRE Production Portal</title>
-  <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=Orbitron:wght@500;600;700;800&family=IBM+Plex+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&family=IBM+Plex+Mono:wght@500;700&display=swap" rel="stylesheet">
   <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
   <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
   <style>
     *{margin:0;padding:0;box-sizing:border-box}
-    body{font-family:'Rajdhani','Segoe UI',system-ui,sans-serif;background:#0F172A;color:#e2e8f0;letter-spacing:0.02em;font-size:15px;line-height:1.5;font-weight:600}
+    body{font-family:'Inter','Segoe UI',system-ui,sans-serif;background:#0F172A;color:#e2e8f0;letter-spacing:0.01em;font-size:15px;line-height:1.6;font-weight:500}
     input,select,textarea,button{font-family:inherit;background:#1a1f2e;color:#fafafa;border-color:#3d4555}
     select option{background:#1a1f2e;color:#fafafa}
     ::-webkit-scrollbar{height:6px;width:6px}
@@ -262,10 +262,10 @@ function GradeBadge({job,size,showTooltip,onRegrade}){
   const[tip,setTip]=useState(false);
   const isMob=window.innerWidth<=768;
   return(<div style={{position:'relative',display:'inline-flex'}} onMouseEnter={()=>!isMob&&showTooltip!==false&&setTip(true)} onMouseLeave={()=>!isMob&&setTip(false)} onClick={e=>{if(showTooltip!==false){e.stopPropagation();setTip(t=>!t)}}}>
-    <div style={{width:dim.w,height:dim.h,borderRadius:'50%',border:`${dim.ring}px solid ${cfg.color}`,display:'flex',alignItems:'center',justifyContent:'center',fontFamily:"'Orbitron',sans-serif",fontSize:dim.fs,fontWeight:700,color:cfg.color,boxShadow:`0 0 10px ${cfg.glow}, inset 0 0 6px ${cfg.glow}`,background:'#0F172A',letterSpacing:'-0.02em',cursor:'pointer'}}>{grade}</div>
+    <div style={{width:dim.w,height:dim.h,borderRadius:'50%',border:`${dim.ring}px solid ${cfg.color}`,display:'flex',alignItems:'center',justifyContent:'center',fontFamily:"'Space Grotesk',sans-serif",fontSize:dim.fs,fontWeight:700,color:cfg.color,boxShadow:`0 0 10px ${cfg.glow}, inset 0 0 6px ${cfg.glow}`,background:'#0F172A',letterSpacing:'-0.02em',cursor:'pointer'}}>{grade}</div>
     {tip&&<div style={{position:'absolute',bottom:'calc(100% + 8px)',left:'50%',transform:'translateX(-50%)',background:'#1a1f2e',border:'1px solid #2a3040',borderRadius:8,padding:'12px 14px',zIndex:999,minWidth:260,maxWidth:320,boxShadow:'0 8px 24px rgba(0,0,0,0.5)'}}>
       <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:6}}>
-        <span style={{fontFamily:"'Orbitron',sans-serif",fontSize:14,fontWeight:700,color:cfg.color,textShadow:`0 0 8px ${cfg.glow}`}}>{grade}</span>
+        <span style={{fontFamily:"'Space Grotesk',sans-serif",fontSize:14,fontWeight:700,color:cfg.color,textShadow:`0 0 8px ${cfg.glow}`}}>{grade}</span>
         <span style={{fontSize:12,color:'#71717a'}}>{score}/100 — {cfg.label}</span>
       </div>
       {ai&&<div style={{fontSize:12,color:'#00d4ff',marginBottom:6,display:'flex',alignItems:'center',gap:4}}>
@@ -279,7 +279,7 @@ function GradeBadge({job,size,showTooltip,onRegrade}){
         </div>
         {f.detail&&<div style={{fontSize:12,color:'#8b95a5',marginTop:1}}>{f.detail}</div>}
       </div>)}
-      {onRegrade&&<button onClick={e=>{e.stopPropagation();onRegrade()}} style={{marginTop:6,width:'100%',padding:'4px',borderRadius:4,border:'1px solid #00d4ff22',background:'#00d4ff08',color:'#00d4ff',fontSize:12,fontWeight:600,cursor:'pointer',fontFamily:"'Rajdhani',sans-serif"}}>◆ Regrade with AI</button>}
+      {onRegrade&&<button onClick={e=>{e.stopPropagation();onRegrade()}} style={{marginTop:6,width:'100%',padding:'4px',borderRadius:4,border:'1px solid #00d4ff22',background:'#00d4ff08',color:'#00d4ff',fontSize:12,fontWeight:600,cursor:'pointer',fontFamily:"'Inter',sans-serif"}}>◆ Regrade with AI</button>}
       <div style={{position:'absolute',bottom:-5,left:'50%',transform:'translateX(-50%) rotate(45deg)',width:10,height:10,background:'#1a1f2e',borderRight:'1px solid #2a3040',borderBottom:'1px solid #2a3040'}}/>
     </div>}
   </div>);
@@ -291,12 +291,12 @@ function LoginPage(){
   const go=async()=>{setErr('');setLd(true);try{await login(u,p)}catch(e){setErr('Invalid username or password')}setLd(false)};
   return(<div style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",background:"linear-gradient(135deg,#0F172A,#1a1f2e)"}}>
     <div style={{backgroundColor:"#1a1f2e",borderRadius:12,padding:window.innerWidth<=480?24:40,width:Math.min(360,window.innerWidth-32),boxShadow:"0 20px 60px rgba(0,0,0,0.5), 0 0 30px rgba(0,212,255,0.08)",border:"1px solid #1a3a4a"}}>
-      <div style={{textAlign:"center",marginBottom:24}}><div style={{fontSize:12,fontWeight:600,letterSpacing:"0.14em",color:"#94a3b8",textTransform:"uppercase",marginBottom:4}}>James River Exteriors</div><h1 style={{fontSize:22,fontWeight:700,color:"#00d4ff",fontFamily:"'Orbitron',sans-serif",letterSpacing:"0.08em",textShadow:"0 0 20px rgba(0,212,255,0.4)"}}>PRODUCTION PORTAL</h1></div>
+      <div style={{textAlign:"center",marginBottom:24}}><div style={{fontSize:12,fontWeight:600,letterSpacing:"0.14em",color:"#94a3b8",textTransform:"uppercase",marginBottom:4}}>James River Exteriors</div><h1 style={{fontSize:22,fontWeight:700,color:"#00d4ff",fontFamily:"'Space Grotesk',sans-serif",letterSpacing:"0.08em",textShadow:"0 0 20px rgba(0,212,255,0.4)"}}>PRODUCTION PORTAL</h1></div>
       <div style={{display:"flex",flexDirection:"column",gap:12}}>
         <div><label style={{fontSize:12,fontWeight:600,color:"#94a3b8",textTransform:"uppercase"}}>Username</label><input value={u} onChange={e=>setU(e.target.value)} onKeyDown={e=>e.key==='Enter'&&go()} style={{width:"100%",padding:"10px 12px",borderRadius:6,border:"1px solid #3d4555",fontSize:14,marginTop:4}} autoFocus/></div>
         <div><label style={{fontSize:12,fontWeight:600,color:"#94a3b8",textTransform:"uppercase"}}>Password</label><input type="password" value={p} onChange={e=>setP(e.target.value)} onKeyDown={e=>e.key==='Enter'&&go()} style={{width:"100%",padding:"10px 12px",borderRadius:6,border:"1px solid #3d4555",fontSize:14,marginTop:4}}/></div>
         {err&&<div style={{fontSize:12,color:"#ff3366",textAlign:"center"}}>{err}</div>}
-        <button onClick={go} disabled={ld} style={{padding:10,borderRadius:6,border:"none",background:"#00d4ff",color:"#0F172A",fontSize:14,fontWeight:700,cursor:"pointer",marginTop:4,opacity:ld?.7:1,fontFamily:"'Orbitron',sans-serif",letterSpacing:"0.06em",boxShadow:"0 0 20px rgba(0,212,255,0.3)"}}>{ld?"Signing in...":"Sign In"}</button>
+        <button onClick={go} disabled={ld} style={{padding:10,borderRadius:6,border:"none",background:"#00d4ff",color:"#0F172A",fontSize:14,fontWeight:700,cursor:"pointer",marginTop:4,opacity:ld?.7:1,fontFamily:"'Space Grotesk',sans-serif",letterSpacing:"0.06em",boxShadow:"0 0 20px rgba(0,212,255,0.3)"}}>{ld?"Signing in...":"Sign In"}</button>
       </div>
     </div>
   </div>);
@@ -527,7 +527,7 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
   const TABS=[
     {id:"overview",label:"Overview"},
     {id:"setup",label:"Setup"},
-    {id:"financials",label:"Financials"},
+    ...(user&&user.role==='admin'?[{id:"financials",label:"Financials"}]:[]),
     ...(job.job_track!=='B'?[{id:"materials",label:"Materials"}]:[]),
     {id:"changeorders",label:"Change Orders"},
     {id:"logistics",label:"Logistics"},
@@ -596,7 +596,7 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
             return<div style={{marginBottom:14,padding:'12px 14px',borderRadius:8,border:`1px solid ${gc.color}22`,background:`${gc.color}06`}}>
               <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}>
                 <div style={{display:'flex',alignItems:'center',gap:8}}>
-                  <span style={{fontFamily:"'Orbitron',sans-serif",fontSize:18,fontWeight:700,color:gc.color,textShadow:`0 0 10px ${gc.glow}`}}>{gd.grade}</span>
+                  <span style={{fontFamily:"'Space Grotesk',sans-serif",fontSize:18,fontWeight:700,color:gc.color,textShadow:`0 0 10px ${gc.glow}`}}>{gd.grade}</span>
                   <div><span style={{fontSize:12,fontWeight:700,color:'#e8eaed'}}>{gd.score}/100</span><span style={{fontSize:12,color:'#71717a',marginLeft:6}}>{gc.label}</span></div>
                 </div>
                 {gd.ai&&<span style={{fontSize:12,color:'#00d4ff',display:'flex',alignItems:'center',gap:3}}><span style={{opacity:0.7}}>◆</span>AI-graded{gd.updated?' · '+timeAgo(gd.updated):''}</span>}
@@ -652,8 +652,10 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
 
         {/* ── FINANCIALS TAB ── */}
         {tab==="financials"&&<div>
-          {canEdit&&<div style={{marginBottom:12}}>
+          {canEdit&&<div style={{marginBottom:12,display:"flex",gap:8,flexWrap:"wrap"}}>
             <button onClick={function(){if(!confirm("Request billing for "+job.name+" at 100%?"))return;apiFetch("/api/billing/requests",{method:"POST",body:JSON.stringify({job_id:job.id,amount_type:"percent",amount_value:100,notes:"Requested from job financials tab"})}).then(function(){alert("Billing request sent! Admin will see it in the Billing queue.")}).catch(function(e){alert("Error: "+e.message)})}} style={{padding:"8px 16px",borderRadius:6,border:"1px solid #00ff88",background:"transparent",color:"#00ff88",fontSize:13,fontWeight:700,cursor:"pointer"}}>$ Request Billing (100%)</button>
+            <button onClick={function(){if(!confirm("Send commercial billing request for "+job.name+" (due by 20th)?"))return;apiFetch("/api/billing/requests",{method:"POST",body:JSON.stringify({job_id:job.id,amount_type:"commercial_deadline",amount_value:100,notes:"COMMERCIAL BILLING - Due by the 20th"})}).then(function(){alert("Commercial billing request sent! Due by the 20th.")}).catch(function(e){alert("Error: "+e.message)})}} style={{padding:"8px 16px",borderRadius:6,border:"1px solid #00d4ff",background:"transparent",color:"#00d4ff",fontSize:13,fontWeight:700,cursor:"pointer"}}>Send Commercial Bill by the 20th</button>
+            <button onClick={function(){if(!confirm("Send residential billing request for "+job.name+" (due by 31st)?"))return;apiFetch("/api/billing/requests",{method:"POST",body:JSON.stringify({job_id:job.id,amount_type:"residential_deadline",amount_value:100,notes:"RESIDENTIAL BILLING - Due by the 31st"})}).then(function(){alert("Residential billing request sent! Due by the 31st.")}).catch(function(e){alert("Error: "+e.message)})}} style={{padding:"8px 16px",borderRadius:6,border:"1px solid #ffaa00",background:"transparent",color:"#ffaa00",fontSize:13,fontWeight:700,cursor:"pointer"}}>Send Residential Billing by the 31st</button>
           </div>}
           {job.job_number?<FinancialPanel jobNumber={job.job_number}/>:
             <div style={{fontSize:12,color:"#ffaa00",fontStyle:"italic",padding:"16px 0"}}>Add a Plexxis job number to see financials</div>}
@@ -6212,7 +6214,7 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
     {id:"changeorders",label:"Change Orders",icon:"±"},
     {id:"logistics",label:"Logistics",icon:"▶"},
     {id:"comms",label:"Comms",icon:"◈"},
-    {id:"financials",label:"Financials",icon:"$"},
+    ...(user&&user.role==='admin'?[{id:"financials",label:"Financials",icon:"$"}]:[]),
     {id:"admin",label:"Project Admin",icon:"☰"},
     {id:"history",label:"History",icon:"↻"},
   ];
@@ -6288,13 +6290,13 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
             return<div style={{background:"#1a1f2e",borderRadius:10,border:`1px solid ${gc.color}33`,padding:20}}>
               <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12}}>
                 <div style={{display:'flex',alignItems:'center',gap:10}}>
-                  <div style={{width:44,height:44,borderRadius:'50%',border:`3px solid ${gc.color}`,display:'flex',alignItems:'center',justifyContent:'center',fontFamily:"'Orbitron',sans-serif",fontSize:18,fontWeight:700,color:gc.color,boxShadow:`0 0 14px ${gc.glow}, inset 0 0 8px ${gc.glow}`,background:'#0F172A'}}>{gd.grade}</div>
+                  <div style={{width:44,height:44,borderRadius:'50%',border:`3px solid ${gc.color}`,display:'flex',alignItems:'center',justifyContent:'center',fontFamily:"'Space Grotesk',sans-serif",fontSize:18,fontWeight:700,color:gc.color,boxShadow:`0 0 14px ${gc.glow}, inset 0 0 8px ${gc.glow}`,background:'#0F172A'}}>{gd.grade}</div>
                   <div><div style={{fontSize:14,fontWeight:700,color:'#e8eaed'}}>{gd.score}/100 <span style={{fontWeight:500,color:'#71717a',fontSize:12}}>— {gc.label}</span></div>
                   {gd.ai&&<div style={{fontSize:12,color:'#00d4ff',marginTop:2}}>◆ AI-graded{gd.updated?' · '+timeAgo(gd.updated):''}</div>}</div>
                 </div>
                 <div style={{display:'flex',gap:6}}>
-                  {canEdit&&<button onClick={()=>onEdit(job)} style={{padding:'5px 12px',borderRadius:5,border:'1px solid #ffaa0033',background:'#ffaa0008',color:'#ffaa00',fontSize:12,fontWeight:600,cursor:'pointer',fontFamily:"'Rajdhani',sans-serif"}}>Edit Job</button>}
-                  <button id={'regrade-btn-'+job.id} onClick={async()=>{const btn=document.getElementById('regrade-btn-'+job.id);if(btn){btn.textContent='Grading...';btn.disabled=true}try{const r=await apiFetch('/api/jobs/'+job.id+'/grade',{method:'POST'});job.grade_score=r.score;job.grade_letter=r.grade;job.grade_factors=JSON.stringify(r.factors);job.grade_summary=r.summary;job.grade_updated_at=new Date().toISOString();refreshJobs()}catch(e){console.warn('AI grade failed:',e.message);const fg=gradeJob(job,true);job.grade_score=fg.score;job.grade_letter=fg.grade;job.grade_factors=JSON.stringify(fg.factors);job.grade_summary=fg.summary||'';job.grade_updated_at=new Date().toISOString();refreshJobs()}finally{if(btn){btn.textContent='◆ Regrade';btn.disabled=false}}}} style={{padding:'5px 12px',borderRadius:5,border:'1px solid #00d4ff22',background:'#00d4ff08',color:'#00d4ff',fontSize:12,fontWeight:600,cursor:'pointer',fontFamily:"'Rajdhani',sans-serif"}}>◆ Regrade</button>
+                  {canEdit&&<button onClick={()=>onEdit(job)} style={{padding:'5px 12px',borderRadius:5,border:'1px solid #ffaa0033',background:'#ffaa0008',color:'#ffaa00',fontSize:12,fontWeight:600,cursor:'pointer',fontFamily:"'Inter',sans-serif"}}>Edit Job</button>}
+                  <button id={'regrade-btn-'+job.id} onClick={async()=>{const btn=document.getElementById('regrade-btn-'+job.id);if(btn){btn.textContent='Grading...';btn.disabled=true}try{const r=await apiFetch('/api/jobs/'+job.id+'/grade',{method:'POST'});job.grade_score=r.score;job.grade_letter=r.grade;job.grade_factors=JSON.stringify(r.factors);job.grade_summary=r.summary;job.grade_updated_at=new Date().toISOString();refreshJobs()}catch(e){console.warn('AI grade failed:',e.message);const fg=gradeJob(job,true);job.grade_score=fg.score;job.grade_letter=fg.grade;job.grade_factors=JSON.stringify(fg.factors);job.grade_summary=fg.summary||'';job.grade_updated_at=new Date().toISOString();refreshJobs()}finally{if(btn){btn.textContent='◆ Regrade';btn.disabled=false}}}} style={{padding:'5px 12px',borderRadius:5,border:'1px solid #00d4ff22',background:'#00d4ff08',color:'#00d4ff',fontSize:12,fontWeight:600,cursor:'pointer',fontFamily:"'Inter',sans-serif"}}>◆ Regrade</button>
                 </div>
               </div>
               {gd.summary&&<div style={{fontSize:12,color:'#94a3b8',marginBottom:12,padding:'8px 12px',background:'#0d0d10',borderRadius:6,border:'1px solid #2a3040',lineHeight:1.5,fontStyle:'italic'}}>{gd.summary}</div>}
@@ -6364,8 +6366,10 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
       {tab==="submittals"&&<SubmittalTab job={job} apiFetch={apiFetch} fmtD={fmtD} d={d} docRequirements={docRequirements} setDocRequirements={setDocRequirements} refDocs={refDocs} setRefDocs={setRefDocs} showAddDoc={showAddDoc} setShowAddDoc={setShowAddDoc} docForm={docForm} setDocForm={setDocForm} docSaving={docSaving} handleCreateDoc={handleCreateDoc} handleUploadFile={handleUploadFile} uploading={uploading}/>}
 
       {tab==="financials"&&<div>
-        <div style={{marginBottom:12,padding:"0 0 12px 0",borderBottom:"1px solid #2a3040"}}>
+        <div style={{marginBottom:12,padding:"0 0 12px 0",borderBottom:"1px solid #2a3040",display:"flex",gap:8,flexWrap:"wrap"}}>
           <button onClick={function(){if(!confirm("Request billing for "+job.name+" at 100%?"))return;apiFetch("/api/billing/requests",{method:"POST",body:JSON.stringify({job_id:job.id,amount_type:"percent",amount_value:100,notes:"Requested from portal financials"})}).then(function(){alert("Billing request sent! Admin will see it in the Billing queue.")}).catch(function(e){alert("Error: "+e.message)})}} style={{padding:"10px 20px",borderRadius:8,border:"1px solid #00ff88",background:"transparent",color:"#00ff88",fontSize:14,fontWeight:700,cursor:"pointer"}}>$ Request Billing (100%)</button>
+          <button onClick={function(){if(!confirm("Send commercial billing request for "+job.name+" (due by 20th)?"))return;apiFetch("/api/billing/requests",{method:"POST",body:JSON.stringify({job_id:job.id,amount_type:"commercial_deadline",amount_value:100,notes:"COMMERCIAL BILLING - Due by the 20th"})}).then(function(){alert("Commercial billing request sent! Due by the 20th.")}).catch(function(e){alert("Error: "+e.message)})}} style={{padding:"10px 20px",borderRadius:8,border:"1px solid #00d4ff",background:"transparent",color:"#00d4ff",fontSize:14,fontWeight:700,cursor:"pointer"}}>Send Commercial Bill by the 20th</button>
+          <button onClick={function(){if(!confirm("Send residential billing request for "+job.name+" (due by 31st)?"))return;apiFetch("/api/billing/requests",{method:"POST",body:JSON.stringify({job_id:job.id,amount_type:"residential_deadline",amount_value:100,notes:"RESIDENTIAL BILLING - Due by the 31st"})}).then(function(){alert("Residential billing request sent! Due by the 31st.")}).catch(function(e){alert("Error: "+e.message)})}} style={{padding:"10px 20px",borderRadius:8,border:"1px solid #ffaa00",background:"transparent",color:"#ffaa00",fontSize:14,fontWeight:700,cursor:"pointer"}}>Send Residential Billing by the 31st</button>
         </div>
         <FinancialsTab job={job} apiFetch={apiFetch} fmtD={fmtD} d={d}/>
       </div>}
@@ -6509,15 +6513,15 @@ function ActionDashboard({jobs,onSelectJob,refData,apiFetch,user,refreshJobs}){
     {/* Team Grade Summary */}
     <div style={{background:'#1a1f2e',borderRadius:10,border:'1px solid #2a3040',padding:mob?'12px 14px':'14px 18px',marginBottom:16,display:'flex',alignItems:'center',gap:mob?10:16,flexWrap:mob?'wrap':'nowrap'}}>
       <div style={{display:'flex',alignItems:'center',gap:10}}>
-        <div style={{width:44,height:44,borderRadius:'50%',border:`3px solid ${avgCfg.color}`,display:'flex',alignItems:'center',justifyContent:'center',fontFamily:"'Orbitron',sans-serif",fontSize:17,fontWeight:700,color:avgCfg.color,boxShadow:`0 0 14px ${avgCfg.glow}, inset 0 0 8px ${avgCfg.glow}`,background:'#0F172A'}}>{avgGrade}</div>
-        <div><div style={{fontSize:12,fontWeight:700,color:'#e8eaed',fontFamily:"'Rajdhani',sans-serif",letterSpacing:'0.04em'}}>FLEET GRADE</div><div style={{fontSize:12,color:'#4a5a6a'}}>{avgScore}/100 avg across {allGradeable.length} jobs</div></div>
+        <div style={{width:44,height:44,borderRadius:'50%',border:`3px solid ${avgCfg.color}`,display:'flex',alignItems:'center',justifyContent:'center',fontFamily:"'Space Grotesk',sans-serif",fontSize:17,fontWeight:700,color:avgCfg.color,boxShadow:`0 0 14px ${avgCfg.glow}, inset 0 0 8px ${avgCfg.glow}`,background:'#0F172A'}}>{avgGrade}</div>
+        <div><div style={{fontSize:12,fontWeight:700,color:'#e8eaed',fontFamily:"'Inter',sans-serif",letterSpacing:'0.04em'}}>FLEET GRADE</div><div style={{fontSize:12,color:'#4a5a6a'}}>{avgScore}/100 avg across {allGradeable.length} jobs</div></div>
       </div>
       <div style={{flex:1,display:'flex',gap:6,justifyContent:'flex-end',flexWrap:'wrap',alignItems:'center'}}>
         {gradeOrder.filter(g=>gradeDistro[g]).map(g=>{const c=GRADE_CFG[g];return<div key={g} style={{display:'flex',alignItems:'center',gap:4,padding:'3px 8px',borderRadius:5,border:`1px solid ${c.color}22`,background:`${c.color}08`}}>
-          <span style={{fontFamily:"'Orbitron',sans-serif",fontSize:12,fontWeight:700,color:c.color}}>{g}</span>
+          <span style={{fontFamily:"'Space Grotesk',sans-serif",fontSize:12,fontWeight:700,color:c.color}}>{g}</span>
           <span style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:12,fontWeight:600,color:'#71717a'}}>{gradeDistro[g]}</span>
         </div>})}
-        {user&&user.role==='admin'&&apiFetch&&<button onClick={async()=>{try{const r=await apiFetch('/api/jobs/grade-all',{method:'POST'});alert(`Grading ${r.queued} jobs in background — refresh in ~30s`);setTimeout(refreshJobs,15000)}catch(e){alert('Failed: '+e.message)}}} style={{padding:'4px 10px',borderRadius:5,border:'1px solid #00d4ff22',background:'#00d4ff08',color:'#00d4ff',fontSize:12,fontWeight:600,cursor:'pointer',fontFamily:"'Rajdhani',sans-serif",whiteSpace:'nowrap'}}>◆ AI Grade All</button>}
+        {user&&user.role==='admin'&&apiFetch&&<button onClick={async()=>{try{const r=await apiFetch('/api/jobs/grade-all',{method:'POST'});alert(`Grading ${r.queued} jobs in background — refresh in ~30s`);setTimeout(refreshJobs,15000)}catch(e){alert('Failed: '+e.message)}}} style={{padding:'4px 10px',borderRadius:5,border:'1px solid #00d4ff22',background:'#00d4ff08',color:'#00d4ff',fontSize:12,fontWeight:600,cursor:'pointer',fontFamily:"'Inter',sans-serif",whiteSpace:'nowrap'}}>◆ AI Grade All</button>}
       </div>
     </div>
     <div style={{display:"grid",gridTemplateColumns:mob?"1fr 1fr":"repeat(4,1fr)",gap:mob?10:16,marginBottom:mob?16:24}}>
@@ -6546,7 +6550,7 @@ function ActionDashboard({jobs,onSelectJob,refData,apiFetch,user,refreshJobs}){
     {/* Active Jobs Summary */}
     <div style={{background:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040",padding:20}}>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
-        <h3 style={{fontSize:14,fontWeight:700,color:"#e8eaed",margin:0,fontFamily:"'Rajdhani',sans-serif",letterSpacing:'0.04em'}}>Active Jobs ({activeJobs.length})</h3>
+        <h3 style={{fontSize:14,fontWeight:700,color:"#e8eaed",margin:0,fontFamily:"'Inter',sans-serif",letterSpacing:'0.04em'}}>Active Jobs ({activeJobs.length})</h3>
         <div style={{fontSize:12,color:"#94a3b8"}}>Sorted by grade — lowest first · Tap grade for breakdown</div>
       </div>
       <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:10}}>
@@ -6641,12 +6645,12 @@ function FinancialIntelView({apiFetch,user}){
     // Header
     React.createElement("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}},
       React.createElement("div",null,
-        React.createElement("div",{style:{fontSize:22,fontWeight:800,color:"#e2e8f0",fontFamily:"'Orbitron',sans-serif"}},"Financial Intelligence"),
+        React.createElement("div",{style:{fontSize:22,fontWeight:800,color:"#e2e8f0",fontFamily:"'Space Grotesk',sans-serif"}},"Financial Intelligence"),
         React.createElement("div",{style:{fontSize:13,color:"#5a6a7a"}},report.meta?report.meta.report_date:"")
       ),
       React.createElement("div",{style:{display:"flex",gap:8,alignItems:"center"}},
         React.createElement("label",{style:{fontSize:11,color:"#94a3b8",display:"flex",alignItems:"center",gap:6}},
-          "Committed",
+          "Include Committed Costs",
           React.createElement("div",{onClick:function(){setShowCommitted(!showCommitted);load(!showCommitted)},style:{width:34,height:18,borderRadius:9,background:showCommitted?"#2563eb":"#3d4555",cursor:"pointer",position:"relative",transition:"background 0.2s"}},
             React.createElement("div",{style:{width:14,height:14,borderRadius:7,background:"white",position:"absolute",top:2,left:showCommitted?18:2,transition:"left 0.2s"}})
           )
@@ -6764,7 +6768,7 @@ function FinancialIntelView({apiFetch,user}){
         React.createElement("table",{style:{width:"100%",borderCollapse:"collapse",fontSize:13}},
           React.createElement("thead",null,
             React.createElement("tr",{style:{borderBottom:"1px solid #2a3040"}},
-              ["Job #","Name","PM","Contract","Billed","Cost","Net","Mo. Billing","Status"].map(function(h){
+              ["Job #","Name","PM","Contract","Billed",showCommitted?"Cost (all)":"Cost (posted)","Net","Mo. Billing","Status"].map(function(h){
                 return React.createElement("th",{key:h,style:{padding:"8px 10px",textAlign:"left",fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase"}},h);
               })
             )
@@ -6896,7 +6900,7 @@ function CEODashboard({apiFetch}){
 
   return React.createElement("div",{style:{padding:"20px 24px 40px"}},
 
-    React.createElement("div",{style:{fontSize:24,fontWeight:800,color:"#e2e8f0",marginBottom:4,fontFamily:"'Orbitron',sans-serif"}},"CEO Portal"),
+    React.createElement("div",{style:{fontSize:24,fontWeight:800,color:"#e2e8f0",marginBottom:4,fontFamily:"'Space Grotesk',sans-serif"}},"CEO Portal"),
     React.createElement("div",{style:{fontSize:13,color:"#5a6a7a",marginBottom:20}},"Company health at a glance"),
 
     // ── SECTION 1: FINANCIAL BIG NUMBERS ──
@@ -7035,7 +7039,7 @@ function ArchiveView({jobs,apiFetch,onRestore}){
   };
   return(<div>
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
-      <div><h2 style={{fontSize:18,fontWeight:700,color:"#00d4ff",margin:0,fontFamily:"'Orbitron',sans-serif",letterSpacing:"0.06em",textShadow:"0 0 12px rgba(0,212,255,0.3)"}}>ARCHIVED JOBS</h2><div style={{fontSize:12,color:"#4a5a6a",marginTop:4}}>Billed 100% &middot; Admin only &middot; {archived.length} job{archived.length!==1?"s":""}</div></div>
+      <div><h2 style={{fontSize:18,fontWeight:700,color:"#00d4ff",margin:0,fontFamily:"'Space Grotesk',sans-serif",letterSpacing:"0.06em",textShadow:"0 0 12px rgba(0,212,255,0.3)"}}>ARCHIVED JOBS</h2><div style={{fontSize:12,color:"#4a5a6a",marginTop:4}}>Billed 100% &middot; Admin only &middot; {archived.length} job{archived.length!==1?"s":""}</div></div>
       <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search archive..." style={{padding:"6px 12px",borderRadius:6,border:"1px solid #2a3040",background:"#1a1f2e",color:"#e0e0e0",fontSize:12,width:200}}/>
     </div>
     {!filtered.length&&<div style={{textAlign:"center",padding:40,color:"#3d4555",fontSize:13}}>No archived jobs</div>}
@@ -7332,10 +7336,10 @@ function Dashboard(){
     {mob&&mobileNav&&<div className="mobile-nav-overlay" onClick={()=>setMobileNav(false)}>
       <div className="mobile-nav-drawer" onClick={e=>e.stopPropagation()}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12,padding:"0 4px"}}>
-          <span style={{fontSize:14,fontWeight:700,color:"#00d4ff",fontFamily:"'Orbitron',sans-serif"}}>NAVIGATE</span>
+          <span style={{fontSize:14,fontWeight:700,color:"#00d4ff",fontFamily:"'Space Grotesk',sans-serif"}}>NAVIGATE</span>
           <button onClick={()=>setMobileNav(false)} style={{background:"none",border:"none",color:"#94a3b8",fontSize:22,cursor:"pointer",padding:4}}>x</button>
         </div>
-        {NAV_VIEWS.map(([v,label])=><button key={v} onClick={()=>{setView(v);setMobileNav(false)}} style={{padding:"12px 14px",borderRadius:8,border:view===v?"1px solid #00d4ff44":"1px solid #2a3040",background:view===v?"#00d4ff18":"#1a1f2e",color:view===v?"#00d4ff":"#94a3b8",fontSize:14,fontWeight:600,cursor:"pointer",textAlign:"left"}}>{label}</button>)}
+        {NAV_VIEWS.map(([v,label])=><button key={v} onClick={()=>{setView(v);setPortalJob(null);setMobileNav(false)}} style={{padding:"12px 14px",borderRadius:8,border:view===v?"1px solid #00d4ff44":"1px solid #2a3040",background:view===v?"#00d4ff18":"#1a1f2e",color:view===v?"#00d4ff":"#94a3b8",fontSize:14,fontWeight:600,cursor:"pointer",textAlign:"left"}}>{label}</button>)}
         <div style={{borderTop:"1px solid #2a3040",marginTop:8,paddingTop:12}}>
           <div style={{fontSize:12,color:"#5a6a7a",marginBottom:8,padding:"0 4px"}}>{user?.display_name}</div>
           <button onClick={logout} style={{padding:"10px 14px",borderRadius:8,border:"1px solid rgba(255,255,255,0.1)",background:"#2a3040",color:"#94a3b8",fontSize:13,fontWeight:600,cursor:"pointer",width:"100%",textAlign:"left"}}>Sign Out</button>
@@ -7346,7 +7350,7 @@ function Dashboard(){
     {/* HEADER */}
     <div style={{background:"linear-gradient(135deg,#0F172A 0%,#0d1117 60%,#0a1628 100%)",padding:mob?"14px 16px 0":"20px 24px 0",color:"white"}}>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:mob?10:16}}>
-        <div><div style={{fontSize:12,fontWeight:700,letterSpacing:"0.16em",color:"#4a5a6a",textTransform:"uppercase",marginBottom:3}}>James River Exteriors</div><h1 style={{fontSize:mob?18:24,fontWeight:700,letterSpacing:"0.08em",fontFamily:"'Orbitron',sans-serif",color:"#00d4ff",textShadow:"0 0 20px rgba(0,212,255,0.3)"}}>PRODUCTION PORTAL</h1></div>
+        <div><div style={{fontSize:12,fontWeight:700,letterSpacing:"0.16em",color:"#4a5a6a",textTransform:"uppercase",marginBottom:3}}>James River Exteriors</div><h1 style={{fontSize:mob?18:24,fontWeight:700,letterSpacing:"0.08em",fontFamily:"'Space Grotesk',sans-serif",color:"#00d4ff",textShadow:"0 0 20px rgba(0,212,255,0.3)"}}>PRODUCTION PORTAL</h1></div>
         <div style={{display:"flex",alignItems:"center",gap:mob?8:12}}>
           {!mob&&<span style={{fontSize:12,color:"#5a6a7a"}}>{user?.display_name} {(user?.role==='admin'||user?.role==='office')&&<span style={{fontSize:12,padding:"1px 5px",borderRadius:3,backgroundColor:"rgba(255,255,255,0.15)",marginLeft:4}}>{user.role.toUpperCase()}</span>}</span>}
           {!mob&&<button onClick={logout} style={{padding:"5px 12px",borderRadius:5,border:"1px solid rgba(255,255,255,0.2)",background:"transparent",color:"#5a6a7a",fontSize:12,fontWeight:600,cursor:"pointer"}}>Sign Out</button>}
@@ -7358,7 +7362,7 @@ function Dashboard(){
         {Object.entries(STATUS_CFG).filter(([k])=>k!=='archived').map(([k,c])=>{const count=byStatus[k]?.length||0;const emoji=k==='active'?"\u26a1":k==='pending'?"\ud83d\ude80":"\u2714\ufe0f";return<div key={k} style={{padding:"14px 18px",borderRadius:10,backgroundColor:"rgba(15,23,42,0.7)",border:`1px solid ${c.color}30`,backdropFilter:"blur(12px)",boxShadow:`0 0 20px ${c.color}10, inset 0 1px 0 rgba(255,255,255,0.04)`}}>
           <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:6}}>
             <span style={{fontSize:18}}>{emoji}</span>
-            <span style={{fontSize:13,color:"#94a3b8",fontWeight:700,fontFamily:"'Rajdhani',sans-serif",letterSpacing:"0.05em",textTransform:"uppercase"}}>{c.label}</span>
+            <span style={{fontSize:13,color:"#94a3b8",fontWeight:700,fontFamily:"'Inter',sans-serif",letterSpacing:"0.05em",textTransform:"uppercase"}}>{c.label}</span>
           </div>
           <div style={{fontSize:36,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:c.color,textShadow:`0 0 16px ${c.color}44`,lineHeight:1}}>{count}</div>
           {k==='active'&&count>0&&<div style={{fontSize:12,color:"#00ff88",marginTop:6,fontStyle:"italic",fontWeight:500}}>{jobs.filter(j=>j.status==='active'&&j.progress>=80).length} crushing it near finish</div>}
@@ -7369,7 +7373,7 @@ function Dashboard(){
 
     {/* CONTROLS */}
     <div style={{padding:mob?"8px 12px":"10px 24px",display:"flex",gap:mob?6:8,flexWrap:"wrap",alignItems:"center",backgroundColor:"#1a1f2e",borderBottom:"1px solid #2a3040",boxShadow:"0 1px 3px rgba(0,0,0,0.04)"}}>
-      {!mob&&NAV_VIEWS.map(([v,label])=><button key={v} onClick={()=>setView(v)} style={{padding:"5px 12px",borderRadius:6,border:view===v?"1px solid #00d4ff44":"1px solid #2a3040",background:view===v?"#00d4ff18":"#1a1f2e",color:view===v?"#00d4ff":"#71717a",fontSize:12,fontWeight:600,cursor:"pointer",fontFamily:"'Rajdhani',sans-serif",letterSpacing:"0.03em",textShadow:view===v?"0 0 8px rgba(0,212,255,0.3)":"none"}}>{label}</button>)}
+      {!mob&&NAV_VIEWS.map(([v,label])=><button key={v} onClick={()=>{setView(v);setPortalJob(null)}} style={{padding:"5px 12px",borderRadius:6,border:view===v?"1px solid #00d4ff44":"1px solid #2a3040",background:view===v?"#00d4ff18":"#1a1f2e",color:view===v?"#00d4ff":"#71717a",fontSize:12,fontWeight:600,cursor:"pointer",fontFamily:"'Inter',sans-serif",letterSpacing:"0.03em",textShadow:view===v?"0 0 8px rgba(0,212,255,0.3)":"none"}}>{label}</button>)}
       {!mob&&<div style={{width:1,height:24,backgroundColor:"#2a3040",margin:"0 4px"}}/>}
       <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search jobs..." style={{padding:mob?"8px 10px":"5px 10px",borderRadius:6,border:"1px solid #2a3040",fontSize:mob?14:12,flex:mob?1:undefined,width:mob?undefined:160,background:"#1a1f2e",color:"#e0e0e0",minWidth:0}}/>
       {mob&&<button onClick={refreshJobs} style={{padding:"8px 12px",borderRadius:6,border:"1px solid #3d4555",background:"#1a1f2e",fontSize:14,fontWeight:600,cursor:"pointer",color:"#d4d4d8"}}>↻</button>}
@@ -7393,7 +7397,7 @@ function Dashboard(){
       {view==="dashboard"&&<ActionDashboard jobs={filtered} onSelectJob={j=>setPortalJob(j)} refData={refData} apiFetch={apiFetch} user={user} refreshJobs={refreshJobs}/>}
       {view==="board"&&<div style={{display:"grid",gridTemplateColumns:mob?"1fr":"repeat(2,1fr)",gap:mob?12:18,alignItems:"start"}}>
         {BOARD_COLUMNS.map((statuses,ci)=>{const primary=STATUS_CFG[statuses[0]];const colJobs=statuses.flatMap(s=>byStatus[s]||[]);const colLabel=statuses.length>1?statuses.map(s=>STATUS_CFG[s].label).join(" / "):primary.label;
-          return<div key={ci}><div style={{display:"flex",alignItems:"center",gap:8,marginBottom:14,padding:"12px 16px",backgroundColor:primary.bg,borderRadius:10,border:`1px solid ${primary.border}`,boxShadow:`0 0 12px ${primary.color}15, inset 0 1px 0 ${primary.color}10`}}><span style={{fontSize:15}}>{primary.icon}</span><span style={{fontSize:13,fontWeight:700,color:primary.color,fontFamily:"'Orbitron',sans-serif",letterSpacing:"0.06em",textShadow:`0 0 8px ${primary.color}44`}}>{colLabel}</span><span style={{marginLeft:"auto",fontSize:18,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:primary.color,textShadow:`0 0 10px ${primary.color}44`}}>{colJobs.length}</span></div>
+          return<div key={ci}><div style={{display:"flex",alignItems:"center",gap:8,marginBottom:14,padding:"12px 16px",backgroundColor:primary.bg,borderRadius:10,border:`1px solid ${primary.border}`,boxShadow:`0 0 12px ${primary.color}15, inset 0 1px 0 ${primary.color}10`}}><span style={{fontSize:15}}>{primary.icon}</span><span style={{fontSize:13,fontWeight:700,color:primary.color,fontFamily:"'Space Grotesk',sans-serif",letterSpacing:"0.06em",textShadow:`0 0 8px ${primary.color}44`}}>{colLabel}</span><span style={{marginLeft:"auto",fontSize:18,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:primary.color,textShadow:`0 0 10px ${primary.color}44`}}>{colJobs.length}</span></div>
             <div style={{display:"flex",flexDirection:"column",gap:8}}>{colJobs.map(j=><JobCard key={j.id} job={j} onToggle={()=>setDrawerJob(j)} canEdit={canEditJob(j)} refData={refData} viewMode="board" unreadCount={unreadCounts[j.id]||0}/>)}{!colJobs.length&&<div style={{padding:20,textAlign:"center",fontSize:12,color:"#94a3b8",fontStyle:"italic"}}>No jobs</div>}</div></div>})}
       </div>}
 
@@ -7422,7 +7426,7 @@ function Dashboard(){
     </div>
     <div style={{padding:"0 24px 24px",display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
       <span style={{fontSize:12,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",letterSpacing:"0.08em",marginRight:4}}>Job Grades</span>
-      {Object.entries(GRADE_CFG).map(([g,c])=><div key={g} style={{display:"inline-flex",alignItems:"center",gap:4,padding:"2px 8px",borderRadius:4,border:`1px solid ${c.color}22`,background:`${c.color}08`}}><span style={{fontFamily:"'Orbitron',sans-serif",fontSize:12,fontWeight:700,color:c.color}}>{g}</span><span style={{fontSize:12,color:"#4a5a6a"}}>{c.label}</span></div>)}
+      {Object.entries(GRADE_CFG).map(([g,c])=><div key={g} style={{display:"inline-flex",alignItems:"center",gap:4,padding:"2px 8px",borderRadius:4,border:`1px solid ${c.color}22`,background:`${c.color}08`}}><span style={{fontFamily:"'Space Grotesk',sans-serif",fontSize:12,fontWeight:700,color:c.color}}>{g}</span><span style={{fontSize:12,color:"#4a5a6a"}}>{c.label}</span></div>)}
     </div>
   </div>);
 }
