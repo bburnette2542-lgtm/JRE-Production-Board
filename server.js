@@ -118,6 +118,36 @@ app.use(require('./routes/meetings')({ ...deps, ...commsExports }));
 app.use(require('./routes/email-intel')({ ...deps, broadcastToJob: commsModule.broadcastToJob }));
 app.use(require('./routes/ceo-dashboard')(deps));
 
+// ── FINANCIAL INTELLIGENCE — 15-min cache ──
+const _fiCache = {};
+const FI_CACHE_TTL = 15 * 60 * 1000;
+const financialIntel = require('./financial_intelligence');
+
+app.get('/api/financial-intelligence', requireAuth, async (req, res) => {
+  const p = getPlexxis();
+  if (!p) return res.status(503).json({ error: 'Plexxis integration not configured' });
+  if (!['admin', 'office'].includes(req.user.role)) return res.status(403).json({ error: 'Admin access required' });
+  const includeCommitted = req.query.committed === 'true';
+  const cacheKey = 'fi:' + includeCommitted;
+  const hit = _fiCache[cacheKey];
+  if (hit && Date.now() < hit.expiry) return res.json(hit.data);
+  try {
+    const report = await financialIntel.buildReport(p, { includeCommitted });
+    _fiCache[cacheKey] = { data: report, expiry: Date.now() + FI_CACHE_TTL };
+    res.json(report);
+  } catch (err) {
+    console.error('[Financial Intelligence]', err.message);
+    res.status(500).json({ error: 'Report generation failed: ' + err.message });
+  }
+});
+
+app.post('/api/financial-intelligence/refresh', requireAuth, (req, res) => {
+  Object.keys(_fiCache).forEach(k => delete _fiCache[k]);
+  const p = getPlexxis();
+  if (p && p.clearCache) p.clearCache();
+  res.json({ cleared: true });
+});
+
 // ── SPA FALLBACK ──
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 

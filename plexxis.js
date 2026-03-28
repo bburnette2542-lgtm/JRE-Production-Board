@@ -224,6 +224,16 @@ const getJobProgressBillingDetails = cached('progress-billing-details', async fu
   return plexxisFetch('/progress_billing_details', { job_number: { $eq: jobNumber } });
 });
 
+// GET /progress_billing_details — ALL jobs (bulk, for company-level reports)
+const getAllProgressBillingDetails = cached('all-progress-billing-details', async function () {
+  return plexxisFetch('/progress_billing_details');
+});
+
+// GET /contracts — ALL jobs (bulk)
+const getAllContracts = cached('all-contracts', async function () {
+  return plexxisFetch('/contracts');
+});
+
 // GET /job_subsections
 // Fields: contract_type, create_date, is_contract, is_extra, job_active_flag,
 //   job_id, job_number, job_type, modified_date, sequence,
@@ -1622,8 +1632,8 @@ module.exports = {
   getJobCostProjections, getAllCostProjections, getJobCostProjectionDetails,
   getJobBudgetTransactions,
   getJobCostBalances, getAllCostBalances,
-  getJobContracts, getJobContractDetails,
-  getJobProgressBillings, getJobProgressBillingDetails,
+  getJobContracts, getJobContractDetails, getAllContracts,
+  getJobProgressBillings, getJobProgressBillingDetails, getAllProgressBillingDetails,
   getJobSubsections, getJobCodes,
   getJobPMDocs, getJobDocumentRequirements,
   getDivisions, getCostCodes, getContacts,
