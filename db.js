@@ -1065,6 +1065,23 @@ db.exec(`
     generated_at      TEXT DEFAULT (datetime('now')),
     expires_at        TEXT
   );
+
+  -- Stone Pipeline — Neighborhood Master
+  CREATE TABLE IF NOT EXISTS stone_neighborhoods (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    neighborhood_name   TEXT NOT NULL,
+    builder             TEXT NOT NULL,
+    job_number          TEXT,
+    total_planned_lots  INTEGER NOT NULL DEFAULT 0,
+    avg_lot_value       REAL NOT NULL DEFAULT 0,
+    product_type        TEXT DEFAULT 'stone',
+    phase               TEXT,
+    notes               TEXT,
+    source_url          TEXT,
+    last_verified       TEXT,
+    created_at          TEXT DEFAULT (datetime('now')),
+    updated_at          TEXT DEFAULT (datetime('now'))
+  );
 `);
 
 const stmts = {
@@ -1572,6 +1589,13 @@ const stmts = {
   deleteFiConversation: db.prepare(`DELETE FROM fi_chat_conversations WHERE id = ?`),
   insertFiChatMessage: db.prepare(`INSERT INTO fi_chat_messages (conversation_id, role, content) VALUES (@conversation_id, @role, @content)`),
   getFiChatMessages: db.prepare(`SELECT * FROM fi_chat_messages WHERE conversation_id = ? ORDER BY created_at ASC`),
+
+  // Stone Pipeline
+  getAllNeighborhoods: db.prepare('SELECT * FROM stone_neighborhoods ORDER BY builder, neighborhood_name'),
+  getNeighborhoodById: db.prepare('SELECT * FROM stone_neighborhoods WHERE id = ?'),
+  createNeighborhood: db.prepare(`INSERT INTO stone_neighborhoods (neighborhood_name, builder, job_number, total_planned_lots, avg_lot_value, product_type, phase, notes, source_url, last_verified) VALUES (@neighborhood_name, @builder, @job_number, @total_planned_lots, @avg_lot_value, @product_type, @phase, @notes, @source_url, @last_verified)`),
+  updateNeighborhood: db.prepare(`UPDATE stone_neighborhoods SET neighborhood_name=@neighborhood_name, builder=@builder, job_number=@job_number, total_planned_lots=@total_planned_lots, avg_lot_value=@avg_lot_value, product_type=@product_type, phase=@phase, notes=@notes, source_url=@source_url, last_verified=@last_verified, updated_at=datetime('now') WHERE id=@id`),
+  deleteNeighborhood: db.prepare('DELETE FROM stone_neighborhoods WHERE id = ?'),
 
 };
 

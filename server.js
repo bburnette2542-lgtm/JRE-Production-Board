@@ -120,6 +120,7 @@ app.use(require('./routes/ceo-dashboard')(deps));
 app.use(require('./routes/fi-chat')(deps));
 app.use(require('./routes/logistics-ai')(deps));
 app.use(require('./routes/weekly-rollup')({ ...deps, getPlexxis }));
+app.use(require('./routes/stone-pipeline')({ ...deps, getPlexxis }));
 
 // ── FINANCIAL INTELLIGENCE — 15-min cache ──
 const _fiCache = {};
