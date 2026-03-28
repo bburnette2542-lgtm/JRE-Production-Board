@@ -311,8 +311,21 @@ async function buildReport(plexxis, options) {
     material:  { budget: 0, posted: 0, committed: 0 },
     labor:     { budget: 0, posted: 0, committed: 0 },
     sub:       { budget: 0, posted: 0, committed: 0 },
+    overhead:  { budget: 0, posted: 0, committed: 0 },
     other:     { budget: 0, posted: 0, committed: 0 },
   };
+
+  // Helper: categorize BVA row by expense type + cost code fallback
+  function categorizeBVA(r) {
+    var et = (r.expense_type || '').toLowerCase();
+    var cc = r.cost_code || r.subsection_code || '';
+    if (et.includes('equipment') || et === 'eqp') return 'equipment';
+    if (et.includes('material') || et === 'mat' || /\.02$/.test(cc)) return 'material';
+    if (et.includes('labor') || et === 'lab' || /\.01$/.test(cc)) return 'labor';
+    if (et.includes('sub') || /\.04$/.test(cc)) return 'sub';
+    if (et.includes('overhead') || et.includes('burden')) return 'overhead';
+    return 'other';
+  }
 
   // Deduplicate allJobs by job_number — package projects return parent + scopes
   // with the same job_number, causing BVA/billing/contract data to be counted multiple times.
@@ -353,22 +366,20 @@ async function buildReport(plexxis, options) {
     if (netPosition < 0) status = 'red';
     else if (currentAppBill > 0 && monthlyNet < -3000) status = 'yellow';
 
-    // Track expense type breakdown (company-wide)
+    // Track expense type breakdown (company-wide + per-job)
+    var jobEquip = 0, jobMat = 0, jobLabor = 0, jobSub = 0;
     for (const r of bvaRows) {
       const posted = r.cost_actual_posted || 0;
       const committed = r.cost_actual_committed || 0;
       const budget = r.cost_budget_revised || r.cost_budget_original || 0;
-      const et = (r.expense_type || '').toLowerCase();
-      let bucket = 'other';
-      if (et.includes('equipment') || et === 'eqp') bucket = 'equipment';
-      else if (et.includes('material') || et === 'mat') bucket = 'material';
-      else if (et.includes('labor') || et === 'lab') bucket = 'labor';
-      else if (et.includes('sub')) bucket = 'sub';
+      var bucket = categorizeBVA(r);
       expenseBreakdown[bucket].budget += budget;
       expenseBreakdown[bucket].posted += posted;
       expenseBreakdown[bucket].committed += committed;
-      if (bucket === 'equipment') periodEquipmentCost += posted;
-      else if (bucket === 'sub') periodSubCost += posted;
+      if (bucket === 'equipment') { periodEquipmentCost += posted; jobEquip += posted; }
+      else if (bucket === 'material') { jobMat += posted; }
+      else if (bucket === 'labor') { jobLabor += posted; }
+      else if (bucket === 'sub') { periodSubCost += posted; jobSub += posted; }
     }
 
     totalBilledToDate += billedToDate;
@@ -382,7 +393,9 @@ async function buildReport(plexxis, options) {
       cost_to_date: Math.round(costToDate), cost_with_committed: Math.round(costPosted + costCommitted),
       backlog: Math.round(backlogAmt), net_position: Math.round(netPosition),
       monthly_billing: Math.round(currentAppBill), monthly_cost: 0, monthly_net: Math.round(currentAppBill),
-      status: status
+      status: status,
+      equipment_cost: Math.round(jobEquip), material_cost: Math.round(jobMat),
+      labor_cost: Math.round(jobLabor), sub_cost: Math.round(jobSub)
     });
   }
 
@@ -455,6 +468,7 @@ async function buildReport(plexxis, options) {
       material:  { budget: Math.round(expenseBreakdown.material.budget),  posted: Math.round(expenseBreakdown.material.posted),  committed: Math.round(expenseBreakdown.material.committed) },
       labor:     { budget: Math.round(expenseBreakdown.labor.budget),     posted: Math.round(expenseBreakdown.labor.posted),     committed: Math.round(expenseBreakdown.labor.committed) },
       sub:       { budget: Math.round(expenseBreakdown.sub.budget),       posted: Math.round(expenseBreakdown.sub.posted),       committed: Math.round(expenseBreakdown.sub.committed) },
+      overhead:  { budget: Math.round(expenseBreakdown.overhead.budget),  posted: Math.round(expenseBreakdown.overhead.posted),  committed: Math.round(expenseBreakdown.overhead.committed) },
       other:     { budget: Math.round(expenseBreakdown.other.budget),     posted: Math.round(expenseBreakdown.other.posted),     committed: Math.round(expenseBreakdown.other.committed) },
     },
   };
