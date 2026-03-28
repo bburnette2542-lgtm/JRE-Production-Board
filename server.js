@@ -135,7 +135,8 @@ app.get('/api/financial-intelligence', requireAuth, async (req, res) => {
   const hit = _fiCache[cacheKey];
   if (hit && Date.now() < hit.expiry) return res.json(hit.data);
   try {
-    const report = await financialIntel.buildReport(p, { includeCommitted });
+    const localJobs = stmts.getAllJobsFlat.all().filter(j => j.status === 'active' && j.job_number);
+    const report = await financialIntel.buildReport(p, { includeCommitted, localJobs });
     _fiCache[cacheKey] = { data: report, expiry: Date.now() + FI_CACHE_TTL };
     res.json(report);
   } catch (err) {
