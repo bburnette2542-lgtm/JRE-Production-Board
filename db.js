@@ -989,6 +989,70 @@ db.exec(`
     content         TEXT NOT NULL,
     created_at      TEXT DEFAULT (datetime('now'))
   );
+
+  -- Fleet Vehicles
+  CREATE TABLE IF NOT EXISTS fleet_vehicles (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    name              TEXT NOT NULL,
+    vehicle_type      TEXT NOT NULL,
+    make_model        TEXT,
+    year              INTEGER,
+    vin               TEXT,
+    license_plate     TEXT,
+    capacity          TEXT,
+    status            TEXT DEFAULT 'available',
+    current_driver    TEXT,
+    current_job_id    INTEGER REFERENCES jobs(id),
+    mileage           INTEGER,
+    next_service_date TEXT,
+    next_service_type TEXT,
+    insurance_expiry  TEXT,
+    notes             TEXT,
+    created_at        TEXT DEFAULT (datetime('now')),
+    updated_at        TEXT DEFAULT (datetime('now'))
+  );
+
+  -- Vendor Profiles
+  CREATE TABLE IF NOT EXISTS vendor_profiles (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    name              TEXT UNIQUE NOT NULL,
+    contact_name      TEXT,
+    email             TEXT,
+    phone             TEXT,
+    address           TEXT,
+    vendor_type       TEXT,
+    min_order_amount  REAL,
+    min_order_qty     TEXT,
+    lead_time_days    INTEGER,
+    payment_terms     TEXT,
+    rating            INTEGER DEFAULT 3,
+    preferred         INTEGER DEFAULT 0,
+    categories        TEXT,
+    notes             TEXT,
+    created_at        TEXT DEFAULT (datetime('now')),
+    updated_at        TEXT DEFAULT (datetime('now'))
+  );
+
+  -- Logistics AI Suggestions
+  CREATE TABLE IF NOT EXISTS logistics_ai_suggestions (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    suggestion_type   TEXT NOT NULL,
+    urgency           TEXT DEFAULT 'medium',
+    job_id            INTEGER REFERENCES jobs(id),
+    job_number        TEXT,
+    job_name          TEXT,
+    vendor            TEXT,
+    items             TEXT,
+    reasoning         TEXT,
+    total_estimated   REAL,
+    status            TEXT DEFAULT 'pending',
+    accepted_by       TEXT,
+    accepted_at       TEXT,
+    dismissed_by      TEXT,
+    dismissed_at      TEXT,
+    generated_at      TEXT DEFAULT (datetime('now')),
+    expires_at        TEXT
+  );
 `);
 
 const stmts = {
