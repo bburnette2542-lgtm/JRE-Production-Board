@@ -153,18 +153,25 @@ app.post('/api/financial-intelligence/refresh', requireAuth, (req, res) => {
 // ── ADMIN: Fix cost codes (Siding 07.46.XX → EIFS 07.20.XX) ──
 app.post('/api/admin/fix-cost-codes', requireAuth, requireAdmin, (req, res) => {
   try {
-    const targetJobs = [
-      '%Seminole North A%B%',
-      '%Virginia Home%EIFS%',
-      '%95 Dominion%'
-    ];
-
-    // Find matching job IDs
-    const findJob = db.prepare("SELECT id, name FROM jobs WHERE name LIKE ?");
-    const matchedJobs = [];
-    for (const pattern of targetJobs) {
-      const rows = findJob.all(pattern);
-      matchedJobs.push(...rows);
+    // Accept explicit job_ids in body, or fall back to pattern matching
+    let matchedJobs = [];
+    if (req.body && req.body.job_ids && req.body.job_ids.length > 0) {
+      const getJob = db.prepare("SELECT id, name FROM jobs WHERE id = ?");
+      for (const id of req.body.job_ids) {
+        const job = getJob.get(id);
+        if (job) matchedJobs.push(job);
+      }
+    } else {
+      const targetJobs = [
+        '%Seminole North%',
+        '%Virginia Home%',
+        '%95 Dominion%'
+      ];
+      const findJob = db.prepare("SELECT id, name FROM jobs WHERE name LIKE ?");
+      for (const pattern of targetJobs) {
+        const rows = findJob.all(pattern);
+        matchedJobs.push(...rows);
+      }
     }
 
     if (matchedJobs.length === 0) {
@@ -209,4 +216,22 @@ app.post('/api/admin/fix-cost-codes', requireAuth, requireAdmin, (req, res) => {
 // ── SPA FALLBACK ──
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
-app.listen(PORT, () => console.log(`\n  JRE Production Portal running at http://localhost:${PORT}\n`));
+app.listen(PORT, () => {
+  console.log(`\n  JRE Production Portal running at http://localhost:${PORT}\n`);
+
+  // Auto-fix EIFS jobs that have wrong cost codes (07.46 → 07.20)
+  try {
+    const eifsJobs = db.prepare("SELECT id, name FROM jobs WHERE (name LIKE '%Seminole North%' OR name LIKE '%Virginia Home%' OR name LIKE '%95 Dominion%') AND division LIKE '%EIFS%'").all();
+    if (eifsJobs.length > 0) {
+      const codeMap = {'07.46.00':'07.20.00','07.46.01':'07.20.01','07.46.02':'07.20.02','07.46.04':'07.20.04'};
+      const updateStmt = db.prepare("UPDATE job_worksheet_items SET cost_code = ? WHERE job_id = ? AND cost_code = ?");
+      let total = 0;
+      for (const job of eifsJobs) {
+        for (const [old, neu] of Object.entries(codeMap)) {
+          total += updateStmt.run(neu, job.id, old).changes;
+        }
+      }
+      if (total > 0) console.log(`  [Startup] Fixed ${total} EIFS cost codes (07.46→07.20) for: ${eifsJobs.map(j=>j.name).join(', ')}`);
+    }
+  } catch (e) { console.warn('  [Startup] Cost code fix skipped:', e.message); }
+});
