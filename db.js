@@ -1403,9 +1403,7 @@ const stmts = {
   getBidMessages: db.prepare(`SELECT m.*, GROUP_CONCAT(mr.username) as read_by
     FROM job_messages m LEFT JOIN message_reads mr ON mr.message_id = m.id
     WHERE m.bid_event_id = ? GROUP BY m.id ORDER BY m.created_at ASC`),
-  insertBidMessage: db.prepare(`INSERT INTO job_messages (job_id, bid_event_id, username, message, via, mentions, image_url, image_caption, metadata)
-    VALUES (0, @bid_event_id, @username, @message, @via, @mentions, @image_url, @image_caption, @metadata)`),
-  copyBidMessagesToJob: db.prepare(`UPDATE job_messages SET job_id = ? WHERE bid_event_id = ? AND job_id = 0`),
+  copyBidMessagesToJob: db.prepare(`UPDATE job_messages SET job_id = ? WHERE bid_event_id = ?`),
   insertMessage: db.prepare(`INSERT INTO job_messages (job_id, username, message, via, mentions, image_url, image_caption, metadata)
     VALUES (@job_id, @username, @message, @via, @mentions, @image_url, @image_caption, @metadata)`),
 
