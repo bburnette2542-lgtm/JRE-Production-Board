@@ -971,6 +971,24 @@ db.exec(`
     status             TEXT DEFAULT 'pending',
     created_at         TEXT DEFAULT (datetime('now'))
   );
+
+  -- Financial Intelligence AI Chat
+  CREATE TABLE IF NOT EXISTS fi_chat_conversations (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    username        TEXT NOT NULL,
+    title           TEXT DEFAULT 'New Conversation',
+    report_snapshot TEXT,
+    created_at      TEXT DEFAULT (datetime('now')),
+    updated_at      TEXT DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS fi_chat_messages (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id INTEGER NOT NULL REFERENCES fi_chat_conversations(id) ON DELETE CASCADE,
+    role            TEXT NOT NULL,
+    content         TEXT NOT NULL,
+    created_at      TEXT DEFAULT (datetime('now'))
+  );
 `);
 
 const stmts = {
@@ -1468,6 +1486,16 @@ const stmts = {
   getEmailsByJobNumber: db.prepare(`SELECT * FROM inbound_emails WHERE matched_job_number = ? AND status = 'processed' ORDER BY created_at DESC`),
   updateEmailJobMatch: db.prepare('UPDATE inbound_emails SET matched_job_number = ? WHERE id = ?'),
   getAllDistinctCommsUsers: db.prepare('SELECT DISTINCT username FROM team_phones'),
+
+  // Financial Intelligence AI Chat
+  createFiConversation: db.prepare(`INSERT INTO fi_chat_conversations (username, title, report_snapshot) VALUES (@username, @title, @report_snapshot)`),
+  getFiConversations: db.prepare(`SELECT id, username, title, created_at, updated_at FROM fi_chat_conversations WHERE username = ? ORDER BY updated_at DESC`),
+  getFiConversation: db.prepare(`SELECT * FROM fi_chat_conversations WHERE id = ?`),
+  updateFiConversationTitle: db.prepare(`UPDATE fi_chat_conversations SET title = ? WHERE id = ?`),
+  updateFiConversationTimestamp: db.prepare(`UPDATE fi_chat_conversations SET updated_at = datetime('now') WHERE id = ?`),
+  deleteFiConversation: db.prepare(`DELETE FROM fi_chat_conversations WHERE id = ?`),
+  insertFiChatMessage: db.prepare(`INSERT INTO fi_chat_messages (conversation_id, role, content) VALUES (@conversation_id, @role, @content)`),
+  getFiChatMessages: db.prepare(`SELECT * FROM fi_chat_messages WHERE conversation_id = ? ORDER BY created_at ASC`),
 
 };
 
