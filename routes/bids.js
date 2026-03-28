@@ -382,6 +382,12 @@ router.post('/api/bids/:eventId/promote', requireAuth, async (req, res) => {
     });
     stmts.linkBidToJob.run(newJobId, eventId);
 
+    // Copy bid Comms messages to the new job's thread
+    try {
+      const copied = stmts.copyBidMessagesToJob.run(newJobId, eventId);
+      if (copied.changes > 0) console.log('[BIDS] Copied', copied.changes, 'bid messages to job', newJobId);
+    } catch (e) { console.warn('[BIDS] Message copy failed:', e.message); }
+
     const job   = stmts.getJobById.get(newJobId);
     const steps = stmts.getGenesisSteps.all(newJobId);
 

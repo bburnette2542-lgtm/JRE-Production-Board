@@ -116,6 +116,7 @@ app.use(commsModule(deps));
 const commsExports = { broadcastToJob: commsModule.broadcastToJob, broadcastToAll: commsModule.broadcastToAll };
 app.use(require('./routes/meetings')({ ...deps, ...commsExports }));
 app.use(require('./routes/email-intel')({ ...deps, broadcastToJob: commsModule.broadcastToJob }));
+app.use(require('./routes/ceo-dashboard')(deps));
 
 // ── SPA FALLBACK ──
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));

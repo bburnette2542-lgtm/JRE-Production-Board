@@ -358,6 +358,8 @@ addCol('jobs','queued_date','TEXT');
 addCol('jobs','released_date','TEXT');
 // Phase 3A: Bids — co-estimator support
 addCol('bids','co_estimators','TEXT');          // comma-separated list of supporting estimators
+// Bids Comms — allow messages to be linked to bids (not just jobs)
+addCol('job_messages','bid_event_id','TEXT');   // M365 event ID for bid-linked messages
 
 // Genesis / Intake / Worksheet migrations (guard against partial prior deploys)
 addCol('job_documents','parse_status',"TEXT DEFAULT 'pending'");
@@ -1398,8 +1400,30 @@ const stmts = {
   getJobMessages: db.prepare(`SELECT m.*, GROUP_CONCAT(mr.username) as read_by
     FROM job_messages m LEFT JOIN message_reads mr ON mr.message_id = m.id
     WHERE m.job_id = ? GROUP BY m.id ORDER BY m.created_at ASC`),
+  getBidMessages: db.prepare(`SELECT m.*, GROUP_CONCAT(mr.username) as read_by
+    FROM job_messages m LEFT JOIN message_reads mr ON mr.message_id = m.id
+    WHERE m.bid_event_id = ? GROUP BY m.id ORDER BY m.created_at ASC`),
+  insertBidMessage: db.prepare(`INSERT INTO job_messages (job_id, bid_event_id, username, message, via, mentions, image_url, image_caption, metadata)
+    VALUES (0, @bid_event_id, @username, @message, @via, @mentions, @image_url, @image_caption, @metadata)`),
+  copyBidMessagesToJob: db.prepare(`UPDATE job_messages SET job_id = ? WHERE bid_event_id = ? AND job_id = 0`),
   insertMessage: db.prepare(`INSERT INTO job_messages (job_id, username, message, via, mentions, image_url, image_caption, metadata)
     VALUES (@job_id, @username, @message, @via, @mentions, @image_url, @image_caption, @metadata)`),
+
+  // CEO Dashboard aggregates
+  getActiveJobCount: db.prepare("SELECT COUNT(*) as count FROM jobs WHERE status = 'active' AND parent_id IS NULL"),
+  getPendingJobCount: db.prepare("SELECT COUNT(*) as count FROM jobs WHERE status = 'pending' AND parent_id IS NULL"),
+  getActiveContractSum: db.prepare("SELECT SUM(CAST(gi.contract_value AS REAL)) as total FROM genesis_intake gi JOIN jobs j ON gi.job_id = j.id WHERE j.status IN ('active','pending') AND j.parent_id IS NULL"),
+  getBidsWonThisMonth: db.prepare("SELECT COUNT(*) as count, SUM(estimated_amount) as value FROM bids WHERE result = 'Win' AND updated_at >= date('now','start of month')"),
+  getBidsPending: db.prepare("SELECT COUNT(*) as count, SUM(estimated_amount) as value FROM bids WHERE result = 'Pending'"),
+  getBidsDecidedLast90: db.prepare("SELECT result, COUNT(*) as count FROM bids WHERE result IN ('Win','Loss') AND updated_at >= date('now','-90 days') GROUP BY result"),
+  getAvgBidSize: db.prepare("SELECT AVG(estimated_amount) as avg_size FROM bids WHERE estimated_amount > 0 AND updated_at >= date('now','-90 days')"),
+  getMaterialStatusCounts: db.prepare("SELECT material_status, COUNT(*) as count FROM jobs WHERE status = 'active' AND parent_id IS NULL AND material_status IS NOT NULL GROUP BY material_status"),
+  getOverdueJobs: db.prepare("SELECT id, name, job_number, end_date, pm, division FROM jobs WHERE status = 'active' AND parent_id IS NULL AND end_date < date('now') ORDER BY end_date ASC LIMIT 10"),
+  getUpcomingMobilizations: db.prepare("SELECT id, name, job_number, start_date, pm, division FROM jobs WHERE status = 'pending' AND parent_id IS NULL AND start_date <= date('now','+14 days') AND start_date >= date('now') ORDER BY start_date ASC LIMIT 10"),
+  getFleetGradeAvg: db.prepare("SELECT AVG(grade_score) as avg_score FROM jobs WHERE status IN ('active','pending') AND parent_id IS NULL AND grade_score IS NOT NULL"),
+  getWorst3Jobs: db.prepare("SELECT id, name, job_number, grade_score, grade_letter FROM jobs WHERE status IN ('active','pending') AND parent_id IS NULL AND grade_score IS NOT NULL ORDER BY grade_score ASC LIMIT 3"),
+  getPendingCOTotal: db.prepare("SELECT SUM(charge_amount) as total FROM change_orders WHERE status IN ('draft','pending')"),
+  getLatest3BillingCycles: db.prepare("SELECT id, cycle_month, cycle_year, total_billable, total_cost, total_margin FROM billing_cycles ORDER BY cycle_year DESC, cycle_month DESC LIMIT 3"),
   markRead: db.prepare('INSERT OR IGNORE INTO message_reads (message_id, username) VALUES (?, ?)'),
   getUnreadMessages: db.prepare(`SELECT id FROM job_messages WHERE job_id = ? AND id NOT IN (SELECT message_id FROM message_reads WHERE username = ?)`),
   resetUnread: db.prepare('INSERT OR REPLACE INTO unread_counts (job_id, username, count) VALUES (?, ?, 0)'),
