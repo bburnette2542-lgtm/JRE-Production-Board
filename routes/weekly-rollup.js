@@ -151,6 +151,15 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
         }
       } catch (e) { console.warn('[WEEKLY-ROLLUP] Stone pipeline data skipped:', e.message); }
 
+      // 4c. Repair/maintenance job context
+      let repairContext = null;
+      try {
+        const repairJobs = db.prepare(`SELECT j.job_number, j.name, j.pm FROM jobs j WHERE j.division = 'Comm/Res Repairs' AND j.status = 'active' AND j.job_number IS NOT NULL`).all();
+        if (repairJobs.length > 0) {
+          repairContext = { active_repair_jobs: repairJobs.length, jobs: repairJobs.map(j => j.name + ' (' + j.job_number + ')') };
+        }
+      } catch (e) { console.warn('[WEEKLY-ROLLUP] Repair data skipped:', e.message); }
+
       // 5. Build the context package for Claude
       const context = {
         pm_checkins: recapsByPM,
@@ -163,6 +172,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
           days_to_start: j.days_to_start,
         })),
         stone_pipeline: stonePipeline,
+        repair_maintenance: repairContext,
         pending_tm_invoices: pendingTM.length,
         today: new Date().toISOString().slice(0, 10),
       };

@@ -88,6 +88,7 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
           total_active_contract_value: contractSum ? contractSum.total : 0,
           total_ar_outstanding: Math.round(arOutstanding),
           active_backlog: contractSum ? contractSum.total : 0,
+          stone_pipeline_value: (function() { try { var nh = stmts.getAllNeighborhoods ? stmts.getAllNeighborhoods.all() : []; return Math.round(nh.reduce(function(s,n) { return s + (n.total_planned_lots || 0) * (n.avg_lot_value || 0); }, 0)); } catch(e) { return 0; } })(),
           monthly_revenue: monthlyRevenue || 0,
           active_jobs: activeCount ? activeCount.count : 0,
           pending_jobs: pendingCount ? pendingCount.count : 0,

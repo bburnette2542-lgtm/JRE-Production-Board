@@ -486,7 +486,90 @@ async function buildReport(plexxis, options) {
     },
   };
 
+  // ── Backlog Supplemental Schedule ──
+  var backlogSupplemental = null;
+  var stoneNeighborhoods = (options && options.stoneNeighborhoods) || [];
+  var repairJobNumbers = (options && options.repairJobNumbers) || [];
+
+  if (stoneNeighborhoods.length > 0 || repairJobNumbers.length > 0) {
+    // Stone pipeline: unreleased lots × avg value per builder
+    var stoneByBuilder = {};
+    var totalPipelineValue = 0;
+    var totalUnreleasedLots = 0;
+
+    for (var si = 0; si < stoneNeighborhoods.length; si++) {
+      var n = stoneNeighborhoods[si];
+      var njn = n.job_number;
+      var avgVal = n.avg_lot_value || 0;
+      // Estimate contracted lots from contract sum already in memory
+      var contractedForJob = contractSumByJob[njn] || 0;
+      var contractedLots = avgVal > 0 ? Math.round(contractedForJob / avgVal) : 0;
+      var unreleased = Math.max(0, (n.total_planned_lots || 0) - contractedLots);
+      var pipelineVal = unreleased * avgVal;
+
+      totalPipelineValue += pipelineVal;
+      totalUnreleasedLots += unreleased;
+
+      var builder = n.builder || 'Unknown';
+      if (!stoneByBuilder[builder]) stoneByBuilder[builder] = { planned: 0, contracted: 0, unreleased: 0, pipeline: 0 };
+      stoneByBuilder[builder].planned += n.total_planned_lots || 0;
+      stoneByBuilder[builder].contracted += contractedLots;
+      stoneByBuilder[builder].unreleased += unreleased;
+      stoneByBuilder[builder].pipeline += pipelineVal;
+    }
+
+    // Repair/maintenance soft backlog
+    var repairBilledTotal = 0;
+    var repairJobCount = 0;
+    for (var ri = 0; ri < jobsReport.length; ri++) {
+      if (repairJobNumbers.indexOf(jobsReport[ri].job_number) >= 0) {
+        repairBilledTotal += jobsReport[ri].billed_to_date;
+        repairJobCount++;
+      }
+    }
+    var repairMonthlyRate = repairBilledTotal > 0 ? Math.round(repairBilledTotal / 12) : 0;
+    var repairSoftBacklog = Math.round(repairMonthlyRate * 4 * 0.65);
+
+    var adjustedTotal = totalBacklog + totalPipelineValue + repairSoftBacklog;
+    var monthlyBurn = sBacklog.monthly_burn || 1;
+    var adjustedMonths = monthlyBurn > 0 ? Math.round(adjustedTotal / monthlyBurn * 10) / 10 : 0;
+
+    backlogSupplemental = {
+      contracted_backlog: Math.round(totalBacklog),
+      stone_pipeline: {
+        value: Math.round(totalPipelineValue),
+        unreleased_lots: totalUnreleasedLots,
+        by_builder: stoneByBuilder,
+      },
+      repair_maintenance: {
+        trailing_12mo: Math.round(repairBilledTotal),
+        monthly_rate: repairMonthlyRate,
+        soft_backlog: repairSoftBacklog,
+        job_count: repairJobCount,
+      },
+      adjusted_total: Math.round(adjustedTotal),
+      adjusted_months: adjustedMonths,
+      contracted_months: Math.round((sBacklog.backlog_months || 0) * 10) / 10,
+    };
+    console.log('[FI] Backlog supplemental: contracted $' + Math.round(totalBacklog/1000) + 'K + pipeline $' + Math.round(totalPipelineValue/1000) + 'K + repair $' + Math.round(repairSoftBacklog/1000) + 'K = adjusted $' + Math.round(adjustedTotal/1000) + 'K (' + adjustedMonths + ' months)');
+  }
+
   var actions = generateActions(metrics, { margin: scoreMargin, cashflow: scoreCash, backlog: sBacklog, cost: scoreCost, billing: scoreBilling });
+
+  // Add supplemental backlog action if meaningful gap
+  if (backlogSupplemental && backlogSupplemental.adjusted_months - backlogSupplemental.contracted_months > 0.5) {
+    actions.months6.push({
+      severity: 'info',
+      category: 'Backlog Supplemental',
+      text: 'Adjusted backlog: $' + (backlogSupplemental.adjusted_total >= 1000000 ? (backlogSupplemental.adjusted_total / 1000000).toFixed(1) + 'M' : Math.round(backlogSupplemental.adjusted_total / 1000) + 'K') +
+        ' (' + backlogSupplemental.adjusted_months + ' months) vs contracted $' +
+        (backlogSupplemental.contracted_backlog >= 1000000 ? (backlogSupplemental.contracted_backlog / 1000000).toFixed(1) + 'M' : Math.round(backlogSupplemental.contracted_backlog / 1000) + 'K') +
+        ' (' + backlogSupplemental.contracted_months + ' months). Stone pipeline adds $' +
+        (backlogSupplemental.stone_pipeline.value >= 1000000 ? (backlogSupplemental.stone_pipeline.value / 1000000).toFixed(1) + 'M' : Math.round(backlogSupplemental.stone_pipeline.value / 1000) + 'K') +
+        ' from ' + backlogSupplemental.stone_pipeline.unreleased_lots + ' unreleased lots.'
+    });
+  }
+
   var winConditions = buildWinConditions(metrics, { cashflow: scoreCash, backlog: sBacklog });
 
   console.log('[FI] Report complete — score:', totalScore, '/', 100, '(' + grade.letter + ')');
@@ -495,7 +578,7 @@ async function buildReport(plexxis, options) {
     meta: { report_date: reportDateStr, month_name: MONTH_NAMES[monthIdx], month_idx: monthIdx, year: year, generated_at: new Date().toISOString(), include_committed: includeCommitted, warnings: warnings },
     score: { total: totalScore, grade: grade.letter, status_label: grade.label, traffic_light: totalScore >= 75 ? 'green' : totalScore >= 50 ? 'yellow' : 'red',
       dimensions: { margin: scoreMargin, cashflow: scoreCash, backlog: sBacklog, cost: scoreCost, billing: scoreBilling } },
-    metrics: metrics, pm_summary: pmSummary, jobs_report: jobsReport, actions: actions, win_conditions: winConditions,
+    metrics: metrics, backlog_supplemental: backlogSupplemental, pm_summary: pmSummary, jobs_report: jobsReport, actions: actions, win_conditions: winConditions,
     historical: {
       annual_summary: Object.entries(ANNUAL_HISTORY).map(function (e) { return Object.assign({ year: parseInt(e[0]) }, e[1], { balance: BALANCE_SHEET_HISTORY[e[0]] || {} }); }),
       monthly_gm_baseline: MONTHLY_GM_BASELINE,

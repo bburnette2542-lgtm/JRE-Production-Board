@@ -7427,6 +7427,54 @@ function FinancialIntelView({apiFetch,user}){
       ):null,
 
       // Score dimensions
+      // Backlog Supplemental Schedule
+      report.backlog_supplemental?React.createElement("div",{style:{marginBottom:20}},
+        React.createElement("div",{style:{fontSize:14,fontWeight:700,color:"#a855f7",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:10}},"Backlog Supplemental Schedule"),
+        React.createElement("div",{style:CARD},
+          // Table header
+          React.createElement("div",{style:{display:"grid",gridTemplateColumns:"1fr 180px 140px",gap:8,padding:"8px 0",borderBottom:"1px solid #2a3040",marginBottom:4}},
+            React.createElement("span",{style:{fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase"}},"Category"),
+            React.createElement("span",{style:{fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",textAlign:"right"}},"Basis"),
+            React.createElement("span",{style:{fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",textAlign:"right"}},"Value")
+          ),
+          // Row 1: Contracted Backlog
+          React.createElement("div",{style:{display:"grid",gridTemplateColumns:"1fr 180px 140px",gap:8,padding:"6px 0",borderBottom:"1px solid #1e2535"}},
+            React.createElement("span",{style:{fontSize:13,fontWeight:700,color:"#00ff88"}},"\u25cf Contracted Backlog"),
+            React.createElement("span",{style:{fontSize:12,color:"#94a3b8",textAlign:"right"}},"Contract \u2212 Billed"),
+            React.createElement("span",{style:{fontSize:14,fontWeight:700,color:"#00ff88",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},f(report.backlog_supplemental.contracted_backlog))
+          ),
+          // Row 2: Stone Pipeline
+          React.createElement("div",{style:{display:"grid",gridTemplateColumns:"1fr 180px 140px",gap:8,padding:"6px 0",borderBottom:"1px solid #1e2535"}},
+            React.createElement("span",{style:{fontSize:13,fontWeight:700,color:"#a855f7"}},"\u25cf Stone Pipeline"),
+            React.createElement("span",{style:{fontSize:12,color:"#94a3b8",textAlign:"right"}},report.backlog_supplemental.stone_pipeline.unreleased_lots+" unreleased lots"),
+            React.createElement("span",{style:{fontSize:14,fontWeight:700,color:"#a855f7",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},f(report.backlog_supplemental.stone_pipeline.value))
+          ),
+          // Row 3: Repair/Maintenance
+          React.createElement("div",{style:{display:"grid",gridTemplateColumns:"1fr 180px 140px",gap:8,padding:"6px 0",borderBottom:"1px solid #1e2535"}},
+            React.createElement("span",{style:{fontSize:13,fontWeight:700,color:"#ffaa00"}},"\u25cf Repair / Maintenance"),
+            React.createElement("span",{style:{fontSize:12,color:"#94a3b8",textAlign:"right"}},"TTM \u00d7 65% \u00d7 4mo"),
+            React.createElement("span",{style:{fontSize:14,fontWeight:700,color:"#ffaa00",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},f(report.backlog_supplemental.repair_maintenance.soft_backlog))
+          ),
+          // Adjusted Total row
+          React.createElement("div",{style:{display:"grid",gridTemplateColumns:"1fr 180px 140px",gap:8,padding:"10px 0",borderTop:"2px solid #2a3040",marginTop:4}},
+            React.createElement("span",{style:{fontSize:14,fontWeight:800,color:"#e2e8f0"}},"Adjusted Total Backlog"),
+            React.createElement("span",{style:{fontSize:12,color:"#94a3b8",textAlign:"right"}},report.backlog_supplemental.contracted_months+"mo \u2192 "+report.backlog_supplemental.adjusted_months+"mo"),
+            React.createElement("span",{style:{fontSize:16,fontWeight:800,color:"#e2e8f0",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},f(report.backlog_supplemental.adjusted_total))
+          ),
+          // Builder breakdown
+          report.backlog_supplemental.stone_pipeline.by_builder?React.createElement("div",{style:{marginTop:8,padding:"8px 0",borderTop:"1px solid #2a3040"}},
+            React.createElement("div",{style:{fontSize:11,fontWeight:700,color:"#5a6a7a",marginBottom:6}},"Pipeline by Builder"),
+            Object.keys(report.backlog_supplemental.stone_pipeline.by_builder).sort().map(function(b){
+              var bd=report.backlog_supplemental.stone_pipeline.by_builder[b];
+              return React.createElement("div",{key:b,style:{display:"flex",justifyContent:"space-between",padding:"3px 0",fontSize:12}},
+                React.createElement("span",{style:{color:"#94a3b8"}},b+" ("+bd.unreleased+" lots)"),
+                React.createElement("span",{style:{color:"#a855f7",fontFamily:"'IBM Plex Mono',monospace"}},f(bd.pipeline))
+              );
+            })
+          ):null
+        )
+      ):null,
+
       React.createElement("div",{style:{fontSize:14,fontWeight:700,color:"#00d4ff",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:10}},"Score Breakdown"),
       React.createElement("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(220px,1fr))",gap:12,marginBottom:20}},
         React.createElement(DimCard,{d:dims.margin,label:"Gross Margin",icon:"\ud83d\udcca",max:20}),
