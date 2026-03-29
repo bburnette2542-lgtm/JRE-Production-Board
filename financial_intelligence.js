@@ -277,20 +277,24 @@ async function buildReport(plexxis, options) {
     if (!billingByJob[jn]) billingByJob[jn] = [];
     billingByJob[jn].push(d);
   }
-  // Contract values by job — for package projects, contracts endpoint returns
-  // multiple rows per job_number (parent + scope lines). We take the MAX committed_amount
-  // per job_number since the parent contract is typically the largest and scope lines
-  // are subsections of it (not additive).
+  // Contract values by job — take the LARGEST committed_amount per job_number.
+  // Stone jobs: /contracts returns individual lot contracts ($5-15K each) plus potentially
+  // a parent contract. Taking MAX gets the parent or the sum should be used.
+  // Package jobs: returns parent + scope contracts with same job_number.
+  // Standard jobs: typically one contract.
+  // Also sum all lot contracts to catch stone neighborhoods with no parent contract.
   const contractByJob = {};
+  const contractSumByJob = {};
   for (const c of allContracts) {
     const jn = c.job_number;
     if (!jn) continue;
     const amt = c.committed_amount || c.approved_amount || 0;
-    // For package jobs: Plexxis returns parent + scope contracts with same job_number.
-    // Use the first (typically parent/original) contract only, not cumulative sum.
-    if (!contractByJob[jn]) {
+    // Track max (for parent contracts)
+    if (!contractByJob[jn] || amt > contractByJob[jn]) {
       contractByJob[jn] = amt;
     }
+    // Track sum (for stone lot jobs where total = sum of all lots)
+    contractSumByJob[jn] = (contractSumByJob[jn] || 0) + amt;
   }
 
   // Index cost projections by job_number — use for original_contract fallback
@@ -346,9 +350,18 @@ async function buildReport(plexxis, options) {
     const currentAppBill = details.reduce(function (s, d) { return s + (d.invoice_amount || 0); }, 0);
     const backlogAmt = details.reduce(function (s, d) { return s + (d.outstanding_amount || 0); }, 0);
 
-    // Use cost_projections for contract value (most reliable source)
+    // Contract value priority:
+    // 1. cost_projections.original_contract (most reliable, has full contract)
+    // 2. SUM of all contracts per job (catches stone lots: 80 lots × $5K = $400K)
+    // 3. MAX single contract (fallback for standard jobs)
+    // 4. job.original_contract from /jobs endpoint
     const proj = projByJob[jn];
-    const contractValue = (proj && proj.original_contract) || contractByJob[jn] || (job.original_contract || 0);
+    const projContract = proj ? (proj.original_contract || 0) : 0;
+    const sumContract = contractSumByJob[jn] || 0;
+    const maxContract = contractByJob[jn] || 0;
+    // Use the largest of projections vs sum — projections is most reliable but
+    // for stone jobs the sum of lot contracts may be higher and more accurate
+    const contractValue = Math.max(projContract, sumContract, maxContract) || (job.original_contract || 0);
 
     // Stone/lot jobs: progress_billing_details often returns $0 because billing
     // goes through AR invoices, not progress billing. If we have costs but $0 billed,
