@@ -137,7 +137,11 @@ app.get('/api/financial-intelligence', requireAuth, async (req, res) => {
   if (hit && Date.now() < hit.expiry) return res.json(hit.data);
   try {
     const localJobs = stmts.getAllJobsFlat.all().filter(j => j.status === 'active' && j.job_number);
-    const report = await financialIntel.buildReport(p, { includeCommitted, localJobs });
+    const stoneNeighborhoods = stmts.getAllNeighborhoods ? stmts.getAllNeighborhoods.all() : [];
+    const repairJobNumbers = stmts.getAllJobsFlat.all()
+      .filter(j => j.division === 'Comm/Res Repairs' && j.job_number)
+      .map(j => j.job_number);
+    const report = await financialIntel.buildReport(p, { includeCommitted, localJobs, stoneNeighborhoods, repairJobNumbers });
     _fiCache[cacheKey] = { data: report, expiry: Date.now() + FI_CACHE_TTL };
     res.json(report);
   } catch (err) {
