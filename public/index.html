@@ -7809,7 +7809,10 @@ function TuesdayAgendaView({apiFetch,user}){
         React.createElement('div',{style:{fontSize:24,fontWeight:800,color:'#e2e8f0',fontFamily:"'Space Grotesk',sans-serif"}},'Tuesday Agenda'),
         React.createElement('div',{style:{fontSize:13,color:'#5a6a7a',marginTop:2}},a.week_label||(rollup?'Generated '+new Date(rollup.generated_at).toLocaleDateString():'No agenda generated yet'))
       ),
-      React.createElement('button',{onClick:generateRollup,disabled:generating,style:{padding:'10px 20px',borderRadius:8,border:'none',background:generating?'#2a3040':'#00d4ff',color:generating?'#71717a':'#0F172A',fontSize:13,fontWeight:700,cursor:generating?'default':'pointer',fontFamily:"'Inter',sans-serif"}},generating?'Generating...':'⚡ Generate Agenda')
+      React.createElement('div',{style:{display:'flex',gap:8}},
+        rollup?React.createElement('button',{onClick:function(){window.print()},style:{padding:'10px 20px',borderRadius:8,border:'1px solid #2a3040',background:'#1a1f2e',color:'#94a3b8',fontSize:13,fontWeight:700,cursor:'pointer'}},'📄 Export PDF'):null,
+        React.createElement('button',{onClick:generateRollup,disabled:generating,style:{padding:'10px 20px',borderRadius:8,border:'none',background:generating?'#2a3040':'#00d4ff',color:generating?'#71717a':'#0F172A',fontSize:13,fontWeight:700,cursor:generating?'default':'pointer',fontFamily:"'Inter',sans-serif"}},generating?'Generating...':'⚡ Generate Agenda')
+      )
     ),
 
     error?React.createElement('div',{style:{padding:16,borderRadius:8,backgroundColor:'#2a1215',border:'1px solid #7f1d1d',color:'#ff3366',fontSize:13,marginBottom:16}},error):null,
@@ -7842,7 +7845,7 @@ function TuesdayAgendaView({apiFetch,user}){
           return React.createElement('div',{key:i,style:{padding:16,borderRadius:10,background:'#1a1f2e',border:'1px solid #2a3040',borderLeft:'4px solid #ff3366',marginBottom:10}},
             React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'flex-start',marginBottom:6}},
               React.createElement('div',{style:{fontSize:14,fontWeight:700,color:'#e2e8f0'}},item.headline),
-              item.job_number?React.createElement('span',{style:{fontSize:11,fontFamily:"'IBM Plex Mono',monospace",color:'#00d4ff',flexShrink:0}},item.job_number):null
+              React.createElement('span',{style:{fontSize:11,color:'#00d4ff',flexShrink:0}},item.job_name||(item.job_number||''))
             ),
             React.createElement('div',{style:{fontSize:12,color:'#94a3b8',marginBottom:4}},'PM: '+(item.pm||'—')),
             React.createElement('div',{style:{fontSize:13,color:'#cbd5e1',lineHeight:1.6,marginBottom:8}},item.detail),
