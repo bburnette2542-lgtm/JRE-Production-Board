@@ -177,13 +177,18 @@ Return ONLY the JSON array. No markdown, no code fences.`
       if (!job) continue;
 
       const sections = recap.sections || {};
+      // For PM check-ins, map channel-specific fields to generic columns as fallback
+      const statusUpdate = sections.status_update || sections.field_status || null;
+      const issuesRisks = sections.issues_risks || sections.blockers || null;
+      const ownerDirection = sections.owner_direction || sections.asks_of_brian || null;
+      const keyDecisions = sections.key_decisions || sections.schedule_outlook || null;
       stmts.insertRecap.run({
         meeting_id: meetingId, job_id: job.id, job_number: recap.job_number,
         speakers: JSON.stringify(recap.speakers || []), time_range: recap.time_range || null,
-        status_update: sections.status_update || null,
-        key_decisions: sections.key_decisions || null,
-        issues_risks: sections.issues_risks || null,
-        owner_direction: sections.owner_direction || null,
+        status_update: statusUpdate,
+        key_decisions: keyDecisions,
+        issues_risks: issuesRisks,
+        owner_direction: ownerDirection,
         custom_sections: JSON.stringify(sections),
         confidence: recap.confidence || 0.95,
       });
@@ -205,7 +210,15 @@ Return ONLY the JSON array. No markdown, no code fences.`
       }
     }
 
-    // Step 5: Mark complete
+    // Step 5: Delete audio file to save disk space (transcript is preserved in DB)
+    try {
+      if (meeting.audio_path && fs.existsSync(meeting.audio_path)) {
+        fs.unlinkSync(meeting.audio_path);
+        console.log('[MEETINGS] Deleted audio file:', meeting.audio_path);
+      }
+    } catch (delErr) { console.warn('[MEETINGS] Failed to delete audio:', delErr.message); }
+
+    // Step 6: Mark complete
     stmts.updateMeetingComplete.run('complete', recaps.length, meetingId);
     if (broadcastToAll) broadcastToAll('meeting_status', { meeting_id: meetingId, step: 'complete', jobs_found: recaps.length });
   }

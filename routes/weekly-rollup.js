@@ -200,7 +200,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       const client = new Anthropic();
       const response = await client.messages.create({
         model: 'claude-sonnet-4-6',
-        max_tokens: 4000,
+        max_tokens: 8000,
         system: `You are Brian's executive briefing AI at James River Exteriors (JRE), a specialty exterior contractor.
 
 Your job: synthesize PM check-in notes, Plexxis financial data, and material pipeline status into a prioritized Tuesday production meeting agenda.
@@ -249,7 +249,9 @@ OUTPUT FORMAT (strict JSON):
   "financial_flags": [
     "Any jobs where financial data contradicts field reports"
   ]
-}`,
+}
+
+CRITICAL: Respond with ONLY the JSON object. No markdown, no prose, no explanation before or after. Start with { and end with }.`,
         messages: [{
           role: 'user',
           content: `Generate the Tuesday production meeting agenda from this week's PM check-ins and live data:\n\n${JSON.stringify(context, null, 2)}`
