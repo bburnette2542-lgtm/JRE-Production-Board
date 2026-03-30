@@ -1,6 +1,14 @@
 const express = require('express');
 const router = express.Router();
 
+// Historical annual data for YoY trending
+const ANNUAL_HISTORY = {
+  2022: { revenue: 12964105, gm_pct: 24.4, net_pct: 2.4, net_income: 312411 },
+  2023: { revenue: 14208331, gm_pct: 29.0, net_pct: 6.9, net_income: 979608 },
+  2024: { revenue: 17596378, gm_pct: 29.1, net_pct: 9.9, net_income: 1749608 },
+  2025: { revenue: 20058823, gm_pct: 23.6, net_pct: 4.5, net_income: 911940, ar: 4305834 },
+};
+
 module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis }) {
 
   // ── CEO DASHBOARD — Aggregate metrics ──
@@ -18,16 +26,23 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       let activeJobCount = 0, pendingJobCount = 0;
       let marginTrend = [];
       const warnings = [];
+      let arDays = 0;
 
       if (plexxis) {
-        // Fetch all Plexxis data in parallel
+        // Fetch all Plexxis data in parallel (including GL for real margin data)
         let allCostProjections = [], allContracts = [], allBillingDetails = [], allARInvoices = [];
+        let glBalanceRows = [];
+
+        const now = new Date();
+        const currentMonth = now.getMonth() + 1;
+        const currentYear = now.getFullYear();
 
         const fetches = await Promise.allSettled([
-          plexxis.getAllCostProjections(),
+          plexxis.getActiveCostProjections ? plexxis.getActiveCostProjections() : plexxis.getAllCostProjections(),
           plexxis.getAllContracts(),
           plexxis.getAllProgressBillingDetails(),
-          plexxis.getARInvoices(),
+          plexxis.getOpenARInvoices ? plexxis.getOpenARInvoices() : plexxis.getARInvoices(),
+          currentYear >= 2026 ? plexxis.getGLBalanceByFiscalYear(currentYear) : Promise.resolve([]),
         ]);
 
         if (fetches[0].status === 'fulfilled') allCostProjections = fetches[0].value || [];
@@ -42,16 +57,19 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
         if (fetches[3].status === 'fulfilled') allARInvoices = fetches[3].value || [];
         else warnings.push('AR invoices unavailable');
 
+        if (fetches[4].status === 'fulfilled') glBalanceRows = fetches[4].value || [];
+        else if (currentYear >= 2026) warnings.push('GL balance data unavailable');
+
         console.log('[CEO] Plexxis data: ' + allCostProjections.length + ' cost projections, ' +
           allContracts.length + ' contracts, ' + allBillingDetails.length + ' billing details, ' +
-          allARInvoices.length + ' AR invoices' + (warnings.length > 0 ? ' (' + warnings.join(', ') + ')' : ''));
+          allARInvoices.length + ' AR invoices, ' + glBalanceRows.length + ' GL rows' +
+          (warnings.length > 0 ? ' (' + warnings.join(', ') + ')' : ''));
 
         // ── Contract Value: from cost_projections (most reliable) + contracts sum fallback ──
-        // Deduplicate by job_number — take the best contract value per job
+        // Only count jobs with active status
         const projByJob = {};
         for (const p of allCostProjections) {
           if (!p.job_number) continue;
-          // Only count active jobs
           const status = (p.job_active_status || '').toString().toLowerCase();
           if (status === 'inactive' || status === 'closed') continue;
           if (!projByJob[p.job_number] || (p.original_contract || 0) > (projByJob[p.job_number].original_contract || 0)) {
@@ -68,12 +86,14 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
         }
 
         // Per-job: take MAX of projection.original_contract vs contract sum
-        const jobNumbers = new Set([...Object.keys(projByJob), ...Object.keys(contractSumByJob)]);
-        for (const jn of jobNumbers) {
+        // Only include jobs that appear in projByJob (active filter applied)
+        for (const jn of Object.keys(projByJob)) {
           const proj = projByJob[jn];
           const projContract = proj ? (proj.original_contract || 0) : 0;
           const sumContract = contractSumByJob[jn] || 0;
-          totalContractValue += Math.max(projContract, sumContract);
+          const bestContract = Math.max(projContract, sumContract);
+          totalContractValue += bestContract;
+          totalCostToDate += proj.budget_cost || 0;
         }
 
         // Count active vs pending from Plexxis
@@ -87,9 +107,6 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
         // ── Billed-to-Date: from progress billing details (deduped to latest revision) ──
         const billedByJob = {};
         const currentMonthBillingByJob = {};
-        const now = new Date();
-        const currentMonth = now.getMonth() + 1;
-        const currentYear = now.getFullYear();
 
         for (const d of allBillingDetails) {
           // Dedup: only latest revision
@@ -116,28 +133,48 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
           monthlyBilling += currentMonthBillingByJob[jn];
         }
 
-        // ── AR Outstanding: from AR invoices (full dataset, not sampled) ──
+        // ── AR Outstanding: from AR invoices — sum outstanding_amount (balance due) ──
         for (const inv of allARInvoices) {
-          const balance = (inv.invoice_amount || 0) - (inv.amount_paid || 0);
+          const balance = inv.outstanding_amount != null ? inv.outstanding_amount : ((inv.invoice_amount || 0) - (inv.amount_paid || 0));
           if (balance > 0) arOutstanding += balance;
         }
 
-        // ── Margin Trend from cost projections (budget_cost vs original_contract per job) ──
-        // Group by recent activity — use cost projection data to derive margin
-        let totalBudgetCost = 0;
-        for (const jn of Object.keys(projByJob)) {
-          const p = projByJob[jn];
-          totalBudgetCost += p.budget_cost || 0;
+        // Calculate AR days
+        if (monthlyBilling > 0) {
+          arDays = Math.round(arOutstanding / monthlyBilling * 30);
         }
-        const totalContract = totalContractValue;
-        const overallMarginPct = totalContract > 0 ? Math.round((totalContract - totalBudgetCost) / totalContract * 100) : 0;
-        marginTrend = [{
-          month: currentMonth, year: currentYear,
-          billable: Math.round(monthlyBilling),
-          cost: Math.round(totalBudgetCost / 12), // Approximate monthly
-          margin: Math.round(monthlyBilling - totalBudgetCost / 12),
-          margin_pct: overallMarginPct,
-        }];
+
+        // ── Margin Trend: use GL balance data for real monthly margins (2026+) ──
+        if (glBalanceRows.length > 0) {
+          // Group GL rows by period to get real monthly P&L
+          const byPeriod = {};
+          for (const r of glBalanceRows) {
+            const period = parseInt(r.fiscal_period);
+            if (period < 1 || period > 12 || period === 13) continue;
+            if (!byPeriod[period]) byPeriod[period] = { revenue: 0, cogs: 0 };
+            const amt = r.period_debit_balance_c != null ? r.period_debit_balance_c : (r.period_debit_balance || 0);
+            const atype = (r.account_type || '').toLowerCase();
+            if (atype === 'income') byPeriod[period].revenue += Math.abs(amt);
+            else if (atype === 'cost of goods sold') byPeriod[period].cogs += amt;
+          }
+          marginTrend = [];
+          const periods = Object.keys(byPeriod).map(Number).sort(function (a, b) { return a - b; });
+          for (const p of periods) {
+            const rev = byPeriod[p].revenue;
+            const cost = byPeriod[p].cogs;
+            const gp = rev - cost;
+            const mpct = rev > 0 ? Math.round(gp / rev * 1000) / 10 : 0;
+            marginTrend.push({
+              month: p, year: currentYear,
+              billable: Math.round(rev), cost: Math.round(cost),
+              margin: Math.round(gp), margin_pct: mpct,
+            });
+          }
+        } else {
+          // Fallback: use 2025 historical data for trend context
+          const h = ANNUAL_HISTORY[2025];
+          marginTrend = [{ month: 12, year: 2025, billable: Math.round(h.revenue / 12), cost: Math.round(h.revenue * (1 - h.gm_pct / 100) / 12), margin: Math.round(h.revenue * h.gm_pct / 100 / 12), margin_pct: h.gm_pct }];
+        }
 
       } else {
         // Fallback to local data if Plexxis is not configured
@@ -149,6 +186,20 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       }
 
       const activeBacklog = totalContractValue - totalBilledToDate;
+
+      // ── YoY Trending: compare current pace to last year ──
+      const prevYear = ANNUAL_HISTORY[2025] || {};
+      const now = new Date();
+      const currentMonth = now.getMonth() + 1;
+      // Annualized pace from monthly billing
+      const SEASONALITY = [6.58, 7.19, 8.17, 8.53, 8.16, 9.33, 9.47, 8.42, 10.16, 8.94, 8.16, 6.90];
+      const share = (SEASONALITY[currentMonth - 1] || 8) / 100;
+      const annualizedRevenue = monthlyBilling > 0 ? Math.round(monthlyBilling / share) : 0;
+      const revenueVsLastYear = prevYear.revenue > 0 ? Math.round((annualizedRevenue - prevYear.revenue) / prevYear.revenue * 100) : 0;
+      // Latest margin from trend
+      const latestMargin = marginTrend.length > 0 ? marginTrend[marginTrend.length - 1].margin_pct : 0;
+      const marginVsLastYear = prevYear.gm_pct > 0 ? Math.round((latestMargin - prevYear.gm_pct) * 10) / 10 : 0;
+      const arVsLastYear = prevYear.ar > 0 ? Math.round((arOutstanding - prevYear.ar) / prevYear.ar * 100) : 0;
 
       // ═══ SECTION 2: BID PIPELINE (local — bids are tracked in the board) ═══
       const bidsWon = stmts.getBidsWonThisMonth.get();
@@ -196,6 +247,13 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
           pending_jobs: pendingJobCount || (pendingCount ? pendingCount.count : 0),
           data_source: plexxis ? 'plexxis' : 'local',
           warnings: warnings,
+          // Trending indicators
+          annualized_revenue: annualizedRevenue,
+          revenue_vs_last_year_pct: revenueVsLastYear,
+          latest_gm_pct: latestMargin,
+          margin_vs_last_year_pts: marginVsLastYear,
+          ar_days: arDays,
+          ar_vs_last_year_pct: arVsLastYear,
         },
         bids: {
           won_this_month: { count: bidsWon ? bidsWon.count : 0, value: bidsWon ? bidsWon.value : 0 },

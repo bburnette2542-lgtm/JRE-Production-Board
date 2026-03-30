@@ -181,6 +181,11 @@ const getAllCostProjections = cached('all-cost-projections', async function () {
   return plexxisFetch('/cost_projections');
 });
 
+// Filtered: only active jobs (reduces data significantly)
+const getActiveCostProjections = cached('active-cost-projections', async function () {
+  return plexxisFetch('/cost_projections', { job_active_status: { $eq: 'Active' } });
+});
+
 // GET /cost_projection_details
 const getJobCostProjectionDetails = cached('cost-projection-details', async function (jobNumber) {
   return plexxisFetch('/cost_projection_details', { job_number: { $eq: jobNumber } });
@@ -380,6 +385,11 @@ const getJobPMDocResponses = cached('job-pm-doc-responses', async function (jobN
 const getARInvoices = cached('ar-invoices', async function (jobNumber = null) {
   const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
   return plexxisFetch('/ar_invoices', params);
+});
+
+// Filtered: only open invoices (outstanding_amount > 0) for AR calculations
+const getOpenARInvoices = cached('open-ar-invoices', async function () {
+  return plexxisFetch('/ar_invoices', { outstanding_amount: { $gt: 0 } });
 });
 
 const getARInvoiceDetails = cached('ar-invoice-details', async function (jobNumber = null) {
@@ -1643,7 +1653,7 @@ module.exports = {
   getJobBudgetVsActual, getAllBudgetVsActual,
   getJobBudgetedHours,
   getJobBudgets, getAllBudgets, getJobBudgetDetails,
-  getJobCostProjections, getAllCostProjections, getJobCostProjectionDetails,
+  getJobCostProjections, getAllCostProjections, getActiveCostProjections, getJobCostProjectionDetails,
   getJobBudgetTransactions,
   getJobCostBalances, getAllCostBalances,
   getJobContracts, getJobContractDetails, getAllContracts,
@@ -1657,7 +1667,7 @@ module.exports = {
   getJobTaxSettings, getJobReferenceDocuments,
   getJobPMDocAttachments, getJobPMDocResponses,
   // Accounts Receivable
-  getARInvoices, getARInvoiceDetails,
+  getARInvoices, getOpenARInvoices, getARInvoiceDetails,
   getARPayments, getARPaymentDetails,
   getCustomers, getCustomerAddresses, getARProgressBillings,
   // General Ledger / Accounting
