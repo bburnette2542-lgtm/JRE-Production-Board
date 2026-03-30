@@ -68,6 +68,58 @@ for (const acct of Object.keys(PL_STRUCTURE.other.accounts)) {
 
 module.exports = function ({ safeError, requireAuth, getPlexxis }) {
 
+  // Diagnostic endpoint — shows raw field names from Plexxis GL data
+  router.get('/api/pl-report/debug', requireAuth, async (req, res) => {
+    const p = getPlexxis();
+    if (!p) return res.status(503).json({ error: 'Plexxis not configured' });
+    if (!['admin', 'office'].includes(req.user.role)) return res.status(403).json({ error: 'Admin access required' });
+    try {
+      const [balances, glAccounts] = await Promise.all([
+        p.getGLBalanceByFiscalPeriod(),
+        p.getGLAccounts(),
+      ]);
+      // Sample first 3 of each
+      const balSamples = balances.slice(0, 5);
+      const acctSamples = glAccounts.slice(0, 5);
+      // Find a revenue account (4000-series)
+      const revSample = balances.find(r => {
+        const acct = String(r.account_number || r.gl_account || r.account || '');
+        return acct.startsWith('4');
+      });
+      // Find a COGS account (5000-series)
+      const cogsSample = balances.find(r => {
+        const acct = String(r.account_number || r.gl_account || r.account || '');
+        return acct.startsWith('5');
+      });
+      // Count P&L flagged rows
+      const plFlagged = balances.filter(r => r.is_profit_loss_account);
+      // Check all possible field names for year
+      const yearFields = balances.length > 0 ? Object.keys(balances[0]) : [];
+      // Find 2026 rows
+      const rows2026 = balances.filter(r => {
+        for (const k of Object.keys(r)) {
+          if (r[k] == 2026) return true;
+        }
+        return false;
+      });
+      res.json({
+        balance_count: balances.length,
+        gl_account_count: glAccounts.length,
+        pl_flagged_count: plFlagged.length,
+        balance_fields: yearFields,
+        gl_account_fields: glAccounts.length > 0 ? Object.keys(glAccounts[0]) : [],
+        balance_samples: balSamples,
+        gl_account_samples: acctSamples,
+        revenue_sample: revSample || 'NOT FOUND (no 4xxx account_number)',
+        cogs_sample: cogsSample || 'NOT FOUND (no 5xxx account_number)',
+        rows_with_2026: rows2026.length,
+        rows_2026_sample: rows2026.slice(0, 3),
+      });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   router.get('/api/pl-report', requireAuth, async (req, res) => {
     const p = getPlexxis();
     if (!p) return res.status(503).json({ error: 'Plexxis integration not configured' });
