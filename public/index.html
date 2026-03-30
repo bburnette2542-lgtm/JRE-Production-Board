@@ -8027,7 +8027,7 @@ function PLDashboard({apiFetch}){
   )
 }
 
-function CEODashboard({apiFetch}){
+function CEODashboard({apiFetch,user}){
   const[data,setData]=useState(null);const[loading,setLoading]=useState(true);
   const[ceoSubTab,setCeoSubTab]=useState("overview");
   useEffect(function(){
@@ -8577,7 +8577,7 @@ function Dashboard(){
       {view==="bids"&&<BidCalendarView apiFetch={apiFetch} user={user} refData={refData} setView={setView} onOpenPortal={(job)=>{setPortalJob(job);setPortalInitialTab("setup");setView("dashboard");}}/>}
       {view==="users"&&user&&(user.role==='admin'||user.role==='office')&&<UserManagementView apiFetch={apiFetch} user={user}/>}
       {view==="archive"&&user&&user.role==='admin'&&<ArchiveView jobs={jobs} apiFetch={apiFetch} onRestore={refreshJobs}/>}
-      {view==="ceo"&&user&&user.role==='admin'&&<CEODashboard apiFetch={apiFetch}/>}
+      {view==="ceo"&&user&&user.role==='admin'&&<CEODashboard apiFetch={apiFetch} user={user}/>}
       {/* Financials consolidated into CEO Portal */}
       {view==="agenda"&&user&&user.role==='admin'&&<TuesdayAgendaView apiFetch={apiFetch} user={user}/>}
     </div>
