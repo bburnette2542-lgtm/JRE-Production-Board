@@ -16,7 +16,7 @@ const PL_STRUCTURE = {
       labor:         { label: 'Field Labor',           accounts: ['5300','5300.1','5300.2','5300.3','5300.4','5300.5','5300.6','5301.1'] },
       subcontractor: { label: 'Subcontractor',         accounts: ['5500'] },
       equipment:     { label: 'Equipment',             accounts: ['5200','5200.1','5200.2'] },
-      vehicle:       { label: 'Vehicle Costs',         accounts: ['5600.2','5600.3','5600.4','5600.5'] },
+      vehicle:       { label: 'Vehicle Costs',         accounts: ['5600.2','5600.3','5600.4','5600.5','6985'] },
       other_direct:  { label: 'Other Direct Costs',    accounts: ['5450'] },
     }
   },
@@ -30,8 +30,8 @@ const PL_STRUCTURE = {
       office:           { label: 'Office & Technology',      accounts: ['6610','6615','6620','6625','6650','6651','6652','6654'] },
       professional:     { label: 'Professional Fees',        accounts: ['6825','6825.1','6825.2','6825.3'] },
       marketing:        { label: 'Marketing & Entertainment',accounts: ['6500','6500.1','6525','6530','6531','6535'] },
-      vehicle_overhead: { label: 'Vehicle (Overhead)',       accounts: ['6976','6977','6985'] },
-      taxes:            { label: 'Taxes & Licenses',         accounts: ['6955','6960','6970','6980'] },
+      vehicle_overhead: { label: 'Vehicle (Overhead)',       accounts: ['6976','6977'] },
+      taxes:            { label: 'Taxes & Licenses',         accounts: ['6955','6960','6970','6980','6425'] },
       banking:          { label: 'Banking & Processing',     accounts: ['2202','6005','6010','6050','6060'] },
       depreciation:     { label: 'Depreciation & Amortization', accounts: ['6200','6000'] },
       other_overhead:   { label: 'Other G&A',               accounts: ['6125','6250','6025','6656','6657','6800','6875','6990'] },
@@ -147,7 +147,9 @@ module.exports = function ({ safeError, requireAuth, getPlexxis }) {
         return fy == requestedYear; // loose equality handles string/number
       });
 
-      // Group by account_number → period → PERIOD_DEBIT_BALANCE
+      // Group by account_number → period, summing debit balances across branches
+      // IMPORTANT: Use period_debit_balance_c first (currency-specific, always populated),
+      // then period_debit_balance as fallback. Use explicit null checks, not ||, to preserve 0 values.
       const byAccount = {};
       for (const r of plRows) {
         const acct = String(r.account_number || r.gl_account || '');
@@ -155,10 +157,13 @@ module.exports = function ({ safeError, requireAuth, getPlexxis }) {
         if (!acct) continue;
 
         if (!byAccount[acct]) {
-          byAccount[acct] = { monthly: {}, total: 0, name: accountNames[acct] || acct };
+          byAccount[acct] = { monthly: {}, total: 0, name: r.account_name || accountNames[acct] || acct, type: r.account_type || '' };
         }
 
-        const amt = r.period_debit_balance || r.PERIOD_DEBIT_BALANCE || 0;
+        // Try _c (currency) field first — it's the one Plexxis always populates
+        var amt = r.period_debit_balance_c;
+        if (amt == null) amt = r.period_debit_balance;
+        if (amt == null) amt = 0;
 
         // Period 13 = year-end adjustments — add to total but not monthly
         if (period === 13 || period === '13') {
@@ -199,44 +204,32 @@ module.exports = function ({ safeError, requireAuth, getPlexxis }) {
           monthlyArr.push(data.monthly[m] || 0);
         }
 
-        const mapping = ACCOUNT_MAP[acct];
         const line = { account: acct, name: data.name, amount: data.total, monthly: monthlyArr };
 
-        if (!mapping) {
-          // Unmapped account — classify by account number range
-          const numPrefix = parseFloat(acct);
-          if (numPrefix >= 4000 && numPrefix < 5000) {
-            revenue.total += data.total;
-            revenue.lines.push(line);
-          } else if (numPrefix >= 5000 && numPrefix < 6000) {
-            cogs.total += data.total;
-            if (!cogs.subcategories.other_direct) cogs.subcategories.other_direct = { label: 'Other Direct Costs', total: 0, lines: [] };
-            cogs.subcategories.other_direct.total += data.total;
-            cogs.subcategories.other_direct.lines.push(line);
-          } else if (numPrefix >= 6000 && numPrefix < 7000) {
-            overhead.total += data.total;
-            if (!overhead.subcategories.other_overhead) overhead.subcategories.other_overhead = { label: 'Other G&A', total: 0, lines: [] };
-            overhead.subcategories.other_overhead.total += data.total;
-            overhead.subcategories.other_overhead.lines.push(line);
-          } else {
-            other.total += data.total;
-            other.lines.push(line);
-          }
-          continue;
-        }
+        // Primary classification: use account_type from Plexxis data (most reliable)
+        const atype = (data.type || '').toLowerCase();
 
-        if (mapping.section === 'revenue') {
+        if (atype === 'income') {
           revenue.total += data.total;
           revenue.lines.push(line);
-        } else if (mapping.section === 'cogs') {
+        } else if (atype === 'cost of goods sold') {
           cogs.total += data.total;
-          cogs.subcategories[mapping.sub].total += data.total;
-          cogs.subcategories[mapping.sub].lines.push(line);
-        } else if (mapping.section === 'overhead') {
+          // Subcategory from ACCOUNT_MAP or fallback to other_direct
+          const mapping = ACCOUNT_MAP[acct];
+          const sub = mapping && mapping.section === 'cogs' ? mapping.sub : 'other_direct';
+          if (!cogs.subcategories[sub]) cogs.subcategories[sub] = { label: 'Other Direct Costs', total: 0, lines: [] };
+          cogs.subcategories[sub].total += data.total;
+          cogs.subcategories[sub].lines.push(line);
+        } else if (atype === 'expense') {
           overhead.total += data.total;
-          overhead.subcategories[mapping.sub].total += data.total;
-          overhead.subcategories[mapping.sub].lines.push(line);
+          // Subcategory from ACCOUNT_MAP or fallback to other_overhead
+          const mapping = ACCOUNT_MAP[acct];
+          const sub = mapping && mapping.section === 'overhead' ? mapping.sub : 'other_overhead';
+          if (!overhead.subcategories[sub]) overhead.subcategories[sub] = { label: 'Other G&A', total: 0, lines: [] };
+          overhead.subcategories[sub].total += data.total;
+          overhead.subcategories[sub].lines.push(line);
         } else {
+          // Other Income, Other Expense, or unknown
           other.total += data.total;
           other.lines.push(line);
         }
