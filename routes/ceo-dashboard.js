@@ -8,44 +8,149 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
     if (!['admin', 'office'].includes(req.user.role)) return res.status(403).json({ error: 'Admin access required' });
 
     try {
-      // ═══ SECTION 1: FINANCIAL BIG NUMBERS (local + Plexxis) ═══
       const activeCount = stmts.getActiveJobCount.get();
       const pendingCount = stmts.getPendingJobCount.get();
-      const contractSum = stmts.getActiveContractSum.get();
-      const latestCycles = stmts.getLatest3BillingCycles.all();
-      const monthlyRevenue = latestCycles.length > 0 ? latestCycles[0].total_billable : 0;
-
-      // Try Plexxis AR data
-      let arOutstanding = 0;
       const plexxis = getPlexxis();
+
+      // ═══ SECTION 1: FINANCIAL BIG NUMBERS — All from Plexxis ═══
+      let totalContractValue = 0, totalBilledToDate = 0, totalCostToDate = 0;
+      let arOutstanding = 0, monthlyBilling = 0;
+      let activeJobCount = 0, pendingJobCount = 0;
+      let marginTrend = [];
+      const warnings = [];
+
       if (plexxis) {
-        try {
-          const activeJobs = db.prepare("SELECT job_number FROM jobs WHERE status IN ('active','pending') AND job_number IS NOT NULL AND parent_id IS NULL").all();
-          let arTotal = 0;
-          // Sample up to 10 jobs for AR estimate (avoid hammering API)
-          const sample = activeJobs.slice(0, 10);
-          for (const j of sample) {
-            try {
-              const invoices = await plexxis.getARInvoices(j.job_number);
-              if (Array.isArray(invoices)) {
-                for (const inv of invoices) {
-                  const balance = (inv.invoice_amount || 0) - (inv.amount_paid || 0);
-                  if (balance > 0) arTotal += balance;
-                }
-              }
-            } catch (e) { /* skip job */ }
+        // Fetch all Plexxis data in parallel
+        let allCostProjections = [], allContracts = [], allBillingDetails = [], allARInvoices = [];
+
+        const fetches = await Promise.allSettled([
+          plexxis.getAllCostProjections(),
+          plexxis.getAllContracts(),
+          plexxis.getAllProgressBillingDetails(),
+          plexxis.getARInvoices(),
+        ]);
+
+        if (fetches[0].status === 'fulfilled') allCostProjections = fetches[0].value || [];
+        else warnings.push('Cost projections unavailable');
+
+        if (fetches[1].status === 'fulfilled') allContracts = fetches[1].value || [];
+        else warnings.push('Contracts unavailable');
+
+        if (fetches[2].status === 'fulfilled') allBillingDetails = fetches[2].value || [];
+        else warnings.push('Billing details unavailable');
+
+        if (fetches[3].status === 'fulfilled') allARInvoices = fetches[3].value || [];
+        else warnings.push('AR invoices unavailable');
+
+        console.log('[CEO] Plexxis data: ' + allCostProjections.length + ' cost projections, ' +
+          allContracts.length + ' contracts, ' + allBillingDetails.length + ' billing details, ' +
+          allARInvoices.length + ' AR invoices' + (warnings.length > 0 ? ' (' + warnings.join(', ') + ')' : ''));
+
+        // ── Contract Value: from cost_projections (most reliable) + contracts sum fallback ──
+        // Deduplicate by job_number — take the best contract value per job
+        const projByJob = {};
+        for (const p of allCostProjections) {
+          if (!p.job_number) continue;
+          // Only count active jobs
+          const status = (p.job_active_status || '').toString().toLowerCase();
+          if (status === 'inactive' || status === 'closed') continue;
+          if (!projByJob[p.job_number] || (p.original_contract || 0) > (projByJob[p.job_number].original_contract || 0)) {
+            projByJob[p.job_number] = p;
           }
-          // Extrapolate if we only sampled
-          if (sample.length > 0 && activeJobs.length > sample.length) {
-            arTotal = arTotal * (activeJobs.length / sample.length);
-          }
-          arOutstanding = arTotal;
-        } catch (e) {
-          console.warn('[CEO] AR fetch failed:', e.message);
         }
+
+        // Also build contract sums (for stone jobs where sum of lots > single projection)
+        const contractSumByJob = {};
+        for (const c of allContracts) {
+          const jn = c.job_number;
+          if (!jn) continue;
+          contractSumByJob[jn] = (contractSumByJob[jn] || 0) + (c.committed_amount || c.approved_amount || 0);
+        }
+
+        // Per-job: take MAX of projection.original_contract vs contract sum
+        const jobNumbers = new Set([...Object.keys(projByJob), ...Object.keys(contractSumByJob)]);
+        for (const jn of jobNumbers) {
+          const proj = projByJob[jn];
+          const projContract = proj ? (proj.original_contract || 0) : 0;
+          const sumContract = contractSumByJob[jn] || 0;
+          totalContractValue += Math.max(projContract, sumContract);
+        }
+
+        // Count active vs pending from Plexxis
+        for (const jn of Object.keys(projByJob)) {
+          const p = projByJob[jn];
+          const status = (p.job_active_status || '').toString().toLowerCase();
+          if (status === 'active') activeJobCount++;
+          else pendingJobCount++;
+        }
+
+        // ── Billed-to-Date: from progress billing details (deduped to latest revision) ──
+        const billedByJob = {};
+        const currentMonthBillingByJob = {};
+        const now = new Date();
+        const currentMonth = now.getMonth() + 1;
+        const currentYear = now.getFullYear();
+
+        for (const d of allBillingDetails) {
+          // Dedup: only latest revision
+          if (d.pb_detail_id !== d.latest_rev_pb_detail_id) continue;
+          const jn = d.job_number;
+          if (!jn) continue;
+
+          const billed = (d.total_subcontract || 0) - (d.outstanding_amount || 0);
+          billedByJob[jn] = (billedByJob[jn] || 0) + billed;
+
+          // Current month billing from invoice amounts
+          const invoiceAmt = d.invoice_amount || 0;
+          if (invoiceAmt > 0) {
+            currentMonthBillingByJob[jn] = (currentMonthBillingByJob[jn] || 0) + invoiceAmt;
+          }
+        }
+
+        for (const jn of Object.keys(billedByJob)) {
+          totalBilledToDate += billedByJob[jn];
+        }
+
+        // Monthly billing = sum of all current invoice amounts
+        for (const jn of Object.keys(currentMonthBillingByJob)) {
+          monthlyBilling += currentMonthBillingByJob[jn];
+        }
+
+        // ── AR Outstanding: from AR invoices (full dataset, not sampled) ──
+        for (const inv of allARInvoices) {
+          const balance = (inv.invoice_amount || 0) - (inv.amount_paid || 0);
+          if (balance > 0) arOutstanding += balance;
+        }
+
+        // ── Margin Trend from cost projections (budget_cost vs original_contract per job) ──
+        // Group by recent activity — use cost projection data to derive margin
+        let totalBudgetCost = 0;
+        for (const jn of Object.keys(projByJob)) {
+          const p = projByJob[jn];
+          totalBudgetCost += p.budget_cost || 0;
+        }
+        const totalContract = totalContractValue;
+        const overallMarginPct = totalContract > 0 ? Math.round((totalContract - totalBudgetCost) / totalContract * 100) : 0;
+        marginTrend = [{
+          month: currentMonth, year: currentYear,
+          billable: Math.round(monthlyBilling),
+          cost: Math.round(totalBudgetCost / 12), // Approximate monthly
+          margin: Math.round(monthlyBilling - totalBudgetCost / 12),
+          margin_pct: overallMarginPct,
+        }];
+
+      } else {
+        // Fallback to local data if Plexxis is not configured
+        const contractSum = stmts.getActiveContractSum.get();
+        totalContractValue = contractSum ? contractSum.total : 0;
+        activeJobCount = activeCount ? activeCount.count : 0;
+        pendingJobCount = pendingCount ? pendingCount.count : 0;
+        warnings.push('Plexxis not configured — using local data');
       }
 
-      // ═══ SECTION 2: BID PIPELINE ═══
+      const activeBacklog = totalContractValue - totalBilledToDate;
+
+      // ═══ SECTION 2: BID PIPELINE (local — bids are tracked in the board) ═══
       const bidsWon = stmts.getBidsWonThisMonth.get();
       const bidsPending = stmts.getBidsPending.get();
       const bidsDecided = stmts.getBidsDecidedLast90.all();
@@ -58,7 +163,7 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       }
       const winRate = (winCount + lossCount) > 0 ? Math.round((winCount / (winCount + lossCount)) * 100) : 0;
 
-      // ═══ SECTION 3: OPERATIONS PULSE ═══
+      // ═══ SECTION 3: OPERATIONS PULSE (local) ═══
       const matCounts = stmts.getMaterialStatusCounts.all();
       const materialPipeline = {};
       for (const m of matCounts) materialPipeline[m.material_status] = m.count;
@@ -75,23 +180,22 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
         fleetGrade.avg_score >= 70 ? 'C' :
         fleetGrade.avg_score >= 60 ? 'D' : 'F';
 
-      // ═══ SECTION 4: AR/AP AGING ═══
+      // ═══ SECTION 4: FINANCIAL DETAIL ═══
       const pendingCO = stmts.getPendingCOTotal.get();
-      const marginTrend = latestCycles.map(c => ({
-        month: c.cycle_month, year: c.cycle_year,
-        billable: c.total_billable, cost: c.total_cost, margin: c.total_margin,
-        margin_pct: c.total_billable > 0 ? Math.round((c.total_margin / c.total_billable) * 100) : 0,
-      }));
 
       res.json({
         financial: {
-          total_active_contract_value: contractSum ? contractSum.total : 0,
+          total_active_contract_value: Math.round(totalContractValue),
           total_ar_outstanding: Math.round(arOutstanding),
-          active_backlog: contractSum ? contractSum.total : 0,
+          active_backlog: Math.round(activeBacklog),
+          total_billed_to_date: Math.round(totalBilledToDate),
+          total_cost_to_date: Math.round(totalCostToDate),
           stone_pipeline_value: (function() { try { var nh = stmts.getAllNeighborhoods ? stmts.getAllNeighborhoods.all() : []; return Math.round(nh.reduce(function(s,n) { return s + (n.total_planned_lots || 0) * (n.avg_lot_value || 0); }, 0)); } catch(e) { return 0; } })(),
-          monthly_revenue: monthlyRevenue || 0,
-          active_jobs: activeCount ? activeCount.count : 0,
-          pending_jobs: pendingCount ? pendingCount.count : 0,
+          monthly_revenue: Math.round(monthlyBilling),
+          active_jobs: activeJobCount || (activeCount ? activeCount.count : 0),
+          pending_jobs: pendingJobCount || (pendingCount ? pendingCount.count : 0),
+          data_source: plexxis ? 'plexxis' : 'local',
+          warnings: warnings,
         },
         bids: {
           won_this_month: { count: bidsWon ? bidsWon.count : 0, value: bidsWon ? bidsWon.value : 0 },

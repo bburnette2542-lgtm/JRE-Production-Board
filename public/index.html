@@ -8060,22 +8060,22 @@ function CEODashboard({apiFetch}){
       React.createElement("div",{style:{...CARD,borderLeft:"4px solid #00ff88"}},
         React.createElement("div",{style:LBL},"Active Contract Value"),
         React.createElement("div",{style:{...NUM,color:"#00ff88",textShadow:"0 0 12px rgba(0,255,136,0.3)"}},fmtK(f.total_active_contract_value)),
-        React.createElement("div",{style:SUB},f.active_jobs+" active + "+f.pending_jobs+" pending")
+        React.createElement("div",{style:SUB},f.active_jobs+" active + "+f.pending_jobs+" pending"+(f.data_source==="plexxis"?" (Plexxis)":""))
       ),
       React.createElement("div",{style:{...CARD,borderLeft:"4px solid #f59e0b"}},
         React.createElement("div",{style:LBL},"AR Outstanding"),
         React.createElement("div",{style:{...NUM,color:"#f59e0b",textShadow:"0 0 12px rgba(245,158,11,0.3)"}},fmtK(f.total_ar_outstanding)),
-        React.createElement("div",{style:SUB},"Estimated from Plexxis AR")
+        React.createElement("div",{style:SUB},"Plexxis AR invoices")
       ),
       React.createElement("div",{style:{...CARD,borderLeft:"4px solid #00d4ff"}},
         React.createElement("div",{style:LBL},"Active Backlog"),
         React.createElement("div",{style:{...NUM,color:"#00d4ff",textShadow:"0 0 12px rgba(0,212,255,0.3)"}},fmtK(f.active_backlog)),
-        React.createElement("div",{style:SUB},"Total contracted work")
+        React.createElement("div",{style:SUB},"Contract minus billed")
       ),
       React.createElement("div",{style:{...CARD,borderLeft:"4px solid #a855f7"}},
         React.createElement("div",{style:LBL},"Monthly Revenue"),
         React.createElement("div",{style:{...NUM,color:"#a855f7",textShadow:"0 0 12px rgba(168,85,247,0.3)"}},fmtK(f.monthly_revenue)),
-        React.createElement("div",{style:SUB},"Latest billing cycle")
+        React.createElement("div",{style:SUB},"Plexxis progress billing")
       )
     ),
 
