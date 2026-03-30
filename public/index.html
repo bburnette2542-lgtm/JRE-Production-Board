@@ -7910,7 +7910,7 @@ function TuesdayAgendaView({apiFetch,user}){
 // ═══════════════════════════════════════════
 function PLDashboard({apiFetch}){
   const[plData,setPlData]=useState(null);const[plLoading,setPlLoading]=useState(true);
-  const[plYear,setPlYear]=useState(new Date().getFullYear()-1);const[plMonth,setPlMonth]=useState(12);
+  const[plYear,setPlYear]=useState(new Date().getFullYear()-1);const[plMonth,setPlMonth]=useState(function(){var y=new Date().getFullYear()-1;return y>=new Date().getFullYear()?new Date().getMonth()+1:12}());
   const[expandedCat,setExpandedCat]=useState(null);
   const[testResult,setTestResult]=useState(null);const[testLoading,setTestLoading]=useState(false);
   var loadPL=function(y,m){setPlLoading(true);apiFetch("/api/pl-report?year="+y+"&month="+m).then(function(d){setPlData(d);setPlLoading(false)}).catch(function(){setPlLoading(false)})};
