@@ -205,6 +205,8 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
 
 Your job: synthesize PM check-in notes, Plexxis financial data, and material pipeline status into a prioritized Tuesday production meeting agenda.
 
+IMPORTANT: Always use JOB NAMES (not job numbers) in headlines, detail text, and executive_summary. Include job_number in the JSON fields for reference but use the human-readable job_name in all prose. Example: say "Gloucester Convenience Store" not "725-012".
+
 CROSS-REFERENCE RULES (critical — these are insights the PMs won't say themselves):
 - If a PM said "on track" but Plexxis shows budget consumed % is significantly higher than percent_complete, FLAG IT
 - If a PM didn't mention a job that has material arriving this week or is stuck in pipeline, FLAG IT
