@@ -7268,13 +7268,14 @@ function FIChatPanel({apiFetch,report}){
 // ═══════════════════════════════════════════
 // FINANCIAL INTELLIGENCE VIEW
 // ═══════════════════════════════════════════
-function FinancialIntelView({apiFetch,user}){
+function FinancialIntelView({apiFetch,user,defaultSubTab}){
   var[report,setReport]=useState(null);
   var[loading,setLoading]=useState(true);
   var[error,setError]=useState(null);
   var[showCommitted,setShowCommitted]=useState(false);
   var[refreshing,setRefreshing]=useState(false);
-  var[subTab,setSubTab]=useState("overview");
+  var[subTab,setSubTab]=useState(defaultSubTab||"overview");
+  useEffect(function(){if(defaultSubTab)setSubTab(defaultSubTab)},[defaultSubTab]);
   var[statusFilter,setStatusFilter]=useState("All");
   var[pmFilter,setPmFilter]=useState("All");
 
@@ -7342,9 +7343,10 @@ function FinancialIntelView({apiFetch,user}){
     );
   };
 
-  return React.createElement("div",{style:{padding:"20px 24px 40px"}},
-    // Header
-    React.createElement("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}},
+  var isEmbedded = !!defaultSubTab; // hide header/sub-tabs when inside CEO Portal
+  return React.createElement("div",{style:{padding:isEmbedded?"0":"20px 24px 40px"}},
+    // Header (hidden when embedded in CEO Portal)
+    !isEmbedded?React.createElement("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}},
       React.createElement("div",null,
         React.createElement("div",{style:{fontSize:22,fontWeight:800,color:"#e2e8f0",fontFamily:"'Space Grotesk',sans-serif"}},"Financial Intelligence"),
         React.createElement("div",{style:{fontSize:13,color:"#5a6a7a"}},report.meta?report.meta.report_date:"")
@@ -7358,16 +7360,16 @@ function FinancialIntelView({apiFetch,user}){
         ),
         React.createElement("button",{onClick:handleRefresh,disabled:refreshing,style:{padding:"6px 14px",borderRadius:6,border:"1px solid #2a3040",background:"#1a1f2e",color:"#94a3b8",fontSize:12,fontWeight:600,cursor:"pointer"}},refreshing?"Loading...":"Refresh")
       )
-    ),
+    ):null,
 
-    // Sub-tabs
-    React.createElement("div",{style:{display:"flex",gap:6,marginBottom:16}},
+    // Sub-tabs (hidden when embedded — CEO Portal has its own)
+    !isEmbedded?React.createElement("div",{style:{display:"flex",gap:6,marginBottom:16}},
       ["overview","jobs","history","chat"].map(function(t){
         var labels={overview:"Overview",jobs:"Billings vs Cost",history:"Historical",chat:"AI Advisor"};
         var icons={overview:"",jobs:"",history:"",chat:"◆ "};
         return React.createElement("button",{key:t,onClick:function(){setSubTab(t)},style:{padding:"6px 14px",borderRadius:6,border:subTab===t?"1px solid #00d4ff":"1px solid #2a3040",background:subTab===t?"#00d4ff18":"transparent",color:subTab===t?"#00d4ff":"#94a3b8",fontSize:12,fontWeight:700,cursor:"pointer"}},(icons[t]||'')+labels[t]);
       })
-    ),
+    ):null,
 
     // ── OVERVIEW TAB ──
     subTab==="overview"?React.createElement("div",null,
@@ -8046,11 +8048,14 @@ function CEODashboard({apiFetch}){
 
     // Sub-tabs
     React.createElement("div",{style:{display:"flex",gap:6,marginBottom:20}},
-      [["overview","Overview"],["pl","P&L Report"]].map(function(t){return React.createElement("button",{key:t[0],onClick:function(){setCeoSubTab(t[0])},style:{padding:"6px 14px",borderRadius:6,border:ceoSubTab===t[0]?"1px solid #00d4ff":"1px solid #2a3040",background:ceoSubTab===t[0]?"#00d4ff18":"transparent",color:ceoSubTab===t[0]?"#00d4ff":"#94a3b8",fontSize:12,fontWeight:700,cursor:"pointer"}},t[1])})
+      [["overview","Overview"],["pl","P&L Report"],["fi","Financials"],["jobs","Billings vs Cost"],["history","Historical"],["chat","AI Advisor"]].map(function(t){return React.createElement("button",{key:t[0],onClick:function(){setCeoSubTab(t[0])},style:{padding:"6px 14px",borderRadius:6,border:ceoSubTab===t[0]?"1px solid #00d4ff":"1px solid #2a3040",background:ceoSubTab===t[0]?"#00d4ff18":"transparent",color:ceoSubTab===t[0]?"#00d4ff":"#94a3b8",fontSize:12,fontWeight:700,cursor:"pointer"}},t[1])})
     ),
 
     // P&L Report tab
     ceoSubTab==="pl"?React.createElement(PLDashboard,{apiFetch:apiFetch}):null,
+
+    // Financial Intelligence sub-tabs (consolidated from standalone Financials tab)
+    ["fi","jobs","history","chat"].indexOf(ceoSubTab)>=0?React.createElement(FinancialIntelView,{apiFetch:apiFetch,user:user,defaultSubTab:ceoSubTab==="fi"?"overview":ceoSubTab}):null,
 
     // Overview tab
     ceoSubTab!=="pl"?React.createElement(React.Fragment,null,
@@ -8472,7 +8477,7 @@ function Dashboard(){
   // ── NAV VIEWS ──
   const NAV_VIEWS=[
     ["dashboard","Dashboard"],
-    ...(user&&user.role==='admin'?[["ceo","CEO Portal"],["financial","Financials"]]:[]),
+    ...(user&&user.role==='admin'?[["ceo","CEO Portal"]]:[]),
     ["bids","Bids"],["board","Status Board"],["billing","Billing"],
     ["logistics","Sky Logistics"],["locker","JRE Locker Room"],
     ...(user&&(user.role==='admin'||user.role==='office')?[["users","Users"]]:[]),
@@ -8570,7 +8575,7 @@ function Dashboard(){
       {view==="users"&&user&&(user.role==='admin'||user.role==='office')&&<UserManagementView apiFetch={apiFetch} user={user}/>}
       {view==="archive"&&user&&user.role==='admin'&&<ArchiveView jobs={jobs} apiFetch={apiFetch} onRestore={refreshJobs}/>}
       {view==="ceo"&&user&&user.role==='admin'&&<CEODashboard apiFetch={apiFetch}/>}
-      {view==="financial"&&user&&user.role==='admin'&&<FinancialIntelView apiFetch={apiFetch} user={user}/>}
+      {/* Financials consolidated into CEO Portal */}
       {view==="agenda"&&user&&user.role==='admin'&&<TuesdayAgendaView apiFetch={apiFetch} user={user}/>}
     </div>
 
