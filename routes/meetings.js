@@ -276,5 +276,33 @@ Return ONLY the JSON array. No markdown, no code fences.`
     res.json({ recaps });
   });
 
+  // ── Rename meeting ──
+  router.put('/api/meetings/:id', requireAuth, (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const { title } = req.body;
+      if (!title) return res.status(400).json({ error: 'Title required' });
+      db.prepare('UPDATE meetings SET title = ? WHERE id = ?').run(title, id);
+      res.json({ success: true, id: id, title: title });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to rename meeting' });
+    }
+  });
+
+  // ── Delete transcript (cleanup after processing) ──
+  router.delete('/api/meetings/:id/transcript', requireAuth, (req, res) => {
+    try {
+      if (!['admin', 'office'].includes(req.user.role)) return res.status(403).json({ error: 'Admin access required' });
+      const id = parseInt(req.params.id);
+      const meeting = db.prepare('SELECT id, transcript FROM meetings WHERE id = ?').get(id);
+      if (!meeting) return res.status(404).json({ error: 'Meeting not found' });
+      db.prepare('UPDATE meetings SET transcript = NULL WHERE id = ?').run(id);
+      console.log('[MEETINGS] Transcript deleted for meeting #' + id + ' by ' + req.user.username);
+      res.json({ deleted: true, id: id });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to delete transcript' });
+    }
+  });
+
   return router;
 };

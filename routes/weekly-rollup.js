@@ -329,5 +329,20 @@ CRITICAL: Respond with ONLY the JSON object. No markdown, no prose, no explanati
     }
   });
 
+  // ── Delete rollup (after PDF export — data cleanup) ──
+  router.delete('/api/weekly-rollup/:id', requireAuth, (req, res) => {
+    try {
+      if (!['admin', 'office'].includes(req.user.role)) return res.status(403).json({ error: 'Admin access required' });
+      const id = parseInt(req.params.id);
+      const rollup = db.prepare('SELECT id FROM weekly_rollups WHERE id = ?').get(id);
+      if (!rollup) return res.status(404).json({ error: 'Rollup not found' });
+      db.prepare('DELETE FROM weekly_rollups WHERE id = ?').run(id);
+      console.log('[WEEKLY-ROLLUP] Deleted rollup #' + id + ' by ' + req.user.username);
+      res.json({ deleted: true, id: id });
+    } catch (e) {
+      res.status(500).json({ error: safeError(e, 'Failed to delete rollup') });
+    }
+  });
+
   return router;
 };

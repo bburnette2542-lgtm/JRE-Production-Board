@@ -238,6 +238,7 @@ async function buildReport(plexxis, options) {
   // Plexxis API calls with individual error handling — continue with partial data
   const warnings = [];
   let allJobs = [], allBVA = [], allBillingDetails = [], allContracts = [], allCostProjections = [];
+  let glBalanceRows = [];
 
   try { allJobs = await plexxis.getJobs({ active_flag: { $eq: true } }); }
   catch (e) { console.warn('[FI] getJobs failed:', e.message); warnings.push('Jobs endpoint unavailable — using cached data'); }
@@ -254,6 +255,27 @@ async function buildReport(plexxis, options) {
   // Cost projections — used for original_contract fallback and cost_to_complete
   try { allCostProjections = await plexxis.getAllCostProjections(); }
   catch (e) { console.warn('[FI] getAllCostProjections failed:', e.message); }
+
+  // GL balance for monthly revenue breakdown (2026+)
+  if (year >= 2026) {
+    try { glBalanceRows = await plexxis.getGLBalanceByFiscalYear(year); }
+    catch (e) { console.warn('[FI] getGLBalanceByFiscalYear failed:', e.message); }
+  }
+
+  // Live AR data for cash flow scoring (prefer filtered endpoint)
+  var liveARBalance = null;
+  try {
+    var arInvoices = await (plexxis.getOpenARInvoices ? plexxis.getOpenARInvoices() : plexxis.getARInvoices());
+    if (arInvoices && arInvoices.length > 0) {
+      liveARBalance = 0;
+      for (var ari = 0; ari < arInvoices.length; ari++) {
+        var inv = arInvoices[ari];
+        var bal = inv.outstanding_amount != null ? inv.outstanding_amount : ((inv.invoice_amount || 0) - (inv.amount_paid || 0));
+        if (bal > 0) liveARBalance += bal;
+      }
+      console.log('[FI] Live AR balance: $' + Math.round(liveARBalance / 1000) + 'K from ' + arInvoices.length + ' invoices');
+    }
+  } catch (e) { console.warn('[FI] getARInvoices failed:', e.message); }
 
   // Fall back to local job data if Plexxis /jobs endpoint failed
   if (allJobs.length === 0 && options && options.localJobs) {
@@ -437,17 +459,67 @@ async function buildReport(plexxis, options) {
   }
   var pmSummary = Object.values(pmMap).sort(function (a, b) { return a.netPosition - b.netPosition; });
 
+  // ── Monthly Revenue Breakdown from GL (real P&L data for 2026+) ──
+  var monthlyRevBreakdown = [];
+  if (glBalanceRows.length > 0) {
+    var byMonth = {};
+    for (var gi = 0; gi < glBalanceRows.length; gi++) {
+      var gr = glBalanceRows[gi];
+      var gp = parseInt(gr.fiscal_period);
+      if (gp < 1 || gp > 12 || gp === 13) continue;
+      if (!byMonth[gp]) byMonth[gp] = { revenue: 0, cogs: 0 };
+      var gamt = gr.period_debit_balance_c != null ? gr.period_debit_balance_c : (gr.period_debit_balance || 0);
+      var gtype = (gr.account_type || '').toLowerCase();
+      if (gtype === 'income') byMonth[gp].revenue += Math.abs(gamt);
+      else if (gtype === 'cost of goods sold') byMonth[gp].cogs += gamt;
+    }
+    var mPeriods = Object.keys(byMonth).map(Number).sort(function (a, b) { return a - b; });
+    for (var mi = 0; mi < mPeriods.length; mi++) {
+      var mp = mPeriods[mi];
+      var mrev = byMonth[mp].revenue;
+      var mcogs = byMonth[mp].cogs;
+      var mgp = mrev - mcogs;
+      monthlyRevBreakdown.push({
+        month: mp, month_name: MONTH_NAMES[mp - 1],
+        revenue: Math.round(mrev), cogs: Math.round(mcogs),
+        gross_profit: Math.round(mgp),
+        gm_pct: mrev > 0 ? Math.round(mgp / mrev * 1000) / 10 : 0,
+      });
+    }
+    console.log('[FI] Monthly GL breakdown: ' + monthlyRevBreakdown.length + ' months');
+  }
+
   // Calculate aggregate metrics
   var totalBacklog = totalContractValue - totalBilledToDate;
   var revenueSignal = totalMonthlyBilling > 0 ? totalMonthlyBilling : (totalCostToDate > 0 ? totalCostToDate / 0.75 : 0);
-  var grossProfit = revenueSignal - (totalCostToDate > 0 ? totalCostToDate / (jobsReport.length || 1) : 0);
-  var currentGmPct = revenueSignal > 0 ? (grossProfit / revenueSignal * 100) : ANNUAL_HISTORY[2025].gm_pct;
-  var equipmentPct = revenueSignal > 0 ? (periodEquipmentCost / revenueSignal * 100) : ANNUAL_HISTORY[2025].equipment_pct;
-  var subPct = revenueSignal > 0 ? (periodSubCost / revenueSignal * 100) : ANNUAL_HISTORY[2025].sub_pct;
+  // Use GL-based YTD margin if available, otherwise estimate from billing vs cost
+  var currentGmPct;
+  if (monthlyRevBreakdown.length > 0) {
+    // Use real YTD numbers from GL
+    var ytdRev = 0, ytdCogs = 0;
+    for (var yri = 0; yri < monthlyRevBreakdown.length; yri++) {
+      ytdRev += monthlyRevBreakdown[yri].revenue;
+      ytdCogs += monthlyRevBreakdown[yri].cogs;
+    }
+    currentGmPct = ytdRev > 0 ? ((ytdRev - ytdCogs) / ytdRev * 100) : ANNUAL_HISTORY[2025].gm_pct;
+  } else {
+    // Estimate: use billing vs total cost (not divided by job count — that was a bug)
+    var grossProfit = revenueSignal > 0 ? (totalBilledToDate - totalCostToDate) : 0;
+    currentGmPct = totalBilledToDate > 0 ? (grossProfit / totalBilledToDate * 100) : ANNUAL_HISTORY[2025].gm_pct;
+  }
+  // Equipment & sub %: compare against total billed (cumulative) or GL YTD revenue, not monthly billing
+  var revBase = 0;
+  if (monthlyRevBreakdown.length > 0) {
+    for (var rbi = 0; rbi < monthlyRevBreakdown.length; rbi++) revBase += monthlyRevBreakdown[rbi].revenue;
+  }
+  if (revBase === 0) revBase = totalBilledToDate > 0 ? totalBilledToDate : 0;
+  var equipmentPct = revBase > 0 ? (periodEquipmentCost / revBase * 100) : ANNUAL_HISTORY[2025].equipment_pct;
+  var subPct = revBase > 0 ? (periodSubCost / revBase * 100) : ANNUAL_HISTORY[2025].sub_pct;
   var share = (SEASONALITY_SHARES[monthIdx] || 8) / 100;
   var annualPace = share > 0 ? totalMonthlyBilling / share : totalMonthlyBilling * 12;
-  var cashBalance = BALANCE_SHEET_HISTORY[2025].cash;
-  var arBalance = BALANCE_SHEET_HISTORY[2025].ar;
+  // Use live AR data if available, else fall back to 2025 historical
+  var cashBalance = BALANCE_SHEET_HISTORY[2025].cash; // Cash still from balance sheet (no live endpoint yet)
+  var arBalance = liveARBalance != null ? liveARBalance : BALANCE_SHEET_HISTORY[2025].ar;
 
   // Score everything
   var scoreMargin = scoreGrossMargin(currentGmPct, monthIdx);
@@ -584,7 +656,7 @@ async function buildReport(plexxis, options) {
     meta: { report_date: reportDateStr, month_name: MONTH_NAMES[monthIdx], month_idx: monthIdx, year: year, generated_at: new Date().toISOString(), include_committed: includeCommitted, warnings: warnings },
     score: { total: totalScore, grade: grade.letter, status_label: grade.label, traffic_light: totalScore >= 75 ? 'green' : totalScore >= 50 ? 'yellow' : 'red',
       dimensions: { margin: scoreMargin, cashflow: scoreCash, backlog: sBacklog, cost: scoreCost, billing: scoreBilling } },
-    metrics: metrics, backlog_supplemental: backlogSupplemental, pm_summary: pmSummary, jobs_report: jobsReport, actions: actions, win_conditions: winConditions,
+    metrics: metrics, backlog_supplemental: backlogSupplemental, pm_summary: pmSummary, jobs_report: jobsReport, monthly_revenue: monthlyRevBreakdown, actions: actions, win_conditions: winConditions,
     historical: {
       annual_summary: Object.entries(ANNUAL_HISTORY).map(function (e) { return Object.assign({ year: parseInt(e[0]) }, e[1], { balance: BALANCE_SHEET_HISTORY[e[0]] || {} }); }),
       monthly_gm_baseline: MONTHLY_GM_BASELINE,
