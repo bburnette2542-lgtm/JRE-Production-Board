@@ -298,7 +298,23 @@ module.exports = function ({ safeError, requireAuth, getPlexxis }) {
         line.monthly = line.monthly.map(function (v) { return line.account === '4001' ? v : Math.abs(v); });
       }
 
+      // Debug: capture field names and sample data to diagnose mismatches
+      const balSample = balances.length > 0 ? balances[0] : {};
+      const acctSample = glAccounts.length > 0 ? glAccounts[0] : {};
+      const revSample = balances.find(r => String(r.account_number || r.gl_account || r.account || '').startsWith('4'));
+      const cogsSample = balances.find(r => String(r.account_number || r.gl_account || r.account || '').startsWith('5'));
+      const plFlaggedCount = balances.filter(r => r.is_profit_loss_account).length;
+      // Find rows matching requested year by any field
+      const yearMatchCount = balances.filter(r => {
+        for (const k of Object.keys(r)) { if (r[k] == requestedYear) return true; }
+        return false;
+      }).length;
+
       console.log('[P&L] Report generated: year=' + requestedYear + ' through period ' + requestedMonth + ' — ' + accountCount + ' accounts, revenue=$' + Math.round(displayRevenue / 1000) + 'K');
+      console.log('[P&L] Debug: ' + balances.length + ' total balance rows, ' + plFlaggedCount + ' P&L flagged, ' + yearMatchCount + ' matching year ' + requestedYear);
+      console.log('[P&L] Balance fields:', Object.keys(balSample).join(', '));
+      if (revSample) console.log('[P&L] Revenue sample:', JSON.stringify(revSample));
+      else console.log('[P&L] WARNING: No revenue (4xxx) account found in balance data');
 
       res.json({
         meta: {
@@ -306,6 +322,19 @@ module.exports = function ({ safeError, requireAuth, getPlexxis }) {
           through_period: requestedMonth,
           generated_at: new Date().toISOString(),
           account_count: accountCount,
+          _debug: {
+            total_balance_rows: balances.length,
+            total_gl_accounts: glAccounts.length,
+            pl_flagged_count: plFlaggedCount,
+            year_match_count: yearMatchCount,
+            pl_rows_used: plRows.length,
+            balance_fields: Object.keys(balSample),
+            gl_account_fields: Object.keys(acctSample),
+            balance_sample: balances.slice(0, 2),
+            gl_account_sample: glAccounts.slice(0, 2),
+            revenue_sample: revSample || 'NOT FOUND',
+            cogs_sample: cogsSample || 'NOT FOUND',
+          }
         },
         summary: {
           total_revenue: Math.round(displayRevenue * 100) / 100,
