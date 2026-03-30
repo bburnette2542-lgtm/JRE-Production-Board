@@ -330,7 +330,8 @@ module.exports = function ({ safeError, requireAuth, getPlexxis }) {
 
     const now = new Date();
     const requestedYear = parseInt(req.query.year) || now.getFullYear() - 1;
-    const requestedMonth = parseInt(req.query.month) || 12;
+    // Default to current month for current year, December for past years
+    const requestedMonth = parseInt(req.query.month) || (requestedYear >= now.getFullYear() ? now.getMonth() + 1 : 12);
 
     // Historical years (2023-2025): return hardcoded verified data — no API call needed
     if (requestedYear <= 2025 && HISTORICAL_PL[requestedYear]) {
@@ -434,13 +435,16 @@ module.exports = function ({ safeError, requireAuth, getPlexxis }) {
         }
       }
 
-      // Revenue is negative (credits) — flip sign for display
+      // In /gl_account_balances, ALL amounts are negative (debit entries as credits)
+      // Revenue: negative (credits) → flip to positive
+      // COGS/Expenses: also negative → flip to positive for display
       const displayRevenue = Math.abs(revenue.total);
-      const displayCogs = cogs.total;
+      const displayCogs = Math.abs(cogs.total);
       const grossProfit = displayRevenue - displayCogs;
       const grossMarginPct = displayRevenue > 0 ? Math.round(grossProfit / displayRevenue * 1000) / 10 : 0;
-      const operatingIncome = grossProfit - overhead.total;
-      const otherNet = -other.total;
+      const displayOverhead = Math.abs(overhead.total);
+      const operatingIncome = grossProfit - displayOverhead;
+      const otherNet = Math.abs(other.total);
       const netIncome = operatingIncome + otherNet;
       const netMarginPct = displayRevenue > 0 ? Math.round(netIncome / displayRevenue * 1000) / 10 : 0;
 
@@ -450,22 +454,22 @@ module.exports = function ({ safeError, requireAuth, getPlexxis }) {
         let mRevenue = 0, mCogs = 0, mOverhead = 0, mOther = 0;
         for (const line of revenue.lines) mRevenue += Math.abs(line.monthly[m - 1] || 0);
         for (const sub of Object.values(cogs.subcategories)) {
-          for (const line of sub.lines) mCogs += (line.monthly[m - 1] || 0);
+          for (const line of sub.lines) mCogs += Math.abs(line.monthly[m - 1] || 0);
         }
         for (const sub of Object.values(overhead.subcategories)) {
-          for (const line of sub.lines) mOverhead += (line.monthly[m - 1] || 0);
+          for (const line of sub.lines) mOverhead += Math.abs(line.monthly[m - 1] || 0);
         }
-        for (const line of other.lines) mOther += (line.monthly[m - 1] || 0);
+        for (const line of other.lines) mOther += Math.abs(line.monthly[m - 1] || 0);
         monthly.push({ period: m, month: MONTH_LABELS[m - 1], revenue: Math.round(mRevenue), cogs: Math.round(mCogs), gross_profit: Math.round(mRevenue - mCogs), overhead: Math.round(mOverhead), net: Math.round(mRevenue - mCogs - mOverhead - mOther) });
       }
 
       // Key ratios
       const ratios = {
         gross_margin_pct: grossMarginPct,
-        sub_revenue_pct: displayRevenue > 0 ? Math.round((cogs.subcategories.subcontractor ? cogs.subcategories.subcontractor.total : 0) / displayRevenue * 1000) / 10 : 0,
-        equipment_revenue_pct: displayRevenue > 0 ? Math.round((cogs.subcategories.equipment ? cogs.subcategories.equipment.total : 0) / displayRevenue * 1000) / 10 : 0,
-        material_revenue_pct: displayRevenue > 0 ? Math.round((cogs.subcategories.materials ? cogs.subcategories.materials.total : 0) / displayRevenue * 1000) / 10 : 0,
-        overhead_revenue_pct: displayRevenue > 0 ? Math.round(overhead.total / displayRevenue * 1000) / 10 : 0,
+        sub_revenue_pct: displayRevenue > 0 ? Math.round(Math.abs(cogs.subcategories.subcontractor ? cogs.subcategories.subcontractor.total : 0) / displayRevenue * 1000) / 10 : 0,
+        equipment_revenue_pct: displayRevenue > 0 ? Math.round(Math.abs(cogs.subcategories.equipment ? cogs.subcategories.equipment.total : 0) / displayRevenue * 1000) / 10 : 0,
+        material_revenue_pct: displayRevenue > 0 ? Math.round(Math.abs(cogs.subcategories.materials ? cogs.subcategories.materials.total : 0) / displayRevenue * 1000) / 10 : 0,
+        overhead_revenue_pct: displayRevenue > 0 ? Math.round(displayOverhead / displayRevenue * 1000) / 10 : 0,
         net_margin_pct: netMarginPct,
       };
 
@@ -474,24 +478,40 @@ module.exports = function ({ safeError, requireAuth, getPlexxis }) {
       for (const sub of Object.values(cogs.subcategories)) sub.lines.sort(function (a, b) { return Math.abs(b.amount) - Math.abs(a.amount); });
       for (const sub of Object.values(overhead.subcategories)) sub.lines.sort(function (a, b) { return Math.abs(b.amount) - Math.abs(a.amount); });
 
-      // Flip revenue for display
+      // Flip ALL line amounts to positive for display (everything is negative in this endpoint)
       for (const line of revenue.lines) {
         var origAmount = line.amount;
         line.amount = Math.abs(line.amount);
         if (line.account === '4001') line.amount = origAmount; // Over/Under keeps sign
-        line.monthly = line.monthly.map(function (v, i) { return line.account === '4001' ? v : Math.abs(v); });
+        line.monthly = line.monthly.map(function (v) { return line.account === '4001' ? v : Math.abs(v); });
+      }
+      for (const sub of Object.values(cogs.subcategories)) {
+        for (const line of sub.lines) {
+          line.amount = Math.abs(line.amount);
+          line.monthly = line.monthly.map(function (v) { return Math.abs(v); });
+        }
+      }
+      for (const sub of Object.values(overhead.subcategories)) {
+        for (const line of sub.lines) {
+          line.amount = Math.abs(line.amount);
+          line.monthly = line.monthly.map(function (v) { return Math.abs(v); });
+        }
+      }
+      for (const line of other.lines) {
+        line.amount = Math.abs(line.amount);
+        line.monthly = line.monthly.map(function (v) { return Math.abs(v); });
       }
 
       console.log('[P&L] Live report: ' + accountCount + ' accounts, revenue=$' + Math.round(displayRevenue / 1000) + 'K, COGS=$' + Math.round(displayCogs / 1000) + 'K, net=$' + Math.round(netIncome / 1000) + 'K');
 
       res.json({
         meta: { fiscal_year: requestedYear, through_period: requestedMonth, generated_at: new Date().toISOString(), account_count: accountCount, source: 'plexxis_live', total_transactions: plRows.length },
-        summary: { total_revenue: Math.round(displayRevenue), total_cogs: Math.round(displayCogs), gross_profit: Math.round(grossProfit), gross_margin_pct: grossMarginPct, total_overhead: Math.round(overhead.total), operating_income: Math.round(operatingIncome), other_net: Math.round(otherNet), net_income: Math.round(netIncome), net_margin_pct: netMarginPct },
+        summary: { total_revenue: Math.round(displayRevenue), total_cogs: Math.round(displayCogs), gross_profit: Math.round(grossProfit), gross_margin_pct: grossMarginPct, total_overhead: Math.round(displayOverhead), operating_income: Math.round(operatingIncome), other_net: Math.round(otherNet), net_income: Math.round(netIncome), net_margin_pct: netMarginPct },
         ratios: ratios,
         monthly: monthly,
         revenue: { total: Math.round(displayRevenue), lines: revenue.lines },
-        cogs: { total: Math.round(displayCogs), subcategories: Object.fromEntries(Object.entries(cogs.subcategories).map(function ([k, v]) { return [k, { label: v.label, total: Math.round(v.total), lines: v.lines }]; })) },
-        overhead: { total: Math.round(overhead.total), subcategories: Object.fromEntries(Object.entries(overhead.subcategories).map(function ([k, v]) { return [k, { label: v.label, total: Math.round(v.total), lines: v.lines }]; })) },
+        cogs: { total: Math.round(displayCogs), subcategories: Object.fromEntries(Object.entries(cogs.subcategories).map(function ([k, v]) { return [k, { label: v.label, total: Math.round(Math.abs(v.total)), lines: v.lines }]; })) },
+        overhead: { total: Math.round(displayOverhead), subcategories: Object.fromEntries(Object.entries(overhead.subcategories).map(function ([k, v]) { return [k, { label: v.label, total: Math.round(Math.abs(v.total)), lines: v.lines }]; })) },
         other: { total: Math.round(otherNet), lines: other.lines },
       });
 
