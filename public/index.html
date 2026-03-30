@@ -6982,7 +6982,7 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
 // ═══════════════════════════════════════════
 // ACTION DASHBOARD — Default landing page
 // ═══════════════════════════════════════════
-function ActionDashboard({jobs,onSelectJob,refData,apiFetch,user,refreshJobs}){
+function ActionDashboard({jobs,onSelectJob,refData,apiFetch,user,refreshJobs,unreadCounts}){
   const mob=useIsMobile();
   const now=today();
 
@@ -6992,14 +6992,15 @@ function ActionDashboard({jobs,onSelectJob,refData,apiFetch,user,refreshJobs}){
     const end=parseDate(j.end_date);
     return j.status==='active'&&end&&diffDays(now,end)<0;
   });
-  const materialsPending=jobs.filter(j=>j.status!=='archived'&&j.material_status&&['not_started','submittal_sent','submittal_pending'].includes(j.material_status));
+  const uc=unreadCounts||{};
+  const commNotifications=jobs.filter(j=>j.status!=='archived'&&(uc[j.id]||0)>0);
   const activeJobs=jobs.filter(j=>j.status==='active');
   const nearComplete=activeJobs.filter(j=>(j.progress||0)>=80);
 
   const buckets=[
     {key:"mob",label:"Mobilizing Soon",subtitle:"Within 14 days",color:"#ffaa00",bg:"#1a1606",border:"#4a3800",icon:"🚀",jobs:mobilizingSoon},
     {key:"attn",label:"Needs Attention",subtitle:"Past end date",color:"#ff3366",bg:"#1a0a10",border:"#4a1525",icon:"⚠",jobs:needsAttention},
-    {key:"mat",label:"Materials Pending",subtitle:"Awaiting submittals / approval",color:"#bf5af2",bg:"#150a22",border:"#3a1a5a",icon:"◧",jobs:materialsPending},
+    {key:"comms",label:"Comm Notifications",subtitle:"Unread messages",color:"#3b82f6",bg:"#0c1a2e",border:"#1e3a5a",icon:"\uD83D\uDCAC",jobs:commNotifications},
     {key:"near",label:"Near Completion",subtitle:"80%+ progress",color:"#00ff88",bg:"#0a2615",border:"#14532d",icon:"✓",jobs:nearComplete},
   ];
 
@@ -7039,7 +7040,7 @@ function ActionDashboard({jobs,onSelectJob,refData,apiFetch,user,refreshJobs}){
             let reason='';
             if(b.key==='mob'){const d=diffDays(now,parseDate(j.start_date));reason=d<=0?'Starts today':d===1?'Starts tomorrow':`Starts in ${d} days`}
             else if(b.key==='attn'){const d=Math.abs(diffDays(now,parseDate(j.end_date)));reason=d===0?'End date is today':d===1?'1 day overdue':`${d} days overdue`}
-            else if(b.key==='mat'){const ms=MAT_STAGES[j.material_status];reason=ms?ms.label:'Materials pending'}
+            else if(b.key==='comms'){reason=(uc[j.id]||0)+' unread'}
             else if(b.key==='near'){reason=`${j.progress||0}% complete`}
             return<div key={j.id} onClick={()=>onSelectJob(j)} style={{padding:"6px 10px",borderRadius:6,backgroundColor:"#1a1f2e",border:"1px solid "+b.border,cursor:"pointer",display:"flex",justifyContent:"space-between",alignItems:"center",transition:"box-shadow 0.15s"}} onMouseEnter={e=>e.currentTarget.style.boxShadow="0 2px 8px rgba(0,0,0,0.08)"} onMouseLeave={e=>e.currentTarget.style.boxShadow="none"}>
             <div style={{display:'flex',alignItems:'center',gap:6,flex:1,minWidth:0}}><GradeBadge job={j} size="sm" showTooltip={false}/><div style={{minWidth:0}}><div style={{fontSize:12,fontWeight:600,color:"#e8eaed",whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{j.name}</div><div style={{fontSize:12,color:"#94a3b8"}}>{j.pm||"No PM"} · {j.location||""}</div>{reason&&<div style={{fontSize:12,color:b.color,fontWeight:600,marginTop:1,opacity:0.85}}>{reason}</div>}</div></div>
@@ -8616,7 +8617,7 @@ function Dashboard(){
     {/* ADD FORM */}
     {/* ═══════ VIEWS ═══════ */}
     <div style={{padding:mob?"12px 10px 24px":"16px 24px 32px"}}>
-      {view==="dashboard"&&<ActionDashboard jobs={filtered} onSelectJob={j=>setPortalJob(j)} refData={refData} apiFetch={apiFetch} user={user} refreshJobs={refreshJobs}/>}
+      {view==="dashboard"&&<ActionDashboard jobs={filtered} onSelectJob={j=>setPortalJob(j)} refData={refData} apiFetch={apiFetch} user={user} refreshJobs={refreshJobs} unreadCounts={unreadCounts}/>}
       {view==="board"&&<div style={{display:"grid",gridTemplateColumns:mob?"1fr":"repeat(2,1fr)",gap:mob?12:18,alignItems:"start"}}>
         {BOARD_COLUMNS.map((statuses,ci)=>{const primary=STATUS_CFG[statuses[0]];const colJobs=statuses.flatMap(s=>byStatus[s]||[]);const colLabel=statuses.length>1?statuses.map(s=>STATUS_CFG[s].label).join(" / "):primary.label;
           return<div key={ci}><div style={{display:"flex",alignItems:"center",gap:8,marginBottom:14,padding:"12px 16px",backgroundColor:primary.bg,borderRadius:10,border:`1px solid ${primary.border}`,boxShadow:`0 0 12px ${primary.color}15, inset 0 1px 0 ${primary.color}10`}}><span style={{fontSize:15}}>{primary.icon}</span><span style={{fontSize:13,fontWeight:700,color:primary.color,fontFamily:"'Space Grotesk',sans-serif",letterSpacing:"0.06em",textShadow:`0 0 8px ${primary.color}44`}}>{colLabel}</span><span style={{marginLeft:"auto",fontSize:18,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:primary.color,textShadow:`0 0 10px ${primary.color}44`}}>{colJobs.length}</span></div>
