@@ -475,15 +475,21 @@ async function buildReport(plexxis, options) {
     greenJobCount: jobsReport.length - redJobs.length - yellowJobs.length,
     totalActiveJobs: jobsReport.length,
     totalScore: totalScore,
-    // Expense type breakdown — budget/posted/committed per category
-    expenseBreakdown: {
-      equipment: { budget: Math.round(expenseBreakdown.equipment.budget), posted: Math.round(expenseBreakdown.equipment.posted), committed: Math.round(expenseBreakdown.equipment.committed) },
-      material:  { budget: Math.round(expenseBreakdown.material.budget),  posted: Math.round(expenseBreakdown.material.posted),  committed: Math.round(expenseBreakdown.material.committed) },
-      labor:     { budget: Math.round(expenseBreakdown.labor.budget),     posted: Math.round(expenseBreakdown.labor.posted),     committed: Math.round(expenseBreakdown.labor.committed) },
-      sub:       { budget: Math.round(expenseBreakdown.sub.budget),       posted: Math.round(expenseBreakdown.sub.posted),       committed: Math.round(expenseBreakdown.sub.committed) },
-      overhead:  { budget: Math.round(expenseBreakdown.overhead.budget),  posted: Math.round(expenseBreakdown.overhead.posted),  committed: Math.round(expenseBreakdown.overhead.committed) },
-      other:     { budget: Math.round(expenseBreakdown.other.budget),     posted: Math.round(expenseBreakdown.other.posted),     committed: Math.round(expenseBreakdown.other.committed) },
-    },
+    // Expense type breakdown — budget/posted/committed per category with pctOfTotal
+    costBreakdown: (function () {
+      var totalPosted = expenseBreakdown.equipment.posted + expenseBreakdown.material.posted + expenseBreakdown.labor.posted + expenseBreakdown.sub.posted + expenseBreakdown.overhead.posted + expenseBreakdown.other.posted;
+      function makeBucket(b) {
+        return { budget: Math.round(b.budget), actual: Math.round(b.posted), committed: Math.round(b.committed), pctOfTotal: totalPosted > 0 ? Math.round(b.posted / totalPosted * 1000) / 10 : 0 };
+      }
+      return {
+        equipment: makeBucket(expenseBreakdown.equipment),
+        material:  makeBucket(expenseBreakdown.material),
+        labor:     makeBucket(expenseBreakdown.labor),
+        sub:       makeBucket(expenseBreakdown.sub),
+        overhead:  makeBucket(expenseBreakdown.overhead),
+        other:     makeBucket(expenseBreakdown.other),
+      };
+    })(),
   };
 
   // ── Backlog Supplemental Schedule ──

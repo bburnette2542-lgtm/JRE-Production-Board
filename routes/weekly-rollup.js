@@ -160,6 +160,53 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
         }
       } catch (e) { console.warn('[WEEKLY-ROLLUP] Repair data skipped:', e.message); }
 
+      // 4d. FI expense breakdown + P&L summary
+      let costBreakdownContext = null;
+      let plSummaryContext = null;
+      if (plexxis) {
+        try {
+          const financialIntel = require('../financial_intelligence');
+          const localJobs = stmts.getAllJobsFlat ? stmts.getAllJobsFlat.all().filter(j => j.status === 'active' && j.job_number) : [];
+          const fiReport = await financialIntel.buildReport(plexxis, { includeCommitted: false, localJobs });
+          const cb = fiReport.metrics && fiReport.metrics.costBreakdown;
+          if (cb) {
+            const fmt = v => v >= 1000000 ? '$' + (v / 1000000).toFixed(1) + 'M' : v >= 1000 ? '$' + Math.round(v / 1000) + 'K' : '$' + Math.round(v);
+            costBreakdownContext = {
+              equipment: 'Actual: ' + fmt(cb.equipment.actual) + ' vs Budget: ' + fmt(cb.equipment.budget) + ' (' + (cb.equipment.budget > 0 ? Math.round(cb.equipment.actual / cb.equipment.budget * 100) : 0) + '% consumed)',
+              material: 'Actual: ' + fmt(cb.material.actual) + ' vs Budget: ' + fmt(cb.material.budget) + ' (' + (cb.material.budget > 0 ? Math.round(cb.material.actual / cb.material.budget * 100) : 0) + '% consumed)',
+              labor: 'Actual: ' + fmt(cb.labor.actual) + ' vs Budget: ' + fmt(cb.labor.budget),
+              sub: 'Actual: ' + fmt(cb.sub.actual) + ' vs Budget: ' + fmt(cb.sub.budget) + ', Committed: ' + fmt(cb.sub.committed),
+              overhead: 'Actual: ' + fmt(cb.overhead.actual) + ' vs Budget: ' + fmt(cb.overhead.budget),
+            };
+          }
+        } catch (e) { console.warn('[WEEKLY-ROLLUP] FI expense breakdown skipped:', e.message); }
+
+        try {
+          const balances = await plexxis.getGLBalanceByFiscalPeriod();
+          const lastYear = new Date().getFullYear() - 1;
+          const plRows = balances.filter(r => r.is_profit_loss_account && (r.fiscal_year || r.year) == lastYear);
+          let totalRevenue = 0, totalExpenses = 0;
+          for (const r of plRows) {
+            const period = r.fiscal_period || r.period;
+            if (period === 13 || period === '13') continue;
+            const amt = r.period_debit_balance || r.PERIOD_DEBIT_BALANCE || 0;
+            const acct = String(r.account_number || r.gl_account || '');
+            const num = parseFloat(acct);
+            if (num >= 4000 && num < 5000) totalRevenue += Math.abs(amt);
+            else totalExpenses += amt;
+          }
+          const netIncome = totalRevenue - totalExpenses;
+          const fmt = v => v >= 1000000 ? '$' + (v / 1000000).toFixed(1) + 'M' : '$' + Math.round(v / 1000) + 'K';
+          plSummaryContext = {
+            fiscal_year: lastYear,
+            revenue: fmt(totalRevenue),
+            total_expenses: fmt(totalExpenses),
+            net_income: fmt(netIncome),
+            net_margin_pct: totalRevenue > 0 ? Math.round(netIncome / totalRevenue * 100) + '%' : 'N/A',
+          };
+        } catch (e) { console.warn('[WEEKLY-ROLLUP] P&L summary skipped:', e.message); }
+      }
+
       // 5. Build the context package for Claude
       const context = {
         pm_checkins: recapsByPM,
@@ -174,6 +221,8 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
         stone_pipeline: stonePipeline,
         repair_maintenance: repairContext,
         pending_tm_invoices: pendingTM.length,
+        cost_breakdown_by_type: costBreakdownContext,
+        pl_summary: plSummaryContext,
         today: new Date().toISOString().slice(0, 10),
       };
 
