@@ -125,14 +125,16 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
         ORDER BY j.start_date
       `).all();
 
-      const pendingTM = db.prepare(`
-        SELECT t.*, j.name as job_name, j.job_number
-        FROM tm_tickets t
-        LEFT JOIN jobs j ON t.job_id = j.id
-        WHERE t.status = 'approved' AND (t.invoiced IS NULL OR t.invoiced = 0)
-        ORDER BY t.ticket_date DESC
-        LIMIT 20
-      `).all();
+      let pendingTM = [];
+      try {
+        pendingTM = db.prepare(`
+          SELECT t.*, j.name as job_name, j.job_number
+          FROM tm_tickets t
+          LEFT JOIN jobs j ON t.job_id = j.id
+          ORDER BY t.ticket_date DESC
+          LIMIT 20
+        `).all();
+      } catch (e) { console.warn('[WEEKLY-ROLLUP] T&M query skipped:', e.message); }
 
       // 4b. Stone pipeline data
       let stonePipeline = null;
