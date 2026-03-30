@@ -165,34 +165,17 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       // 4d. FI expense breakdown + P&L summary (best-effort, non-blocking)
       let costBreakdownContext = null;
       let plSummaryContext = null;
-      if (plexxis) {
-        try {
-          const financialIntel = require('../financial_intelligence');
-          const localJobs = stmts.getAllJobsFlat ? stmts.getAllJobsFlat.all().filter(j => j.status === 'active' && j.job_number) : [];
-          const fiReport = await financialIntel.buildReport(plexxis, { includeCommitted: false, localJobs });
-          const cb = fiReport.metrics && fiReport.metrics.costBreakdown;
-          if (cb) {
-            const fmt = v => v >= 1000000 ? '$' + (v / 1000000).toFixed(1) + 'M' : v >= 1000 ? '$' + Math.round(v / 1000) + 'K' : '$' + Math.round(v);
-            costBreakdownContext = {
-              equipment: 'Actual: ' + fmt(cb.equipment.actual) + ' vs Budget: ' + fmt(cb.equipment.budget),
-              material: 'Actual: ' + fmt(cb.material.actual) + ' vs Budget: ' + fmt(cb.material.budget),
-              labor: 'Actual: ' + fmt(cb.labor.actual) + ' vs Budget: ' + fmt(cb.labor.budget),
-              sub: 'Actual: ' + fmt(cb.sub.actual) + ' vs Budget: ' + fmt(cb.sub.budget),
-            };
-          }
-        } catch (e) { console.warn('[WEEKLY-ROLLUP] FI expense breakdown skipped:', e.message); }
-
-        // Use hardcoded 2025 P&L summary (verified data, no API call needed)
-        plSummaryContext = {
-          fiscal_year: 2025,
-          revenue: '$20.1M',
-          cogs: '$15.2M',
-          gross_margin: '24.3%',
-          overhead: '$3.9M',
-          net_income: '$912K',
-          net_margin_pct: '4.5%',
-        };
-      }
+      // Skip heavy FI report — it calls 5 Plexxis endpoints and can timeout
+      // Use hardcoded 2025 P&L summary instead (verified data, instant)
+      plSummaryContext = {
+        fiscal_year: 2025,
+        revenue: '$20.1M',
+        cogs: '$15.2M',
+        gross_margin: '24.3%',
+        overhead: '$3.9M',
+        net_income: '$912K',
+        net_margin_pct: '4.5%',
+      };
 
       // 5. Build the context package for Claude
       const context = {

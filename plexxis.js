@@ -511,6 +511,20 @@ const getGLBalanceByFiscalPeriod = cached('gl-balance-fiscal-period', async func
   return plexxisFetch('/gl_balance_by_fiscal_period');
 });
 
+// Filtered version — fetches GL balances for a specific fiscal year with P&L flag
+// The unfiltered bulk fetch strips period_debit_balance for large datasets;
+// passing the q filter ensures all fields are populated.
+const getGLBalanceByFiscalYear = async function (fiscalYear) {
+  const cacheKey = 'gl-balance-fy-' + fiscalYear;
+  if (_cache[cacheKey] && Date.now() < _cache[cacheKey].expiry) return _cache[cacheKey].data;
+  const data = await plexxisFetch('/gl_balance_by_fiscal_period', {
+    is_profit_loss_account: { $eq: 1 },
+    fiscal_year: { $eq: fiscalYear }
+  });
+  _cache[cacheKey] = { data, expiry: Date.now() + CACHE_TTL };
+  return data;
+};
+
 const getGLTransactions = cached('gl-transactions', async function (filters = {}) {
   return plexxisFetch('/gl_transactions', filters);
 });
@@ -1648,7 +1662,7 @@ module.exports = {
   getCustomers, getCustomerAddresses, getARProgressBillings,
   // General Ledger / Accounting
   getBranchGroups, getBranches,
-  getGLAccounts, getGLAccountBalances, getGLBalanceByFiscalPeriod,
+  getGLAccounts, getGLAccountBalances, getGLBalanceByFiscalPeriod, getGLBalanceByFiscalYear,
   getGLTransactions, getGLTransactionsWithPayroll,
   getTaxCodes, getTaxRates,
   // Accounts Payable — Views
