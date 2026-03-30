@@ -6418,7 +6418,7 @@ function SubmittalTab({job,apiFetch,fmtD,d,docRequirements,setDocRequirements,re
       <div style={{background:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040",padding:20,marginBottom:16}}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
           <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",margin:0}}>Submittal Library</h3>
-          <button onClick={()=>{const inp=document.createElement('input');inp.type='file';inp.accept='.pdf,.jpg,.jpeg,.png,.doc,.docx';inp.onchange=async(e)=>{const file=e.target.files[0];if(!file)return;const fd=new FormData();fd.append('file',file);fd.append('name',file.name.replace(/\.[^.]+$/,''));fd.append('doc_type','template');fd.append('description','Uploaded template');const r=await fetch('/api/submittal-library',{method:'POST',headers:{'Authorization':'Bearer '+localStorage.getItem('token')},body:fd}).then(r=>r.json());if(r.success){setLibrary(null);apiFetch('/api/submittal-library').then(l=>setLibrary(l||[]))}};inp.click()}} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"#00d4ff",color:"white",fontSize:12,fontWeight:600,cursor:"pointer"}}>+ Upload Template</button>
+          <button onClick={()=>{const inp=document.createElement('input');inp.type='file';inp.accept='.pdf,.jpg,.jpeg,.png,.doc,.docx';inp.onchange=async(e)=>{const file=e.target.files[0];if(!file)return;const fd=new FormData();fd.append('file',file);fd.append('name',file.name.replace(/\.[^.]+$/,''));fd.append('doc_type','template');fd.append('description','Uploaded template');const r=await fetch('/api/submittal-library',{method:'POST',headers:{'Authorization':'Bearer '+localStorage.getItem('jre_token')},body:fd}).then(r=>r.json());if(r.success){setLibrary(null);apiFetch('/api/submittal-library').then(l=>setLibrary(l||[]))}};inp.click()}} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"#00d4ff",color:"white",fontSize:12,fontWeight:600,cursor:"pointer"}}>+ Upload Template</button>
         </div>
         <div style={{display:"flex",gap:8,alignItems:"center"}}>
           <input value={libSearch} onChange={e=>setLibSearch(e.target.value)} placeholder="Search library..." style={{padding:"6px 12px",borderRadius:6,border:"1px solid #3d4555",fontSize:12,flex:1}}/>
@@ -7396,22 +7396,21 @@ function FinancialIntelView({apiFetch,user}){
       ),
 
       // Cost Breakdown by Expense Type
-      mt.expenseBreakdown?React.createElement("div",{style:{marginBottom:20}},
+      mt.costBreakdown?React.createElement("div",{style:{marginBottom:20}},
         React.createElement("div",{style:{fontSize:14,fontWeight:700,color:"#00d4ff",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:10}},"Cost Breakdown by Type"),
         React.createElement("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(200px,1fr))",gap:10}},
           ["equipment","material","labor","sub","overhead"].map(function(key){
-            var d=mt.expenseBreakdown[key];if(!d)return null;
+            var d=mt.costBreakdown[key];if(!d)return null;
             var label={equipment:"Equipment",material:"Material",labor:"Labor",sub:"Sub-Contract",overhead:"Overhead"}[key];
-            var pct=d.budget>0?Math.round(d.posted/d.budget*100):0;
+            var pct=d.budget>0?Math.round(d.actual/d.budget*100):0;
             var color=pct>100?"#ff3366":pct>=90?"#ffaa00":"#00ff88";
-            var totalCost=mt.totalCostToDate||1;
-            var shareOfTotal=totalCost>0?Math.round(d.posted/totalCost*100):0;
+            var shareOfTotal=d.pctOfTotal||0;
             return React.createElement("div",{key:key,style:{padding:"12px 14px",borderRadius:8,background:"#1a1f2e",border:"1px solid #2a3040"}},
               React.createElement("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}},
                 React.createElement("span",{style:{fontSize:12,fontWeight:700,color:"#e2e8f0"}},label),
                 React.createElement("span",{style:{fontSize:11,color:"#94a3b8"}},shareOfTotal+"% of total")
               ),
-              React.createElement("div",{style:{fontSize:16,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:color,marginBottom:2}},f(d.posted)),
+              React.createElement("div",{style:{fontSize:16,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:color,marginBottom:2}},f(d.actual)),
               React.createElement("div",{style:{display:"flex",justifyContent:"space-between",fontSize:11,color:"#71717a",marginBottom:4}},
                 React.createElement("span",null,"Budget: "+f(d.budget)),
                 d.committed>0?React.createElement("span",null,"Committed: "+f(d.committed)):null
@@ -7694,7 +7693,7 @@ function LockerRoomView({apiFetch,user,refreshJobs}){
     fd.append('channel','pm_checkin');
     fd.append('title','PM Check-in');
     fd.append('date',new Date().toISOString().split('T')[0]);
-    fetch('/api/meetings/upload',{method:'POST',headers:{Authorization:'Bearer '+localStorage.getItem('token')},body:fd})
+    fetch('/api/meetings/upload',{method:'POST',headers:{Authorization:'Bearer '+localStorage.getItem('jre_token')},body:fd})
       .then(function(r){return r.json()})
       .then(function(d){
         if(d.error){alert(d.error);setUploading(false);return}
@@ -7909,9 +7908,123 @@ function TuesdayAgendaView({apiFetch,user}){
 // ═══════════════════════════════════════════
 // CEO PORTAL DASHBOARD
 // ═══════════════════════════════════════════
+function PLDashboard({apiFetch}){
+  const[plData,setPlData]=useState(null);const[plLoading,setPlLoading]=useState(true);
+  const[plYear,setPlYear]=useState(new Date().getFullYear()-1);const[plMonth,setPlMonth]=useState(12);
+  const[expandedCat,setExpandedCat]=useState(null);
+  var loadPL=function(y,m){setPlLoading(true);apiFetch("/api/pl-report?year="+y+"&month="+m).then(function(d){setPlData(d);setPlLoading(false)}).catch(function(){setPlLoading(false)})};
+  useEffect(function(){loadPL(plYear,plMonth)},[]);
+  var f=function(v){if(v==null)return"$0";var a=Math.abs(v);var s=a>=1000000?"$"+(a/1000000).toFixed(1)+"M":a>=1000?"$"+Math.round(a/1000)+"K":"$"+Math.round(a);return v<0?"-"+s:s};
+  if(plLoading&&!plData)return React.createElement("div",{style:{padding:40,textAlign:"center",color:"#94a3b8"}},"Loading P&L Report...");
+  if(!plData)return React.createElement("div",{style:{padding:40,textAlign:"center",color:"#ff3366"}},"Failed to load P&L data");
+  var sm=plData.summary||{};var rt=plData.ratios||{};var mo=plData.monthly||[];
+  var maxMonthlyRev=Math.max.apply(null,mo.map(function(m){return m.revenue||0}))||1;
+  var nmCol=sm.net_margin_pct>5?"#00ff88":sm.net_margin_pct>=2?"#ffaa00":"#ff3366";
+  var CARD={padding:"16px 20px",borderRadius:12,border:"1px solid #2a3040",backgroundColor:"#1a1f2e",boxShadow:"0 2px 8px rgba(0,0,0,0.3)"};
+  return React.createElement("div",{style:{padding:"20px 0"}},
+    // Year/month selector
+    React.createElement("div",{style:{display:"flex",gap:8,marginBottom:16,alignItems:"center"}},
+      React.createElement("span",{style:{fontSize:12,color:"#94a3b8",fontWeight:700}},"Fiscal Year:"),
+      [2023,2024,2025,2026].map(function(y){return React.createElement("button",{key:y,onClick:function(){setPlYear(y);loadPL(y,plMonth)},style:{padding:"4px 12px",borderRadius:6,border:plYear===y?"1px solid #00d4ff":"1px solid #2a3040",background:plYear===y?"#00d4ff18":"transparent",color:plYear===y?"#00d4ff":"#94a3b8",fontSize:12,fontWeight:700,cursor:"pointer"}},y)}),
+      React.createElement("span",{style:{fontSize:12,color:"#94a3b8",fontWeight:700,marginLeft:12}},"Through:"),
+      React.createElement("select",{value:plMonth,onChange:function(e){var m=parseInt(e.target.value);setPlMonth(m);loadPL(plYear,m)},style:{padding:"4px 8px",borderRadius:6,border:"1px solid #2a3040",background:"#1a1f2e",color:"#e2e8f0",fontSize:12}},
+        ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"].map(function(m,i){return React.createElement("option",{key:i,value:i+1},m)})
+      )
+    ),
+    // Summary bar
+    React.createElement("div",{style:{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:12,marginBottom:20}},
+      [["Revenue",f(sm.total_revenue),"#00d4ff"],["COGS",f(sm.total_cogs),"#ff6b6b"],["Gross Margin",sm.gross_margin_pct+"%",sm.gross_margin_pct>=25?"#00ff88":sm.gross_margin_pct>=20?"#ffaa00":"#ff3366"],["Overhead",f(sm.total_overhead),"#f59e0b"],["Net Income",f(sm.net_income),nmCol]].map(function(item){
+        return React.createElement("div",{key:item[0],style:CARD},
+          React.createElement("div",{style:{fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",letterSpacing:"0.06em",marginBottom:4}},item[0]),
+          React.createElement("div",{style:{fontSize:24,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:item[2]}},item[1])
+        )
+      })
+    ),
+    // Monthly trend bars
+    React.createElement("div",{style:{...CARD,marginBottom:20}},
+      React.createElement("div",{style:{fontSize:13,fontWeight:700,color:"#e2e8f0",marginBottom:12}},"Monthly Revenue & Net Income"),
+      React.createElement("div",{style:{display:"flex",gap:4,alignItems:"flex-end",height:120}},
+        mo.map(function(m){var revH=maxMonthlyRev>0?Math.max(m.revenue/maxMonthlyRev*100,2):2;var netH=m.net>=0?Math.max(m.net/maxMonthlyRev*100,1):0;
+          return React.createElement("div",{key:m.period,style:{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:2}},
+            React.createElement("div",{style:{fontSize:9,color:"#5a6a7a",fontFamily:"'IBM Plex Mono',monospace"}},f(m.revenue)),
+            React.createElement("div",{style:{width:"100%",display:"flex",flexDirection:"column",justifyContent:"flex-end",height:100,gap:1}},
+              React.createElement("div",{style:{height:revH+"%",background:"linear-gradient(180deg,#00d4ff,#0088aa)",borderRadius:"3px 3px 0 0",minHeight:2}}),
+              m.net!==0?React.createElement("div",{style:{height:Math.max(netH,2)+"%",background:m.net>=0?"#00ff88":"#ff3366",borderRadius:"0 0 3px 3px",minHeight:1}}):null
+            ),
+            React.createElement("div",{style:{fontSize:10,color:"#94a3b8",marginTop:2}},m.month)
+          )
+        })
+      )
+    ),
+    // Key Ratios
+    React.createElement("div",{style:{...CARD,marginBottom:20}},
+      React.createElement("div",{style:{fontSize:13,fontWeight:700,color:"#e2e8f0",marginBottom:12}},"Key Ratios"),
+      React.createElement("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(140px,1fr))",gap:10}},
+        [["Gross Margin",rt.gross_margin_pct+"%",rt.gross_margin_pct>=25?"#00ff88":"#ffaa00",25],["Sub/Revenue",rt.sub_revenue_pct+"%",rt.sub_revenue_pct<=30?"#00ff88":"#ff3366",30],["Equipment/Rev",rt.equipment_revenue_pct+"%",rt.equipment_revenue_pct<=5?"#00ff88":"#ffaa00",5],["Material/Rev",rt.material_revenue_pct+"%","#00d4ff",null],["Overhead/Rev",rt.overhead_revenue_pct+"%",rt.overhead_revenue_pct<=20?"#00ff88":"#ffaa00",20],["Net Margin",rt.net_margin_pct+"%",rt.net_margin_pct>=5?"#00ff88":rt.net_margin_pct>=2?"#ffaa00":"#ff3366",5]].map(function(r){
+          return React.createElement("div",{key:r[0],style:{padding:"8px 12px",borderRadius:8,background:"#0d1117",border:"1px solid #2a3040"}},
+            React.createElement("div",{style:{fontSize:10,color:"#5a6a7a",fontWeight:700,textTransform:"uppercase",marginBottom:2}},r[0]),
+            React.createElement("div",{style:{fontSize:18,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:r[2]}},r[1]),
+            r[3]?React.createElement("div",{style:{fontSize:9,color:"#5a6a7a"}},"Target: "+(r[0].includes("Sub")||r[0].includes("Equipment")||r[0].includes("Overhead")?"<":">=")+r[3]+"%"):null
+          )
+        })
+      )
+    ),
+    // COGS Breakdown (expandable)
+    React.createElement("div",{style:{...CARD,marginBottom:20}},
+      React.createElement("div",{style:{fontSize:13,fontWeight:700,color:"#ff6b6b",marginBottom:10}},"Cost of Goods Sold — "+f(plData.cogs?plData.cogs.total:0)),
+      plData.cogs&&plData.cogs.subcategories?Object.entries(plData.cogs.subcategories).filter(function(e){return Math.abs(e[1].total)>0}).sort(function(a,b){return Math.abs(b[1].total)-Math.abs(a[1].total)}).map(function(entry){
+        var key=entry[0],sub=entry[1];var isExp=expandedCat==="cogs_"+key;var pctOfCogs=plData.cogs.total>0?Math.round(sub.total/plData.cogs.total*1000)/10:0;
+        return React.createElement("div",{key:key,style:{borderBottom:"1px solid #1e2535",padding:"6px 0"}},
+          React.createElement("div",{onClick:function(){setExpandedCat(isExp?null:"cogs_"+key)},style:{display:"flex",justifyContent:"space-between",cursor:"pointer",padding:"4px 0"}},
+            React.createElement("span",{style:{fontSize:12,fontWeight:600,color:"#e2e8f0"}},(isExp?"\u25BC ":"\u25B6 ")+sub.label),
+            React.createElement("span",{style:{fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#ff6b6b"}},f(sub.total)+" ("+pctOfCogs+"%)")
+          ),
+          isExp?React.createElement("div",{style:{paddingLeft:16,marginTop:4}},
+            sub.lines.map(function(line){return React.createElement("div",{key:line.account,style:{display:"flex",justifyContent:"space-between",padding:"2px 0",fontSize:11}},
+              React.createElement("span",{style:{color:"#94a3b8"}},line.account+" — "+line.name),
+              React.createElement("span",{style:{color:"#e2e8f0",fontFamily:"'IBM Plex Mono',monospace"}},f(line.amount))
+            )})
+          ):null
+        )
+      }):null
+    ),
+    // Overhead Breakdown (expandable)
+    React.createElement("div",{style:{...CARD,marginBottom:20}},
+      React.createElement("div",{style:{fontSize:13,fontWeight:700,color:"#f59e0b",marginBottom:10}},"General & Administrative — "+f(plData.overhead?plData.overhead.total:0)),
+      plData.overhead&&plData.overhead.subcategories?Object.entries(plData.overhead.subcategories).filter(function(e){return Math.abs(e[1].total)>0}).sort(function(a,b){return Math.abs(b[1].total)-Math.abs(a[1].total)}).map(function(entry){
+        var key=entry[0],sub=entry[1];var isExp=expandedCat==="oh_"+key;var pctOfOH=plData.overhead.total>0?Math.round(sub.total/plData.overhead.total*1000)/10:0;
+        return React.createElement("div",{key:key,style:{borderBottom:"1px solid #1e2535",padding:"6px 0"}},
+          React.createElement("div",{onClick:function(){setExpandedCat(isExp?null:"oh_"+key)},style:{display:"flex",justifyContent:"space-between",cursor:"pointer",padding:"4px 0"}},
+            React.createElement("span",{style:{fontSize:12,fontWeight:600,color:"#e2e8f0"}},(isExp?"\u25BC ":"\u25B6 ")+sub.label),
+            React.createElement("span",{style:{fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#f59e0b"}},f(sub.total)+" ("+pctOfOH+"%)")
+          ),
+          isExp?React.createElement("div",{style:{paddingLeft:16,marginTop:4}},
+            sub.lines.map(function(line){return React.createElement("div",{key:line.account,style:{display:"flex",justifyContent:"space-between",padding:"2px 0",fontSize:11}},
+              React.createElement("span",{style:{color:"#94a3b8"}},line.account+" — "+line.name),
+              React.createElement("span",{style:{color:"#e2e8f0",fontFamily:"'IBM Plex Mono',monospace"}},f(line.amount))
+            )})
+          ):null
+        )
+      }):null
+    ),
+    // Other Income/Expense
+    plData.other&&plData.other.lines&&plData.other.lines.length>0?React.createElement("div",{style:{...CARD,marginBottom:20}},
+      React.createElement("div",{style:{fontSize:13,fontWeight:700,color:"#a855f7",marginBottom:10}},"Other Income/Expense — "+f(plData.other.total)),
+      plData.other.lines.map(function(line){return React.createElement("div",{key:line.account,style:{display:"flex",justifyContent:"space-between",padding:"4px 0",fontSize:12}},
+        React.createElement("span",{style:{color:"#94a3b8"}},line.account+" — "+line.name),
+        React.createElement("span",{style:{color:"#e2e8f0",fontFamily:"'IBM Plex Mono',monospace"}},f(line.amount))
+      )})
+    ):null,
+    // Report meta
+    React.createElement("div",{style:{fontSize:10,color:"#3d4555",textAlign:"right",marginTop:8}},
+      "Generated: "+(plData.meta?plData.meta.generated_at:"")+" | "+((plData.meta?plData.meta.account_count:0)||0)+" accounts"
+    )
+  )
+}
+
 function CEODashboard({apiFetch}){
-  const[data,setData]=useState(null);
-  const[loading,setLoading]=useState(true);
+  const[data,setData]=useState(null);const[loading,setLoading]=useState(true);
+  const[ceoSubTab,setCeoSubTab]=useState("overview");
   useEffect(function(){
     apiFetch("/api/ceo/dashboard").then(function(d){setData(d);setLoading(false)}).catch(function(){setLoading(false)});
   },[]);
@@ -7929,8 +8042,18 @@ function CEODashboard({apiFetch}){
   return React.createElement("div",{style:{padding:"20px 24px 40px"}},
 
     React.createElement("div",{style:{fontSize:24,fontWeight:800,color:"#e2e8f0",marginBottom:4,fontFamily:"'Space Grotesk',sans-serif"}},"CEO Portal"),
-    React.createElement("div",{style:{fontSize:13,color:"#5a6a7a",marginBottom:20}},"Company health at a glance"),
+    React.createElement("div",{style:{fontSize:13,color:"#5a6a7a",marginBottom:12}},"Company health at a glance"),
 
+    // Sub-tabs
+    React.createElement("div",{style:{display:"flex",gap:6,marginBottom:20}},
+      [["overview","Overview"],["pl","P&L Report"]].map(function(t){return React.createElement("button",{key:t[0],onClick:function(){setCeoSubTab(t[0])},style:{padding:"6px 14px",borderRadius:6,border:ceoSubTab===t[0]?"1px solid #00d4ff":"1px solid #2a3040",background:ceoSubTab===t[0]?"#00d4ff18":"transparent",color:ceoSubTab===t[0]?"#00d4ff":"#94a3b8",fontSize:12,fontWeight:700,cursor:"pointer"}},t[1])})
+    ),
+
+    // P&L Report tab
+    ceoSubTab==="pl"?React.createElement(PLDashboard,{apiFetch:apiFetch}):null,
+
+    // Overview tab
+    ceoSubTab!=="pl"?React.createElement(React.Fragment,null,
     // ── SECTION 1: FINANCIAL BIG NUMBERS ──
     React.createElement("div",{style:{fontSize:14,fontWeight:700,color:"#00d4ff",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:10}},"Financial Overview"),
     React.createElement("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(200px,1fr))",gap:12,marginBottom:24}},
@@ -8051,6 +8174,7 @@ function CEODashboard({apiFetch}){
         })
       )
     )
+    ):null
   );
 }
 
@@ -8298,9 +8422,9 @@ function Dashboard(){
 
   // SSE connection for real-time updates
   useEffect(()=>{
-    const token=localStorage.getItem('token');
-    if(!token)return;
-    const es=new EventSource('/api/sse/messages?token='+token);
+    const sseToken=localStorage.getItem('jre_token');
+    if(!sseToken)return;
+    const es=new EventSource('/api/sse/messages?token='+sseToken);
     es.addEventListener('new_message',()=>{loadUnreadCounts()});
     es.addEventListener('read_receipt',()=>{loadUnreadCounts()});
     es.addEventListener('meeting_status',()=>{});

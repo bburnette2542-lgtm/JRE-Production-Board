@@ -1,0 +1,294 @@
+const express = require('express');
+const router = express.Router();
+
+const MONTH_LABELS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+
+// ── P&L Structure: maps GL account numbers to categories/subcategories ──
+const PL_STRUCTURE = {
+  revenue: {
+    label: 'Revenue',
+    accounts: { '4000':'Contract Revenue', '4001':'Over/Under Billings', '4005':'Interest Income' }
+  },
+  cogs: {
+    label: 'Cost of Goods Sold',
+    subcategories: {
+      materials:     { label: 'Materials & Purchases', accounts: ['5400','5475','5455','5457','5460'] },
+      labor:         { label: 'Field Labor',           accounts: ['5300','5300.1','5300.2','5300.3','5300.4','5300.5','5300.6','5301.1'] },
+      subcontractor: { label: 'Subcontractor',         accounts: ['5500'] },
+      equipment:     { label: 'Equipment',             accounts: ['5200','5200.1','5200.2'] },
+      vehicle:       { label: 'Vehicle Costs',         accounts: ['5600.2','5600.3','5600.4','5600.5'] },
+      other_direct:  { label: 'Other Direct Costs',    accounts: ['5450'] },
+    }
+  },
+  overhead: {
+    label: 'General & Administrative',
+    subcategories: {
+      salaries:         { label: 'Salaries & Wages',         accounts: ['6900','6901','6905','6910','6915','6920','6925','6930','6935','6950','6100'] },
+      benefits:         { label: 'Employee Benefits',        accounts: ['6300','6300.1','6300.2','6300.3','6690'] },
+      insurance:        { label: 'Insurance',                accounts: ['6400','6405','6410','6415','6420'] },
+      occupancy:        { label: 'Rent & Occupancy',         accounts: ['6850','6658','6659','6653','6655','6660','6975','6645'] },
+      office:           { label: 'Office & Technology',      accounts: ['6610','6615','6620','6625','6650','6651','6652','6654'] },
+      professional:     { label: 'Professional Fees',        accounts: ['6825','6825.1','6825.2','6825.3'] },
+      marketing:        { label: 'Marketing & Entertainment',accounts: ['6500','6500.1','6525','6530','6531','6535'] },
+      vehicle_overhead: { label: 'Vehicle (Overhead)',       accounts: ['6976','6977','6985'] },
+      taxes:            { label: 'Taxes & Licenses',         accounts: ['6955','6960','6970','6980'] },
+      banking:          { label: 'Banking & Processing',     accounts: ['2202','6005','6010','6050','6060'] },
+      depreciation:     { label: 'Depreciation & Amortization', accounts: ['6200','6000'] },
+      other_overhead:   { label: 'Other G&A',               accounts: ['6125','6250','6025','6656','6657','6800','6875','6990'] },
+    }
+  },
+  other: {
+    label: 'Other Income/Expense',
+    accounts: { '7000':'Miscellaneous Income', '7050':'Gain/Loss on Asset Disposal', '8000':'Interest Expense', '8050':'Penalties' }
+  }
+};
+
+// Build reverse lookup: account_number → { section, subcategory }
+const ACCOUNT_MAP = {};
+// Revenue
+for (const acct of Object.keys(PL_STRUCTURE.revenue.accounts)) {
+  ACCOUNT_MAP[acct] = { section: 'revenue', sub: null, name: PL_STRUCTURE.revenue.accounts[acct] };
+}
+// COGS
+for (const [subKey, subDef] of Object.entries(PL_STRUCTURE.cogs.subcategories)) {
+  for (const acct of subDef.accounts) {
+    ACCOUNT_MAP[acct] = { section: 'cogs', sub: subKey, name: null };
+  }
+}
+// Overhead
+for (const [subKey, subDef] of Object.entries(PL_STRUCTURE.overhead.subcategories)) {
+  for (const acct of subDef.accounts) {
+    ACCOUNT_MAP[acct] = { section: 'overhead', sub: subKey, name: null };
+  }
+}
+// Other
+for (const acct of Object.keys(PL_STRUCTURE.other.accounts)) {
+  ACCOUNT_MAP[acct] = { section: 'other', sub: null, name: PL_STRUCTURE.other.accounts[acct] };
+}
+
+module.exports = function ({ safeError, requireAuth, getPlexxis }) {
+
+  router.get('/api/pl-report', requireAuth, async (req, res) => {
+    const p = getPlexxis();
+    if (!p) return res.status(503).json({ error: 'Plexxis integration not configured' });
+    if (!['admin', 'office'].includes(req.user.role)) return res.status(403).json({ error: 'Admin access required' });
+
+    const now = new Date();
+    const requestedYear = parseInt(req.query.year) || now.getFullYear() - 1;
+    const requestedMonth = parseInt(req.query.month) || 12;
+
+    try {
+      const balances = await p.getGLBalanceByFiscalPeriod();
+      const glAccounts = await p.getGLAccounts();
+
+      // Build account name lookup
+      const accountNames = {};
+      for (const a of glAccounts) {
+        const num = String(a.account_number || a.gl_account || '');
+        accountNames[num] = a.account_description || a.description || a.account_name || num;
+      }
+
+      // Filter to P&L accounts for the requested year
+      const plRows = balances.filter(function (r) {
+        if (!r.is_profit_loss_account) return false; // truthy check handles 1, "1", true
+        const fy = r.fiscal_year || r.year;
+        return fy == requestedYear; // loose equality handles string/number
+      });
+
+      // Group by account_number → period → PERIOD_DEBIT_BALANCE
+      const byAccount = {};
+      for (const r of plRows) {
+        const acct = String(r.account_number || r.gl_account || '');
+        const period = r.fiscal_period || r.period;
+        if (!acct) continue;
+
+        if (!byAccount[acct]) {
+          byAccount[acct] = { monthly: {}, total: 0, name: accountNames[acct] || acct };
+        }
+
+        const amt = r.period_debit_balance || r.PERIOD_DEBIT_BALANCE || 0;
+
+        // Period 13 = year-end adjustments — add to total but not monthly
+        if (period === 13 || period === '13') {
+          byAccount[acct].total += amt;
+          continue;
+        }
+
+        const p_num = parseInt(period);
+        if (p_num < 1 || p_num > 12 || p_num > requestedMonth) continue;
+
+        byAccount[acct].monthly[p_num] = (byAccount[acct].monthly[p_num] || 0) + amt;
+        byAccount[acct].total += amt;
+      }
+
+      // Build structured response
+      const revenue = { total: 0, lines: [] };
+      const cogs = { total: 0, subcategories: {} };
+      const overhead = { total: 0, subcategories: {} };
+      const other = { total: 0, lines: [] };
+
+      // Init COGS subcategories
+      for (const [key, def] of Object.entries(PL_STRUCTURE.cogs.subcategories)) {
+        cogs.subcategories[key] = { label: def.label, total: 0, lines: [] };
+      }
+      // Init overhead subcategories
+      for (const [key, def] of Object.entries(PL_STRUCTURE.overhead.subcategories)) {
+        overhead.subcategories[key] = { label: def.label, total: 0, lines: [] };
+      }
+
+      let accountCount = 0;
+
+      for (const [acct, data] of Object.entries(byAccount)) {
+        if (Math.abs(data.total) < 0.01) continue;
+        accountCount++;
+
+        const monthlyArr = [];
+        for (let m = 1; m <= 12; m++) {
+          monthlyArr.push(data.monthly[m] || 0);
+        }
+
+        const mapping = ACCOUNT_MAP[acct];
+        const line = { account: acct, name: data.name, amount: data.total, monthly: monthlyArr };
+
+        if (!mapping) {
+          // Unmapped account — classify by account number range
+          const numPrefix = parseFloat(acct);
+          if (numPrefix >= 4000 && numPrefix < 5000) {
+            revenue.total += data.total;
+            revenue.lines.push(line);
+          } else if (numPrefix >= 5000 && numPrefix < 6000) {
+            cogs.total += data.total;
+            if (!cogs.subcategories.other_direct) cogs.subcategories.other_direct = { label: 'Other Direct Costs', total: 0, lines: [] };
+            cogs.subcategories.other_direct.total += data.total;
+            cogs.subcategories.other_direct.lines.push(line);
+          } else if (numPrefix >= 6000 && numPrefix < 7000) {
+            overhead.total += data.total;
+            if (!overhead.subcategories.other_overhead) overhead.subcategories.other_overhead = { label: 'Other G&A', total: 0, lines: [] };
+            overhead.subcategories.other_overhead.total += data.total;
+            overhead.subcategories.other_overhead.lines.push(line);
+          } else {
+            other.total += data.total;
+            other.lines.push(line);
+          }
+          continue;
+        }
+
+        if (mapping.section === 'revenue') {
+          revenue.total += data.total;
+          revenue.lines.push(line);
+        } else if (mapping.section === 'cogs') {
+          cogs.total += data.total;
+          cogs.subcategories[mapping.sub].total += data.total;
+          cogs.subcategories[mapping.sub].lines.push(line);
+        } else if (mapping.section === 'overhead') {
+          overhead.total += data.total;
+          overhead.subcategories[mapping.sub].total += data.total;
+          overhead.subcategories[mapping.sub].lines.push(line);
+        } else {
+          other.total += data.total;
+          other.lines.push(line);
+        }
+      }
+
+      // Revenue is negative (credits) — flip sign for display
+      const displayRevenue = Math.abs(revenue.total);
+      const displayCogs = cogs.total;
+      const grossProfit = displayRevenue - displayCogs;
+      const grossMarginPct = displayRevenue > 0 ? Math.round(grossProfit / displayRevenue * 1000) / 10 : 0;
+      const operatingIncome = grossProfit - overhead.total;
+      const otherNet = -other.total; // Other income is negative (credit), expense is positive
+      const netIncome = operatingIncome + otherNet;
+      const netMarginPct = displayRevenue > 0 ? Math.round(netIncome / displayRevenue * 1000) / 10 : 0;
+
+      // Build monthly trend
+      const monthly = [];
+      for (let m = 1; m <= 12; m++) {
+        let mRevenue = 0, mCogs = 0, mOverhead = 0, mOther = 0;
+        for (const line of revenue.lines) mRevenue += Math.abs(line.monthly[m - 1] || 0);
+        for (const sub of Object.values(cogs.subcategories)) {
+          for (const line of sub.lines) mCogs += (line.monthly[m - 1] || 0);
+        }
+        for (const sub of Object.values(overhead.subcategories)) {
+          for (const line of sub.lines) mOverhead += (line.monthly[m - 1] || 0);
+        }
+        for (const line of other.lines) mOther += (line.monthly[m - 1] || 0);
+        const mGross = mRevenue - mCogs;
+        const mNet = mGross - mOverhead - mOther;
+        monthly.push({
+          period: m, month: MONTH_LABELS[m - 1],
+          revenue: Math.round(mRevenue), cogs: Math.round(mCogs),
+          gross_profit: Math.round(mGross), overhead: Math.round(mOverhead),
+          net: Math.round(mNet)
+        });
+      }
+
+      // Key ratios
+      const ratios = {
+        gross_margin_pct: grossMarginPct,
+        sub_revenue_pct: displayRevenue > 0 ? Math.round((cogs.subcategories.subcontractor ? cogs.subcategories.subcontractor.total : 0) / displayRevenue * 1000) / 10 : 0,
+        equipment_revenue_pct: displayRevenue > 0 ? Math.round((cogs.subcategories.equipment ? cogs.subcategories.equipment.total : 0) / displayRevenue * 1000) / 10 : 0,
+        material_revenue_pct: displayRevenue > 0 ? Math.round((cogs.subcategories.materials ? cogs.subcategories.materials.total : 0) / displayRevenue * 1000) / 10 : 0,
+        overhead_revenue_pct: displayRevenue > 0 ? Math.round(overhead.total / displayRevenue * 1000) / 10 : 0,
+        net_margin_pct: netMarginPct,
+      };
+
+      // Sort lines by absolute amount descending within each group
+      revenue.lines.sort(function (a, b) { return Math.abs(b.amount) - Math.abs(a.amount); });
+      for (const sub of Object.values(cogs.subcategories)) sub.lines.sort(function (a, b) { return Math.abs(b.amount) - Math.abs(a.amount); });
+      for (const sub of Object.values(overhead.subcategories)) sub.lines.sort(function (a, b) { return Math.abs(b.amount) - Math.abs(a.amount); });
+      other.lines.sort(function (a, b) { return Math.abs(b.amount) - Math.abs(a.amount); });
+
+      // Flip revenue line amounts for display (negative → positive for income)
+      for (const line of revenue.lines) {
+        line.amount = Math.abs(line.amount);
+        // Check if this is an offset account (Over/Under Billings)
+        if (line.account === '4001') line.amount = -Math.abs(line.amount);
+        line.monthly = line.monthly.map(function (v) { return line.account === '4001' ? v : Math.abs(v); });
+      }
+
+      console.log('[P&L] Report generated: year=' + requestedYear + ' through period ' + requestedMonth + ' — ' + accountCount + ' accounts, revenue=$' + Math.round(displayRevenue / 1000) + 'K');
+
+      res.json({
+        meta: {
+          fiscal_year: requestedYear,
+          through_period: requestedMonth,
+          generated_at: new Date().toISOString(),
+          account_count: accountCount,
+        },
+        summary: {
+          total_revenue: Math.round(displayRevenue * 100) / 100,
+          total_cogs: Math.round(displayCogs * 100) / 100,
+          gross_profit: Math.round(grossProfit * 100) / 100,
+          gross_margin_pct: grossMarginPct,
+          total_overhead: Math.round(overhead.total * 100) / 100,
+          operating_income: Math.round(operatingIncome * 100) / 100,
+          other_net: Math.round(otherNet * 100) / 100,
+          net_income: Math.round(netIncome * 100) / 100,
+          net_margin_pct: netMarginPct,
+        },
+        ratios: ratios,
+        monthly: monthly,
+        revenue: { total: Math.round(displayRevenue * 100) / 100, lines: revenue.lines },
+        cogs: {
+          total: Math.round(displayCogs * 100) / 100,
+          subcategories: Object.fromEntries(Object.entries(cogs.subcategories).map(function ([k, v]) {
+            return [k, { label: v.label, total: Math.round(v.total * 100) / 100, lines: v.lines }];
+          }))
+        },
+        overhead: {
+          total: Math.round(overhead.total * 100) / 100,
+          subcategories: Object.fromEntries(Object.entries(overhead.subcategories).map(function ([k, v]) {
+            return [k, { label: v.label, total: Math.round(v.total * 100) / 100, lines: v.lines }];
+          }))
+        },
+        other: { total: Math.round(otherNet * 100) / 100, lines: other.lines },
+      });
+
+    } catch (err) {
+      console.error('[P&L] Report error:', err.message);
+      res.status(500).json({ error: 'P&L report generation failed: ' + safeError(err) });
+    }
+  });
+
+  return router;
+};
