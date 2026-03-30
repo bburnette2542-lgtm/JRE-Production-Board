@@ -8060,8 +8060,8 @@ function CEODashboard({apiFetch}){
     // Financial Intelligence sub-tabs (consolidated from standalone Financials tab)
     ["fi","jobs","history","chat"].indexOf(ceoSubTab)>=0?React.createElement(FinancialIntelView,{apiFetch:apiFetch,user:user,defaultSubTab:ceoSubTab==="fi"?"overview":ceoSubTab}):null,
 
-    // Overview tab
-    ceoSubTab!=="pl"?React.createElement(React.Fragment,null,
+    // Overview tab (only when "overview" is selected)
+    ceoSubTab==="overview"?React.createElement(React.Fragment,null,
     // ── SECTION 1: FINANCIAL BIG NUMBERS ──
     React.createElement("div",{style:{fontSize:14,fontWeight:700,color:"#00d4ff",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:10}},"Financial Overview"),
     React.createElement("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(200px,1fr))",gap:12,marginBottom:24}},
