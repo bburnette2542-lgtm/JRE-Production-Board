@@ -7912,7 +7912,6 @@ function PLDashboard({apiFetch}){
   const[plData,setPlData]=useState(null);const[plLoading,setPlLoading]=useState(true);
   const[plYear,setPlYear]=useState(new Date().getFullYear()-1);const[plMonth,setPlMonth]=useState(function(){var y=new Date().getFullYear()-1;return y>=new Date().getFullYear()?new Date().getMonth()+1:12}());
   const[expandedCat,setExpandedCat]=useState(null);
-  const[testResult,setTestResult]=useState(null);const[testLoading,setTestLoading]=useState(false);
   var loadPL=function(y,m){setPlLoading(true);apiFetch("/api/pl-report?year="+y+"&month="+m).then(function(d){setPlData(d);setPlLoading(false)}).catch(function(){setPlLoading(false)})};
   useEffect(function(){loadPL(plYear,plMonth)},[]);
   var f=function(v){if(v==null)return"$0";var a=Math.abs(v);var s=a>=1000000?"$"+(a/1000000).toFixed(1)+"M":a>=1000?"$"+Math.round(a/1000)+"K":"$"+Math.round(a);return v<0?"-"+s:s};
@@ -8019,38 +8018,7 @@ function PLDashboard({apiFetch}){
     // Report meta
     React.createElement("div",{style:{fontSize:10,color:"#3d4555",textAlign:"right",marginTop:8}},
       "Generated: "+(plData.meta?plData.meta.generated_at:"")+" | "+((plData.meta?plData.meta.account_count:0)||0)+" accounts"
-    ),
-    // Debug info (temporary)
-    plData.meta&&plData.meta._debug?React.createElement("div",{style:{marginTop:12,padding:12,borderRadius:8,background:"#0d1117",border:"1px solid #2a3040",fontSize:11,fontFamily:"'IBM Plex Mono',monospace",color:"#5a6a7a",whiteSpace:"pre-wrap",maxHeight:300,overflow:"auto"}},
-      "DEBUG — Balance rows: "+(plData.meta._debug.total_balance_rows||0)+
-      " | GL accounts: "+(plData.meta._debug.total_gl_accounts||0)+
-      " | P&L flagged: "+(plData.meta._debug.pl_flagged_count||0)+
-      " | Year match: "+(plData.meta._debug.year_match_count||0)+
-      " | P&L rows used: "+(plData.meta._debug.pl_rows_used||0)+
-      " | Unique accounts: "+(plData.meta._debug.unique_accounts_with_balance||0)+
-      " | Mapped: "+(plData.meta._debug.mapped_count||0)+
-      "\n\nUnmapped accounts: "+JSON.stringify(plData.meta._debug.unmapped_accounts||[])+
-      "\n\nAccount totals:\n"+JSON.stringify(plData.meta._debug.account_totals||{},null,2)
-    ):null,
-    // Test GL Account Balances button
-    React.createElement("div",{style:{marginTop:12,display:"flex",gap:8,alignItems:"center"}},
-      React.createElement("button",{onClick:function(){setTestLoading(true);setTestResult(null);apiFetch("/api/pl-report/test-balances").then(function(d){setTestResult(d);setTestLoading(false)}).catch(function(e){setTestResult({error:e.message});setTestLoading(false)})},disabled:testLoading,style:{padding:"6px 14px",borderRadius:6,border:"1px solid #f59e0b",background:"#f59e0b18",color:"#f59e0b",fontSize:12,fontWeight:700,cursor:"pointer"}},testLoading?"Testing...":"Test /gl_account_balances"),
-      React.createElement("span",{style:{fontSize:10,color:"#5a6a7a"}},"Probes alternate Plexxis endpoint for live 2026 data")
-    ),
-    testResult?React.createElement("div",{style:{marginTop:8,padding:12,borderRadius:8,background:"#0d1117",border:"1px solid #f59e0b33",fontSize:11,fontFamily:"'IBM Plex Mono',monospace",color:"#f59e0b",whiteSpace:"pre-wrap",maxHeight:400,overflow:"auto"}},
-      testResult.error?"ERROR: "+testResult.error:
-      "ENDPOINT: "+testResult.endpoint+
-      "\nTotal rows: "+testResult.total_rows+
-      " | P&L rows: "+testResult.pl_rows+
-      " | Account 4000 rows: "+testResult.account_4000_rows+
-      "\n\nAccount 4000 — debit_balance sum: "+testResult.account_4000_sum_debit+
-      "\nAccount 4000 — debit_balance_c sum: "+testResult.account_4000_sum_debit_c+
-      "\n\n2026 rows: "+testResult.rows_2026+
-      "\n\nFields: "+JSON.stringify(testResult.fields)+
-      "\n\nSample 4000 rows:\n"+JSON.stringify(testResult.sample_4000,null,2)+
-      "\n\nSample 2026 rows:\n"+JSON.stringify(testResult.sample_2026,null,2)+
-      "\n\n2026 Account Summaries:\n"+JSON.stringify(testResult.accounts_2026_summary,null,2)
-    ):null
+    )
   )
 }
 
