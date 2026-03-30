@@ -339,51 +339,35 @@ module.exports = function ({ safeError, requireAuth, getPlexxis }) {
       return res.json(HISTORICAL_PL[requestedYear]);
     }
 
-    // Live data for 2026+ from Plexxis /gl_account_balances
-    // This endpoint returns transaction-level data with real debit_balance values,
-    // transaction_date for date filtering, and account_type for classification.
+    // Live data for 2026+ from Plexxis /gl_balance_by_fiscal_period
+    // CRITICAL: Must pass q filter (fiscal_year + is_profit_loss_account) —
+    // the unfiltered bulk fetch strips period_debit_balance values.
     try {
-      console.log('[P&L] Fetching live data from /gl_account_balances for ' + requestedYear + ' through period ' + requestedMonth);
-      const allRows = await p.getGLAccountBalances();
+      console.log('[P&L] Fetching live data from /gl_balance_by_fiscal_period with fiscal_year=' + requestedYear);
+      const plRows = await p.getGLBalanceByFiscalYear(requestedYear);
+      console.log('[P&L] Got ' + plRows.length + ' P&L rows for fiscal year ' + requestedYear);
 
-      // Build date range for filtering
-      const yearStr = String(requestedYear);
-      const lastDay = new Date(requestedYear, requestedMonth, 0); // last day of requested month
-      const endDate = yearStr + '-' + String(requestedMonth).padStart(2, '0') + '-' + String(lastDay.getDate()).padStart(2, '0');
-
-      // Filter to P&L accounts within the requested year/month range
-      const plRows = allRows.filter(function (r) {
-        if (!r.is_profit_loss_account) return false;
-        var td = r.transaction_date || '';
-        if (typeof td === 'string') td = td.substring(0, 10); // '2026-03-31T00:00:00Z' → '2026-03-31'
-        return td >= yearStr + '-01-01' && td <= endDate;
-      });
-
-      console.log('[P&L] Filtered: ' + plRows.length + ' P&L rows from ' + allRows.length + ' total (date range: ' + yearStr + '-01-01 to ' + endDate + ')');
-
-      // Group by account_number, deriving month from transaction_date
+      // Group by account_number → period, summing period_debit_balance_c
       const byAccount = {};
       for (const r of plRows) {
         const acct = String(r.account_number || '');
+        const period = r.fiscal_period || 0;
         if (!acct) continue;
+        // Skip period 13 (year-end retained earnings adjustment)
+        if (period === 13 || period === '13') continue;
+        const p_num = parseInt(period);
+        if (p_num < 1 || p_num > 12 || p_num > requestedMonth) continue;
 
         if (!byAccount[acct]) {
           byAccount[acct] = { monthly: {}, total: 0, name: r.account_name || acct, type: r.account_type || '' };
         }
 
-        // Use debit_balance_c first, then debit_balance
-        var amt = r.debit_balance_c;
-        if (amt == null) amt = r.debit_balance;
+        // period_debit_balance_c = activity for that specific month
+        var amt = r.period_debit_balance_c;
+        if (amt == null) amt = r.period_debit_balance;
         if (amt == null) amt = 0;
 
-        // Extract month from transaction_date
-        var td = r.transaction_date || '';
-        if (typeof td === 'string') td = td.substring(0, 10);
-        var month = parseInt(td.substring(5, 7)) || 0;
-
-        if (month >= 1 && month <= 12) {
-          byAccount[acct].monthly[month] = (byAccount[acct].monthly[month] || 0) + amt;
-        }
+        byAccount[acct].monthly[p_num] = (byAccount[acct].monthly[p_num] || 0) + amt;
         byAccount[acct].total += amt;
       }
 
@@ -435,16 +419,16 @@ module.exports = function ({ safeError, requireAuth, getPlexxis }) {
         }
       }
 
-      // In /gl_account_balances, ALL amounts are negative (debit entries as credits)
-      // Revenue: negative (credits) → flip to positive
-      // COGS/Expenses: also negative → flip to positive for display
-      const displayRevenue = Math.abs(revenue.total);
-      const displayCogs = Math.abs(cogs.total);
+      // In /gl_balance_by_fiscal_period:
+      // Revenue = negative (credits), COGS/Expenses = positive (debits)
+      // Other Income = negative, Other Expense = positive
+      const displayRevenue = Math.abs(revenue.total);  // flip negative → positive
+      const displayCogs = cogs.total;                   // already positive
       const grossProfit = displayRevenue - displayCogs;
       const grossMarginPct = displayRevenue > 0 ? Math.round(grossProfit / displayRevenue * 1000) / 10 : 0;
-      const displayOverhead = Math.abs(overhead.total);
+      const displayOverhead = overhead.total;            // already positive
       const operatingIncome = grossProfit - displayOverhead;
-      const otherNet = Math.abs(other.total);
+      const otherNet = -other.total;                     // flip: negative income → positive, positive expense → negative
       const netIncome = operatingIncome + otherNet;
       const netMarginPct = displayRevenue > 0 ? Math.round(netIncome / displayRevenue * 1000) / 10 : 0;
 
@@ -454,21 +438,21 @@ module.exports = function ({ safeError, requireAuth, getPlexxis }) {
         let mRevenue = 0, mCogs = 0, mOverhead = 0, mOther = 0;
         for (const line of revenue.lines) mRevenue += Math.abs(line.monthly[m - 1] || 0);
         for (const sub of Object.values(cogs.subcategories)) {
-          for (const line of sub.lines) mCogs += Math.abs(line.monthly[m - 1] || 0);
+          for (const line of sub.lines) mCogs += (line.monthly[m - 1] || 0);
         }
         for (const sub of Object.values(overhead.subcategories)) {
-          for (const line of sub.lines) mOverhead += Math.abs(line.monthly[m - 1] || 0);
+          for (const line of sub.lines) mOverhead += (line.monthly[m - 1] || 0);
         }
-        for (const line of other.lines) mOther += Math.abs(line.monthly[m - 1] || 0);
+        for (const line of other.lines) mOther += (line.monthly[m - 1] || 0);
         monthly.push({ period: m, month: MONTH_LABELS[m - 1], revenue: Math.round(mRevenue), cogs: Math.round(mCogs), gross_profit: Math.round(mRevenue - mCogs), overhead: Math.round(mOverhead), net: Math.round(mRevenue - mCogs - mOverhead - mOther) });
       }
 
       // Key ratios
       const ratios = {
         gross_margin_pct: grossMarginPct,
-        sub_revenue_pct: displayRevenue > 0 ? Math.round(Math.abs(cogs.subcategories.subcontractor ? cogs.subcategories.subcontractor.total : 0) / displayRevenue * 1000) / 10 : 0,
-        equipment_revenue_pct: displayRevenue > 0 ? Math.round(Math.abs(cogs.subcategories.equipment ? cogs.subcategories.equipment.total : 0) / displayRevenue * 1000) / 10 : 0,
-        material_revenue_pct: displayRevenue > 0 ? Math.round(Math.abs(cogs.subcategories.materials ? cogs.subcategories.materials.total : 0) / displayRevenue * 1000) / 10 : 0,
+        sub_revenue_pct: displayRevenue > 0 ? Math.round((cogs.subcategories.subcontractor ? cogs.subcategories.subcontractor.total : 0) / displayRevenue * 1000) / 10 : 0,
+        equipment_revenue_pct: displayRevenue > 0 ? Math.round((cogs.subcategories.equipment ? cogs.subcategories.equipment.total : 0) / displayRevenue * 1000) / 10 : 0,
+        material_revenue_pct: displayRevenue > 0 ? Math.round((cogs.subcategories.materials ? cogs.subcategories.materials.total : 0) / displayRevenue * 1000) / 10 : 0,
         overhead_revenue_pct: displayRevenue > 0 ? Math.round(displayOverhead / displayRevenue * 1000) / 10 : 0,
         net_margin_pct: netMarginPct,
       };
@@ -478,40 +462,24 @@ module.exports = function ({ safeError, requireAuth, getPlexxis }) {
       for (const sub of Object.values(cogs.subcategories)) sub.lines.sort(function (a, b) { return Math.abs(b.amount) - Math.abs(a.amount); });
       for (const sub of Object.values(overhead.subcategories)) sub.lines.sort(function (a, b) { return Math.abs(b.amount) - Math.abs(a.amount); });
 
-      // Flip ALL line amounts to positive for display (everything is negative in this endpoint)
+      // Revenue lines: flip negative → positive (except Over/Under Billings keeps sign)
       for (const line of revenue.lines) {
-        var origAmount = line.amount;
         line.amount = Math.abs(line.amount);
-        if (line.account === '4001') line.amount = origAmount; // Over/Under keeps sign
+        if (line.account === '4001') line.amount = -Math.abs(line.amount); // Over/Under shown as offset
         line.monthly = line.monthly.map(function (v) { return line.account === '4001' ? v : Math.abs(v); });
       }
-      for (const sub of Object.values(cogs.subcategories)) {
-        for (const line of sub.lines) {
-          line.amount = Math.abs(line.amount);
-          line.monthly = line.monthly.map(function (v) { return Math.abs(v); });
-        }
-      }
-      for (const sub of Object.values(overhead.subcategories)) {
-        for (const line of sub.lines) {
-          line.amount = Math.abs(line.amount);
-          line.monthly = line.monthly.map(function (v) { return Math.abs(v); });
-        }
-      }
-      for (const line of other.lines) {
-        line.amount = Math.abs(line.amount);
-        line.monthly = line.monthly.map(function (v) { return Math.abs(v); });
-      }
+      // COGS and overhead lines are already positive — no flip needed
 
       console.log('[P&L] Live report: ' + accountCount + ' accounts, revenue=$' + Math.round(displayRevenue / 1000) + 'K, COGS=$' + Math.round(displayCogs / 1000) + 'K, net=$' + Math.round(netIncome / 1000) + 'K');
 
       res.json({
         meta: { fiscal_year: requestedYear, through_period: requestedMonth, generated_at: new Date().toISOString(), account_count: accountCount, source: 'plexxis_live', total_transactions: plRows.length },
-        summary: { total_revenue: Math.round(displayRevenue), total_cogs: Math.round(displayCogs), gross_profit: Math.round(grossProfit), gross_margin_pct: grossMarginPct, total_overhead: Math.round(displayOverhead), operating_income: Math.round(operatingIncome), other_net: Math.round(otherNet), net_income: Math.round(netIncome), net_margin_pct: netMarginPct },
+        summary: { total_revenue: Math.round(displayRevenue), total_cogs: Math.round(displayCogs), gross_profit: Math.round(grossProfit), gross_margin_pct: grossMarginPct, total_overhead: Math.round(displayOverhead), operating_income: Math.round(operatingIncome), other_net: Math.round(otherNet), net_income: Math.round(netIncome), net_margin_pct: netMarginPct, source: 'plexxis_gl_balance_by_fiscal_period' },
         ratios: ratios,
         monthly: monthly,
         revenue: { total: Math.round(displayRevenue), lines: revenue.lines },
-        cogs: { total: Math.round(displayCogs), subcategories: Object.fromEntries(Object.entries(cogs.subcategories).map(function ([k, v]) { return [k, { label: v.label, total: Math.round(Math.abs(v.total)), lines: v.lines }]; })) },
-        overhead: { total: Math.round(displayOverhead), subcategories: Object.fromEntries(Object.entries(overhead.subcategories).map(function ([k, v]) { return [k, { label: v.label, total: Math.round(Math.abs(v.total)), lines: v.lines }]; })) },
+        cogs: { total: Math.round(displayCogs), subcategories: Object.fromEntries(Object.entries(cogs.subcategories).map(function ([k, v]) { return [k, { label: v.label, total: Math.round(v.total), lines: v.lines }]; })) },
+        overhead: { total: Math.round(displayOverhead), subcategories: Object.fromEntries(Object.entries(overhead.subcategories).map(function ([k, v]) { return [k, { label: v.label, total: Math.round(v.total), lines: v.lines }]; })) },
         other: { total: Math.round(otherNet), lines: other.lines },
       });
 
