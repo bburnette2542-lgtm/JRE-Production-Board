@@ -215,6 +215,62 @@ for (const acct of Object.keys(PL_STRUCTURE.other.accounts)) {
 
 module.exports = function ({ safeError, requireAuth, getPlexxis }) {
 
+  // ── Test endpoint: probe /gl_account_balances for live 2026 data ──
+  router.get('/api/pl-report/test-balances', requireAuth, async (req, res) => {
+    const p = getPlexxis();
+    if (!p) return res.status(503).json({ error: 'Plexxis not configured' });
+    if (!['admin', 'office'].includes(req.user.role)) return res.status(403).json({ error: 'Admin access required' });
+    try {
+      console.log('[P&L TEST] Fetching /gl_account_balances...');
+      const allRows = await p.getGLAccountBalances();
+      console.log('[P&L TEST] Got ' + allRows.length + ' rows');
+
+      // Filter to P&L accounts only
+      const plRows = allRows.filter(r => r.is_profit_loss_account);
+      // Find account 4000 rows (revenue)
+      const rev4000 = allRows.filter(r => String(r.account_number) === '4000');
+      // Find 2026 rows (by transaction_date)
+      const rows2026 = allRows.filter(r => {
+        const td = r.transaction_date || '';
+        return td.startsWith('2026');
+      });
+
+      // Sum debit_balance_c for account 4000
+      let sum4000 = 0, sum4000_c = 0;
+      for (const r of rev4000) {
+        sum4000 += r.debit_balance || 0;
+        sum4000_c += r.debit_balance_c || 0;
+      }
+
+      // Unique account numbers in 2026 data
+      const accts2026 = {};
+      for (const r of rows2026) {
+        const an = String(r.account_number);
+        if (!accts2026[an]) accts2026[an] = { name: r.account_name, type: r.account_type, count: 0, sum_debit: 0, sum_debit_c: 0 };
+        accts2026[an].count++;
+        accts2026[an].sum_debit += r.debit_balance || 0;
+        accts2026[an].sum_debit_c += r.debit_balance_c || 0;
+      }
+
+      res.json({
+        endpoint: '/gl_account_balances',
+        total_rows: allRows.length,
+        pl_rows: plRows.length,
+        account_4000_rows: rev4000.length,
+        account_4000_sum_debit: Math.round(sum4000 * 100) / 100,
+        account_4000_sum_debit_c: Math.round(sum4000_c * 100) / 100,
+        rows_2026: rows2026.length,
+        fields: allRows.length > 0 ? Object.keys(allRows[0]) : [],
+        sample_4000: rev4000.slice(0, 3),
+        sample_2026: rows2026.slice(0, 3),
+        accounts_2026_summary: accts2026,
+      });
+    } catch (err) {
+      console.error('[P&L TEST] Error:', err.message);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   // Diagnostic endpoint — shows raw field names from Plexxis GL data
   router.get('/api/pl-report/debug', requireAuth, async (req, res) => {
     const p = getPlexxis();
