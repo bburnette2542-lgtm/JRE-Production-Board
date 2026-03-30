@@ -486,7 +486,11 @@ async function buildReport(plexxis, options) {
         gm_pct: mrev > 0 ? Math.round(mgp / mrev * 1000) / 10 : 0,
       });
     }
-    console.log('[FI] Monthly GL breakdown: ' + monthlyRevBreakdown.length + ' months');
+    // Filter out months with no actual data (future months showing $0)
+    monthlyRevBreakdown = monthlyRevBreakdown.filter(function(m) {
+      return m.revenue > 0 || m.cogs > 0;
+    });
+    console.log('[FI] Monthly GL breakdown: ' + monthlyRevBreakdown.length + ' months with data');
   }
 
   // Calculate aggregate metrics

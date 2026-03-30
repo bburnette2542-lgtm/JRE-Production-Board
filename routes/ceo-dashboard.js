@@ -162,6 +162,7 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
           for (const p of periods) {
             const rev = byPeriod[p].revenue;
             const cost = byPeriod[p].cogs;
+            if (Math.round(rev) === 0 && Math.round(cost) === 0) continue; // Skip empty months
             const gp = rev - cost;
             const mpct = rev > 0 ? Math.round(gp / rev * 1000) / 10 : 0;
             marginTrend.push({
