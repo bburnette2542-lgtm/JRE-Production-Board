@@ -8018,7 +8018,20 @@ function PLDashboard({apiFetch}){
     // Report meta
     React.createElement("div",{style:{fontSize:10,color:"#3d4555",textAlign:"right",marginTop:8}},
       "Generated: "+(plData.meta?plData.meta.generated_at:"")+" | "+((plData.meta?plData.meta.account_count:0)||0)+" accounts"
-    )
+    ),
+    // Debug info (temporary)
+    plData.meta&&plData.meta._debug?React.createElement("div",{style:{marginTop:12,padding:12,borderRadius:8,background:"#0d1117",border:"1px solid #2a3040",fontSize:11,fontFamily:"'IBM Plex Mono',monospace",color:"#5a6a7a",whiteSpace:"pre-wrap",maxHeight:300,overflow:"auto"}},
+      "DEBUG — Balance rows: "+(plData.meta._debug.total_balance_rows||0)+
+      " | GL accounts: "+(plData.meta._debug.total_gl_accounts||0)+
+      " | P&L flagged: "+(plData.meta._debug.pl_flagged_count||0)+
+      " | Year match: "+(plData.meta._debug.year_match_count||0)+
+      " | P&L rows used: "+(plData.meta._debug.pl_rows_used||0)+
+      "\n\nBalance fields: "+JSON.stringify(plData.meta._debug.balance_fields||[])+
+      "\nGL Account fields: "+JSON.stringify(plData.meta._debug.gl_account_fields||[])+
+      "\n\nBalance sample:\n"+JSON.stringify(plData.meta._debug.balance_sample||[],null,2)+
+      "\n\nRevenue sample: "+JSON.stringify(plData.meta._debug.revenue_sample||"NOT FOUND",null,2)+
+      "\nCOGS sample: "+JSON.stringify(plData.meta._debug.cogs_sample||"NOT FOUND",null,2)
+    ):null
   )
 }
 
