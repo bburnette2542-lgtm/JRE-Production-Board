@@ -310,11 +310,23 @@ module.exports = function ({ safeError, requireAuth, getPlexxis }) {
         return false;
       }).length;
 
+      // Debug: unique accounts in byAccount and their totals
+      const debugAccounts = {};
+      for (const [acct, data] of Object.entries(byAccount)) {
+        if (Math.abs(data.total) > 0.01) {
+          debugAccounts[acct] = { name: data.name, total: Math.round(data.total * 100) / 100 };
+        }
+      }
+      // Debug: check account mapping hits
+      const mappedCount = Object.keys(debugAccounts).filter(a => ACCOUNT_MAP[a]).length;
+      const unmappedAccounts = Object.keys(debugAccounts).filter(a => !ACCOUNT_MAP[a]);
+
       console.log('[P&L] Report generated: year=' + requestedYear + ' through period ' + requestedMonth + ' — ' + accountCount + ' accounts, revenue=$' + Math.round(displayRevenue / 1000) + 'K');
-      console.log('[P&L] Debug: ' + balances.length + ' total balance rows, ' + plFlaggedCount + ' P&L flagged, ' + yearMatchCount + ' matching year ' + requestedYear);
+      console.log('[P&L] Debug: ' + balances.length + ' total balance rows, ' + plFlaggedCount + ' P&L flagged, ' + yearMatchCount + ' matching year ' + requestedYear + ', ' + plRows.length + ' P&L rows used');
+      console.log('[P&L] Unique accounts with balance: ' + Object.keys(debugAccounts).length + ', mapped: ' + mappedCount + ', unmapped: ' + unmappedAccounts.length);
+      if (unmappedAccounts.length > 0) console.log('[P&L] Unmapped accounts:', unmappedAccounts.join(', '));
       console.log('[P&L] Balance fields:', Object.keys(balSample).join(', '));
-      if (revSample) console.log('[P&L] Revenue sample:', JSON.stringify(revSample));
-      else console.log('[P&L] WARNING: No revenue (4xxx) account found in balance data');
+      console.log('[P&L] Account totals:', JSON.stringify(debugAccounts));
 
       res.json({
         meta: {
@@ -328,6 +340,10 @@ module.exports = function ({ safeError, requireAuth, getPlexxis }) {
             pl_flagged_count: plFlaggedCount,
             year_match_count: yearMatchCount,
             pl_rows_used: plRows.length,
+            unique_accounts_with_balance: Object.keys(debugAccounts).length,
+            mapped_count: mappedCount,
+            unmapped_accounts: unmappedAccounts,
+            account_totals: debugAccounts,
             balance_fields: Object.keys(balSample),
             gl_account_fields: Object.keys(acctSample),
             balance_sample: balances.slice(0, 2),
