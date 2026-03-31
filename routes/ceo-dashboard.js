@@ -457,5 +457,43 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
     }
   });
 
+  // ── Diagnostic: sample field shapes for monthly report build ──
+  router.get('/api/ceo/field-shapes', requireAuth, async (req, res) => {
+    if (!['admin', 'office'].includes(req.user.role)) return res.status(403).json({ error: 'Admin access required' });
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+
+    try {
+      const [costBalances, arBillings, pbHeaders, pbDetails] = await Promise.allSettled([
+        plexxis.getAllCostBalances(),
+        plexxis.getARProgressBillings(),
+        plexxis.getJobProgressBillings('525-001'),
+        plexxis.getJobProgressBillingDetails('525-001'),
+      ]);
+
+      const sample = (result, label) => {
+        if (result.status !== 'fulfilled' || !result.value || result.value.length === 0) {
+          return { status: result.status, error: result.reason?.message || 'no data', count: 0 };
+        }
+        const arr = result.value;
+        return {
+          count: arr.length,
+          fields: Object.keys(arr[0]),
+          sample_record: arr[0],
+          sample_record_2: arr.length > 1 ? arr[1] : null,
+        };
+      };
+
+      res.json({
+        job_cost_balances: sample(costBalances, 'cost_balances'),
+        ar_progress_billings: sample(arBillings, 'ar_billings'),
+        progress_billings_headers: sample(pbHeaders, 'pb_headers'),
+        progress_billing_details: sample(pbDetails, 'pb_details'),
+      });
+    } catch (e) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
   return router;
 };
