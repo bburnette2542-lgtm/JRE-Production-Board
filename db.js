@@ -344,7 +344,7 @@ db.exec(`
 `);
 
 // Migrations for existing DBs
-function addCol(t,c,ty){const cols=db.prepare(`PRAGMA table_info(${t})`).all();if(!cols.find(x=>x.name===c)){db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${ty}`);console.log(`  Migrated: ${t}.${c}`);}}
+function addCol(t,c,ty){try{const cols=db.prepare(`PRAGMA table_info(${t})`).all();if(!cols.find(x=>x.name===c)){db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${ty}`);console.log(`  Migrated: ${t}.${c}`);}}catch(e){/* table may not exist yet — CREATE TABLE will include the column */}}
 addCol('jobs','site_super','TEXT');
 addCol('jobs','parent_id','INTEGER');
 addCol('jobs','job_number','TEXT');
@@ -891,6 +891,7 @@ db.exec(`
     image_url     TEXT,
     image_caption TEXT,
     metadata      TEXT,
+    bid_event_id  TEXT,
     created_at    TEXT DEFAULT (datetime('now')),
     FOREIGN KEY (job_id) REFERENCES jobs(id)
   );
