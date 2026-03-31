@@ -281,5 +281,201 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
     }
   });
 
+  // ── CEO: Billings vs Cost — per-job profitability table ──
+  router.get('/api/ceo/billings-vs-cost', requireAuth, async (req, res) => {
+    if (!['admin', 'office'].includes(req.user.role)) return res.status(403).json({ error: 'Admin access required' });
+
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+
+    try {
+      // Fetch all data in parallel
+      const [allContracts, allBillingDetails, allBVA, allBudgets, allJobStatuses] = await Promise.all([
+        plexxis.getAllContracts(),
+        plexxis.getAllProgressBillingDetails(),
+        plexxis.getAllBudgetVsActual(),
+        plexxis.getAllBudgets(),
+        plexxis.getJobStatuses(),
+      ]);
+
+      // Build status lookup
+      const statusMap = {};
+      for (const s of (allJobStatuses || [])) {
+        statusMap[s.job_status_id] = s.code || s.name;
+      }
+
+      // Contract value by job (committed_amount)
+      const contractByJob = {};
+      const jobNames = {};
+      for (const c of allContracts) {
+        const jn = c.job_number;
+        if (!jn) continue;
+        contractByJob[jn] = (contractByJob[jn] || 0) + (c.committed_amount || 0);
+        if (!jobNames[jn] && c.job_name) jobNames[jn] = c.job_name;
+      }
+
+      // Billed-to-date by job (deduped to latest revision)
+      const billedByJob = {};
+      for (const d of allBillingDetails) {
+        if (d.pb_detail_id !== d.latest_rev_pb_detail_id) continue;
+        const jn = d.job_number;
+        if (!jn) continue;
+        const billed = (d.total_subcontract || 0) - (d.outstanding_amount || 0);
+        billedByJob[jn] = (billedByJob[jn] || 0) + billed;
+      }
+
+      // Budget splits from budgets header (budget_lab/mat/eqp/sub/msc)
+      const budgetSplitByJob = {};
+      for (const b of allBudgets) {
+        const jn = b.job_number;
+        if (!jn) continue;
+        if (!budgetSplitByJob[jn]) {
+          budgetSplitByJob[jn] = { labor: 0, material: 0, equipment: 0, subcontract: 0, misc: 0 };
+        }
+        budgetSplitByJob[jn].labor      += b.budget_lab || 0;
+        budgetSplitByJob[jn].material   += b.budget_mat || 0;
+        budgetSplitByJob[jn].equipment  += b.budget_eqp || 0;
+        budgetSplitByJob[jn].subcontract += b.budget_sub || 0;
+        budgetSplitByJob[jn].misc       += b.budget_msc || 0;
+      }
+
+      // Cost actuals by job + expense type from BVA
+      const costByJob = {};
+      const costBreakdownByJob = {};
+      for (const row of allBVA) {
+        const jn = row.job_number;
+        if (!jn) continue;
+        // Skip burden lines (Oracle returns mixed types)
+        if (row.is_burden) continue;
+
+        const actual = row.cost_actual_total || 0;
+        costByJob[jn] = (costByJob[jn] || 0) + actual;
+
+        // Expense type breakdown
+        if (!costBreakdownByJob[jn]) {
+          costBreakdownByJob[jn] = { labor: 0, material: 0, equipment: 0, subcontract: 0, misc: 0 };
+        }
+        const et = (row.expense_type || '').toLowerCase();
+        if (et.includes('lab')) costBreakdownByJob[jn].labor += actual;
+        else if (et.includes('material')) costBreakdownByJob[jn].material += actual;
+        else if (et.includes('equip')) costBreakdownByJob[jn].equipment += actual;
+        else if (et.includes('sub')) costBreakdownByJob[jn].subcontract += actual;
+        else costBreakdownByJob[jn].misc += actual;
+
+        if (!jobNames[jn] && row.job_name) jobNames[jn] = row.job_name;
+      }
+
+      // Get Plexxis job status per job
+      const localJobs = stmts.getAllJobsFlat.all();
+      const localJobMap = {};
+      for (const j of localJobs) {
+        if (j.job_number) localJobMap[j.job_number] = j;
+      }
+
+      // Get active Plexxis jobs for status
+      let plexxisJobs = [];
+      try {
+        plexxisJobs = await plexxis.getActiveJobs();
+      } catch (_) {}
+      const plexxisJobMap = {};
+      for (const j of plexxisJobs) {
+        if (j.job_number) plexxisJobMap[j.job_number] = j;
+      }
+
+      // Build per-job rows — only include jobs with contract or cost data
+      const allJobNumbers = new Set([...Object.keys(contractByJob), ...Object.keys(costByJob)]);
+
+      // Filter out archived statuses
+      const archiveStatuses = ['COMPLETE', 'BONUS PIF/CLOSED', 'PAID IN FULL'];
+
+      const rows = [];
+      let totalContract = 0, totalBilled = 0, totalCost = 0;
+
+      for (const jn of allJobNumbers) {
+        const pJob = plexxisJobMap[jn];
+        const jobStatus = pJob ? (pJob.job_status || '') : '';
+
+        // Filter out archived jobs
+        const statusCode = jobStatus.toUpperCase();
+        if (archiveStatuses.some(s => statusCode.includes(s))) continue;
+
+        const contract = contractByJob[jn] || 0;
+        const billed = billedByJob[jn] || 0;
+        const cost = costByJob[jn] || 0;
+        if (contract === 0 && cost === 0) continue;
+
+        const billedPct = contract > 0 ? Math.round(billed / contract * 1000) / 10 : 0;
+        const costPct = contract > 0 ? Math.round(cost / contract * 1000) / 10 : 0;
+        const grossMargin = billed - cost;
+        const grossMarginPct = billed > 0 ? Math.round(grossMargin / billed * 1000) / 10 : 0;
+
+        // Budget margin for health calc
+        const budgetSplit = budgetSplitByJob[jn];
+        const budgetTotal = budgetSplit
+          ? budgetSplit.labor + budgetSplit.material + budgetSplit.equipment + budgetSplit.subcontract + budgetSplit.misc
+          : 0;
+        const budgetMarginPct = contract > 0 && budgetTotal > 0
+          ? Math.round((contract - budgetTotal) / contract * 1000) / 10
+          : 25; // default 25% if no budget
+
+        // Health classification
+        let health = 'green';
+        const marginDelta = grossMarginPct - budgetMarginPct;
+        const billingLag = costPct - billedPct;
+        if (marginDelta < -5 || billingLag > 10) health = 'red';
+        else if (marginDelta < 0 || billingLag > 0) health = 'yellow';
+
+        // Plexxis WIP status
+        let wipStatus = '';
+        if (jobStatus.includes('Green')) wipStatus = 'WIP GREEN';
+        else if (jobStatus.includes('Yellow')) wipStatus = 'WIP YELLOW';
+        else if (jobStatus.includes('Red')) wipStatus = 'WIP RED';
+        else wipStatus = jobStatus;
+
+        totalContract += contract;
+        totalBilled += billed;
+        totalCost += cost;
+
+        rows.push({
+          job_number: jn,
+          job_name: jobNames[jn] || jn,
+          pm: pJob ? (pJob.project_manager || '') : (localJobMap[jn] ? localJobMap[jn].pm : ''),
+          contract_value: Math.round(contract),
+          billed_to_date: Math.round(billed),
+          billed_pct: billedPct,
+          cost_to_date: Math.round(cost),
+          cost_breakdown: {
+            budget: budgetSplit || { labor: 0, material: 0, equipment: 0, subcontract: 0, misc: 0 },
+            actual: costBreakdownByJob[jn] || { labor: 0, material: 0, equipment: 0, subcontract: 0, misc: 0 },
+          },
+          gross_margin: Math.round(grossMargin),
+          gross_margin_pct: grossMarginPct,
+          health,
+          wip_status: wipStatus,
+          health_diverges: (health === 'red' && wipStatus === 'WIP GREEN') || (health === 'green' && wipStatus === 'WIP RED'),
+        });
+      }
+
+      // Sort by margin % ascending (worst first)
+      rows.sort((a, b) => a.gross_margin_pct - b.gross_margin_pct);
+
+      const blendedMargin = totalBilled > 0 ? Math.round((totalBilled - totalCost) / totalBilled * 1000) / 10 : 0;
+
+      res.json({
+        summary: {
+          total_contract: Math.round(totalContract),
+          total_billed: Math.round(totalBilled),
+          total_cost: Math.round(totalCost),
+          blended_margin_pct: blendedMargin,
+          job_count: rows.length,
+        },
+        jobs: rows,
+      });
+    } catch (e) {
+      console.error('[CEO] Billings vs Cost error:', e);
+      res.status(500).json({ error: 'Failed to load billings vs cost data' });
+    }
+  });
+
   return router;
 };

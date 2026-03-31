@@ -330,6 +330,21 @@ const getJobContacts = cached('job-contacts', async function (jobNumber = null) 
   return plexxisFetch('/job_contacts', params);
 });
 
+// GET /job_contacts — PM assignment for a specific job
+const getJobPM = cached('job-pm', async function (jobNumber) {
+  const contacts = await plexxisFetch('/job_contacts', {
+    job_number: { $eq: jobNumber },
+    contact_role: { $eq: 'Project Manager' }
+  });
+  if (contacts.length === 0) return null;
+  const pm = contacts[0];
+  return {
+    name: [pm.first_name, pm.last_name].filter(Boolean).join(' ') || pm.contact_name || null,
+    email: pm.email || null,
+    phone: pm.company_cell_phone_number || pm.phone1 || null,
+  };
+});
+
 // GET /job_custom_info
 const getJobCustomInfo = cached('job-custom-info', async function (jobNumber = null) {
   const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
@@ -1662,7 +1677,7 @@ module.exports = {
   getJobPMDocs, getJobDocumentRequirements,
   getDivisions, getCostCodes, getContacts,
   getBidInvitations, getContactTypes, getContractStatuses,
-  getJobCodesSetup, getJobContacts, getJobCustomInfo,
+  getJobCodesSetup, getJobContacts, getJobPM, getJobCustomInfo,
   getReferenceDocumentTypes, getSystemUtil,
   getJobTaxSettings, getJobReferenceDocuments,
   getJobPMDocAttachments, getJobPMDocResponses,

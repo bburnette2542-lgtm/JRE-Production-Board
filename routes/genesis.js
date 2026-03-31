@@ -913,11 +913,15 @@ Job context: ${jobName}`;
           }
 
           if (isLab) {
-            // In-house labor — include activity_code (required by Plexxis for LAB lines)
+            // In-house labor — activity_code required by Plexxis for LAB tab
+            // Derive .01 (labor) activity_code from cost_code (e.g. 07.20.02 → 07.20.01)
+            const activityCode = item.cost_code
+              ? item.cost_code.replace(/\.\d{2}$/, '.01')
+              : item.cost_code;
             const line = {
               ...base,
               tab:           'LAB',
-              activity_code: item.cost_code,
+              activity_code: activityCode,
               quantity:      Number(item.qty) > 0 ? Number(item.qty) : 1,
               unit_cost:     Number(item.unit_cost) > 0 ? Number(item.unit_cost) : extCost,
             };
@@ -926,12 +930,19 @@ Job context: ${jobName}`;
           }
 
           if (isSub) {
-            return {
+            // SUB tab requires item_code — use stored Plexxis item code or safe default
+            const line = {
               ...base,
               tab:       'SUB',
               quantity:  Number(item.qty) > 0 ? Number(item.qty) : 1,
               unit_cost: Number(item.unit_cost) > 0 ? Number(item.unit_cost) : extCost,
             };
+            if (item.plexxis_item_code) {
+              line.item_code = item.plexxis_item_code;
+            } else {
+              line.item_code = 'RESIDENTIAL REPAIR SUB (HR)';
+            }
+            return line;
           }
 
           // Unknown type — MAT fallback with quantity/unit_cost
@@ -943,7 +954,7 @@ Job context: ${jobName}`;
         lines = [
           { budget_id: budgetId, cost_code: codes.material,  description: 'Material',  tab: 'MAT',   expense_type: 'Material',     quantity: 1, unit_cost: Math.round(cv * 0.44) },
           { budget_id: budgetId, cost_code: codes.equipment, description: 'Equipment', tab: 'Other Costs', expense_type: 'Equipment',    quantity: 1, unit_cost: Math.round(cv * 0.05) },
-          { budget_id: budgetId, cost_code: codes.labor,     description: 'S&T Labor', tab: 'SUB',   expense_type: 'Sub-Contract', quantity: 1, unit_cost: Math.round(cv * 0.32) },
+          { budget_id: budgetId, cost_code: codes.labor,     description: 'S&T Labor', tab: 'SUB',   expense_type: 'Sub-Contract', quantity: 1, unit_cost: Math.round(cv * 0.32), item_code: 'RESIDENTIAL REPAIR SUB (HR)' },
         ];
       }
 

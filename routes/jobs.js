@@ -35,12 +35,22 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
     res.json(stmts.getAllJobsFlat.all());
   });
 
-  router.get('/api/jobs/:id', requireAuth, (req, res) => {
+  router.get('/api/jobs/:id', requireAuth, async (req, res) => {
     const job = stmts.getJobById.get(req.params.id);
     if (!job) return res.status(404).json({ error: 'Job not found' });
     attachPhaseCounts(job);
     if (job.division === 'Package Project') {
       job.scopes = stmts.getJobScopes.all(job.id);
+    }
+    // Enrich with live PM from Plexxis job_contacts (fall back to SQLite pm field)
+    const plexxis = getPlexxis();
+    if (plexxis && job.job_number) {
+      try {
+        const livePM = await plexxis.getJobPM(job.job_number);
+        if (livePM && livePM.name) {
+          job.plexxis_pm = livePM;
+        }
+      } catch (_) { /* non-fatal — SQLite pm field is the fallback */ }
     }
     res.json(job);
   });

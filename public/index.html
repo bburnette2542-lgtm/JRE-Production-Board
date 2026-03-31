@@ -635,7 +635,7 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
           {/* Crew / PM / Super */}
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8,marginBottom:12,fontSize:12}}>
             {!isPkg&&<div style={{padding:"8px 10px",borderRadius:6,border:"1px solid #2a3040"}}><span style={{color:"#94a3b8",fontSize:12,display:"block"}}>Crew</span><CrewTag crew={job.crew} laborType={job.labor_type}/></div>}
-            <div style={{padding:"8px 10px",borderRadius:6,border:"1px solid #2a3040"}}><span style={{color:"#94a3b8",fontSize:12,display:"block"}}>PM</span><strong>{job.pm}</strong></div>
+            <div style={{padding:"8px 10px",borderRadius:6,border:"1px solid #2a3040"}}><span style={{color:"#94a3b8",fontSize:12,display:"block"}}>PM</span><strong>{job.plexxis_pm?job.plexxis_pm.name:job.pm}</strong>{job.plexxis_pm?<span style={{fontSize:9,color:"#00d4ff",marginLeft:4}}>Plexxis</span>:null}</div>
             <div style={{padding:"8px 10px",borderRadius:6,border:"1px solid #2a3040"}}><span style={{color:"#94a3b8",fontSize:12,display:"block"}}>Super</span><strong>{job.site_super||"TBD"}</strong></div>
           </div>
           {/* Next Milestone */}
@@ -8176,6 +8176,79 @@ function PLDashboard({apiFetch}){
   )
 }
 
+function BillingsVsCost({apiFetch}){
+  const[data,setData]=useState(null);const[loading,setLoading]=useState(true);
+  const[sortKey,setSortKey]=useState("gross_margin_pct");const[sortAsc,setSortAsc]=useState(true);
+  useEffect(function(){
+    apiFetch("/api/ceo/billings-vs-cost").then(function(d){setData(d);setLoading(false)}).catch(function(){setLoading(false)});
+  },[]);
+  if(loading)return React.createElement("div",{style:{padding:40,textAlign:"center",color:"#94a3b8"}},"Loading Billings vs Cost...");
+  if(!data)return React.createElement("div",{style:{padding:40,textAlign:"center",color:"#ff3366"}},"Failed to load data");
+  var fmt=function(v){return"$"+Math.round(Number(v||0)).toLocaleString()};
+  var s=data.summary||{};
+  var jobs=(data.jobs||[]).slice().sort(function(a,b){
+    var va=a[sortKey],vb=b[sortKey];
+    if(typeof va==="string")return sortAsc?va.localeCompare(vb):vb.localeCompare(va);
+    return sortAsc?(va||0)-(vb||0):(vb||0)-(va||0);
+  });
+  var hdrStyle=function(k){return{padding:"8px 10px",fontSize:11,fontWeight:700,color:sortKey===k?"#00d4ff":"#94a3b8",textTransform:"uppercase",letterSpacing:"0.04em",cursor:"pointer",borderBottom:"1px solid #2a3040",textAlign:"right",whiteSpace:"nowrap"}};
+  var handleSort=function(k){if(sortKey===k)setSortAsc(!sortAsc);else{setSortKey(k);setSortAsc(k==="job_name"||k==="job_number")}};
+  var healthColor=function(h){return h==="red"?"#ff3366":h==="yellow"?"#ffaa00":"#00d4ff"};
+  return React.createElement("div",null,
+    // Summary bar
+    React.createElement("div",{style:{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:12,marginBottom:20}},
+      [["Contract",fmt(s.total_contract)],["Billed",fmt(s.total_billed)],["Cost",fmt(s.total_cost)],["Margin",fmt(s.total_billed-s.total_cost)],["GM%",s.blended_margin_pct+"%"]].map(function(x){
+        return React.createElement("div",{key:x[0],style:{padding:"12px 16px",borderRadius:10,border:"1px solid #2a3040",backgroundColor:"#1a1f2e"}},
+          React.createElement("div",{style:{fontSize:10,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",letterSpacing:"0.06em"}},x[0]),
+          React.createElement("div",{style:{fontSize:22,fontWeight:700,color:"#e2e8f0",fontFamily:"'IBM Plex Mono',monospace",marginTop:2}},x[1])
+        )
+      })
+    ),
+    React.createElement("div",{style:{fontSize:11,color:"#5a6a7a",marginBottom:8}},s.job_count+" active jobs"),
+    // Table
+    React.createElement("div",{style:{overflowX:"auto",borderRadius:10,border:"1px solid #2a3040"}},
+      React.createElement("table",{style:{width:"100%",borderCollapse:"collapse",fontSize:12}},
+        React.createElement("thead",null,
+          React.createElement("tr",{style:{backgroundColor:"#141820"}},
+            React.createElement("th",{onClick:function(){handleSort("job_number")},style:Object.assign({},hdrStyle("job_number"),{textAlign:"left",minWidth:80})},"Job #"),
+            React.createElement("th",{onClick:function(){handleSort("job_name")},style:Object.assign({},hdrStyle("job_name"),{textAlign:"left",minWidth:160})},"Name"),
+            React.createElement("th",{onClick:function(){handleSort("pm")},style:Object.assign({},hdrStyle("pm"),{textAlign:"left",minWidth:80})},"PM"),
+            React.createElement("th",{onClick:function(){handleSort("contract_value")},style:hdrStyle("contract_value")},"Contract"),
+            React.createElement("th",{onClick:function(){handleSort("billed_to_date")},style:hdrStyle("billed_to_date")},"Billed"),
+            React.createElement("th",{onClick:function(){handleSort("billed_pct")},style:hdrStyle("billed_pct")},"% Billed"),
+            React.createElement("th",{onClick:function(){handleSort("cost_to_date")},style:hdrStyle("cost_to_date")},"Cost"),
+            React.createElement("th",{onClick:function(){handleSort("gross_margin")},style:hdrStyle("gross_margin")},"Margin $"),
+            React.createElement("th",{onClick:function(){handleSort("gross_margin_pct")},style:hdrStyle("gross_margin_pct")},"Margin %"),
+            React.createElement("th",{style:Object.assign({},hdrStyle("health"),{textAlign:"center",cursor:"default"})},"Health"),
+            React.createElement("th",{style:Object.assign({},hdrStyle("wip_status"),{textAlign:"center",cursor:"default"})},"WIP")
+          )
+        ),
+        React.createElement("tbody",null,
+          jobs.map(function(j){
+            var rowBg=j.health==="red"?"rgba(255,51,102,0.06)":j.health==="yellow"?"rgba(255,170,0,0.04)":"transparent";
+            return React.createElement("tr",{key:j.job_number,style:{backgroundColor:rowBg,borderBottom:"1px solid #1e2433"}},
+              React.createElement("td",{style:{padding:"8px 10px",color:"#e2e8f0",fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,fontSize:11}},j.job_number),
+              React.createElement("td",{style:{padding:"8px 10px",color:"#c8d0dc",maxWidth:220,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}},j.job_name),
+              React.createElement("td",{style:{padding:"8px 10px",color:"#94a3b8",fontSize:11}},j.pm),
+              React.createElement("td",{style:{padding:"8px 10px",textAlign:"right",color:"#e2e8f0",fontFamily:"'IBM Plex Mono',monospace"}},fmt(j.contract_value)),
+              React.createElement("td",{style:{padding:"8px 10px",textAlign:"right",color:"#e2e8f0",fontFamily:"'IBM Plex Mono',monospace"}},fmt(j.billed_to_date)),
+              React.createElement("td",{style:{padding:"8px 10px",textAlign:"right",color:j.billed_pct>=80?"#00d4ff":j.billed_pct>=50?"#e2e8f0":"#94a3b8",fontFamily:"'IBM Plex Mono',monospace"}},j.billed_pct+"%"),
+              React.createElement("td",{style:{padding:"8px 10px",textAlign:"right",color:"#e2e8f0",fontFamily:"'IBM Plex Mono',monospace"}},fmt(j.cost_to_date)),
+              React.createElement("td",{style:{padding:"8px 10px",textAlign:"right",color:j.gross_margin>=0?"#00d4ff":"#ff3366",fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}},fmt(j.gross_margin)),
+              React.createElement("td",{style:{padding:"8px 10px",textAlign:"right",color:j.gross_margin_pct>=20?"#00d4ff":j.gross_margin_pct>=10?"#e2e8f0":"#ff3366",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700}},j.gross_margin_pct+"%"),
+              React.createElement("td",{style:{padding:"8px 10px",textAlign:"center"}},
+                React.createElement("span",{style:{display:"inline-block",width:10,height:10,borderRadius:"50%",backgroundColor:healthColor(j.health)}}),
+                j.health_diverges?React.createElement("span",{style:{fontSize:9,color:"#ffaa00",marginLeft:4}},"!"):null
+              ),
+              React.createElement("td",{style:{padding:"8px 10px",textAlign:"center",fontSize:10,color:j.wip_status.includes("RED")?"#ff3366":j.wip_status.includes("YELLOW")?"#ffaa00":"#94a3b8",fontWeight:600}},j.wip_status)
+            )
+          })
+        )
+      )
+    )
+  )
+}
+
 function CEODashboard({apiFetch,user}){
   const[data,setData]=useState(null);const[loading,setLoading]=useState(true);
   const[fiData,setFiData]=useState(null);
@@ -8209,7 +8282,10 @@ function CEODashboard({apiFetch,user}){
     ceoSubTab==="pl"?React.createElement(PLDashboard,{apiFetch:apiFetch}):null,
 
     // Financial Intelligence sub-tabs (consolidated from standalone Financials tab)
-    ["fi","jobs","history","chat"].indexOf(ceoSubTab)>=0?React.createElement(FinancialIntelView,{apiFetch:apiFetch,user:user,defaultSubTab:ceoSubTab==="fi"?"overview":ceoSubTab}):null,
+    ["fi","history","chat"].indexOf(ceoSubTab)>=0?React.createElement(FinancialIntelView,{apiFetch:apiFetch,user:user,defaultSubTab:ceoSubTab==="fi"?"overview":ceoSubTab}):null,
+
+    // Billings vs Cost — dedicated profitability table
+    ceoSubTab==="jobs"?React.createElement(BillingsVsCost,{apiFetch:apiFetch}):null,
 
     // Overview tab (only when "overview" is selected)
     ceoSubTab==="overview"?React.createElement(React.Fragment,null,
