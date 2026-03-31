@@ -395,11 +395,45 @@ async function buildReport(plexxis, options) {
     }
 
     const netPosition = billedToDate - costToDate;
-    const monthlyNet = currentAppBill - 0; // monthly cost not available from bulk endpoint
 
+    // Monthly estimates: billing from progress billing, cost estimated from elapsed time
+    var monthsElapsed = monthIdx + 1; // e.g., March = 3
+    var monthlyCostEst = costPosted > 0 ? Math.round(costPosted / monthsElapsed) : 0;
+    var monthlyBillingEst = currentAppBill; // from invoice_amount on latest billing details
+    var monthlyNetEst = monthlyBillingEst - monthlyCostEst;
+
+    // ── Classification: red/yellow/green ──
+    // Red = underwater overall (billed < cost)
+    // Yellow = positive overall but bleeding this month (monthly net < -$3K)
     let status = 'green';
     if (netPosition < 0) status = 'red';
-    else if (currentAppBill > 0 && monthlyNet < -3000) status = 'yellow';
+    else if (monthlyCostEst > 0 && monthlyNetEst < -3000) status = 'yellow';
+
+    // ── Action Needed tags ──
+    // Stale: no billing activity in current cycle while costs exist
+    // Still bleeding: cost posting, negative net, has some billing history
+    // Urgent: monthly bleed > $15K or net position < -$50K
+    // Overbilled: billed > contract (no CO filed?)
+    var actionNeeded = null;
+    if (status === 'red') {
+      if (currentAppBill === 0 && billedToDate > 0 && costPosted > 0) {
+        actionNeeded = monthlyCostEst > 15000 ? 'urgent' : 'stale';
+      } else if (currentAppBill === 0 && billedToDate === 0 && costPosted > 0) {
+        actionNeeded = 'never_billed';
+      } else if (Math.abs(monthlyNetEst) > 15000) {
+        actionNeeded = 'urgent';
+      } else {
+        actionNeeded = 'still_bleeding';
+      }
+    } else if (status === 'yellow') {
+      actionNeeded = Math.abs(monthlyNetEst) > 15000 ? 'urgent' : 'bleeding';
+    }
+    if (billedToDate > contractValue && contractValue > 0) {
+      actionNeeded = 'overbilled';
+    }
+
+    // Bleed as % of contract (for yellow severity ranking)
+    var bleedPctOfContract = contractValue > 0 ? Math.round(Math.abs(monthlyNetEst) / contractValue * 1000) / 10 : 0;
 
     // Track expense type breakdown (company-wide + per-job)
     var jobEquip = 0, jobMat = 0, jobLabor = 0, jobSub = 0;
@@ -427,8 +461,10 @@ async function buildReport(plexxis, options) {
       contract: Math.round(contractValue), billed_to_date: Math.round(billedToDate),
       cost_to_date: Math.round(costToDate), cost_with_committed: Math.round(costPosted + costCommitted),
       backlog: Math.round(backlogAmt), net_position: Math.round(netPosition),
-      monthly_billing: Math.round(currentAppBill), monthly_cost: 0, monthly_net: Math.round(currentAppBill),
-      status: status,
+      monthly_billing: Math.round(monthlyBillingEst), monthly_cost: Math.round(monthlyCostEst),
+      monthly_net: Math.round(monthlyNetEst),
+      status: status, action_needed: actionNeeded,
+      bleed_pct_of_contract: bleedPctOfContract,
       equipment_cost: Math.round(jobEquip), material_cost: Math.round(jobMat),
       labor_cost: Math.round(jobLabor), sub_cost: Math.round(jobSub)
     });
@@ -444,18 +480,31 @@ async function buildReport(plexxis, options) {
   var redJobs = jobsReport.filter(function (j) { return j.status === 'red'; });
   var yellowJobs = jobsReport.filter(function (j) { return j.status === 'yellow'; });
 
-  // PM summary
+  // PM summary — with red exposure, yellow bleed, and worst job
   var pmMap = {};
   for (var j of jobsReport) {
     var pm = j.pm || 'Unassigned';
-    if (!pmMap[pm]) pmMap[pm] = { pm: pm, totalJobs: 0, redCount: 0, yellowCount: 0, greenCount: 0, netPosition: 0, monthlyBleed: 0, contractValue: 0 };
+    if (!pmMap[pm]) pmMap[pm] = { pm: pm, totalJobs: 0, redCount: 0, yellowCount: 0, greenCount: 0,
+      netPosition: 0, monthlyBleed: 0, contractValue: 0,
+      redExposure: 0, yellowBleed: 0, worstJob: null, worstJobNet: 0 };
     pmMap[pm].totalJobs++;
     pmMap[pm].netPosition += j.net_position;
     pmMap[pm].monthlyBleed += j.monthly_net;
     pmMap[pm].contractValue += j.contract;
-    if (j.status === 'red') pmMap[pm].redCount++;
-    else if (j.status === 'yellow') pmMap[pm].yellowCount++;
-    else pmMap[pm].greenCount++;
+    if (j.status === 'red') {
+      pmMap[pm].redCount++;
+      pmMap[pm].redExposure += j.net_position; // negative number
+    } else if (j.status === 'yellow') {
+      pmMap[pm].yellowCount++;
+      pmMap[pm].yellowBleed += j.monthly_net; // negative number
+    } else {
+      pmMap[pm].greenCount++;
+    }
+    // Track worst job (most negative net position)
+    if (j.net_position < pmMap[pm].worstJobNet) {
+      pmMap[pm].worstJob = { job_number: j.job_number, job_name: j.job_name, net_position: j.net_position };
+      pmMap[pm].worstJobNet = j.net_position;
+    }
   }
   var pmSummary = Object.values(pmMap).sort(function (a, b) { return a.netPosition - b.netPosition; });
 
@@ -660,7 +709,16 @@ async function buildReport(plexxis, options) {
     meta: { report_date: reportDateStr, month_name: MONTH_NAMES[monthIdx], month_idx: monthIdx, year: year, generated_at: new Date().toISOString(), include_committed: includeCommitted, warnings: warnings },
     score: { total: totalScore, grade: grade.letter, status_label: grade.label, traffic_light: totalScore >= 75 ? 'green' : totalScore >= 50 ? 'yellow' : 'red',
       dimensions: { margin: scoreMargin, cashflow: scoreCash, backlog: sBacklog, cost: scoreCost, billing: scoreBilling } },
-    metrics: metrics, backlog_supplemental: backlogSupplemental, pm_summary: pmSummary, jobs_report: jobsReport, monthly_revenue: monthlyRevBreakdown, actions: actions, win_conditions: winConditions,
+    metrics: metrics, backlog_supplemental: backlogSupplemental, pm_summary: pmSummary, jobs_report: jobsReport, monthly_revenue: monthlyRevBreakdown,
+    job_costing_summary: {
+      total_jobs: jobsReport.length,
+      red_count: redJobs.length, yellow_count: yellowJobs.length,
+      green_count: jobsReport.length - redJobs.length - yellowJobs.length,
+      red_exposure: Math.round(redJobs.reduce(function (s, j) { return s + j.net_position; }, 0)),
+      yellow_monthly_bleed: Math.round(yellowJobs.reduce(function (s, j) { return s + j.monthly_net; }, 0)),
+      month_label: MONTH_NAMES[monthIdx],
+    },
+    actions: actions, win_conditions: winConditions,
     historical: {
       annual_summary: Object.entries(ANNUAL_HISTORY).map(function (e) { return Object.assign({ year: parseInt(e[0]) }, e[1], { balance: BALANCE_SHEET_HISTORY[e[0]] || {} }); }),
       monthly_gm_baseline: MONTHLY_GM_BASELINE,
