@@ -311,3 +311,445 @@ Use `contracts.contract_style` for the job track backfill migration.
 - **RFI responses** — 6 records total; feature unused
 - **Job AR contacts** — `job_custom_info` A/R Person field exists but nearly empty
 
+
+---
+
+## POST FUNCTIONS — AP, GL & VENDOR REFERENCE
+
+*These are the Scalar example response schemas — success and error patterns for each function*
+
+---
+
+### AP Functions
+
+#### `AP Bill Details` — batch and single upsert
+```json
+// SUCCESS pattern (none shown — all examples are already-posted errors)
+// ERROR — bill already posted to GL (most common — cannot modify posted bills)
+{ "success": "false", "ap_bill_id": 12345, "error": "AP Bill 12345 has already been posted to GL" }
+// Batch version includes results array with per-record ap_bill_detail_id
+// ERROR — invalid vendor
+{ "success": "false", "ap_bill_id": null, "error": "Invalid Vendor" }
+// ERROR — invalid bill ID
+{ "success": "false", "ap_bill_id": 98765, "error": "Invalid AP Bill ID" }
+```
+**⚠️ Key rule: Once an AP Bill is posted to GL it is IMMUTABLE — cannot be updated or deleted via API**
+
+#### `PO` — batch and single upsert
+```json
+// ERROR — invalid po_id
+{ "success": "false", "po_id": 5001, "error": "Invalid po_id: 5001" }
+// ERROR — PO not found
+{ "success": "false", "error": "PO not found or invalid" }
+```
+
+#### `PO Details` — batch and single upsert
+```json
+// ERROR — invalid po_detail_id
+{ "success": "false", "po_detail_id": 10001, "error": "Invalid po_detail_id: 10001" }
+```
+
+#### `PO Status` — update PO status
+```json
+{ "success": "false", "error": "PO not found or invalid" }
+```
+
+#### `PO Documents` — attach documents to PO
+```json
+{ "success": "false", "error": "PO not found or invalid" }
+```
+
+#### `PO Receipts` — create/update receipt headers
+```json
+// ERROR — invalid po_id on receipt
+{ "success": "false", "error": "Invalid po_id: 3001" }
+// ERROR — receipt not found
+{ "success": "false", "error": "PO Receipt not found or invalid" }
+// ERROR — Oracle no data (receipt or PO doesn't exist)
+{ "success": "false", "error": "ORA-01403: no data found" }
+```
+**⚠️ ORA-01403 = the PO or receipt ID doesn't exist in Oracle — not a permission error**
+
+#### `PO Receipt Status` — update receipt status
+```json
+{ "success": "false", "error": "PO Receipt not found or invalid" }
+```
+
+#### `PO Receipt Received Quantity` — log received quantities
+```json
+{ "success": "false", "error": "PO Receipt not found or invalid" }
+```
+
+#### `PO Receipt Details` — batch and single
+```json
+// ERROR — invalid porct_id
+{ "success": "false", "porct_id": 10050, "porct_detail_id": 20050, "error": "Invalid porct_id: 10050" }
+// Also uses po_detail_id in batch results
+```
+
+#### `Vendors` — create and update ✅ CONFIRMED WORKING
+```json
+// SUCCESS — create (batch)
+{
+  "success": "true", "total_processed": 2, "successful": 2,
+  "inserted": 2, "updated": 0, "errors": 0,
+  "results": [{ "success": "true", "code": "VEND001", "action": "created" }]
+}
+// SUCCESS — update (batch)
+{
+  "success": "true", "total_processed": 2, "successful": 2,
+  "inserted": 0, "updated": 2, "errors": 0,
+  "results": [{ "success": "true", "code": "VEND001", "action": "updated" }]
+}
+// SUCCESS — update (single)
+{ "success": "true", "total_processed": 1, "successful": 1, "code": "VEND001", "action": "updated" }
+// ERROR — invalid vendor code
+{ "success": "false", "error": "Invalid vendor_code: SUPP001" }
+// ERROR — invalid employee requestor
+{ "success": "false", "error": "Invalid requestor_emp_code: EMP003" }
+// ERROR — invalid tax code
+{ "success": "false", "code": "VEND001", "error": "Invalid tax1_code: GST" }
+```
+**Vendors upsert: `action` = "created" or "updated" — same endpoint handles both**
+**`requestor_emp_code` must be a valid employee code from `employees` endpoint**
+**US vendors: do NOT send `tax1_code` (that's Canadian GST) — leave tax fields null**
+
+---
+
+### GL Functions
+
+#### `GL Entry` — create single GL entry
+```json
+// SUCCESS
+{ "success": "true", "gl_entry_id": 104027, "action": "created" }
+// ERROR — missing required field
+{ "success": "false", "gl_entry_id": 12345,
+  "error": "Missing required parameter: transaction_date is required when creating a new GL Entry" }
+```
+**Required field confirmed: `transaction_date`**
+**Returns `gl_entry_id` on success — store this for subsequent detail pushes**
+
+#### `GL Entry Details` — batch and single, create and update
+```json
+// ERROR — all examples show invalid GL Entry ID
+{ "success": "false", "error": "Invalid GL Entry ID" }
+// Batch version wraps in results array
+{ "success": "false", "total_processed": 2, "successful": 0, "errors": 2,
+  "results": [{ "success": "false", "error": "Invalid GL Entry ID" }] }
+```
+**Must create GL Entry header first — get `gl_entry_id` — then push details**
+**"Invalid GL Entry ID" = the parent entry doesn't exist or wrong ID passed**
+
+---
+
+### AP/GL POST — Universal Response Pattern
+
+All AP and GL POST functions follow this envelope:
+```json
+{
+  "success": "true" | "false",     // STRING not boolean — check === "true" not === true
+  "total_processed": N,
+  "successful": N,
+  "inserted": N,
+  "updated": N,
+  "errors": N,
+  "results": [...]                 // batch only — per-record outcomes
+}
+```
+**⚠️ CRITICAL: `success` is a STRING — always check `=== "true"` not `=== true`**
+**HTTP 200 returned even on failure — always validate `success` field in response body**
+
+---
+
+### PO Workflow — Correct Sequence for Erin's Logistics Module
+
+```
+1. Create PO header → POST /po_upsert → get po_id
+2. Add line items  → POST /po_details_upsert (batch) with po_id
+3. Receive at Sky  → POST /po_receipts_upsert → get porct_id (receipt header)
+4. Log quantities  → POST /po_receipt_received_quantity with porct_id + po_detail_id
+5. Update status   → POST /po_receipt_status (RECEIVED / PARTIAL / etc.)
+6. AP match        → POST /ap_bill_details_upsert linking to po_id
+```
+**After step 6 and GL posting — the AP bill is FROZEN. Cannot modify via API.**
+
+
+---
+
+### AR Functions
+
+#### `AR Invoice Details` — 🔒 401 Unauthorized
+#### `AR Invoices` — 🔒 401 Unauthorized  
+#### `Customers` (AR Functions) — 🔒 401 Unauthorized (first 6 blocks)
+
+**The `brian_burnette` OAuth credential does NOT have AR module write permissions.**
+AR invoice creation and customer record management via POST are blocked at the credential level.
+This is consistent with the GET-side finding that `/customers` requires AR permissions —
+the board workaround of reading customers from `/jobs` instead remains the correct approach.
+
+#### `Customer Addresses` — ⚠️ Auth blocked for write, but error schema revealed
+```json
+// ERROR — customer not found
+{ "success": "false", "customer_code": "CUST001", "address_type": "",
+  "error": "Customer not found: CUST001" }
+// Batch version wraps in results array with per-record customer_code + address_type
+```
+`address_type` is a required field on customer address records — must be provided even if empty.
+
+#### `Customers` upsert — schema confirmed from partial responses
+```json
+// SUCCESS — created
+{ "success": "true", "code": "CUST002", "action": "created" }
+// SUCCESS — updated  
+{ "success": "true", "code": "CUST002", "action": "updated" }
+// ERROR — invalid customer_group value
+{ "success": "false", "code": "CUST001", "error": "Invalid customer_group: Commercial" }
+// ERROR — name required on create
+{ "success": "false", "code": "CUST001", "error": "Name is required when creating a new customer" }
+```
+**`customer_group` must be an exact Plexxis-defined value — "Commercial" is NOT valid**
+**`name` is required when creating a new customer (not needed for updates)**
+**Same action: created/updated pattern as Vendors**
+
+---
+
+### Auth Permission Summary — What `brian_burnette` Can and Cannot POST
+
+| Function Group | POST Access | Notes |
+|---|---|---|
+| `jobs_upsert` | ✅ Full | Confirmed working |
+| `budget_upsert` | ✅ Full | Confirmed working |
+| `budget_details_upsert` | ✅ Full | Confirmed working (LAB/SUB fix needed) |
+| `vendors_upsert` | ✅ Full | Cleanest POST in the API |
+| `po_upsert` | ✅ Schema known | Not yet used — needed for Sky cutover |
+| `po_details_upsert` | ✅ Schema known | Not yet used |
+| `po_receipts_upsert` | ✅ Schema known | Not yet used — Erin's workflow |
+| `po_receipt_received_quantity` | ✅ Schema known | Sean's receiving workflow |
+| `ap_bill_details_upsert` | ✅ Schema known | Frozen after GL post |
+| `gl_entry` | ✅ Schema known | Needs transaction_date |
+| `gl_entry_details` | ✅ Schema known | Needs valid gl_entry_id first |
+| `ar_invoices` | 🔒 401 | AR module not in OAuth scope |
+| `ar_invoice_details` | 🔒 401 | AR module not in OAuth scope |
+| `customers` (AR) | 🔒 401 | AR module not in OAuth scope |
+| `customer_addresses` | 🔒 401 | AR module not in OAuth scope |
+
+**To unlock AR write access:** Neil needs to add AR module permissions to the `brian_burnette` 
+OAuth client credentials in Plexxis admin. This would enable board-generated billing to push 
+directly to Plexxis AR as invoices — currently the billing engine generates the data but 
+Michelle manually creates the invoice in Plexxis.
+
+
+---
+
+### Equipment & Inventory POST Functions
+
+#### Equipment Log Batches — 🔒 401 Unauthorized
+Same auth block as the GET side. Skip.
+
+#### `Equipment Daily Work Hours` upsert — Schema known
+```json
+// ERROR — invalid operator
+{ "success": "false", "error": "Invalid operator_code: EMP001" }
+// ERROR — invalid job
+{ "success": "false", "error": "Invalid job_number: 2024-001" }
+```
+Requires `operator_code` = valid employee code from `employees` endpoint.
+**Moot — equipment module is completely unused. Skip.**
+
+#### `Equipment Log` updates — Schema known
+```json
+{ "success": "false", "time_log_id": 100, "error": "Invalid time_log_id: 100" }
+```
+**Moot — skip.**
+
+---
+
+#### Inventory Adjustments — ⚠️ Broken at DB level
+```json
+// Most calls return:
+{ "success": "false", "error": "Inventory Adjustment not found" }
+
+// Inventory TRANSFERS hit a hard Oracle trigger error:
+{
+  "success": "false",
+  "error": "ORA-20500: Branch not specified on Warehouse, INV_TRANSFERS_BIUD trigger.\nORA-06512: at \"JAS.INV_TRANSFERS_BIUD\", line 15"
+}
+```
+**⚠️ CRITICAL for Sky cutover:** The inventory transfer trigger (`INV_TRANSFERS_BIUD`) requires
+a Branch to be configured on the Warehouse record. Sky Building Supply's warehouse in Plexxis
+does NOT have a branch specified. Any attempt to transfer inventory between warehouses via API
+will hard-fail with this Oracle trigger error until Neil configures the branch on the Sky warehouse.
+This must be resolved before the Fishbowl cutover can use Plexxis inventory transfers.
+
+#### Inventory Adjustment Details — Schema known
+```json
+{ "success": "false", "inv_adjustment_id": 123, "error": "Invalid inv_adjustment_id: 123" }
+```
+
+#### Inventory Signouts — Schema known
+```json
+{ "success": "false", "inv_signout_id": 12345, "error": "Invalid inv_signout_id: 12345" }
+```
+
+#### Inventory Signout Details — Schema known
+```json
+{ "success": "false", "inv_signout_detail_id": 98765, "error": "Invalid inv_signout_detail_id: 98765" }
+```
+
+**All inventory POST functions are unusable until the Sky warehouse Branch issue is resolved.**
+
+---
+
+#### `Items` upsert — Schema known, key validation rules
+```json
+// ERROR — item doesn't exist (updates require existing item_id)
+{ "success": "false", "error": "Item ID does not exist." }
+// ERROR — invalid item_id
+{ "success": "false", "error": "Invalid item_id: 1001" }
+```
+**Items upsert requires a valid existing `item_id` — cannot create new items via API,
+only update existing ones. New items must be created manually in Plexxis.**
+
+#### `Job Special Pricing` upsert — Schema known
+```json
+// ERROR — invalid item_id or job_special_price_id
+{ "success": "false", "error": "Invalid item_id: 1001" }
+{ "success": "false", "job_special_price_id": 5001, "error": "Invalid job_special_price_id: 5001" }
+```
+Used to create/update job-specific negotiated prices (the 71-record table we audited).
+Requires valid `item_id` from `items` endpoint and valid `job_id`.
+
+#### `Vendor Item Pricing` upsert — Schema known
+```json
+{ "success": "false", "error": "Invalid item_id: 1001" }
+{ "success": "false", "vendor_item_id": 5001, "error": "Invalid vendor_item_id: 5001" }
+```
+Used to maintain the standard vendor price book (1,421 records).
+Requires valid `item_id` — cannot add pricing for items that don't exist in Plexxis.
+
+#### `Item Custom Info` upsert — ❌ BROKEN at Oracle DB level
+```json
+{
+  "code": "UserDefinedResourceError",
+  "message": "The request could not be processed for a user defined resource",
+  "cause": "ORA-30625: method dispatch on NULL SELF argument is disallowed\n
+            ORA-06512: at \"JAS.JSON_LIST\", line 24\n
+            ORA-06512: at \"DATAVERSE.ITEM_CUSTOM_INFO_UPSERT\", line 33"
+}
+```
+**This endpoint is broken at the Oracle stored procedure level (`ITEM_CUSTOM_INFO_UPSERT`).
+NULL SELF argument = the PL/SQL object type is not initialized before method dispatch.
+This is a Plexxis bug — not a configuration issue. Cannot be fixed from the API side.
+Only Plexxis support can fix this. Consistent with the GET side finding that all
+`item_custom_info` field values were null — the upsert has likely never worked.**
+
+---
+
+### Sky Cutover Blockers — API Confirmed
+
+Two hard blockers identified from this audit before the Fishbowl → Plexxis inventory cutover:
+
+| Blocker | Root Cause | Who Fixes It |
+|---|---|---|
+| Inventory transfers fail | `INV_TRANSFERS_BIUD` trigger — Branch not set on Sky warehouse | Neil in Plexxis admin |
+| Item Custom Info upsert broken | Oracle NULL SELF error in `ITEM_CUSTOM_INFO_UPSERT` stored proc | Plexxis support ticket |
+
+Both must be resolved before Day Zero. The PO receipt workflow (Sean scanning at Sky)
+does NOT use inventory transfers — it uses `po_receipt_received_quantity` which is separate
+and not affected by the warehouse branch issue. Only inter-warehouse transfers are blocked.
+
+
+---
+
+### Additional 401 — Accounting Functions (unconfirmed endpoint)
+
+```json
+{ "code": "Unauthorized", "message": "Unauthorized",
+  "type": "tag:oracle.com,2020:error/Unauthorized",
+  "instance": "tag:oracle.com,2020:ecid/d13c0994690b0975" }
+```
+Another Accounting-level function blocked on `brian_burnette` credential.
+Likely `GL Entry Details` batch or an Accounting Function not yet tested.
+Add to Neil permission request alongside AR module.
+
+---
+
+## ★ MASTER TAKEAWAYS — CARRY FORWARD TO ALL FUTURE SESSIONS
+
+### What We Now Know That We Didn't Before This Audit
+
+**1. AR write permissions are the #1 unlock.**
+Neil needs to add AR module to `brian_burnette` OAuth scope. This enables the billing
+engine to push invoices directly to Plexxis — eliminating Michelle's manual step.
+One conversation = biggest workflow unlock available.
+
+**2. `success` is always a STRING in AP/GL/AR responses — never a boolean.**
+Check `response.success === "true"` everywhere. `if (response.success)` will always
+pass even on failures. This is a latent bug in any future AP/GL/AR integration code.
+
+**3. job_statuses endpoint has WIP Green/Yellow/Red already defined in Plexxis.**
+The board's independent health scoring should sync with — or at minimum display alongside —
+the Plexxis-assigned status. PMs setting WIP Red in Plexxis = data already flowing.
+
+**4. job_contacts is the live source for PM assignment.**
+Stop storing PM in SQLite. One API call per job:
+`GET /job_contacts?q={"job_id":{"$eq":X},"contact_role":{"$eq":"Project Manager"}}`
+
+**5. cost_codes endpoint has default_expense_type — replace all regex pattern matching.**
+Load once on startup. Use `cost_codes[code].default_expense_type` instead of `/\.02$/`.
+
+**6. employees endpoint has phone1 for all 48 active staff.**
+team_phones table can be populated immediately. SMS testing unblocked today.
+
+**7. budgets header has expense type split (budget_lab/mat/eqp/sub/msc).**
+Faster path for FI expense breakdown fix — no need to loop budget_details line by line.
+
+**8. Inventory is completely empty — Fishbowl cutover plan is correct.**
+Zero records across all 4 inventory views. No Plexxis inventory data to preserve.
+
+**9. budget_details_upsert LAB and SUB lines are currently broken in Genesis.**
+LAB lines missing activity_code. SUB lines missing item_code.
+T&M push (_pushTMToPlexxis) has the correct pattern — Genesis needs to match it.
+
+**10. AP bills are FROZEN after GL posting — immutable via API.**
+All correction logic must happen before GL posting. Design workflows accordingly.
+
+**11. ORA-01403 = record doesn't exist in Oracle, not a permission error.**
+Treat as "not found" not "unauthorized" in error handling.
+
+**12. customer_group is enumerated — "Commercial" is NOT a valid value.**
+Pull valid values from SQL Developer before building customer creation in Genesis.
+
+**13. PO workflow is a strict 5-step waterfall:**
+PO header → PO details → Receipt header → Received quantities → Receipt status.
+All writable via API. AP bill linkage is step 6 and freezes on GL post.
+
+**14. Daily logs (2,072 records on active jobs) = PM engagement signal already flowing.**
+No new behavior change needed. Query job_pm_docs where doc_type='DAILY' by recency.
+Jobs with no daily log in 14+ days → auto-flag in Weekly Rollup.
+
+**15. cost_projections feature is completely dormant (2 records ever).**
+PMs are not entering WIP projections. This is a behavior change conversation,
+not a build conversation. The data structure is excellent when they do use it.
+
+### Priority Permission Requests for Neil
+
+1. AR module write access on `brian_burnette` OAuth client → unlocks billing push to Plexxis
+2. Read access on `item_properties`, `item_type_properties` → item classification data
+3. Read access on `equipment_log_batches` → equipment tracking if ever needed
+4. Read access on `bid_invitations` → bid pipeline data
+5. Investigate additional Accounting Function blocked (new 401 above)
+
+### Next Build Sessions — Prioritized by Impact
+
+| Priority | Feature | Endpoints Used | Est. Complexity |
+|---|---|---|---|
+| 1 | budget_details_upsert LAB/SUB fix | budget_details_upsert | Low — known fix |
+| 2 | team_phones population | employees | Trivial — one pull |
+| 3 | PM assignment live from job_contacts | job_contacts | Low |
+| 4 | FI expense breakdown via budgets header | budgets | Medium |
+| 5 | Submittal gate on billing tab | job_pm_docs | Medium |
+| 6 | cost_codes lookup replace regex | cost_codes | Low |
+| 7 | Sky PO workflow (Erin) | po_upsert, po_details, po_receipts | High |
+| 8 | AR invoice push (after Neil unlocks) | ar_invoices, ar_invoice_details | High |
+

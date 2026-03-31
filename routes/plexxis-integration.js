@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 
-module.exports = function ({ db, stmts, safeError, requireAuth, IS_PROD, getPlexxis }) {
+module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS_PROD, getPlexxis }) {
 
   // ── Stone: Unbilled lots for a specific neighborhood ──
   router.get('/api/plexxis/stone-lots/:jobNumber', requireAuth, async (req, res) => {
@@ -484,6 +484,70 @@ module.exports = function ({ db, stmts, safeError, requireAuth, IS_PROD, getPlex
       res.json(contracts);
     } catch (e) {
       res.status(500).json({ error: safeError(e) });
+    }
+  });
+
+  // ── Admin: Sync team_phones from Plexxis employees endpoint ──
+  router.post('/api/admin/sync-team-phones', requireAuth, requireAdmin, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+    try {
+      const employees = await plexxis.getEmployees();
+      const items = Array.isArray(employees) ? employees : (employees?.items || []);
+      const active = items.filter(e => {
+        const flag = e.active_flag || e.is_active;
+        return flag === 'Y' || flag === 1 || flag === true || flag === '1';
+      });
+
+      let synced = 0;
+      const upsert = db.prepare(`
+        INSERT INTO team_phones (username, display_name, phone, role, sms_enabled)
+        VALUES (@username, @display_name, @phone, @role, @sms_enabled)
+        ON CONFLICT(username) DO UPDATE SET
+          display_name = @display_name,
+          phone = @phone,
+          role = @role
+      `);
+
+      const syncAll = db.transaction(() => {
+        for (const emp of active) {
+          const phone = emp.phone1 || emp.cell_phone || emp.company_cell_phone_number;
+          if (!phone) continue;
+
+          // Normalize phone to E.164 format
+          let normalized = phone.replace(/[^0-9+]/g, '');
+          if (normalized.length === 10) normalized = '+1' + normalized;
+          else if (normalized.length === 11 && normalized.startsWith('1')) normalized = '+' + normalized;
+          else if (!normalized.startsWith('+')) normalized = '+1' + normalized;
+
+          const empType = (emp.employee_type || '').toLowerCase();
+          let role = 'field';
+          if (empType.includes('project manager')) role = 'pm';
+          else if (empType.includes('admin') || empType.includes('office')) role = 'office';
+          else if (empType.includes('estimat')) role = 'estimator';
+
+          const username = (emp.employee_code || emp.code || '').toLowerCase();
+          if (!username) continue;
+
+          const displayName = [emp.first_name, emp.last_name].filter(Boolean).join(' ') || username;
+
+          upsert.run({
+            username,
+            display_name: displayName,
+            phone: normalized,
+            role,
+            sms_enabled: 1,
+          });
+          synced++;
+        }
+      });
+      syncAll();
+
+      console.log(`[Admin] sync-team-phones: ${synced} employees synced from Plexxis (${active.length} active)`);
+      res.json({ synced, active_employees: active.length });
+    } catch (err) {
+      console.error('[Admin] sync-team-phones error:', err.message);
+      res.status(500).json({ error: safeError(err, 'Failed to sync team phones') });
     }
   });
 
