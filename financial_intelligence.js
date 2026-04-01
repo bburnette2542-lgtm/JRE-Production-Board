@@ -388,7 +388,6 @@ async function buildReport(plexxis, options) {
     const pbBilled = details.reduce(function (s, d) { return s + ((d.total_subcontract || 0) - (d.outstanding_amount || 0)); }, 0);
     let billedToDate = arBilledByJob[jn] || pbBilled;
     const currentAppBill = details.reduce(function (s, d) { return s + (d.invoice_amount || 0); }, 0);
-    const backlogAmt = Math.max(0, contractValue - billedToDate);
 
     // Contract value priority:
     // 1. cost_projections.original_contract (most reliable, has full contract)
@@ -402,6 +401,7 @@ async function buildReport(plexxis, options) {
     // Use the largest of projections vs sum — projections is most reliable but
     // for stone jobs the sum of lot contracts may be higher and more accurate
     const contractValue = Math.max(projContract, sumContract, maxContract) || (job.original_contract || 0);
+    const backlogAmt = Math.max(0, contractValue - billedToDate);
 
     const netPosition = billedToDate - costToDate;
 
