@@ -290,15 +290,16 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
     if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
 
     const includeCommitted = req.query.committed === 'true';
+    const monthCount = Math.min(Math.max(parseInt(req.query.months) || 3, 1), 12);
 
     try {
-      // Determine last 3 months (e.g. for April 2026 → Jan, Feb, Mar)
+      // Determine last N months (e.g. for April 2026, 3 months → Jan, Feb, Mar)
       const now = new Date();
       const months = [];
-      for (let i = 3; i >= 1; i--) {
+      for (let i = monthCount; i >= 1; i--) {
         const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
         const key = d.toISOString().substring(0, 7); // "2026-01"
-        const label = d.toLocaleString('en-US', { month: 'long' });
+        const label = d.toLocaleString('en-US', { month: 'short', year: '2-digit' });
         months.push({ key, label });
       }
 
@@ -484,7 +485,8 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       }
 
       res.json({
-        report_name: 'Billings vs Cost (Last 3 months)',
+        report_name: 'Billings vs Cost (Last ' + monthCount + ' months)',
+        month_count: monthCount,
         company: 'James River Exteriors',
         as_of: now.toISOString().substring(0, 10),
         committed_cost_excluded: !includeCommitted,

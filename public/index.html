@@ -8179,12 +8179,15 @@ function PLDashboard({apiFetch}){
 function BillingsVsCost({apiFetch}){
   const[data,setData]=useState(null);const[loading,setLoading]=useState(true);
   const[committed,setCommitted]=useState(false);
+  const[monthCount,setMonthCount]=useState(3);
   const[collapsedPMs,setCollapsedPMs]=useState({});
-  function loadData(inclCommitted){
+  const[collapsedMonths,setCollapsedMonths]=useState({});
+  function loadData(inclCommitted,mc){
     setLoading(true);
-    apiFetch("/api/ceo/billings-vs-cost"+(inclCommitted?"?committed=true":"")).then(function(d){setData(d);setLoading(false)}).catch(function(){setLoading(false)});
+    var qs="?months="+mc+(inclCommitted?"&committed=true":"");
+    apiFetch("/api/ceo/billings-vs-cost"+qs).then(function(d){setData(d);setLoading(false)}).catch(function(){setLoading(false)});
   }
-  useEffect(function(){loadData(committed)},[committed]);
+  useEffect(function(){loadData(committed,monthCount)},[committed,monthCount]);
   if(loading)return React.createElement("div",{style:{padding:40,textAlign:"center",color:"#94a3b8"}},"Loading Billings vs Cost...");
   if(!data||!data.pm_groups)return React.createElement("div",{style:{padding:40,textAlign:"center",color:"#ff3366"}},"Failed to load data");
 
@@ -8195,47 +8198,65 @@ function BillingsVsCost({apiFetch}){
 
   var TH=function(label,opts){return React.createElement("th",{style:Object.assign({padding:"6px 8px",fontSize:9,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",letterSpacing:"0.03em",borderBottom:"2px solid #2a3040",whiteSpace:"nowrap",position:"sticky",top:0,backgroundColor:"#141820",zIndex:2,textAlign:"right"},opts||{}),colSpan:opts&&opts.colSpan||1},label)};
 
-  // Month header color bands
-  var monthColors=["#1a3040","#1a2a40","#1a2040"];
+  // Month header color bands (cycle for any count)
+  var monthColorPool=["#1a3040","#1a2a40","#1a2040"];
+  var monthLabelColors=["#4ade80","#60a5fa","#f59e0b"];
+  var monthColors=ms.map(function(_,i){return monthColorPool[i%3]});
+  var toggleMonth=function(key){var c=Object.assign({},collapsedMonths);c[key]=!c[key];setCollapsedMonths(c)};
 
   var numCell=function(v,opts){var color="#e2e8f0";var n=Number(v||0);if(opts&&opts.diff)color=n>0?"#00d4ff":n<0?"#ff3366":"#5a6a7a";return React.createElement("td",{style:Object.assign({padding:"4px 8px",fontSize:11,fontWeight:500,color:color,fontFamily:"'IBM Plex Mono',monospace",textAlign:"right",whiteSpace:"nowrap",borderBottom:"1px solid #1e2433"},opts&&opts.bg?{backgroundColor:opts.bg}:{})},fmt(v))};
 
   var totalsRow=function(label,t,bg,bold){return React.createElement("tr",{style:{backgroundColor:bg||"#1a2535"}},
     React.createElement("td",{colSpan:2,style:{padding:"6px 8px",fontSize:11,fontWeight:bold?800:700,color:"#e2e8f0",borderBottom:"2px solid #2a3040"}},label),
     numCell(t.revised_contract,{bg:bg}),numCell(t.billings_to_date,{bg:bg}),numCell(t.posted_cost,{bg:bg}),numCell(t.est_cost,{bg:bg}),
-    ms.map(function(m,mi){var mv=(t.months||{})[m.key]||{};return React.createElement(React.Fragment,{key:m.key},
+    ms.map(function(m,mi){var mv=(t.months||{})[m.key]||{};
+      if(collapsedMonths[m.key])return React.createElement("td",{key:m.key,style:{backgroundColor:monthColors[mi],borderBottom:"2px solid #2a3040"}});
+      return React.createElement(React.Fragment,{key:m.key},
       numCell(mv.billing,{bg:monthColors[mi]}),numCell(mv.cost,{bg:monthColors[mi]}),numCell(mv.diff,{diff:true,bg:monthColors[mi]}))})
   )};
 
   return React.createElement("div",null,
     // Report header
     React.createElement("div",{style:{marginBottom:12}},
-      React.createElement("div",{style:{fontSize:18,fontWeight:800,color:"#e2e8f0"}},"Billings vs Cost (Last 3 months)"),
+      React.createElement("div",{style:{fontSize:18,fontWeight:800,color:"#e2e8f0"}},"Billings vs Cost (Last "+monthCount+" months)"),
       React.createElement("div",{style:{fontSize:12,color:"#94a3b8"}},"James River Exteriors"),
       React.createElement("div",{style:{fontSize:11,color:"#5a6a7a"}},"As of: "+data.as_of+(data.committed_cost_excluded?" \u00b7 Committed Cost excluded":" \u00b7 Committed Cost included"))
     ),
     // Controls
-    React.createElement("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}},
+    React.createElement("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12,gap:12,flexWrap:"wrap"}},
       React.createElement("div",{style:{fontSize:11,color:"#5a6a7a"}},gt.job_count+" active jobs"),
-      React.createElement("label",{style:{display:"flex",alignItems:"center",gap:6,fontSize:11,color:"#94a3b8",cursor:"pointer"}},
-        React.createElement("input",{type:"checkbox",checked:committed,onChange:function(){setCommitted(!committed)},style:{accentColor:"#00d4ff"}}),
-        "Include committed"
+      React.createElement("div",{style:{display:"flex",alignItems:"center",gap:12}},
+        React.createElement("label",{style:{display:"flex",alignItems:"center",gap:6,fontSize:11,color:"#94a3b8"}},
+          "Months:",
+          React.createElement("select",{value:monthCount,onChange:function(e){setMonthCount(Number(e.target.value))},style:{background:"#1e2433",color:"#e2e8f0",border:"1px solid #2a3040",borderRadius:4,padding:"2px 6px",fontSize:11,cursor:"pointer"}},
+            React.createElement("option",{value:3},"3"),
+            React.createElement("option",{value:6},"6"),
+            React.createElement("option",{value:9},"9"),
+            React.createElement("option",{value:12},"12")
+          )
+        ),
+        React.createElement("label",{style:{display:"flex",alignItems:"center",gap:6,fontSize:11,color:"#94a3b8",cursor:"pointer"}},
+          React.createElement("input",{type:"checkbox",checked:committed,onChange:function(){setCommitted(!committed)},style:{accentColor:"#00d4ff"}}),
+          "Include committed"
+        )
       )
     ),
     // Scrollable table
     React.createElement("div",{style:{overflowX:"auto",borderRadius:10,border:"1px solid #2a3040"}},
-      React.createElement("table",{style:{width:"100%",borderCollapse:"collapse",minWidth:1100,fontSize:11}},
-        // Header row 1 — month group headers
+      React.createElement("table",{style:{width:"100%",borderCollapse:"collapse",minWidth:600+ms.reduce(function(s,m){return s+(collapsedMonths[m.key]?10:240)},0),fontSize:11}},
+        // Header row 1 — month group headers (click to collapse/expand)
         React.createElement("thead",null,
           React.createElement("tr",null,
             React.createElement("th",{colSpan:6,style:{backgroundColor:"#141820",borderBottom:"1px solid #2a3040"}}),
-            ms.map(function(m,mi){return React.createElement("th",{key:m.key,colSpan:3,style:{padding:"6px 8px",fontSize:10,fontWeight:800,color:mi===0?"#4ade80":mi===1?"#60a5fa":"#f59e0b",textAlign:"center",backgroundColor:monthColors[mi],borderBottom:"1px solid #2a3040",letterSpacing:"0.05em"}},m.label)})
+            ms.map(function(m,mi){return React.createElement("th",{key:m.key,colSpan:collapsedMonths[m.key]?1:3,onClick:function(){toggleMonth(m.key)},style:{padding:"6px 8px",fontSize:10,fontWeight:800,color:monthLabelColors[mi%3],textAlign:"center",backgroundColor:monthColors[mi],borderBottom:"1px solid #2a3040",letterSpacing:"0.05em",cursor:"pointer",userSelect:"none"}},(collapsedMonths[m.key]?"\u25b6 ":"")+m.label)})
           ),
           // Header row 2 — column labels
           React.createElement("tr",null,
             TH("Job",{textAlign:"left",minWidth:70}),TH("Job Name",{textAlign:"left",minWidth:160}),
             TH("Revised Contract"),TH("Billings to Date"),TH("Posted Cost"),TH("Est. Cost"),
-            ms.map(function(m,mi){return React.createElement(React.Fragment,{key:m.key},
+            ms.map(function(m,mi){
+              if(collapsedMonths[m.key])return React.createElement("th",{key:m.key,style:{backgroundColor:monthColors[mi],borderBottom:"2px solid #2a3040",padding:0,width:4}});
+              return React.createElement(React.Fragment,{key:m.key},
               TH("Billing",{backgroundColor:monthColors[mi]}),TH("Cost",{backgroundColor:monthColors[mi]}),TH("Diff.",{backgroundColor:monthColors[mi]}))})
           )
         ),
@@ -8245,7 +8266,7 @@ function BillingsVsCost({apiFetch}){
             return React.createElement(React.Fragment,{key:group.pm_name},
               // PM header row — click to collapse/expand
               React.createElement("tr",{onClick:function(){togglePM(group.pm_name)},style:{cursor:"pointer",backgroundColor:"#1e2840"}},
-                React.createElement("td",{colSpan:6+ms.length*3,style:{padding:"8px 8px",fontSize:12,fontWeight:800,color:"#00d4ff",borderBottom:"1px solid #2a3040"}},
+                React.createElement("td",{colSpan:6+ms.reduce(function(s,m){return s+(collapsedMonths[m.key]?1:3)},0),style:{padding:"8px 8px",fontSize:12,fontWeight:800,color:"#00d4ff",borderBottom:"1px solid #2a3040"}},
                   (isCollapsed?"\u25b6 ":"\u25bc ")+group.pm_name+" ("+group.jobs.length+" jobs)")
               ),
               // Job rows (hidden when collapsed)
@@ -8254,7 +8275,9 @@ function BillingsVsCost({apiFetch}){
                   React.createElement("td",{style:{padding:"4px 8px",fontSize:11,color:"#94a3b8",borderBottom:"1px solid #1e2433",whiteSpace:"nowrap"}},j.job_number),
                   React.createElement("td",{style:{padding:"4px 8px",fontSize:11,color:"#e2e8f0",fontWeight:600,borderBottom:"1px solid #1e2433",maxWidth:200,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}},j.job_name),
                   numCell(j.revised_contract),numCell(j.billings_to_date),numCell(j.posted_cost),numCell(j.est_cost),
-                  ms.map(function(m,mi){var mv=(j.months||{})[m.key]||{};return React.createElement(React.Fragment,{key:m.key},
+                  ms.map(function(m,mi){var mv=(j.months||{})[m.key]||{};
+                    if(collapsedMonths[m.key])return React.createElement("td",{key:m.key,style:{backgroundColor:monthColors[mi],borderBottom:"1px solid #1e2433",padding:0,width:4}});
+                    return React.createElement(React.Fragment,{key:m.key},
                     numCell(mv.billing,{bg:monthColors[mi]}),numCell(mv.cost,{bg:monthColors[mi]}),numCell(mv.diff,{diff:true,bg:monthColors[mi]}))})
                 )
               }):null,
