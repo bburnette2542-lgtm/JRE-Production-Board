@@ -277,6 +277,22 @@ async function buildReport(plexxis, options) {
     }
   } catch (e) { console.warn('[FI] getARInvoices failed:', e.message); }
 
+  // All AR invoices (paid + unpaid) for accurate per-job billedToDate
+  // Uses full_sales (gross billing before holdback) keyed by main_job_number
+  // This correctly handles residential builder jobs (Track C) that bill via AR
+  // invoices rather than progress_billing_details
+  var arBilledByJob = {};
+  try {
+    var allARInvoices = await plexxis.getARInvoices();
+    for (var aii = 0; aii < allARInvoices.length; aii++) {
+      var ainv = allARInvoices[aii];
+      var ajn = ainv.main_job_number;
+      if (!ajn) continue;
+      arBilledByJob[ajn] = (arBilledByJob[ajn] || 0) + (ainv.full_sales || 0);
+    }
+    console.log('[FI] AR billing totals built for', Object.keys(arBilledByJob).length, 'jobs from', allARInvoices.length, 'invoices');
+  } catch (e) { console.warn('[FI] getARInvoices (all) failed:', e.message); }
+
   // Fall back to local job data if Plexxis /jobs endpoint failed
   if (allJobs.length === 0 && options && options.localJobs) {
     allJobs = options.localJobs.map(j => ({ job_number: j.job_number, job_name: j.name, project_manager: j.pm, job_active_status: 'Active' }));
@@ -366,11 +382,13 @@ async function buildReport(plexxis, options) {
     const costCommitted = bvaRows.reduce(function (s, r) { return s + (r.cost_actual_committed || 0); }, 0);
     const costToDate = includeCommitted ? costPosted + costCommitted : costPosted;
 
-    // Billing — deduplicate to latest revision
+    // Billing — use AR invoices as primary source (works for all job types)
+    // Fall back to progress_billing_details deduped sum if no AR data for this job
     const details = (billingByJob[jn] || []).filter(function (d) { return d.pb_detail_id === d.latest_rev_pb_detail_id; });
-    let billedToDate = details.reduce(function (s, d) { return s + ((d.total_subcontract || 0) - (d.outstanding_amount || 0)); }, 0);
+    const pbBilled = details.reduce(function (s, d) { return s + ((d.total_subcontract || 0) - (d.outstanding_amount || 0)); }, 0);
+    let billedToDate = arBilledByJob[jn] || pbBilled;
     const currentAppBill = details.reduce(function (s, d) { return s + (d.invoice_amount || 0); }, 0);
-    const backlogAmt = details.reduce(function (s, d) { return s + (d.outstanding_amount || 0); }, 0);
+    const backlogAmt = Math.max(0, contractValue - billedToDate);
 
     // Contract value priority:
     // 1. cost_projections.original_contract (most reliable, has full contract)
@@ -384,15 +402,6 @@ async function buildReport(plexxis, options) {
     // Use the largest of projections vs sum — projections is most reliable but
     // for stone jobs the sum of lot contracts may be higher and more accurate
     const contractValue = Math.max(projContract, sumContract, maxContract) || (job.original_contract || 0);
-
-    // Stone/lot jobs: progress_billing_details often returns $0 because billing
-    // goes through AR invoices, not progress billing. If we have costs but $0 billed,
-    // and cost_projections shows an original_contract, estimate billed from cost data.
-    if (billedToDate === 0 && costPosted > 0 && proj && proj.original_contract > 0) {
-      // Use the posted cost as a proxy — stone jobs typically bill as work completes.
-      // This is imperfect but better than showing $0 billed.
-      billedToDate = costPosted;
-    }
 
     const netPosition = billedToDate - costToDate;
 
