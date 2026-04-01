@@ -44,6 +44,8 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
           plexxis.getOpenARInvoices ? plexxis.getOpenARInvoices() : plexxis.getARInvoices(),
           currentYear >= 2026 ? plexxis.getGLBalanceByFiscalYear(currentYear) : Promise.resolve([]),
           plexxis.getActiveJobs(),
+          plexxis.getARInvoices(),
+          plexxis.getAllBudgetVsActual(),
         ]);
 
         if (fetches[0].status === 'fulfilled') allCostProjections = fetches[0].value || [];
@@ -62,6 +64,8 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
         else if (currentYear >= 2026) warnings.push('GL balance data unavailable');
 
         const allActiveJobs = fetches[5] && fetches[5].status === 'fulfilled' ? fetches[5].value || [] : [];
+        const allARInvoicesAll = fetches[6] && fetches[6].status === 'fulfilled' ? fetches[6].value || [] : [];
+        const allBVARows = fetches[7] && fetches[7].status === 'fulfilled' ? fetches[7].value || [] : [];
 
         console.log('[CEO] Plexxis data: ' + allCostProjections.length + ' cost projections, ' +
           allContracts.length + ' contracts, ' + allBillingDetails.length + ' billing details, ' +
@@ -84,28 +88,36 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
         activeJobCount = allActiveJobs.filter(j => (j.job_status || '').toLowerCase().includes('progress')).length;
         pendingJobCount = allActiveJobs.filter(j => (j.job_status || '').toLowerCase().includes('billing')).length;
 
-        // ── Billed-to-Date: from progress billing details (deduped to latest revision) ──
+        // ── Billed-to-Date: from AR invoices filtered to active jobs ──
+        // AR invoices handle all job types (commercial + residential Track C)
+        // Filter to activeJobSet so we only count currently active jobs
         const billedByJob = {};
-        const currentMonthBillingByJob = {};
+        for (const inv of allARInvoicesAll) {
+          const jn = inv.main_job_number;
+          if (!jn || !activeJobSet.has(jn)) continue;
+          billedByJob[jn] = (billedByJob[jn] || 0) + (inv.full_sales || 0);
+        }
+        for (const jn of Object.keys(billedByJob)) {
+          totalBilledToDate += billedByJob[jn];
+        }
 
+        // ── Total Cost to Date: from BVA actual posted costs (active jobs only) ──
+        for (const row of allBVARows) {
+          if (!row.job_number || !activeJobSet.has(row.job_number)) continue;
+          if (row.is_burden) continue;
+          totalCostToDate += (row.cost_actual_posted || 0);
+        }
+
+        // ── Current month billing: from progress billing invoice_amount ──
+        const currentMonthBillingByJob = {};
         for (const d of allBillingDetails) {
-          // Dedup: only latest revision
           if (d.pb_detail_id !== d.latest_rev_pb_detail_id) continue;
           const jn = d.job_number;
           if (!jn) continue;
-
-          const billed = (d.total_subcontract || 0) - (d.outstanding_amount || 0);
-          billedByJob[jn] = (billedByJob[jn] || 0) + billed;
-
-          // Current month billing from invoice amounts
           const invoiceAmt = d.invoice_amount || 0;
           if (invoiceAmt > 0) {
             currentMonthBillingByJob[jn] = (currentMonthBillingByJob[jn] || 0) + invoiceAmt;
           }
-        }
-
-        for (const jn of Object.keys(billedByJob)) {
-          totalBilledToDate += billedByJob[jn];
         }
 
         // Monthly billing = sum of all current invoice amounts
@@ -142,7 +154,10 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
           for (const p of periods) {
             const rev = byPeriod[p].revenue;
             const cost = byPeriod[p].cogs;
-            if (Math.round(rev) === 0 && Math.round(cost) === 0) continue; // Skip empty months
+            if (Math.round(rev) === 0 && Math.round(cost) === 0) continue;
+            // Skip current partial month — early in month has revenue but minimal COGS
+            // giving fake high margins. Use completed months only.
+            if (p === currentMonth && now.getDate() <= 20) continue;
             const gp = rev - cost;
             const mpct = rev > 0 ? Math.round(gp / rev * 1000) / 10 : 0;
             marginTrend.push({
