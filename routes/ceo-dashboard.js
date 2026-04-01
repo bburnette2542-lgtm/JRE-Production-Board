@@ -308,10 +308,10 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       }
 
       // Fetch all data in parallel
-      const [activeJobs, allContracts, allBillingDetails, allBVA, allCostBalances, arInvResult] = await Promise.all([
+      // Note: billings_to_date now derived from AR invoices (works for all job types incl. residential)
+      const [activeJobs, allContracts, allBVA, allCostBalances, arInvResult] = await Promise.all([
         plexxis.getActiveJobs(),
         plexxis.getAllContracts(),
-        plexxis.getAllProgressBillingDetails(),
         plexxis.getAllBudgetVsActual(),
         plexxis.getAllCostBalances(),
         plexxis.getARInvoices().catch(e => { console.warn('[BVC] getARInvoices failed:', e.message); return []; }),
@@ -331,13 +331,16 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
         contractByJob[jn] = (contractByJob[jn] || 0) + (c.committed_amount || 0);
       }
 
-      // ── Billed-to-date by job (deduped to latest revision) ──
+      // ── Billed-to-date by job (cumulative from AR invoices — works for all job types) ──
+      // Using AR invoices instead of progress_billing_details because residential builder
+      // jobs (Track C: HHHR, SB, SH, etc.) bill directly as AR invoices without creating
+      // progress_billing_details records. full_sales = gross billing before holdback.
+      const allARInvoices = arInvResult || [];
       const billedByJob = {};
-      for (const d of allBillingDetails) {
-        if (d.pb_detail_id !== d.latest_rev_pb_detail_id) continue;
-        const jn = d.job_number;
+      for (const inv of allARInvoices) {
+        const jn = inv.main_job_number;
         if (!jn || !activeJobMap[jn]) continue;
-        billedByJob[jn] = (billedByJob[jn] || 0) + ((d.total_subcontract || 0) - (d.outstanding_amount || 0));
+        billedByJob[jn] = (billedByJob[jn] || 0) + (inv.full_sales || 0);
       }
 
       // ── Posted Cost + Est Cost (BVA totals) ──
@@ -370,10 +373,9 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       }
 
       // ── Monthly Billing from AR invoices (invoice_date bucketed) ──
-      // AR invoice fields: main_job_number (NOT job_number), full_sales (gross billing),
+      // AR invoice fields: main_job_number, full_sales (gross billing),
       //   sub_total (after holdback), invoice_date (ISO format "2026-01-15T00:00:00Z")
       const monthlyBillingByJob = {};
-      const allARInvoices = arInvResult || [];
       for (const inv of allARInvoices) {
         const jn = inv.main_job_number;
         if (!jn || !activeJobMap[jn]) continue;
