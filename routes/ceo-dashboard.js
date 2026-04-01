@@ -43,6 +43,7 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
           plexxis.getAllProgressBillingDetails(),
           plexxis.getOpenARInvoices ? plexxis.getOpenARInvoices() : plexxis.getARInvoices(),
           currentYear >= 2026 ? plexxis.getGLBalanceByFiscalYear(currentYear) : Promise.resolve([]),
+          plexxis.getActiveJobs(),
         ]);
 
         if (fetches[0].status === 'fulfilled') allCostProjections = fetches[0].value || [];
@@ -60,49 +61,28 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
         if (fetches[4].status === 'fulfilled') glBalanceRows = fetches[4].value || [];
         else if (currentYear >= 2026) warnings.push('GL balance data unavailable');
 
+        const allActiveJobs = fetches[5] && fetches[5].status === 'fulfilled' ? fetches[5].value || [] : [];
+
         console.log('[CEO] Plexxis data: ' + allCostProjections.length + ' cost projections, ' +
           allContracts.length + ' contracts, ' + allBillingDetails.length + ' billing details, ' +
-          allARInvoices.length + ' AR invoices, ' + glBalanceRows.length + ' GL rows' +
+          allARInvoices.length + ' AR invoices, ' + glBalanceRows.length + ' GL rows, ' + allActiveJobs.length + ' active jobs' +
           (warnings.length > 0 ? ' (' + warnings.join(', ') + ')' : ''));
 
-        // ── Contract Value: from cost_projections (most reliable) + contracts sum fallback ──
-        // Only count jobs with active status
-        const projByJob = {};
-        for (const p of allCostProjections) {
-          if (!p.job_number) continue;
-          const status = (p.job_active_status || '').toString().toLowerCase();
-          if (status === 'inactive' || status === 'closed') continue;
-          if (!projByJob[p.job_number] || (p.original_contract || 0) > (projByJob[p.job_number].original_contract || 0)) {
-            projByJob[p.job_number] = p;
-          }
-        }
-
-        // Also build contract sums (for stone jobs where sum of lots > single projection)
+        // ── Contract Value: from contracts sum keyed to active jobs ──
+        // cost_projections is not used at JRE — always 0 records. Use getActiveJobs()
+        // + sum of committed_amount from contracts instead (same approach as BVC route).
+        const activeJobSet = new Set(allActiveJobs.map(j => j.job_number).filter(Boolean));
         const contractSumByJob = {};
         for (const c of allContracts) {
           const jn = c.job_number;
           if (!jn) continue;
           contractSumByJob[jn] = (contractSumByJob[jn] || 0) + (c.committed_amount || c.approved_amount || 0);
         }
-
-        // Per-job: take MAX of projection.original_contract vs contract sum
-        // Only include jobs that appear in projByJob (active filter applied)
-        for (const jn of Object.keys(projByJob)) {
-          const proj = projByJob[jn];
-          const projContract = proj ? (proj.original_contract || 0) : 0;
-          const sumContract = contractSumByJob[jn] || 0;
-          const bestContract = Math.max(projContract, sumContract);
-          totalContractValue += bestContract;
-          totalCostToDate += proj.budget_cost || 0;
+        for (const jn of activeJobSet) {
+          totalContractValue += contractSumByJob[jn] || 0;
         }
-
-        // Count active vs pending from Plexxis
-        for (const jn of Object.keys(projByJob)) {
-          const p = projByJob[jn];
-          const status = (p.job_active_status || '').toString().toLowerCase();
-          if (status === 'active') activeJobCount++;
-          else pendingJobCount++;
-        }
+        activeJobCount = allActiveJobs.filter(j => (j.job_status || '').toLowerCase().includes('progress')).length;
+        pendingJobCount = allActiveJobs.filter(j => (j.job_status || '').toLowerCase().includes('billing')).length;
 
         // ── Billed-to-Date: from progress billing details (deduped to latest revision) ──
         const billedByJob = {};
@@ -198,7 +178,18 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       const annualizedRevenue = monthlyBilling > 0 ? Math.round(monthlyBilling / share) : 0;
       const revenueVsLastYear = prevYear.revenue > 0 ? Math.round((annualizedRevenue - prevYear.revenue) / prevYear.revenue * 100) : 0;
       // Latest margin from trend
-      const latestMargin = marginTrend.length > 0 ? marginTrend[marginTrend.length - 1].margin_pct : 0;
+      // Gross margin: use YTD average across all periods (not just latest period)
+      // Latest period alone is unreliable — early in a month has revenue but minimal COGS
+      const latestMargin = (function() {
+        if (marginTrend.length === 0) return 0;
+        // Use YTD totals for accurate blended margin
+        var ytdRev = 0, ytdCost = 0;
+        for (var mi = 0; mi < marginTrend.length; mi++) {
+          ytdRev += marginTrend[mi].billable;
+          ytdCost += marginTrend[mi].cost;
+        }
+        return ytdRev > 0 ? Math.round((ytdRev - ytdCost) / ytdRev * 1000) / 10 : 0;
+      })();
       const marginVsLastYear = prevYear.gm_pct > 0 ? Math.round((latestMargin - prevYear.gm_pct) * 10) / 10 : 0;
       const arVsLastYear = prevYear.ar > 0 ? Math.round((arOutstanding - prevYear.ar) / prevYear.ar * 100) : 0;
 
