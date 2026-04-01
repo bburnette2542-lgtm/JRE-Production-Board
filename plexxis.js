@@ -18,25 +18,33 @@ function cached(key, fn) {
     const cacheKey = key + ':' + JSON.stringify(args);
     const hit = _cache[cacheKey];
     if (hit && Date.now() < hit.expiry) return hit.data;
-    const data = await fn(...args);
-    // Evict oldest entries if cache is full
-    const keys = Object.keys(_cache);
-    if (keys.length >= CACHE_MAX_SIZE) {
-      const now = Date.now();
-      // First pass: remove expired entries
-      for (const k of keys) {
-        if (now >= _cache[k].expiry) delete _cache[k];
+    try {
+      const data = await fn(...args);
+      // Evict oldest entries if cache is full
+      const keys = Object.keys(_cache);
+      if (keys.length >= CACHE_MAX_SIZE) {
+        const now = Date.now();
+        for (const k of keys) {
+          if (now >= _cache[k].expiry) delete _cache[k];
+        }
+        const remaining = Object.keys(_cache);
+        if (remaining.length >= CACHE_MAX_SIZE) {
+          remaining.sort((a, b) => _cache[a].expiry - _cache[b].expiry);
+          const toRemove = remaining.slice(0, remaining.length - CACHE_MAX_SIZE + 1);
+          for (const k of toRemove) delete _cache[k];
+        }
       }
-      // If still over limit, remove oldest by expiry
-      const remaining = Object.keys(_cache);
-      if (remaining.length >= CACHE_MAX_SIZE) {
-        remaining.sort((a, b) => _cache[a].expiry - _cache[b].expiry);
-        const toRemove = remaining.slice(0, remaining.length - CACHE_MAX_SIZE + 1);
-        for (const k of toRemove) delete _cache[k];
+      _cache[cacheKey] = { data, expiry: Date.now() + CACHE_TTL };
+      return data;
+    } catch (err) {
+      // On transient Plexxis errors (503/502/504), return stale cache if available
+      // rather than crashing the entire route
+      if (hit && (err.message.includes('503') || err.message.includes('502') || err.message.includes('504'))) {
+        console.warn(`[Plexxis] Transient error on ${key} — serving stale cache (age: ${Math.round((Date.now() - (hit.expiry - CACHE_TTL)) / 1000)}s)`);
+        return hit.data;
       }
+      throw err;
     }
-    _cache[cacheKey] = { data, expiry: Date.now() + CACHE_TTL };
-    return data;
   };
 }
 
@@ -79,12 +87,22 @@ async function plexxisFetch(endpoint, params = {}) {
 
   while (hasMore) {
     const url = `${PLEXXIS_BASE}${endpoint}?limit=${PAGE_SIZE}&offset=${offset}${qParam}`;
-    const resp = await fetch(url, { headers: { 'Authorization': 'Bearer ' + token } });
+
+    // Retry once on transient 5xx errors (503/502/504) with 2s delay
+    let resp;
+    for (let attempt = 0; attempt <= 1; attempt++) {
+      resp = await fetch(url, { headers: { 'Authorization': 'Bearer ' + token } });
+      if (resp.ok || ![502, 503, 504].includes(resp.status)) break;
+      if (attempt === 0) {
+        console.warn(`[Plexxis] ${resp.status} on ${endpoint} — retrying in 2s...`);
+        await new Promise(r => setTimeout(r, 2000));
+      }
+    }
+
     if (!resp.ok) throw new Error(`Plexxis API error ${resp.status} on ${endpoint}`);
     const data = await resp.json();
     const page = data.items || [];
     items = items.concat(page);
-    // Plexxis returns hasMore:true but sometimes omits the next link — use manual offset
     hasMore = data.hasMore === true && page.length === PAGE_SIZE;
     offset += PAGE_SIZE;
   }
