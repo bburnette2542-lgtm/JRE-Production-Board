@@ -514,6 +514,26 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
   const dur=diffDays(parseDate(job.start_date),parseDate(job.end_date));
   const[matUpdating,setMatUpdating]=useState(false);
   const[genesisData,setGenesisData]=useState(null);const[genesisLoading,setGenesisLoading]=useState(false);
+  const[editingField,setEditingField]=useState(null);
+
+  // Inline save: update a single field without opening the full edit modal
+  function inlineSave(field, value) {
+    var body = {
+      name: job.name, location: job.location || '', division: job.division,
+      crew: job.crew || '', labor_type: job.labor_type || '', pm: job.pm,
+      site_super: job.site_super || '', status: job.status,
+      start_date: job.start_date, end_date: job.end_date,
+      progress: job.progress || 0, notes: job.notes || '',
+      next_milestone: job.next_milestone || '', job_number: job.job_number || '',
+      material_status: job.material_status || 'not_started',
+      material_path: job.material_path || 'standard', job_track: job.job_track || 'A'
+    };
+    body[field] = value;
+    apiFetch('/api/jobs/' + job.id, { method: 'PUT', body: JSON.stringify(body) })
+      .then(function() { refreshJobs(); })
+      .catch(function(e) { alert('Save failed: ' + (e.message || 'Unknown error')); });
+    setEditingField(null);
+  }
 
   // Load genesis data (docs + contacts) when either tab is first opened
   useEffect(()=>{
@@ -619,8 +639,16 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
               </div>}
             </div>})()}
           {!isPkg&&<div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,fontSize:12,marginBottom:12}}>
-            <div style={{padding:"8px 10px",borderRadius:6,backgroundColor:"#2a3040"}}><span style={{color:"#94a3b8",fontSize:12,display:"block"}}>Start</span><strong>{fmtDF(job.start_date)}</strong></div>
-            <div style={{padding:"8px 10px",borderRadius:6,backgroundColor:"#2a3040"}}><span style={{color:"#94a3b8",fontSize:12,display:"block"}}>End</span><strong>{fmtDF(job.end_date)}</strong></div>
+            <div onClick={function(){if(canEdit)setEditingField('start_date')}} style={{padding:"8px 10px",borderRadius:6,backgroundColor:"#2a3040",cursor:canEdit?"pointer":"default"}}><span style={{color:"#94a3b8",fontSize:12,display:"block"}}>Start</span>{editingField==='start_date'
+              ?<input type="date" defaultValue={job.start_date} autoFocus={true} style={{fontSize:12,fontWeight:700,background:"#1a1f2e",border:"1px solid #00d4ff",borderRadius:4,padding:"2px 4px",color:"#e2e8f0",width:"100%"}}
+                onBlur={function(e){if(e.target.value&&e.target.value!==job.start_date){inlineSave('start_date',e.target.value)}else{setEditingField(null)}}}
+                onClick={function(e){e.stopPropagation()}}/>
+              :<strong>{fmtDF(job.start_date)}</strong>}</div>
+            <div onClick={function(){if(canEdit)setEditingField('end_date')}} style={{padding:"8px 10px",borderRadius:6,backgroundColor:"#2a3040",cursor:canEdit?"pointer":"default"}}><span style={{color:"#94a3b8",fontSize:12,display:"block"}}>End</span>{editingField==='end_date'
+              ?<input type="date" defaultValue={job.end_date} autoFocus={true} style={{fontSize:12,fontWeight:700,background:"#1a1f2e",border:"1px solid #00d4ff",borderRadius:4,padding:"2px 4px",color:"#e2e8f0",width:"100%"}}
+                onBlur={function(e){if(e.target.value&&e.target.value!==job.end_date){inlineSave('end_date',e.target.value)}else{setEditingField(null)}}}
+                onClick={function(e){e.stopPropagation()}}/>
+              :<strong>{fmtDF(job.end_date)}</strong>}</div>
             <div style={{padding:"8px 10px",borderRadius:6,backgroundColor:"#2a3040"}}><span style={{color:"#94a3b8",fontSize:12,display:"block"}}>Duration</span><strong>{dur} days</strong></div>
             <div style={{padding:"8px 10px",borderRadius:6,backgroundColor:"#2a3040"}}><span style={{color:"#94a3b8",fontSize:12,display:"block"}}>Updated</span><strong>{job.updated_at?timeAgo(job.updated_at):'—'}</strong></div>
           </div>}
@@ -628,7 +656,13 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
           {job.status!=="pending"&&!isPkg&&<div style={{marginBottom:12}}>
             <div style={{display:"flex",justifyContent:"space-between",marginBottom:4}}>
               <span style={{fontSize:12,fontWeight:600,color:"#94a3b8"}}>Progress</span>
-              <span style={{fontSize:13,fontWeight:700,color:d.color,fontFamily:"'IBM Plex Mono',monospace"}}>{job.progress}%</span>
+              {editingField==='progress'
+                ?<input type="number" min="0" max="100" defaultValue={job.progress||0} autoFocus={true}
+                  style={{width:52,fontSize:13,fontWeight:700,color:d.color,fontFamily:"'IBM Plex Mono',monospace",background:"#1a1f2e",border:"1px solid "+d.color,borderRadius:4,padding:"1px 4px",textAlign:"right"}}
+                  onBlur={function(e){var v=Math.max(0,Math.min(100,parseInt(e.target.value)||0));if(v!==(job.progress||0)){inlineSave('progress',v)}else{setEditingField(null)}}}
+                  onKeyDown={function(e){if(e.key==='Enter')e.target.blur()}}
+                  onClick={function(e){e.stopPropagation()}}/>
+                :<span onClick={function(){if(canEdit)setEditingField('progress')}} style={{fontSize:13,fontWeight:700,color:d.color,fontFamily:"'IBM Plex Mono',monospace",cursor:canEdit?"pointer":"default"}}>{job.progress}%</span>}
             </div>
             <div style={{height:6,borderRadius:3,backgroundColor:"#2a3040",overflow:"hidden"}}><div style={{height:"100%",borderRadius:3,width:`${job.progress}%`,backgroundColor:d.color,transition:"width 0.4s"}}/></div>
           </div>}
