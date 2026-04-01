@@ -8243,7 +8243,7 @@ function PLDashboard({apiFetch}){
 function BillingsVsCost({apiFetch}){
   const[data,setData]=useState(null);const[loading,setLoading]=useState(true);
   const[committed,setCommitted]=useState(false);
-  const[monthCount,setMonthCount]=useState(3);
+  const[monthCount,setMonthCount]=useState(1);
   const[inclCurrent,setInclCurrent]=useState(false);
   const[collapsedPMs,setCollapsedPMs]=useState({});
   const[collapsedMonths,setCollapsedMonths]=useState({});
@@ -8294,6 +8294,7 @@ function BillingsVsCost({apiFetch}){
         React.createElement("label",{style:{display:"flex",alignItems:"center",gap:6,fontSize:11,color:"#94a3b8"}},
           "Months:",
           React.createElement("select",{value:monthCount,onChange:function(e){setMonthCount(Number(e.target.value))},style:{background:"#1e2433",color:"#e2e8f0",border:"1px solid #2a3040",borderRadius:4,padding:"2px 6px",fontSize:11,cursor:"pointer"}},
+            React.createElement("option",{value:1},"1"),
             React.createElement("option",{value:3},"3"),
             React.createElement("option",{value:6},"6"),
             React.createElement("option",{value:9},"9"),
