@@ -303,13 +303,13 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       }
 
       // Fetch all data in parallel
-      const [activeJobs, allContracts, allBillingDetails, allBVA, allCostBalances, allPBHeaders] = await Promise.all([
+      const [activeJobs, allContracts, allBillingDetails, allBVA, allCostBalances, allARInvoices] = await Promise.all([
         plexxis.getActiveJobs(),
         plexxis.getAllContracts(),
         plexxis.getAllProgressBillingDetails(),
         plexxis.getAllBudgetVsActual(),
         plexxis.getAllCostBalances(),
-        plexxis.getAllProgressBillings(),
+        plexxis.getARInvoices(),
       ]);
 
       // Build active job set — ONLY these jobs appear in the report
@@ -336,6 +336,8 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       }
 
       // ── Posted Cost + Est Cost (BVA totals) ──
+      // Posted Cost = always cost_actual_posted
+      // Est Cost = cost_actual_posted when committed excluded, cost_actual_total when included
       const postedCostByJob = {};
       const estCostByJob = {};
       for (const row of allBVA) {
@@ -343,7 +345,7 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
         if (!jn || !activeJobMap[jn]) continue;
         if (row.is_burden) continue;
         postedCostByJob[jn] = (postedCostByJob[jn] || 0) + (row.cost_actual_posted || 0);
-        estCostByJob[jn] = (estCostByJob[jn] || 0) + (row.cost_actual_total || 0);
+        estCostByJob[jn] = (estCostByJob[jn] || 0) + (includeCommitted ? (row.cost_actual_total || 0) : (row.cost_actual_posted || 0));
       }
 
       // ── Monthly Cost from job_cost_balances (transaction_date bucketed) ──
@@ -362,39 +364,17 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
         monthlyCostByJob[jn][monthKey] = (monthlyCostByJob[jn][monthKey] || 0) + costVal;
       }
 
-      // ── Monthly Billing from progress_billings headers (thru_date bucketed) ──
-      // Each header = one billing application with thru_date and job_number
-      // Sum invoice amounts from billing details linked by job_number + revision matching
-      // Group billing details by job+month using the billing header thru_date
-      const pbHeadersByJob = {};
-      for (const h of allPBHeaders) {
-        const jn = h.job_number;
-        if (!jn || !activeJobMap[jn]) continue;
-        const thruDate = h.thru_date || h.invoice_date || '';
-        const monthKey = thruDate.substring(0, 7);
-        if (!monthKeys.has(monthKey)) continue;
-        if (!pbHeadersByJob[jn]) pbHeadersByJob[jn] = [];
-        pbHeadersByJob[jn].push({ monthKey, revision: h.revision_number || 0, invoice_number: h.invoice_number });
-      }
-
-      // Build monthly billing: sum invoice_amount from billing details for each job
-      // Use the latest billing header's thru_date to determine the month
+      // ── Monthly Billing from AR invoices (invoice_date bucketed) ──
+      // AR invoices have invoice_date + invoice_amount per job — direct monthly bucketing
       const monthlyBillingByJob = {};
-      for (const d of allBillingDetails) {
-        if (d.pb_detail_id !== d.latest_rev_pb_detail_id) continue;
-        const jn = d.job_number;
+      for (const inv of allARInvoices) {
+        const jn = inv.job_number;
         if (!jn || !activeJobMap[jn]) continue;
-        const invoiceAmt = d.invoice_amount || 0;
-        if (invoiceAmt === 0) continue;
-        // Match to the billing header month for this job
-        // billing details don't have their own date, so use the latest PB header thru_date
-        const headers = pbHeadersByJob[jn];
-        if (!headers || headers.length === 0) continue;
-        // Use the most recent header's month for this job's current invoice_amount
-        const latestHeader = headers.sort((a, b) => b.revision - a.revision)[0];
-        const monthKey = latestHeader.monthKey;
+        const invDate = inv.invoice_date || '';
+        const monthKey = invDate.substring(0, 7);
+        if (!monthKeys.has(monthKey)) continue;
         if (!monthlyBillingByJob[jn]) monthlyBillingByJob[jn] = {};
-        monthlyBillingByJob[jn][monthKey] = (monthlyBillingByJob[jn][monthKey] || 0) + invoiceAmt;
+        monthlyBillingByJob[jn][monthKey] = (monthlyBillingByJob[jn][monthKey] || 0) + (inv.invoice_amount || 0);
       }
 
       // ── Local jobs for fallback PM ──
@@ -438,9 +418,19 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
         });
       }
 
+      // ── Filter out zero-activity jobs ──
+      const activeRows = rows.filter(function (r) {
+        if (r.revised_contract !== 0 || r.billings_to_date !== 0 || r.posted_cost !== 0) return true;
+        for (var i = 0; i < months.length; i++) {
+          var mv = r.months[months[i].key] || {};
+          if (mv.billing !== 0 || mv.cost !== 0) return true;
+        }
+        return false;
+      });
+
       // ── Group by PM ──
       const pmGroups = {};
-      for (const row of rows) {
+      for (const row of activeRows) {
         const pm = row.pm || 'Unassigned';
         if (!pmGroups[pm]) pmGroups[pm] = { pm_name: pm, jobs: [], totals: {} };
         pmGroups[pm].jobs.push(row);
@@ -503,7 +493,7 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
           posted_cost: gPosted,
           est_cost: gEst,
           months: gMonths,
-          job_count: rows.length,
+          job_count: activeRows.length,
         },
       });
     } catch (e) {
