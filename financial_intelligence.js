@@ -519,6 +519,8 @@ async function buildReport(plexxis, options) {
 
   // ── Monthly Revenue Breakdown from GL (real P&L data for 2026+) ──
   var monthlyRevBreakdown = [];
+  var ytdEquipmentFromGL = 0; // sum of 5200.x accounts YTD
+  var ytdSubFromGL = 0;       // sum of 5500.x accounts YTD
   if (glBalanceRows.length > 0) {
     var byMonth = {};
     for (var gi = 0; gi < glBalanceRows.length; gi++) {
@@ -528,8 +530,14 @@ async function buildReport(plexxis, options) {
       if (!byMonth[gp]) byMonth[gp] = { revenue: 0, cogs: 0 };
       var gamt = gr.period_debit_balance_c != null ? gr.period_debit_balance_c : (gr.period_debit_balance || 0);
       var gtype = (gr.account_type || '').toLowerCase();
+      var gacct = (gr.account_number || '').toString();
       if (gtype === 'income') byMonth[gp].revenue += Math.abs(gamt);
-      else if (gtype === 'cost of goods sold') byMonth[gp].cogs += gamt;
+      else if (gtype === 'cost of goods sold') {
+        byMonth[gp].cogs += gamt;
+        // Accumulate equipment (5200.x) and sub (5500.x) for accurate % of revenue
+        if (gacct.startsWith('5200')) ytdEquipmentFromGL += gamt;
+        else if (gacct.startsWith('5500')) ytdSubFromGL += gamt;
+      }
     }
     var mPeriods = Object.keys(byMonth).map(Number).sort(function (a, b) { return a - b; });
     for (var mi = 0; mi < mPeriods.length; mi++) {
@@ -574,9 +582,22 @@ async function buildReport(plexxis, options) {
   if (monthlyRevBreakdown.length > 0) {
     for (var rbi = 0; rbi < monthlyRevBreakdown.length; rbi++) revBase += monthlyRevBreakdown[rbi].revenue;
   }
-  if (revBase === 0) revBase = totalBilledToDate > 0 ? totalBilledToDate : 0;
-  var equipmentPct = revBase > 0 ? (periodEquipmentCost / revBase * 100) : ANNUAL_HISTORY[2025].equipment_pct;
-  var subPct = revBase > 0 ? (periodSubCost / revBase * 100) : ANNUAL_HISTORY[2025].sub_pct;
+  // Equipment & sub %: use GL YTD actuals when available (period-matched to revenue)
+  // Fall back to BVA cumulative only when GL data is absent
+  var equipmentPct, subPct;
+  if (revBase > 0 && ytdEquipmentFromGL > 0) {
+    // GL path: both numerator and denominator are YTD — matches Plexxis P&L exactly
+    equipmentPct = ytdEquipmentFromGL / revBase * 100;
+    subPct = ytdSubFromGL > 0 ? (ytdSubFromGL / revBase * 100) : ANNUAL_HISTORY[2025].sub_pct;
+    console.log('[FI] Cost structure from GL: equipment=$' + Math.round(ytdEquipmentFromGL/1000) + 'K (' + equipmentPct.toFixed(1) + '%), sub=$' + Math.round(ytdSubFromGL/1000) + 'K (' + (subPct).toFixed(1) + '%) of $' + Math.round(revBase/1000) + 'K revenue');
+  } else if (revBase > 0) {
+    // Fallback: BVA cumulative — less accurate but better than nothing
+    equipmentPct = periodEquipmentCost / revBase * 100;
+    subPct = periodSubCost / revBase * 100;
+  } else {
+    equipmentPct = ANNUAL_HISTORY[2025].equipment_pct;
+    subPct = ANNUAL_HISTORY[2025].sub_pct;
+  }
   var share = (SEASONALITY_SHARES[monthIdx] || 8) / 100;
   var annualPace = share > 0 ? totalMonthlyBilling / share : totalMonthlyBilling * 12;
   // Use live AR data if available, else fall back to 2025 historical
