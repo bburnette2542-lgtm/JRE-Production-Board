@@ -303,14 +303,23 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       }
 
       // Fetch all data in parallel
-      const [activeJobs, allContracts, allBillingDetails, allBVA, allCostBalances, allARInvoices] = await Promise.all([
+      const [activeJobs, allContracts, allBillingDetails, allBVA, allCostBalances, arInvResult, arPBResult] = await Promise.all([
         plexxis.getActiveJobs(),
         plexxis.getAllContracts(),
         plexxis.getAllProgressBillingDetails(),
         plexxis.getAllBudgetVsActual(),
         plexxis.getAllCostBalances(),
-        plexxis.getARInvoices(),
+        plexxis.getARInvoices().catch(e => { console.warn('[BVC] getARInvoices failed:', e.message); return []; }),
+        plexxis.getARProgressBillings().catch(e => { console.warn('[BVC] getARProgressBillings failed:', e.message); return []; }),
       ]);
+
+      // Log what we got for debugging
+      console.log('[BVC] AR invoices:', arInvResult.length, 'records',
+        arInvResult.length > 0 ? 'fields: ' + Object.keys(arInvResult[0]).join(', ') : '(empty)');
+      console.log('[BVC] AR progress billings:', arPBResult.length, 'records',
+        arPBResult.length > 0 ? 'fields: ' + Object.keys(arPBResult[0]).join(', ') : '(empty)');
+      if (arInvResult.length > 0) console.log('[BVC] AR invoice sample:', JSON.stringify(arInvResult[0]));
+      if (arPBResult.length > 0) console.log('[BVC] AR PB sample:', JSON.stringify(arPBResult[0]));
 
       // Build active job set — ONLY these jobs appear in the report
       const activeJobMap = {};
@@ -364,18 +373,38 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
         monthlyCostByJob[jn][monthKey] = (monthlyCostByJob[jn][monthKey] || 0) + costVal;
       }
 
-      // ── Monthly Billing from AR invoices (invoice_date bucketed) ──
-      // AR invoices have invoice_date + invoice_amount per job — direct monthly bucketing
+      // ── Monthly Billing — try AR invoices first, fall back to AR progress billings ──
       const monthlyBillingByJob = {};
+
+      // Try AR invoices (invoice_date + invoice_amount)
+      const allARInvoices = arInvResult || [];
       for (const inv of allARInvoices) {
         const jn = inv.job_number;
         if (!jn || !activeJobMap[jn]) continue;
-        const invDate = inv.invoice_date || '';
+        // Try multiple date field names
+        const invDate = inv.invoice_date || inv.date || inv.transaction_date || '';
         const monthKey = invDate.substring(0, 7);
         if (!monthKeys.has(monthKey)) continue;
         if (!monthlyBillingByJob[jn]) monthlyBillingByJob[jn] = {};
-        monthlyBillingByJob[jn][monthKey] = (monthlyBillingByJob[jn][monthKey] || 0) + (inv.invoice_amount || 0);
+        monthlyBillingByJob[jn][monthKey] = (monthlyBillingByJob[jn][monthKey] || 0) + (inv.invoice_amount || inv.amount || 0);
       }
+
+      // If AR invoices yielded nothing, try AR progress billings
+      if (Object.keys(monthlyBillingByJob).length === 0 && arPBResult.length > 0) {
+        console.log('[BVC] AR invoices empty, trying AR progress billings...');
+        for (const pb of arPBResult) {
+          const jn = pb.job_number;
+          if (!jn || !activeJobMap[jn]) continue;
+          const pbDate = pb.invoice_date || pb.thru_date || pb.date || '';
+          const monthKey = pbDate.substring(0, 7);
+          if (!monthKeys.has(monthKey)) continue;
+          if (!monthlyBillingByJob[jn]) monthlyBillingByJob[jn] = {};
+          monthlyBillingByJob[jn][monthKey] = (monthlyBillingByJob[jn][monthKey] || 0) + (pb.invoice_amount || pb.billed_amount || pb.amount || 0);
+        }
+      }
+
+      const billingJobCount = Object.keys(monthlyBillingByJob).length;
+      console.log('[BVC] Monthly billing populated for', billingJobCount, 'jobs');
 
       // ── Local jobs for fallback PM ──
       const localJobs = stmts.getAllJobsFlat.all();
