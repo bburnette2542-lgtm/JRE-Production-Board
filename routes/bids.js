@@ -179,6 +179,7 @@ router.get('/api/bids', requireAuth, async (req, res) => {
         division:          local.division || suggestedDiv || null,
         estimated_amount:  local.estimated_amount || null,
         board_notes:       local.board_notes || null,
+        co_estimators:     local.co_estimators || null,
         linked_job_id:     local.linked_job_id || null,
       };
     });
@@ -199,6 +200,7 @@ router.get('/api/bids', requireAuth, async (req, res) => {
           division:         b.division || null,
           estimated_amount: b.estimated_amount || null,
           board_notes:      b.board_notes || null,
+          co_estimators:    b.co_estimators || null,
           linked_job_id:    b.linked_job_id || null,
           _local_only: true,
         });
