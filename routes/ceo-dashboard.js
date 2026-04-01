@@ -291,16 +291,20 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
 
     const includeCommitted = req.query.committed === 'true';
     const monthCount = Math.min(Math.max(parseInt(req.query.months) || 3, 1), 12);
+    const includeCurrent = req.query.current === 'true';
 
     try {
       // Determine last N months (e.g. for April 2026, 3 months → Jan, Feb, Mar)
+      // If includeCurrent, also add current (partial) month
       const now = new Date();
       const months = [];
-      for (let i = monthCount; i >= 1; i--) {
+      const startOffset = includeCurrent ? monthCount - 1 : monthCount;
+      const endOffset = includeCurrent ? 0 : 1;
+      for (let i = startOffset; i >= endOffset; i--) {
         const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
         const key = d.toISOString().substring(0, 7); // "2026-01"
         const label = d.toLocaleString('en-US', { month: 'short', year: '2-digit' });
-        months.push({ key, label });
+        months.push({ key, label: label + (i === 0 ? ' *' : '') });
       }
 
       // Fetch all data in parallel
@@ -485,10 +489,12 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       }
 
       res.json({
-        report_name: 'Billings vs Cost (Last ' + monthCount + ' months)',
+        report_name: 'Billings vs Cost',
         month_count: monthCount,
+        include_current: includeCurrent,
         company: 'James River Exteriors',
         as_of: now.toISOString().substring(0, 10),
+        date_range: months.length > 0 ? months[0].label.replace(' *', '') + ' – ' + months[months.length - 1].label.replace(' *', '') : '',
         committed_cost_excluded: !includeCommitted,
         months: months,
         pm_groups: pmList,
