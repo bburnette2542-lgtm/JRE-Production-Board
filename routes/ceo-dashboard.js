@@ -281,7 +281,8 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
     }
   });
 
-  // ── CEO: Billings vs Cost — per-job profitability table ──
+  // ── CEO: Billings vs Cost — per-job with monthly columns (Last 3 months) ──
+  // Matches the spreadsheet report: grouped by PM, monthly Billing/Cost/Diff columns
   router.get('/api/ceo/billings-vs-cost', requireAuth, async (req, res) => {
     if (!['admin', 'office'].includes(req.user.role)) return res.status(403).json({ error: 'Admin access required' });
 
@@ -291,24 +292,33 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
     const includeCommitted = req.query.committed === 'true';
 
     try {
-      // Fetch all data in parallel — getActiveJobs is the authority for "active"
-      const [activeJobs, allContracts, allBillingDetails, allBVA, allBudgets] = await Promise.all([
+      // Determine last 3 months (e.g. for April 2026 → Jan, Feb, Mar)
+      const now = new Date();
+      const months = [];
+      for (let i = 3; i >= 1; i--) {
+        const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        const key = d.toISOString().substring(0, 7); // "2026-01"
+        const label = d.toLocaleString('en-US', { month: 'long' });
+        months.push({ key, label });
+      }
+
+      // Fetch all data in parallel
+      const [activeJobs, allContracts, allBillingDetails, allBVA, allCostBalances, allPBHeaders] = await Promise.all([
         plexxis.getActiveJobs(),
         plexxis.getAllContracts(),
         plexxis.getAllProgressBillingDetails(),
         plexxis.getAllBudgetVsActual(),
-        plexxis.getAllBudgets(),
+        plexxis.getAllCostBalances(),
+        plexxis.getAllProgressBillings(),
       ]);
 
-      // Build active job set — ONLY these jobs appear in the table
+      // Build active job set — ONLY these jobs appear in the report
       const activeJobMap = {};
       for (const j of activeJobs) {
-        if (j.job_number) {
-          activeJobMap[j.job_number] = j;
-        }
+        if (j.job_number) activeJobMap[j.job_number] = j;
       }
 
-      // Contract value by job (committed_amount)
+      // ── Contract value by job (committed_amount = Revised Contract) ──
       const contractByJob = {};
       for (const c of allContracts) {
         const jn = c.job_number;
@@ -316,182 +326,189 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
         contractByJob[jn] = (contractByJob[jn] || 0) + (c.committed_amount || 0);
       }
 
-      // Billed-to-date by job (deduped to latest revision)
+      // ── Billed-to-date by job (deduped to latest revision) ──
       const billedByJob = {};
       for (const d of allBillingDetails) {
         if (d.pb_detail_id !== d.latest_rev_pb_detail_id) continue;
         const jn = d.job_number;
         if (!jn || !activeJobMap[jn]) continue;
-        const billed = (d.total_subcontract || 0) - (d.outstanding_amount || 0);
-        billedByJob[jn] = (billedByJob[jn] || 0) + billed;
+        billedByJob[jn] = (billedByJob[jn] || 0) + ((d.total_subcontract || 0) - (d.outstanding_amount || 0));
       }
 
-      // Budget splits from budgets header (budget_lab/mat/eqp/sub/msc)
-      const budgetSplitByJob = {};
-      for (const b of allBudgets) {
-        const jn = b.job_number;
-        if (!jn || !activeJobMap[jn]) continue;
-        if (!budgetSplitByJob[jn]) {
-          budgetSplitByJob[jn] = { labor: 0, material: 0, equipment: 0, subcontract: 0, misc: 0 };
-        }
-        budgetSplitByJob[jn].labor      += b.budget_lab || 0;
-        budgetSplitByJob[jn].material   += b.budget_mat || 0;
-        budgetSplitByJob[jn].equipment  += b.budget_eqp || 0;
-        budgetSplitByJob[jn].subcontract += b.budget_sub || 0;
-        budgetSplitByJob[jn].misc       += b.budget_msc || 0;
-      }
-
-      // Cost actuals by job + expense type from BVA
-      // When includeCommitted=false, use cost_actual_posted only
-      const costByJob = {};
-      const costBreakdownByJob = {};
+      // ── Posted Cost + Est Cost (BVA totals) ──
+      const postedCostByJob = {};
+      const estCostByJob = {};
       for (const row of allBVA) {
         const jn = row.job_number;
         if (!jn || !activeJobMap[jn]) continue;
         if (row.is_burden) continue;
-
-        const actual = includeCommitted
-          ? (row.cost_actual_total || 0)
-          : (row.cost_actual_posted || 0);
-        costByJob[jn] = (costByJob[jn] || 0) + actual;
-
-        if (!costBreakdownByJob[jn]) {
-          costBreakdownByJob[jn] = { labor: 0, material: 0, equipment: 0, subcontract: 0, misc: 0 };
-        }
-        const et = (row.expense_type || '').toLowerCase();
-        if (et.includes('lab')) costBreakdownByJob[jn].labor += actual;
-        else if (et.includes('material')) costBreakdownByJob[jn].material += actual;
-        else if (et.includes('equip')) costBreakdownByJob[jn].equipment += actual;
-        else if (et.includes('sub')) costBreakdownByJob[jn].subcontract += actual;
-        else costBreakdownByJob[jn].misc += actual;
+        postedCostByJob[jn] = (postedCostByJob[jn] || 0) + (row.cost_actual_posted || 0);
+        estCostByJob[jn] = (estCostByJob[jn] || 0) + (row.cost_actual_total || 0);
       }
 
-      // Local jobs for fallback PM
+      // ── Monthly Cost from job_cost_balances (transaction_date bucketed) ──
+      // Fields: transaction_date, job_number, cost_posted, cost_total, is_burden
+      const monthKeys = new Set(months.map(m => m.key));
+      const monthlyCostByJob = {}; // { jobNumber: { "2026-01": amount, ... } }
+      for (const row of allCostBalances) {
+        const jn = row.job_number;
+        if (!jn || !activeJobMap[jn]) continue;
+        if (row.is_burden) continue;
+        const txDate = row.transaction_date || '';
+        const monthKey = txDate.substring(0, 7);
+        if (!monthKeys.has(monthKey)) continue;
+        if (!monthlyCostByJob[jn]) monthlyCostByJob[jn] = {};
+        const costVal = includeCommitted ? (row.cost_total || 0) : (row.cost_posted || 0);
+        monthlyCostByJob[jn][monthKey] = (monthlyCostByJob[jn][monthKey] || 0) + costVal;
+      }
+
+      // ── Monthly Billing from progress_billings headers (thru_date bucketed) ──
+      // Each header = one billing application with thru_date and job_number
+      // Sum invoice amounts from billing details linked by job_number + revision matching
+      // Group billing details by job+month using the billing header thru_date
+      const pbHeadersByJob = {};
+      for (const h of allPBHeaders) {
+        const jn = h.job_number;
+        if (!jn || !activeJobMap[jn]) continue;
+        const thruDate = h.thru_date || h.invoice_date || '';
+        const monthKey = thruDate.substring(0, 7);
+        if (!monthKeys.has(monthKey)) continue;
+        if (!pbHeadersByJob[jn]) pbHeadersByJob[jn] = [];
+        pbHeadersByJob[jn].push({ monthKey, revision: h.revision_number || 0, invoice_number: h.invoice_number });
+      }
+
+      // Build monthly billing: sum invoice_amount from billing details for each job
+      // Use the latest billing header's thru_date to determine the month
+      const monthlyBillingByJob = {};
+      for (const d of allBillingDetails) {
+        if (d.pb_detail_id !== d.latest_rev_pb_detail_id) continue;
+        const jn = d.job_number;
+        if (!jn || !activeJobMap[jn]) continue;
+        const invoiceAmt = d.invoice_amount || 0;
+        if (invoiceAmt === 0) continue;
+        // Match to the billing header month for this job
+        // billing details don't have their own date, so use the latest PB header thru_date
+        const headers = pbHeadersByJob[jn];
+        if (!headers || headers.length === 0) continue;
+        // Use the most recent header's month for this job's current invoice_amount
+        const latestHeader = headers.sort((a, b) => b.revision - a.revision)[0];
+        const monthKey = latestHeader.monthKey;
+        if (!monthlyBillingByJob[jn]) monthlyBillingByJob[jn] = {};
+        monthlyBillingByJob[jn][monthKey] = (monthlyBillingByJob[jn][monthKey] || 0) + invoiceAmt;
+      }
+
+      // ── Local jobs for fallback PM ──
       const localJobs = stmts.getAllJobsFlat.all();
       const localJobMap = {};
       for (const j of localJobs) {
         if (j.job_number) localJobMap[j.job_number] = j;
       }
 
-      // Build rows — only active jobs
+      // ── Build rows ──
       const rows = [];
-      let totalContract = 0, totalBilled = 0, totalCost = 0;
-
       for (const jn of Object.keys(activeJobMap)) {
         const pJob = activeJobMap[jn];
-        const jobStatus = pJob.job_status || '';
-
         const contract = contractByJob[jn] || 0;
         const billed = billedByJob[jn] || 0;
-        const cost = costByJob[jn] || 0;
-        if (contract === 0 && cost === 0) continue;
+        const posted = postedCostByJob[jn] || 0;
+        const est = estCostByJob[jn] || 0;
+        if (contract === 0 && posted === 0) continue;
 
-        const billedPct = contract > 0 ? Math.round(billed / contract * 1000) / 10 : 0;
-        const costPct = contract > 0 ? Math.round(cost / contract * 1000) / 10 : 0;
-        const grossMargin = billed - cost;
-        const grossMarginPct = billed > 0 ? Math.round(grossMargin / billed * 1000) / 10 : 0;
-
-        // Budget margin for health calc
-        const budgetSplit = budgetSplitByJob[jn];
-        const budgetTotal = budgetSplit
-          ? budgetSplit.labor + budgetSplit.material + budgetSplit.equipment + budgetSplit.subcontract + budgetSplit.misc
-          : 0;
-        const budgetMarginPct = contract > 0 && budgetTotal > 0
-          ? Math.round((contract - budgetTotal) / contract * 1000) / 10
-          : 25;
-
-        let health = 'green';
-        const marginDelta = grossMarginPct - budgetMarginPct;
-        const billingLag = costPct - billedPct;
-        if (marginDelta < -5 || billingLag > 10) health = 'red';
-        else if (marginDelta < 0 || billingLag > 0) health = 'yellow';
-
-        let wipStatus = '';
-        if (jobStatus.includes('Green')) wipStatus = 'WIP GREEN';
-        else if (jobStatus.includes('Yellow')) wipStatus = 'WIP YELLOW';
-        else if (jobStatus.includes('Red')) wipStatus = 'WIP RED';
-        else wipStatus = jobStatus;
-
-        totalContract += contract;
-        totalBilled += billed;
-        totalCost += cost;
+        // Monthly columns
+        const jobMonths = {};
+        for (const m of months) {
+          const billing = (monthlyBillingByJob[jn] || {})[m.key] || 0;
+          const cost = (monthlyCostByJob[jn] || {})[m.key] || 0;
+          jobMonths[m.key] = {
+            billing: Math.round(billing),
+            cost: Math.round(cost),
+            diff: Math.round(billing - cost),
+          };
+        }
 
         rows.push({
           job_number: jn,
           job_name: pJob.job_name || (localJobMap[jn] ? localJobMap[jn].name : jn),
           pm: pJob.project_manager || (localJobMap[jn] ? localJobMap[jn].pm : ''),
-          contract_value: Math.round(contract),
-          billed_to_date: Math.round(billed),
-          billed_pct: billedPct,
-          cost_to_date: Math.round(cost),
-          cost_breakdown: {
-            budget: budgetSplit || { labor: 0, material: 0, equipment: 0, subcontract: 0, misc: 0 },
-            actual: costBreakdownByJob[jn] || { labor: 0, material: 0, equipment: 0, subcontract: 0, misc: 0 },
-          },
-          gross_margin: Math.round(grossMargin),
-          gross_margin_pct: grossMarginPct,
-          health,
-          wip_status: wipStatus,
-          health_diverges: (health === 'red' && wipStatus === 'WIP GREEN') || (health === 'green' && wipStatus === 'WIP RED'),
+          revised_contract: Math.round(contract),
+          billings_to_date: Math.round(billed),
+          posted_cost: Math.round(posted),
+          est_cost: Math.round(est),
+          months: jobMonths,
         });
       }
 
-      rows.sort((a, b) => a.gross_margin_pct - b.gross_margin_pct);
+      // ── Group by PM ──
+      const pmGroups = {};
+      for (const row of rows) {
+        const pm = row.pm || 'Unassigned';
+        if (!pmGroups[pm]) pmGroups[pm] = { pm_name: pm, jobs: [], totals: {} };
+        pmGroups[pm].jobs.push(row);
+      }
 
-      const blendedMargin = totalBilled > 0 ? Math.round((totalBilled - totalCost) / totalBilled * 1000) / 10 : 0;
+      // Sort jobs within each PM group by job_number
+      const pmList = Object.values(pmGroups).sort((a, b) => a.pm_name.localeCompare(b.pm_name));
+      for (const group of pmList) {
+        group.jobs.sort((a, b) => a.job_number.localeCompare(b.job_number));
+        // Compute PM totals
+        let tContract = 0, tBilled = 0, tPosted = 0, tEst = 0;
+        const tMonths = {};
+        for (const m of months) tMonths[m.key] = { billing: 0, cost: 0, diff: 0 };
+        for (const j of group.jobs) {
+          tContract += j.revised_contract;
+          tBilled += j.billings_to_date;
+          tPosted += j.posted_cost;
+          tEst += j.est_cost;
+          for (const m of months) {
+            tMonths[m.key].billing += j.months[m.key].billing;
+            tMonths[m.key].cost += j.months[m.key].cost;
+            tMonths[m.key].diff += j.months[m.key].diff;
+          }
+        }
+        group.totals = {
+          revised_contract: tContract,
+          billings_to_date: tBilled,
+          posted_cost: tPosted,
+          est_cost: tEst,
+          months: tMonths,
+        };
+      }
+
+      // Grand totals
+      let gContract = 0, gBilled = 0, gPosted = 0, gEst = 0;
+      const gMonths = {};
+      for (const m of months) gMonths[m.key] = { billing: 0, cost: 0, diff: 0 };
+      for (const g of pmList) {
+        gContract += g.totals.revised_contract;
+        gBilled += g.totals.billings_to_date;
+        gPosted += g.totals.posted_cost;
+        gEst += g.totals.est_cost;
+        for (const m of months) {
+          gMonths[m.key].billing += g.totals.months[m.key].billing;
+          gMonths[m.key].cost += g.totals.months[m.key].cost;
+          gMonths[m.key].diff += g.totals.months[m.key].diff;
+        }
+      }
 
       res.json({
-        summary: {
-          total_contract: Math.round(totalContract),
-          total_billed: Math.round(totalBilled),
-          total_cost: Math.round(totalCost),
-          blended_margin_pct: blendedMargin,
+        report_name: 'Billings vs Cost (Last 3 months)',
+        company: 'James River Exteriors',
+        as_of: now.toISOString().substring(0, 10),
+        committed_cost_excluded: !includeCommitted,
+        months: months,
+        pm_groups: pmList,
+        grand_totals: {
+          revised_contract: gContract,
+          billings_to_date: gBilled,
+          posted_cost: gPosted,
+          est_cost: gEst,
+          months: gMonths,
           job_count: rows.length,
-          include_committed: includeCommitted,
         },
-        jobs: rows,
       });
     } catch (e) {
       console.error('[CEO] Billings vs Cost error:', e);
       res.status(500).json({ error: 'Failed to load billings vs cost data' });
-    }
-  });
-
-  // ── Diagnostic: sample field shapes for monthly report build ──
-  router.get('/api/ceo/field-shapes', requireAuth, async (req, res) => {
-    if (!['admin', 'office'].includes(req.user.role)) return res.status(403).json({ error: 'Admin access required' });
-    const plexxis = getPlexxis();
-    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
-
-    try {
-      const [costBalances, arBillings, pbHeaders, pbDetails] = await Promise.allSettled([
-        plexxis.getAllCostBalances(),
-        plexxis.getARProgressBillings(),
-        plexxis.getJobProgressBillings('525-001'),
-        plexxis.getJobProgressBillingDetails('525-001'),
-      ]);
-
-      const sample = (result, label) => {
-        if (result.status !== 'fulfilled' || !result.value || result.value.length === 0) {
-          return { status: result.status, error: result.reason?.message || 'no data', count: 0 };
-        }
-        const arr = result.value;
-        return {
-          count: arr.length,
-          fields: Object.keys(arr[0]),
-          sample_record: arr[0],
-          sample_record_2: arr.length > 1 ? arr[1] : null,
-        };
-      };
-
-      res.json({
-        job_cost_balances: sample(costBalances, 'cost_balances'),
-        ar_progress_billings: sample(arBillings, 'ar_billings'),
-        progress_billings_headers: sample(pbHeaders, 'pb_headers'),
-        progress_billing_details: sample(pbDetails, 'pb_details'),
-      });
-    } catch (e) {
-      res.status(500).json({ error: e.message });
     }
   });
 
