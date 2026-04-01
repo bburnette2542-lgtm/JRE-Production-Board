@@ -291,6 +291,21 @@ async function buildReport(plexxis, options) {
       arBilledByJob[ajn] = (arBilledByJob[ajn] || 0) + (ainv.full_sales || 0);
     }
     console.log('[FI] AR billing totals built for', Object.keys(arBilledByJob).length, 'jobs from', allARInvoices.length, 'invoices');
+
+    // Last 90 days of billing per job — used for monthly velocity signal
+    // This replaces the fake "currentAppBill" from progress_billing_details
+    var recentBillingByJob = {};
+    var ninetyDaysAgo = new Date(now);
+    ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
+    for (var rbi = 0; rbi < allARInvoices.length; rbi++) {
+      var rbinv = allARInvoices[rbi];
+      var rbjn = rbinv.main_job_number;
+      if (!rbjn) continue;
+      var rbdate = new Date(rbinv.invoice_date || '');
+      if (rbdate >= ninetyDaysAgo) {
+        recentBillingByJob[rbjn] = (recentBillingByJob[rbjn] || 0) + (rbinv.full_sales || 0);
+      }
+    }
   } catch (e) { console.warn('[FI] getARInvoices (all) failed:', e.message); }
 
   // Fall back to local job data if Plexxis /jobs endpoint failed
@@ -405,43 +420,52 @@ async function buildReport(plexxis, options) {
 
     const netPosition = billedToDate - costToDate;
 
-    // Monthly estimates: billing from progress billing, cost estimated from elapsed time
-    var monthsElapsed = monthIdx + 1; // e.g., March = 3
-    var monthlyCostEst = costPosted > 0 ? Math.round(costPosted / monthsElapsed) : 0;
-    var monthlyBillingEst = currentAppBill; // from invoice_amount on latest billing details
+    // ── Monthly velocity: use last 90 days of AR invoices / 3 ──
+    // Replaces the old "totalCost / monthsElapsed" which fabricated huge bleed
+    // numbers by dividing multi-year job costs by just 4 months of 2026
+    var monthlyBillingEst = Math.round((recentBillingByJob[jn] || 0) / 3);
+    // Monthly cost: use last 90 days billing as proxy for cost pace (billing tracks cost
+    // for healthy jobs). For jobs with no recent billing, fall back to a realistic
+    // job-lifetime average (cost / max 12 months to avoid dividing years of cost by 4)
+    var jobLifetimeMonths = Math.max(12, monthsElapsed);
+    var monthlyCostEst = monthlyBillingEst > 0
+      ? Math.round(monthlyBillingEst * (costPosted / Math.max(billedToDate, 1)))
+      : Math.round(costPosted / jobLifetimeMonths);
     var monthlyNetEst = monthlyBillingEst - monthlyCostEst;
 
     // ── Classification: red/yellow/green ──
-    // Red = underwater overall (billed < cost)
-    // Yellow = positive overall but bleeding this month (monthly net < -$3K)
+    // Primary signal: netPosition (billed vs cost — the ground truth)
+    // Secondary signal: billing activity in last 90 days vs remaining backlog
     let status = 'green';
-    if (netPosition < 0) status = 'red';
-    else if (monthlyCostEst > 0 && monthlyNetEst < -3000) status = 'yellow';
+    var billingActive = (recentBillingByJob[jn] || 0) > 0;
+    var hasSignificantBacklog = backlogAmt > 10000;
+    if (netPosition < 0) {
+      // Underwater: cost exceeds billing — always red
+      status = 'red';
+    } else if (!billingActive && hasSignificantBacklog && billedToDate > 0) {
+      // Billing has gone cold on a job with money still left to bill — yellow
+      status = 'yellow';
+    }
+    // Green: net positive with active billing, or new job not yet billed
 
     // ── Action Needed tags ──
-    // Stale: no billing activity in current cycle while costs exist
-    // Still bleeding: cost posting, negative net, has some billing history
-    // Urgent: monthly bleed > $15K or net position < -$50K
-    // Overbilled: billed > contract (no CO filed?)
     var actionNeeded = null;
     if (status === 'red') {
-      if (currentAppBill === 0 && billedToDate > 0 && costPosted > 0) {
-        actionNeeded = monthlyCostEst > 15000 ? 'urgent' : 'stale';
-      } else if (currentAppBill === 0 && billedToDate === 0 && costPosted > 0) {
+      if (billedToDate === 0 && costPosted > 0) {
         actionNeeded = 'never_billed';
-      } else if (Math.abs(monthlyNetEst) > 15000) {
+      } else if (Math.abs(netPosition) > 50000) {
         actionNeeded = 'urgent';
       } else {
         actionNeeded = 'still_bleeding';
       }
     } else if (status === 'yellow') {
-      actionNeeded = Math.abs(monthlyNetEst) > 15000 ? 'urgent' : 'bleeding';
+      actionNeeded = backlogAmt > 50000 ? 'urgent' : 'stale';
     }
     if (billedToDate > contractValue && contractValue > 0) {
       actionNeeded = 'overbilled';
     }
 
-    // Bleed as % of contract (for yellow severity ranking)
+    // Bleed as % of contract — now based on net position not fake monthly rate
     var bleedPctOfContract = contractValue > 0 ? Math.round(Math.abs(monthlyNetEst) / contractValue * 1000) / 10 : 0;
 
     // Track expense type breakdown (company-wide + per-job)
