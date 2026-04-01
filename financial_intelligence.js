@@ -240,8 +240,8 @@ async function buildReport(plexxis, options) {
   let allJobs = [], allBVA = [], allBillingDetails = [], allContracts = [], allCostProjections = [];
   let glBalanceRows = [];
 
-  try { allJobs = await plexxis.getJobs({ active_flag: { $eq: true } }); }
-  catch (e) { console.warn('[FI] getJobs failed:', e.message); warnings.push('Jobs endpoint unavailable — using cached data'); }
+  try { allJobs = await plexxis.getActiveJobs(); }
+  catch (e) { console.warn('[FI] getActiveJobs failed:', e.message); warnings.push('Jobs endpoint unavailable — using cached data'); }
 
   try { allBVA = await plexxis.getAllBudgetVsActual(); }
   catch (e) { console.warn('[FI] getAllBVA failed:', e.message); warnings.push('Budget vs Actual data unavailable'); }
