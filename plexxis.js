@@ -569,15 +569,19 @@ const getGLBalanceByFiscalYear = async function (fiscalYear) {
   return data;
 };
 
-// Fetches balance sheet balances for specific account types.
-// Makes 4 small targeted queries (Bank, AR, AP, Credit Card) instead of one
-// massive unfiltered call that hits the API pagination limit.
-// Returns { cash, ar, ap } with summed balances.
+// Fetches balance sheet balances for last completed month (actual) and
+// current month (projected). Returns { actual: {cash,ar,ap}, projected: {cash,ar,ap} }
 const getGLBalanceSheet = async function (currentYear) {
   const cacheKey = 'gl-balance-sheet-' + currentYear;
   if (_cache[cacheKey] && Date.now() < _cache[cacheKey].expiry) return _cache[cacheKey].data;
 
-  // Fetch each account type for current year + prior year in parallel
+  const now = new Date();
+  const currentMonth = now.getMonth() + 1;
+  const prevMonth = currentMonth > 1 ? currentMonth - 1 : 12;
+  const prevYear = currentMonth > 1 ? currentYear : currentYear - 1;
+  const monthNames = ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+
+  // Fetch each account type for current year (covers both periods)
   const types = ['Bank', 'Accounts Receivable', 'Accounts Payable', 'Credit Card'];
   const fetches = [];
   for (const atype of types) {
@@ -588,52 +592,68 @@ const getGLBalanceSheet = async function (currentYear) {
         fiscal_year: { $eq: currentYear }
       }).catch(function() { return []; })
     );
-    fetches.push(
-      plexxisFetch('/gl_balance_by_fiscal_period', {
-        is_profit_loss_account: { $eq: 0 },
-        account_type: { $eq: atype },
-        fiscal_year: { $eq: currentYear - 1 }
-      }).catch(function() { return []; })
-    );
+    // Also fetch prior year in case previous month is December
+    if (prevYear !== currentYear) {
+      fetches.push(
+        plexxisFetch('/gl_balance_by_fiscal_period', {
+          is_profit_loss_account: { $eq: 0 },
+          account_type: { $eq: atype },
+          fiscal_year: { $eq: prevYear }
+        }).catch(function() { return []; })
+      );
+    }
   }
 
   const results = await Promise.all(fetches);
-  // Merge all rows
   let allRows = [];
   for (const r of results) allRows = allRows.concat(r || []);
 
-  // Find latest row per account — only consider periods up to current month
-  // Future periods (e.g. P12 in April) have stale/empty balances
-  const now = new Date();
-  const currentMonth = now.getMonth() + 1; // 1-12
-  const latestByAccount = {};
+  // Build lookup: account_number → { prev: row, curr: row }
+  const byAccount = {};
   for (const r of allRows) {
     const acct = r.account_number;
     const fy = parseInt(r.fiscal_year) || 0;
     const fp = parseInt(r.fiscal_period) || 0;
     if (!acct || fp < 1 || fp > 12) continue;
-    // Skip future periods in current year
-    if (fy === currentYear && fp > currentMonth) continue;
-    const rank = fy * 100 + fp;
-    if (!latestByAccount[acct] || rank > latestByAccount[acct].rank) {
-      latestByAccount[acct] = { rank, row: r };
+    if (!byAccount[acct]) byAccount[acct] = { prev: null, curr: null, type: r.account_type, name: r.account_name };
+    // Previous completed month
+    if (fy === prevYear && fp === prevMonth) byAccount[acct].prev = r;
+    // Current month (projected)
+    if (fy === currentYear && fp === currentMonth) byAccount[acct].curr = r;
+  }
+
+  // Sum by category for each period
+  var actual = { cash: 0, ar: 0, ap: 0 };
+  var projected = { cash: 0, ar: 0, ap: 0 };
+
+  for (const acct of Object.keys(byAccount)) {
+    const info = byAccount[acct];
+    const atype = info.type;
+    var prevBal = info.prev ? (info.prev.debit_balance != null ? info.prev.debit_balance : 0) : null;
+    var currBal = info.curr ? (info.curr.debit_balance != null ? info.curr.debit_balance : 0) : null;
+
+    var category = null;
+    var flipSign = false;
+    if (atype === 'Bank') category = 'cash';
+    else if (atype === 'Accounts Receivable') category = 'ar';
+    else if (atype === 'Accounts Payable' || atype === 'Credit Card') { category = 'ap'; flipSign = true; }
+
+    if (category) {
+      if (prevBal !== null) actual[category] += flipSign ? Math.abs(prevBal) : prevBal;
+      if (currBal !== null) projected[category] += flipSign ? Math.abs(currBal) : currBal;
+      console.log('[BS] ' + acct + ' ' + info.name + ' (' + atype + ') Prev(P' + prevMonth + '): $' + Math.round(prevBal || 0) + ' Curr(P' + currentMonth + '): $' + Math.round(currBal || 0));
     }
   }
 
-  // Sum by category
-  let cash = 0, ar = 0, ap = 0;
-  for (const acct of Object.keys(latestByAccount)) {
-    const r = latestByAccount[acct].row;
-    const balance = r.debit_balance != null ? r.debit_balance : (r.debit_balance_c || 0);
-    const atype = (r.account_type || '');
-    if (atype === 'Bank') cash += balance;
-    else if (atype === 'Accounts Receivable') ar += balance;
-    else if (atype === 'Accounts Payable' || atype === 'Credit Card') ap += Math.abs(balance);
-    console.log('[BS] ' + acct + ' ' + r.account_name + ' (' + atype + ') FY' + r.fiscal_year + ' P' + r.fiscal_period + ': $' + Math.round(balance));
-  }
+  actual.period = prevMonth;
+  actual.label = monthNames[prevMonth] + ' ' + (prevMonth === 12 ? prevYear : currentYear);
+  projected.period = currentMonth;
+  projected.label = monthNames[currentMonth] + ' ' + currentYear;
 
-  const data = { cash: Math.round(cash), ar: Math.round(ar), ap: Math.round(ap) };
-  console.log('[BS] Totals: Cash $' + Math.round(cash/1000) + 'K, AR $' + Math.round(ar/1000) + 'K, AP $' + Math.round(ap/1000) + 'K');
+  console.log('[BS] Actual (' + actual.label + '): Cash $' + Math.round(actual.cash/1000) + 'K, AR $' + Math.round(actual.ar/1000) + 'K, AP $' + Math.round(actual.ap/1000) + 'K');
+  console.log('[BS] Projected (' + projected.label + '): Cash $' + Math.round(projected.cash/1000) + 'K, AR $' + Math.round(projected.ar/1000) + 'K, AP $' + Math.round(projected.ap/1000) + 'K');
+
+  var data = { actual: actual, projected: projected };
   _cache[cacheKey] = { data, expiry: Date.now() + CACHE_TTL };
   return data;
 };
