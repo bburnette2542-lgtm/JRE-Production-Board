@@ -129,7 +129,7 @@ const getActiveJobs = cached('active-jobs', async function () {
     'Work in Progress - Yellow',
     'Work in Progress - Red',
     'Monthly Billing',
-    'Demobilized'
+    'Retainage'
   ];
   let all = [];
   for (const status of statusValues) {
