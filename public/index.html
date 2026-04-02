@@ -8498,47 +8498,58 @@ function CEODashboard({apiFetch,user}){
       );
     })(),
 
-    // ── SECTION 1: FINANCIAL BIG NUMBERS WITH TRENDING ──
-    React.createElement("div",{style:{fontSize:14,fontWeight:700,color:"#00d4ff",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:10}},"Financial Overview"),
-    React.createElement("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(220px,1fr))",gap:12,marginBottom:24}},
-      React.createElement("div",{style:{...CARD,borderLeft:"4px solid #00ff88"}},
-        React.createElement("div",{style:LBL},"Active Contract Value"),
-        React.createElement("div",{style:{...NUM,color:"#00ff88",textShadow:"0 0 12px rgba(0,255,136,0.3)"}},fmtK(f.total_active_contract_value)),
-        React.createElement("div",{style:SUB},f.active_jobs+" active + "+f.pending_jobs+" pending"+(f.data_source==="plexxis"?" (Plexxis)":""))
-      ),
+    // ── SECTION 1: COMPANY SNAPSHOT — Cash / AR / AP / P&L ──
+    React.createElement("div",{style:{fontSize:14,fontWeight:700,color:"#00d4ff",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:10}},"Company Snapshot"),
+    React.createElement("div",{style:{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:12,marginBottom:24}},
+      // ── Cash on Hand ──
+      (function(){
+        var cashMonths=f.cash_on_hand?Math.round(f.cash_on_hand/313686*10)/10:0;
+        var cashColor=cashMonths>=3?"#00ff88":cashMonths>=1.5?"#ffaa00":"#ff3366";
+        var cashPct=Math.min(100,Math.round(cashMonths/6*100));
+        return React.createElement("div",{style:{...CARD,borderLeft:"4px solid "+cashColor}},
+          React.createElement("div",{style:LBL},"Cash on Hand"),
+          React.createElement("div",{style:{...NUM,fontSize:26,color:cashColor,textShadow:"0 0 12px "+cashColor+"33"}},fmtK(f.cash_on_hand||0)),
+          React.createElement("div",{style:{fontSize:12,color:"#94a3b8",marginTop:4}},cashMonths+" months overhead"),
+          React.createElement("div",{style:{marginTop:8,height:4,background:"#2a3040",borderRadius:2,overflow:"hidden"}},
+            React.createElement("div",{style:{width:cashPct+"%",height:"100%",background:cashColor,borderRadius:2}})
+          ),
+          React.createElement("div",{style:{fontSize:10,color:"#5a6a7a",marginTop:4}},"Bank accounts (GL)")
+        );
+      })(),
+      // ── AR Balance ──
       React.createElement("div",{style:{...CARD,borderLeft:"4px solid #f59e0b"}},
-        React.createElement("div",{style:LBL},"AR Outstanding"),
-        React.createElement("div",{style:{...NUM,color:"#f59e0b",textShadow:"0 0 12px rgba(245,158,11,0.3)"}},fmtK(f.total_ar_outstanding)),
+        React.createElement("div",{style:LBL},"AR Balance"),
+        React.createElement("div",{style:{...NUM,fontSize:26,color:"#f59e0b",textShadow:"0 0 12px rgba(245,158,11,0.3)"}},fmtK(f.gl_ar_balance||f.total_ar_outstanding||0)),
         React.createElement("div",{style:{display:"flex",gap:8,alignItems:"center",marginTop:4}},
           f.ar_days?React.createElement("span",{style:{fontSize:12,fontWeight:700,color:f.ar_days<=45?"#00ff88":f.ar_days<=60?"#ffaa00":"#ff3366"}},f.ar_days+" days"):null,
-          f.ar_vs_last_year_pct?React.createElement("span",{style:{fontSize:11,color:f.ar_vs_last_year_pct<=0?"#00ff88":"#ff3366"}},f.ar_vs_last_year_pct>0?"+"+f.ar_vs_last_year_pct+"% vs 2025":f.ar_vs_last_year_pct+"% vs 2025"):React.createElement("span",{style:{fontSize:11,color:"#5a6a7a"}},"Plexxis AR invoices")
-        )
+          f.ar_vs_last_year_pct?React.createElement("span",{style:{fontSize:11,color:f.ar_vs_last_year_pct<=0?"#00ff88":"#ff3366"}},f.ar_vs_last_year_pct>0?"+"+f.ar_vs_last_year_pct+"% vs 2025":f.ar_vs_last_year_pct+"% vs 2025"):null
+        ),
+        React.createElement("div",{style:{fontSize:10,color:"#5a6a7a",marginTop:4}},"Accounts 1200, 1201 (GL)")
       ),
-      React.createElement("div",{style:{...CARD,borderLeft:"4px solid #00d4ff"}},
-        React.createElement("div",{style:LBL},"Active Backlog"),
-        React.createElement("div",{style:{...NUM,color:"#00d4ff",textShadow:"0 0 12px rgba(0,212,255,0.3)"}},fmtK(f.active_backlog)),
-        React.createElement("div",{style:SUB},"Contract minus billed")
-      ),
-      React.createElement("div",{style:{...CARD,borderLeft:"4px solid #a855f7"}},
-        React.createElement("div",{style:LBL},"Monthly Revenue"),
-        React.createElement("div",{style:{...NUM,color:"#a855f7",textShadow:"0 0 12px rgba(168,85,247,0.3)"}},fmtK(f.monthly_revenue)),
-        React.createElement("div",{style:{display:"flex",gap:8,alignItems:"center",marginTop:4}},
-          f.annualized_revenue?React.createElement("span",{style:{fontSize:11,color:"#94a3b8"}},fmtK(f.annualized_revenue)+" ann. pace"):null,
-          f.revenue_vs_last_year_pct?React.createElement("span",{style:{fontSize:11,fontWeight:700,color:f.revenue_vs_last_year_pct>=0?"#00ff88":"#ff3366"}},(f.revenue_vs_last_year_pct>=0?"\u2191":"\u2193")+Math.abs(f.revenue_vs_last_year_pct)+"% vs 2025"):React.createElement("span",{style:{fontSize:11,color:"#5a6a7a"}},"Plexxis billing")
-        )
-      ),
-      React.createElement("div",{style:{...CARD,borderLeft:"4px solid "+(f.latest_gm_pct>=25?"#00ff88":f.latest_gm_pct>=20?"#ffaa00":"#ff3366")}},
-        React.createElement("div",{style:LBL},"Gross Margin"),
-        React.createElement("div",{style:{...NUM,color:f.latest_gm_pct>=25?"#00ff88":f.latest_gm_pct>=20?"#ffaa00":"#ff3366",textShadow:"0 0 12px rgba(0,255,136,0.2)"}},f.latest_gm_pct?f.latest_gm_pct+"%":"--"),
-        React.createElement("div",{style:{display:"flex",gap:8,alignItems:"center",marginTop:4}},
-          f.margin_vs_last_year_pts?React.createElement("span",{style:{fontSize:11,fontWeight:700,color:f.margin_vs_last_year_pts>=0?"#00ff88":"#ff3366"}},(f.margin_vs_last_year_pts>=0?"\u2191+":"\u2193")+Math.abs(f.margin_vs_last_year_pts)+" pts vs 2025 (23.6%)"):React.createElement("span",{style:{fontSize:11,color:"#5a6a7a"}},"From P&L")
-        )
-      ),
+      // ── AP Balance ──
       React.createElement("div",{style:{...CARD,borderLeft:"4px solid #3b82f6"}},
-        React.createElement("div",{style:LBL},"Billed to Date"),
-        React.createElement("div",{style:{...NUM,color:"#3b82f6",textShadow:"0 0 12px rgba(59,130,246,0.3)"}},fmtK(f.total_billed_to_date)),
-        React.createElement("div",{style:SUB},"Cost: "+fmtK(f.total_cost_to_date))
-      )
+        React.createElement("div",{style:LBL},"AP Balance"),
+        React.createElement("div",{style:{...NUM,fontSize:26,color:"#3b82f6",textShadow:"0 0 12px rgba(59,130,246,0.3)"}},fmtK(f.gl_ap_balance||0)),
+        React.createElement("div",{style:{fontSize:12,color:"#94a3b8",marginTop:4}},"Accounts payable"),
+        React.createElement("div",{style:{fontSize:10,color:"#5a6a7a",marginTop:4}},"Account 2000 (GL)")
+      ),
+      // ── YTD P&L ──
+      (function(){
+        var gmColor=f.latest_gm_pct>=25?"#00ff88":f.latest_gm_pct>=20?"#ffaa00":"#ff3366";
+        return React.createElement("div",{style:{...CARD,borderLeft:"4px solid #a855f7"}},
+          React.createElement("div",{style:LBL},"YTD P&L"),
+          React.createElement("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:2,marginTop:2}},
+            React.createElement("div",{style:{fontSize:11,color:"#94a3b8"}},"Revenue"),
+            React.createElement("div",{style:{fontSize:13,fontWeight:700,color:"#00ff88",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},fmtK(f.ytd_revenue||0)),
+            React.createElement("div",{style:{fontSize:11,color:"#94a3b8"}},"COGS"),
+            React.createElement("div",{style:{fontSize:13,fontWeight:700,color:"#f59e0b",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},fmtK(f.ytd_cogs||0)),
+            React.createElement("div",{style:{fontSize:11,color:"#94a3b8",borderTop:"1px solid #2a3040",paddingTop:3}},"Gross Profit"),
+            React.createElement("div",{style:{fontSize:13,fontWeight:700,color:"#a855f7",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right",borderTop:"1px solid #2a3040",paddingTop:3}},fmtK(f.ytd_gross_profit||0))
+          ),
+          React.createElement("div",{style:{fontSize:13,fontWeight:700,color:gmColor,marginTop:6}},f.latest_gm_pct?f.latest_gm_pct+"% GM":"--"),
+          f.margin_vs_last_year_pts?React.createElement("div",{style:{fontSize:11,color:f.margin_vs_last_year_pts>=0?"#00ff88":"#ff3366",marginTop:2}},(f.margin_vs_last_year_pts>=0?"\u2191+":"\u2193")+Math.abs(f.margin_vs_last_year_pts)+" pts vs 2025"):null
+        );
+      })()
     ),
 
     // ── SECTION 1B: MONTHLY BILLING VS COST SUMMARY ──
