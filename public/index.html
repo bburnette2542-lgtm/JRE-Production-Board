@@ -8446,7 +8446,9 @@ function CEODashboard({apiFetch,user}){
       }
 
       // Rule 2: Single job monthly bleed >5% of contract
+      // Skip jobs already caught by Rule 1 (stale/never_billed) to avoid duplicates
       for(var bi=0;bi<fiJobs.length;bi++){var bj=fiJobs[bi];
+        if(bj.action_needed==="stale"||bj.action_needed==="never_billed")continue;
         if(bj.bleed_pct_of_contract>5&&bj.monthly_net<-3000&&bj.contract>0){
           items.push({type:"bleed",severity:Math.abs(bj.monthly_net),label:bj.job_number+" "+bj.job_name,detail:"Bleeding "+fmtA(bj.monthly_net)+"/mo ("+bj.bleed_pct_of_contract+"% of contract)",color:"#ffaa00",icon:"\ud83e\ude78"});
         }
@@ -8474,6 +8476,19 @@ function CEODashboard({apiFetch,user}){
         }
       }
 
+      // Deduplicate by job number — keep highest severity entry per job
+      var bestByJob={};
+      for(var di=0;di<items.length;di++){
+        var dit=items[di];
+        var djn=dit.label.split(" ")[0];
+        if(!djn||dit.type==="pm_bleed"){continue;}
+        if(!bestByJob[djn]||dit.severity>bestByJob[djn].severity){bestByJob[djn]=dit;}
+      }
+      items=items.filter(function(it){
+        var jn=it.label.split(" ")[0];
+        if(!jn||it.type==="pm_bleed")return true;
+        return bestByJob[jn]===it;
+      });
       // Sort by dollar severity descending, take top 5
       items.sort(function(a,b){return b.severity-a.severity});
       items=items.slice(0,5);
