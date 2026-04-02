@@ -28,7 +28,7 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       const warnings = [];
       let arDays = 0;
       let cashOnHand = 0, glARBalance = 0, glAPBalance = 0;
-      let ytdRevenue = 0, ytdCogs = 0;
+      let ytdRevenue = 0, ytdCogs = 0, ytd4001 = 0;
 
       if (plexxis) {
         // Fetch all Plexxis data in parallel (including GL for real margin data)
@@ -71,11 +71,12 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
         const allBVARows = fetches[7] && fetches[7].status === 'fulfilled' ? fetches[7].value || [] : [];
         const bsData = fetches[8] && fetches[8].status === 'fulfilled' ? fetches[8].value || {} : {};
 
-        // ── Balance Sheet Snapshot: Cash / AR / AP ──
-        // getGLBalanceSheet() returns pre-computed { cash, ar, ap } from targeted queries
-        cashOnHand = bsData.cash || 0;
-        glARBalance = bsData.ar || 0;
-        glAPBalance = bsData.ap || 0;
+        // ── Balance Sheet: actual (last month) + projected (current month) ──
+        const bsActual = bsData.actual || {};
+        const bsProjected = bsData.projected || {};
+        cashOnHand = bsActual.cash || 0;
+        glARBalance = bsActual.ar || 0;
+        glAPBalance = bsActual.ap || 0;
 
         console.log('[CEO] Plexxis data: ' + allCostProjections.length + ' cost projections, ' +
           allContracts.length + ' contracts, ' + allBillingDetails.length + ' billing details, ' +
@@ -162,9 +163,11 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
             const atype = (r.account_type || '').toLowerCase();
             const acct = (r.account_number || '').toString();
             if (atype === 'income') {
-              // Skip 4001 Over/Under Billings from ALL periods — stale WIP adjustment
-              // Revenue = 4000 (Contract Revenue) + 4005 (Interest Income) only
-              if (acct === '4001') continue;
+              // Track 4001 Over/Under Billings separately — frontend toggles it
+              if (acct === '4001') {
+                ytd4001 += Math.abs(amt);
+                continue;
+              }
               byPeriod[period].revenue += Math.abs(amt);
             }
             else if (atype === 'cost of goods sold') byPeriod[period].cogs += amt;
@@ -288,14 +291,28 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
           margin_vs_last_year_pts: marginVsLastYear,
           ar_days: arDays,
           ar_vs_last_year_pct: arVsLastYear,
-          // Balance Sheet Snapshot (from GL balance sheet accounts)
-          cash_on_hand: Math.round(cashOnHand),
-          gl_ar_balance: Math.round(glARBalance),
-          gl_ap_balance: Math.round(glAPBalance),
-          // YTD P&L summary — LIVE through today, 4001 excluded from all periods
+          // Balance Sheet: actual (last completed month) + projected (current month)
+          bs_actual: {
+            cash: Math.round(bsActual.cash || 0),
+            ar: Math.round(bsActual.ar || 0),
+            ap: Math.round(bsActual.ap || 0),
+            label: bsActual.label || '',
+          },
+          bs_projected: {
+            cash: Math.round(bsProjected.cash || 0),
+            ar: Math.round(bsProjected.ar || 0),
+            ap: Math.round(bsProjected.ap || 0),
+            label: bsProjected.label || '',
+          },
+          // Legacy fields (keep for backward compat)
+          cash_on_hand: Math.round(bsActual.cash || 0),
+          gl_ar_balance: Math.round(bsActual.ar || 0),
+          gl_ap_balance: Math.round(bsActual.ap || 0),
+          // YTD P&L — LIVE through today, 4001 tracked separately for toggle
           ytd_revenue: Math.round(ytdRevenue),
           ytd_cogs: Math.round(ytdCogs),
           ytd_gross_profit: Math.round(ytdRevenue - ytdCogs),
+          ytd_4001: Math.round(ytd4001),
         },
         bids: {
           won_this_month: { count: bidsWon ? bidsWon.count : 0, value: bidsWon ? bidsWon.value : 0 },
