@@ -69,44 +69,18 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
         const allActiveJobs = fetches[5] && fetches[5].status === 'fulfilled' ? fetches[5].value || [] : [];
         const allARInvoicesAll = fetches[6] && fetches[6].status === 'fulfilled' ? fetches[6].value || [] : [];
         const allBVARows = fetches[7] && fetches[7].status === 'fulfilled' ? fetches[7].value || [] : [];
-        const bsRows = fetches[8] && fetches[8].status === 'fulfilled' ? fetches[8].value || [] : [];
+        const bsData = fetches[8] && fetches[8].status === 'fulfilled' ? fetches[8].value || {} : {};
 
-        // ── Balance Sheet Snapshot: Cash / AR / AP from GL ──
-        // Balance sheet debit_balance is cumulative. Take the row with
-        // the highest fiscal_year*100+fiscal_period per account (latest balance).
-        // No fiscal_year filter on the fetch — catches accounts with only prior-year data.
-        if (bsRows.length > 0) {
-          const latestByAccount = {};
-          for (const r of bsRows) {
-            const acct = r.account_number;
-            const fy = parseInt(r.fiscal_year) || 0;
-            const fp = parseInt(r.fiscal_period) || 0;
-            if (!acct || fp < 1 || fp > 12) continue;
-            const rank = fy * 100 + fp;
-            if (!latestByAccount[acct] || rank > latestByAccount[acct].rank) {
-              latestByAccount[acct] = { rank, row: r };
-            }
-          }
-          for (const acct of Object.keys(latestByAccount)) {
-            const r = latestByAccount[acct].row;
-            const balance = r.debit_balance != null ? r.debit_balance : (r.debit_balance_c || 0);
-            const atype = (r.account_type || '').toLowerCase();
-            if (atype === 'bank' || atype.includes('bank')) {
-              cashOnHand += balance;
-            } else if (atype === 'accounts receivable' || atype.includes('receivable')) {
-              glARBalance += balance;
-            } else if (atype === 'accounts payable' || atype.includes('payable') || atype === 'credit card') {
-              // AP + Credit Card = total short-term liabilities owed to vendors
-              glAPBalance += Math.abs(balance);
-            }
-          }
-          console.log('[CEO] Balance sheet: Cash $' + Math.round(cashOnHand / 1000) + 'K, AR $' + Math.round(glARBalance / 1000) + 'K, AP $' + Math.round(glAPBalance / 1000) + 'K');
-        }
+        // ── Balance Sheet Snapshot: Cash / AR / AP ──
+        // getGLBalanceSheet() returns pre-computed { cash, ar, ap } from targeted queries
+        cashOnHand = bsData.cash || 0;
+        glARBalance = bsData.ar || 0;
+        glAPBalance = bsData.ap || 0;
 
         console.log('[CEO] Plexxis data: ' + allCostProjections.length + ' cost projections, ' +
           allContracts.length + ' contracts, ' + allBillingDetails.length + ' billing details, ' +
           allARInvoices.length + ' AR invoices, ' + glBalanceRows.length + ' GL rows, ' + allActiveJobs.length + ' active jobs, ' +
-          bsRows.length + ' balance sheet rows' +
+          'BS: Cash $' + Math.round(cashOnHand/1000) + 'K AR $' + Math.round(glARBalance/1000) + 'K AP $' + Math.round(glAPBalance/1000) + 'K' +
           (warnings.length > 0 ? ' (' + warnings.join(', ') + ')' : ''));
 
         // ── Contract Value: from contracts sum keyed to active jobs ──
@@ -176,9 +150,9 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
         // ── Margin Trend: use GL balance data for real monthly margins (2026+) ──
         if (glBalanceRows.length > 0) {
           // Group GL rows by period to get real monthly P&L
-          // For current partial month: exclude account 4001 (Over/Under Billings)
-          // because the WIP adjustment from prior month-end is stale until Brian
-          // trues it up. Completed months include 4001 normally.
+          // Exclude account 4001 (Over/Under Billings) from ALL periods.
+          // 4001 is Brian's month-end WIP adjustment — stale intra-month.
+          // Revenue = 4000 (Contract Revenue) + 4005 (Interest Income) only.
           const byPeriod = {};
           for (const r of glBalanceRows) {
             const period = parseInt(r.fiscal_period);
@@ -188,8 +162,9 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
             const atype = (r.account_type || '').toLowerCase();
             const acct = (r.account_number || '').toString();
             if (atype === 'income') {
-              // Skip 4001 Over/Under Billings for current partial month — stale WIP adjustment
-              if (period === currentMonth && acct === '4001') continue;
+              // Skip 4001 Over/Under Billings from ALL periods — stale WIP adjustment
+              // Revenue = 4000 (Contract Revenue) + 4005 (Interest Income) only
+              if (acct === '4001') continue;
               byPeriod[period].revenue += Math.abs(amt);
             }
             else if (atype === 'cost of goods sold') byPeriod[period].cogs += amt;
@@ -247,7 +222,8 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       // Gross margin: use YTD average across all periods (not just latest period)
       // Latest period alone is unreliable — early in a month has revenue but minimal COGS
       const latestMargin = (function() {
-        // Use completed months' YTD totals (matches Plexxis month-end P&L)
+        // Live YTD margin — 4001 excluded, includes current partial month
+        if (ytdRevenue > 0) return Math.round((ytdRevenue - ytdCogs) / ytdRevenue * 1000) / 10;
         if (marginTrend.length === 0) return 0;
         var ytdRev = 0, ytdCost = 0;
         for (var mi = 0; mi < marginTrend.length; mi++) {
@@ -316,12 +292,10 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
           cash_on_hand: Math.round(cashOnHand),
           gl_ar_balance: Math.round(glARBalance),
           gl_ap_balance: Math.round(glAPBalance),
-          // YTD P&L summary — completed months only (matches Plexxis month-end P&L)
-          // Current partial month excluded to avoid revenue/cost asymmetry from
-          // stale Over/Under Billings (4001) vs flowing COGS
-          ytd_revenue: Math.round(marginTrend.reduce(function(s, m) { return s + m.billable; }, 0)),
-          ytd_cogs: Math.round(marginTrend.reduce(function(s, m) { return s + m.cost; }, 0)),
-          ytd_gross_profit: Math.round(marginTrend.reduce(function(s, m) { return s + m.margin; }, 0)),
+          // YTD P&L summary — LIVE through today, 4001 excluded from all periods
+          ytd_revenue: Math.round(ytdRevenue),
+          ytd_cogs: Math.round(ytdCogs),
+          ytd_gross_profit: Math.round(ytdRevenue - ytdCogs),
         },
         bids: {
           won_this_month: { count: bidsWon ? bidsWon.count : 0, value: bidsWon ? bidsWon.value : 0 },
