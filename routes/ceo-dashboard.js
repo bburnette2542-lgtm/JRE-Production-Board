@@ -48,7 +48,7 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
           plexxis.getActiveJobs(),
           plexxis.getARInvoices(),
           plexxis.getAllBudgetVsActual(),
-          currentYear >= 2026 && plexxis.getGLBalanceSheet ? plexxis.getGLBalanceSheet() : Promise.resolve([]),
+          currentYear >= 2026 && plexxis.getGLBalanceSheet ? plexxis.getGLBalanceSheet(currentYear) : Promise.resolve([]),
         ]);
 
         if (fetches[0].status === 'fulfilled') allCostProjections = fetches[0].value || [];
@@ -247,8 +247,7 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       // Gross margin: use YTD average across all periods (not just latest period)
       // Latest period alone is unreliable — early in a month has revenue but minimal COGS
       const latestMargin = (function() {
-        // Use full YTD totals (including current partial month) to match Plexxis P&L
-        if (ytdRevenue > 0) return Math.round((ytdRevenue - ytdCogs) / ytdRevenue * 1000) / 10;
+        // Use completed months' YTD totals (matches Plexxis month-end P&L)
         if (marginTrend.length === 0) return 0;
         var ytdRev = 0, ytdCost = 0;
         for (var mi = 0; mi < marginTrend.length; mi++) {
@@ -317,10 +316,12 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
           cash_on_hand: Math.round(cashOnHand),
           gl_ar_balance: Math.round(glARBalance),
           gl_ap_balance: Math.round(glAPBalance),
-          // YTD P&L summary (from GL — includes current partial month)
-          ytd_revenue: Math.round(ytdRevenue),
-          ytd_cogs: Math.round(ytdCogs),
-          ytd_gross_profit: Math.round(ytdRevenue - ytdCogs),
+          // YTD P&L summary — completed months only (matches Plexxis month-end P&L)
+          // Current partial month excluded to avoid revenue/cost asymmetry from
+          // stale Over/Under Billings (4001) vs flowing COGS
+          ytd_revenue: Math.round(marginTrend.reduce(function(s, m) { return s + m.billable; }, 0)),
+          ytd_cogs: Math.round(marginTrend.reduce(function(s, m) { return s + m.cost; }, 0)),
+          ytd_gross_profit: Math.round(marginTrend.reduce(function(s, m) { return s + m.margin; }, 0)),
         },
         bids: {
           won_this_month: { count: bidsWon ? bidsWon.count : 0, value: bidsWon ? bidsWon.value : 0 },
