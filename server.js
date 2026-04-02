@@ -158,6 +158,65 @@ app.post('/api/financial-intelligence/refresh', requireAuth, (req, res) => {
   res.json({ cleared: true });
 });
 
+// ── Division-Level Margin Breakdown ──
+// Uses job_budget_transactions grouped by division_id for charge (amount_approved)
+// and cost (amount_actual) per trade. Joined with divisions master for display names.
+app.get('/api/financial/division-margin', requireAuth, async (req, res) => {
+  if (!['admin', 'office'].includes(req.user.role)) return res.status(403).json({ error: 'Admin access required' });
+  const p = getPlexxis();
+  if (!p) return res.status(503).json({ error: 'Plexxis not configured' });
+
+  try {
+    const [activeJobs, allTxns, divisions] = await Promise.all([
+      p.getActiveJobs(),
+      p.getAllJobBudgetTransactions(),
+      p.getDivisions(),
+    ]);
+
+    // Build active job set
+    const activeJobSet = new Set(activeJobs.map(j => j.job_number).filter(Boolean));
+
+    // Build division name lookup
+    const divNames = {};
+    for (const d of divisions) {
+      if (d.division_id) divNames[d.division_id] = d.name || d.code || ('Division ' + d.division_id);
+    }
+
+    // Group by division_id, sum charge + cost for active jobs only
+    const byDiv = {};
+    for (const tx of allTxns) {
+      if (!tx.job_number || !activeJobSet.has(tx.job_number)) continue;
+      if (tx.is_burden) continue;
+      const did = tx.division_id;
+      if (!did) continue;
+      if (!byDiv[did]) byDiv[did] = { charge: 0, cost: 0 };
+      byDiv[did].charge += (tx.amount_approved || 0);
+      byDiv[did].cost += (tx.amount_actual || 0);
+    }
+
+    // Build response sorted by margin % ascending (worst first)
+    const result = Object.keys(byDiv).map(function(did) {
+      const d = byDiv[did];
+      const margin = d.charge - d.cost;
+      const marginPct = d.charge > 0 ? Math.round(margin / d.charge * 1000) / 10 : 0;
+      return {
+        division_id: parseInt(did),
+        division: divNames[did] || ('Division ' + did),
+        charge: Math.round(d.charge),
+        cost: Math.round(d.cost),
+        margin: Math.round(margin),
+        margin_pct: marginPct,
+      };
+    }).filter(function(d) { return d.charge > 0 || d.cost > 0; })
+      .sort(function(a, b) { return a.margin_pct - b.margin_pct; });
+
+    res.json(result);
+  } catch (e) {
+    console.error('[Division Margin] Error:', e);
+    res.status(500).json({ error: 'Failed to load division margins' });
+  }
+});
+
 // ── ADMIN: Fix cost codes (Siding 07.46.XX → EIFS 07.20.XX) ──
 app.post('/api/admin/fix-cost-codes', requireAuth, requireAdmin, (req, res) => {
   try {
