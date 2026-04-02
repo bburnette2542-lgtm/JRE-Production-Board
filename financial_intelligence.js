@@ -434,13 +434,17 @@ async function buildReport(plexxis, options) {
       : Math.round(costPosted / jobLifetimeMonths);
     var monthlyNetEst = monthlyBillingEst - monthlyCostEst;
 
-    // ── Classification: red/yellow/green ──
-    // Primary signal: netPosition (billed vs cost — the ground truth)
-    // Secondary signal: billing activity in last 90 days vs remaining backlog
+    // ── Classification: red/yellow/green/retainage ──
+    // Retainage jobs are demobilized (work complete, awaiting final payment).
+    // They naturally have high costs + no recent billing — NOT a problem.
+    var isRetainage = (job.job_status || '').toLowerCase() === 'retainage';
     let status = 'green';
     var billingActive = (recentBillingByJob[jn] || 0) > 0;
     var hasSignificantBacklog = backlogAmt > 10000;
-    if (netPosition < 0) {
+    if (isRetainage) {
+      // Retainage: work done, waiting for final retainage release — not actionable
+      status = 'retainage';
+    } else if (netPosition < 0) {
       // Underwater: cost exceeds billing — always red
       status = 'red';
     } else if (!billingActive && hasSignificantBacklog && billedToDate > 0) {
