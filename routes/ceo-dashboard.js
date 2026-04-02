@@ -46,6 +46,7 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
           plexxis.getActiveJobs(),
           plexxis.getARInvoices(),
           plexxis.getAllBudgetVsActual(),
+          currentYear >= 2026 && plexxis.getGLBalanceSheet ? plexxis.getGLBalanceSheet(currentYear) : Promise.resolve([]),
         ]);
 
         if (fetches[0].status === 'fulfilled') allCostProjections = fetches[0].value || [];
@@ -66,10 +67,41 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
         const allActiveJobs = fetches[5] && fetches[5].status === 'fulfilled' ? fetches[5].value || [] : [];
         const allARInvoicesAll = fetches[6] && fetches[6].status === 'fulfilled' ? fetches[6].value || [] : [];
         const allBVARows = fetches[7] && fetches[7].status === 'fulfilled' ? fetches[7].value || [] : [];
+        const bsRows = fetches[8] && fetches[8].status === 'fulfilled' ? fetches[8].value || [] : [];
+
+        // ── Balance Sheet Snapshot: Cash / AR / AP from GL ──
+        // Balance sheet accounts use debit_balance (cumulative).
+        // Take the MAX fiscal_period per account to get current balance.
+        let cashOnHand = 0, glARBalance = 0, glAPBalance = 0;
+        if (bsRows.length > 0) {
+          const latestByAccount = {};
+          for (const r of bsRows) {
+            const acct = r.account_number;
+            const period = parseInt(r.fiscal_period);
+            if (!acct || isNaN(period) || period < 1 || period > 12) continue;
+            if (!latestByAccount[acct] || period > latestByAccount[acct].period) {
+              latestByAccount[acct] = { period, row: r };
+            }
+          }
+          for (const acct of Object.keys(latestByAccount)) {
+            const r = latestByAccount[acct].row;
+            const balance = r.debit_balance != null ? r.debit_balance : (r.debit_balance_c || 0);
+            const atype = (r.account_type || '').toLowerCase();
+            if (atype === 'bank' || atype.includes('bank')) {
+              cashOnHand += balance;
+            } else if (atype === 'accounts receivable' || atype.includes('receivable')) {
+              glARBalance += balance;
+            } else if (atype === 'accounts payable' || atype.includes('payable')) {
+              glAPBalance += Math.abs(balance);
+            }
+          }
+          console.log('[CEO] Balance sheet: Cash $' + Math.round(cashOnHand / 1000) + 'K, AR $' + Math.round(glARBalance / 1000) + 'K, AP $' + Math.round(glAPBalance / 1000) + 'K');
+        }
 
         console.log('[CEO] Plexxis data: ' + allCostProjections.length + ' cost projections, ' +
           allContracts.length + ' contracts, ' + allBillingDetails.length + ' billing details, ' +
-          allARInvoices.length + ' AR invoices, ' + glBalanceRows.length + ' GL rows, ' + allActiveJobs.length + ' active jobs' +
+          allARInvoices.length + ' AR invoices, ' + glBalanceRows.length + ' GL rows, ' + allActiveJobs.length + ' active jobs, ' +
+          bsRows.length + ' balance sheet rows' +
           (warnings.length > 0 ? ' (' + warnings.join(', ') + ')' : ''));
 
         // ── Contract Value: from contracts sum keyed to active jobs ──
@@ -261,6 +293,14 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
           margin_vs_last_year_pts: marginVsLastYear,
           ar_days: arDays,
           ar_vs_last_year_pct: arVsLastYear,
+          // Balance Sheet Snapshot (from GL balance sheet accounts)
+          cash_on_hand: Math.round(cashOnHand),
+          gl_ar_balance: Math.round(glARBalance),
+          gl_ap_balance: Math.round(glAPBalance),
+          // YTD P&L summary (from existing margin trend GL data)
+          ytd_revenue: Math.round(marginTrend.reduce(function(s, m) { return s + m.billable; }, 0)),
+          ytd_cogs: Math.round(marginTrend.reduce(function(s, m) { return s + m.cost; }, 0)),
+          ytd_gross_profit: Math.round(marginTrend.reduce(function(s, m) { return s + m.margin; }, 0)),
         },
         bids: {
           won_this_month: { count: bidsWon ? bidsWon.count : 0, value: bidsWon ? bidsWon.value : 0 },
