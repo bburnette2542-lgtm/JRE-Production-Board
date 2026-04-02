@@ -8430,89 +8430,9 @@ function CEODashboard({apiFetch,user}){
     // Overview tab (only when "overview" is selected)
     ceoSubTab==="overview"?React.createElement(React.Fragment,null,
 
-    // ── NEEDS MY ATTENTION PANEL ──
-    (function(){
-      var fiJobs=fiData&&fiData.jobs_report?fiData.jobs_report:[];
-      var fiPms=fiData&&fiData.pm_summary?fiData.pm_summary:[];
-      if(fiJobs.length===0)return null;
-      var items=[];
-      var fmtA=function(v){if(v==null)return"—";var a=Math.abs(v);var s=a>=1000000?"$"+(a/1000000).toFixed(1)+"M":a>=1000?"$"+Math.round(a/1000)+"K":"$"+Math.round(a);return v<0?"-"+s:s};
-
-      // Rule 1: Stale jobs — cost posting but zero billing 30+ days
-      for(var si=0;si<fiJobs.length;si++){var sj=fiJobs[si];
-        if((sj.action_needed==="stale"||sj.action_needed==="never_billed")&&sj.cost_to_date>10000){
-          items.push({type:"stale",severity:sj.cost_to_date,label:sj.job_number+" "+sj.job_name,detail:"Costs posted ("+fmtA(sj.cost_to_date)+") with no recent billing",color:"#ff3366",icon:"\u23f0"});
-        }
-      }
-
-      // Rule 2: Single job monthly bleed >5% of contract
-      // Skip jobs already caught by Rule 1 (stale/never_billed) to avoid duplicates
-      for(var bi=0;bi<fiJobs.length;bi++){var bj=fiJobs[bi];
-        if(bj.action_needed==="stale"||bj.action_needed==="never_billed")continue;
-        if(bj.bleed_pct_of_contract>5&&bj.monthly_net<-3000&&bj.contract>0){
-          items.push({type:"bleed",severity:Math.abs(bj.monthly_net),label:bj.job_number+" "+bj.job_name,detail:"Bleeding "+fmtA(bj.monthly_net)+"/mo ("+bj.bleed_pct_of_contract+"% of contract)",color:"#ffaa00",icon:"\ud83e\ude78"});
-        }
-      }
-
-      // Rule 3: PMs with aggregate monthly bleed >$40K
-      for(var pi=0;pi<fiPms.length;pi++){var pp=fiPms[pi];
-        if(pp.monthlyBleed<-40000){
-          items.push({type:"pm_bleed",severity:Math.abs(pp.monthlyBleed),label:pp.pm+" — Portfolio Bleed",detail:pp.totalJobs+" jobs, "+fmtA(pp.monthlyBleed)+"/mo aggregate bleed, "+pp.redCount+" red",color:"#ff3366",icon:"\ud83d\udc64"});
-        }
-      }
-
-      // Rule 4: Jobs where billed exceeds contract (overbilled)
-      for(var oi=0;oi<fiJobs.length;oi++){var oj=fiJobs[oi];
-        if(oj.action_needed==="overbilled"&&oj.billed_to_date>oj.contract&&oj.contract>0){
-          var overAmt=oj.billed_to_date-oj.contract;
-          items.push({type:"overbilled",severity:overAmt,label:oj.job_number+" "+oj.job_name,detail:"Billed "+fmtA(oj.billed_to_date)+" vs "+fmtA(oj.contract)+" contract (+"+fmtA(overAmt)+")",color:"#a855f7",icon:"\u26a0\ufe0f"});
-        }
-      }
-
-      // Rule 5: Chronic red — red jobs with large negative net (proxy for "red last month too")
-      for(var ci=0;ci<fiJobs.length;ci++){var cj=fiJobs[ci];
-        if(cj.status==="red"&&cj.net_position<-50000&&cj.action_needed!=="stale"&&cj.action_needed!=="never_billed"&&cj.action_needed!=="overbilled"){
-          items.push({type:"chronic",severity:Math.abs(cj.net_position),label:cj.job_number+" "+cj.job_name,detail:"Deeply underwater: "+fmtA(cj.net_position)+" net, "+fmtA(cj.monthly_net)+"/mo",color:"#ff3366",icon:"\ud83d\udd34"});
-        }
-      }
-
-      // Deduplicate by job number — keep highest severity entry per job
-      var bestByJob={};
-      for(var di=0;di<items.length;di++){
-        var dit=items[di];
-        var djn=dit.label.split(" ")[0];
-        if(!djn||dit.type==="pm_bleed"){continue;}
-        if(!bestByJob[djn]||dit.severity>bestByJob[djn].severity){bestByJob[djn]=dit;}
-      }
-      items=items.filter(function(it){
-        var jn=it.label.split(" ")[0];
-        if(!jn||it.type==="pm_bleed")return true;
-        return bestByJob[jn]===it;
-      });
-      // Sort by dollar severity descending, take top 5
-      items.sort(function(a,b){return b.severity-a.severity});
-      items=items.slice(0,5);
-      if(items.length===0)return null;
-
-      return React.createElement("div",{style:{marginBottom:24,padding:"16px 20px",borderRadius:12,border:"1px solid #ff336640",backgroundColor:"#1a0a12",boxShadow:"0 4px 16px rgba(255,51,102,0.08)"}},
-        React.createElement("div",{style:{display:"flex",alignItems:"center",gap:8,marginBottom:12}},
-          React.createElement("span",{style:{fontSize:18}},"\ud83d\udea8"),
-          React.createElement("div",{style:{fontSize:14,fontWeight:700,color:"#ff3366",textTransform:"uppercase",letterSpacing:"0.08em"}},"Needs My Attention"),
-          React.createElement("span",{style:{fontSize:11,color:"#5a6a7a",marginLeft:"auto"}},"Top "+items.length+" by $ impact")
-        ),
-        items.map(function(it,i){
-          return React.createElement("div",{key:i,onClick:function(){setCeoSubTab("jobs")},style:{display:"flex",alignItems:"center",gap:12,padding:"10px 12px",marginBottom:i<items.length-1?6:0,borderRadius:8,backgroundColor:"#0d1117",border:"1px solid #2a3040",cursor:"pointer",transition:"background 0.15s"},
-            onMouseEnter:function(e){e.currentTarget.style.backgroundColor="#1e2535"},onMouseLeave:function(e){e.currentTarget.style.backgroundColor="#0d1117"}},
-            React.createElement("span",{style:{fontSize:16,flexShrink:0}},it.icon),
-            React.createElement("div",{style:{flex:1,minWidth:0}},
-              React.createElement("div",{style:{fontSize:13,fontWeight:700,color:"#e2e8f0",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}},it.label),
-              React.createElement("div",{style:{fontSize:11,color:"#94a3b8",marginTop:1}},it.detail)
-            ),
-            React.createElement("div",{style:{fontSize:14,fontWeight:700,color:it.color,fontFamily:"'IBM Plex Mono',monospace",flexShrink:0}},fmtA(it.severity))
-          )
-        })
-      );
-    })(),
+    // ── NEEDS MY ATTENTION — removed (PM cards provide cleaner signal) ──
+    // Future: operational alerts (material releases, capacity, delivery bottlenecks)
+    null,
 
     // ── SECTION 1: COMPANY SNAPSHOT — Actual (last month) vs Projected (current month) ──
     React.createElement("div",{style:{fontSize:14,fontWeight:700,color:"#00d4ff",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:10}},"Company Snapshot"),
