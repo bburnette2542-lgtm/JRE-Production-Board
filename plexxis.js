@@ -569,17 +569,17 @@ const getGLBalanceByFiscalYear = async function (fiscalYear) {
   return data;
 };
 
-// Fetches balance sheet account balances for a specific fiscal year.
+// Fetches balance sheet account balances (all fiscal years).
 // Balance sheet accounts have is_profit_loss_account = 0.
-// The debit_balance field is CUMULATIVE — callers should take the latest
-// fiscal_period per account to get the current running balance.
-// Account types: "Bank" (cash), "Accounts Receivable", "Accounts Payable"
-const getGLBalanceSheet = async function (fiscalYear) {
-  const cacheKey = 'gl-balance-sheet-' + fiscalYear;
+// No fiscal_year filter — accounts without current-year transactions still
+// carry cumulative balances from prior years that we need.
+// Callers should take the MAX fiscal_year + fiscal_period per account
+// to get the most current cumulative balance.
+const getGLBalanceSheet = async function () {
+  const cacheKey = 'gl-balance-sheet';
   if (_cache[cacheKey] && Date.now() < _cache[cacheKey].expiry) return _cache[cacheKey].data;
   const data = await plexxisFetch('/gl_balance_by_fiscal_period', {
-    is_profit_loss_account: { $eq: 0 },
-    fiscal_year: { $eq: fiscalYear }
+    is_profit_loss_account: { $eq: 0 }
   });
   _cache[cacheKey] = { data, expiry: Date.now() + CACHE_TTL };
   return data;
