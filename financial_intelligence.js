@@ -437,9 +437,14 @@ async function buildReport(plexxis, options) {
     // ── Classification: red/yellow/green/retainage ──
     // Retainage jobs are demobilized (work complete, awaiting final payment).
     // They naturally have high costs + no recent billing — NOT a problem.
+    // Monthly Billing jobs are in the billing queue — not stale by definition.
     var isRetainage = (job.job_status || '').toLowerCase() === 'retainage';
+    var isMonthlyBilling = (job.job_status || '').toLowerCase() === 'monthly billing';
     let status = 'green';
     var billingActive = (recentBillingByJob[jn] || 0) > 0;
+    // Also treat billing as "active" if billing-to-cost ratio is healthy (≥80%).
+    // Jobs with $1.8M cost and $1.5M billed aren't "cold" — they're on a normal cycle.
+    var billingRatioHealthy = costToDate > 10000 && billedToDate >= costToDate * 0.8;
     var hasSignificantBacklog = backlogAmt > 10000;
     if (isRetainage) {
       // Retainage: work done, waiting for final retainage release — not actionable
@@ -447,8 +452,9 @@ async function buildReport(plexxis, options) {
     } else if (netPosition < 0) {
       // Underwater: cost exceeds billing — always red
       status = 'red';
-    } else if (!billingActive && hasSignificantBacklog && billedToDate > 0) {
+    } else if (!billingActive && !billingRatioHealthy && !isMonthlyBilling && hasSignificantBacklog && billedToDate > 0) {
       // Billing has gone cold on a job with money still left to bill — yellow
+      // Skip if Monthly Billing status (in billing queue) or billing ratio is healthy
       status = 'yellow';
     }
     // Green: net positive with active billing, or new job not yet billed
@@ -496,6 +502,7 @@ async function buildReport(plexxis, options) {
 
     jobsReport.push({
       job_number: jn, job_name: job.job_name || jn, pm: job.project_manager || '',
+      job_status: job.job_status || '',
       contract: Math.round(contractValue), billed_to_date: Math.round(billedToDate),
       cost_to_date: Math.round(costToDate), cost_with_committed: Math.round(costPosted + costCommitted),
       backlog: Math.round(backlogAmt), net_position: Math.round(netPosition),
