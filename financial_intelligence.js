@@ -423,6 +423,7 @@ async function buildReport(plexxis, options) {
     // ── Monthly velocity: use last 90 days of AR invoices / 3 ──
     // Replaces the old "totalCost / monthsElapsed" which fabricated huge bleed
     // numbers by dividing multi-year job costs by just 4 months of 2026
+    var monthsElapsed = monthIdx + 1; // e.g., April = 4
     var monthlyBillingEst = Math.round((recentBillingByJob[jn] || 0) / 3);
     // Monthly cost: use last 90 days billing as proxy for cost pace (billing tracks cost
     // for healthy jobs). For jobs with no recent billing, fall back to a realistic
