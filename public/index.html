@@ -8397,7 +8397,7 @@ function CEODashboard({apiFetch,user}){
     apiFetch("/api/ceo/billings-vs-cost?months=3").then(function(d){setBvcData(d)}).catch(function(){});
   },[]);
   const fmt=function(v){return v==null?"$0":"$"+Math.round(Number(v)).toLocaleString()};
-  const fmtK=function(v){if(!v)return"$0";var n=Number(v);return n>=1000000?"$"+Math.round(n/1000000)+"M":n>=1000?"$"+Math.round(n/1000)+"K":fmt(v)};
+  const fmtK=function(v){if(!v)return"$0";var n=Number(v);if(n>=1000000){var m=Math.round(n/100000)/10;return"$"+(m%1===0?m.toFixed(0):m.toFixed(1))+"M"}return n>=1000?"$"+Math.round(n/1000)+"K":fmt(v)};
   if(loading)return React.createElement("div",{style:{padding:40,textAlign:"center",color:"#94a3b8",fontSize:14}},"Loading CEO Dashboard...");
   if(!data)return React.createElement("div",{style:{padding:40,textAlign:"center",color:"#ff3366",fontSize:14}},"Failed to load dashboard data");
 
