@@ -28,6 +28,7 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       const warnings = [];
       let arDays = 0;
       let cashOnHand = 0, glARBalance = 0, glAPBalance = 0;
+      let ytdRevenue = 0, ytdCogs = 0;
 
       if (plexxis) {
         // Fetch all Plexxis data in parallel (including GL for real margin data)
@@ -171,6 +172,9 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
         // ── Margin Trend: use GL balance data for real monthly margins (2026+) ──
         if (glBalanceRows.length > 0) {
           // Group GL rows by period to get real monthly P&L
+          // For current partial month: exclude account 4001 (Over/Under Billings)
+          // because the WIP adjustment from prior month-end is stale until Brian
+          // trues it up. Completed months include 4001 normally.
           const byPeriod = {};
           for (const r of glBalanceRows) {
             const period = parseInt(r.fiscal_period);
@@ -178,11 +182,22 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
             if (!byPeriod[period]) byPeriod[period] = { revenue: 0, cogs: 0 };
             const amt = r.period_debit_balance_c != null ? r.period_debit_balance_c : (r.period_debit_balance || 0);
             const atype = (r.account_type || '').toLowerCase();
-            if (atype === 'income') byPeriod[period].revenue += Math.abs(amt);
+            const acct = (r.account_number || '').toString();
+            if (atype === 'income') {
+              // Skip 4001 Over/Under Billings for current partial month — stale WIP adjustment
+              if (period === currentMonth && acct === '4001') continue;
+              byPeriod[period].revenue += Math.abs(amt);
+            }
             else if (atype === 'cost of goods sold') byPeriod[period].cogs += amt;
           }
           marginTrend = [];
           const periods = Object.keys(byPeriod).map(Number).sort(function (a, b) { return a - b; });
+          // YTD totals: include ALL periods (even current partial month)
+          for (const p of periods) {
+            ytdRevenue += byPeriod[p].revenue;
+            ytdCogs += byPeriod[p].cogs;
+          }
+          // Margin trend: skip current partial month for chart accuracy
           for (const p of periods) {
             const rev = byPeriod[p].revenue;
             const cost = byPeriod[p].cogs;
@@ -228,8 +243,9 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       // Gross margin: use YTD average across all periods (not just latest period)
       // Latest period alone is unreliable — early in a month has revenue but minimal COGS
       const latestMargin = (function() {
+        // Use full YTD totals (including current partial month) to match Plexxis P&L
+        if (ytdRevenue > 0) return Math.round((ytdRevenue - ytdCogs) / ytdRevenue * 1000) / 10;
         if (marginTrend.length === 0) return 0;
-        // Use YTD totals for accurate blended margin
         var ytdRev = 0, ytdCost = 0;
         for (var mi = 0; mi < marginTrend.length; mi++) {
           ytdRev += marginTrend[mi].billable;
@@ -297,10 +313,10 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
           cash_on_hand: Math.round(cashOnHand),
           gl_ar_balance: Math.round(glARBalance),
           gl_ap_balance: Math.round(glAPBalance),
-          // YTD P&L summary (from existing margin trend GL data)
-          ytd_revenue: Math.round(marginTrend.reduce(function(s, m) { return s + m.billable; }, 0)),
-          ytd_cogs: Math.round(marginTrend.reduce(function(s, m) { return s + m.cost; }, 0)),
-          ytd_gross_profit: Math.round(marginTrend.reduce(function(s, m) { return s + m.margin; }, 0)),
+          // YTD P&L summary (from GL — includes current partial month)
+          ytd_revenue: Math.round(ytdRevenue),
+          ytd_cogs: Math.round(ytdCogs),
+          ytd_gross_profit: Math.round(ytdRevenue - ytdCogs),
         },
         bids: {
           won_this_month: { count: bidsWon ? bidsWon.count : 0, value: bidsWon ? bidsWon.value : 0 },
