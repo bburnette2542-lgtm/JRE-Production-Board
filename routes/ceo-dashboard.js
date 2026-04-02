@@ -30,15 +30,14 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       let cashOnHand = 0, glARBalance = 0, glAPBalance = 0;
       let ytdRevenue = 0, ytdCogs = 0, ytd4001 = 0, completed4001 = 0;
       let bsActual = {}, bsProjected = {};
+      const now = new Date();
+      const currentMonth = now.getMonth() + 1;
+      const currentYear = now.getFullYear();
 
       if (plexxis) {
         // Fetch all Plexxis data in parallel (including GL for real margin data)
         let allCostProjections = [], allContracts = [], allBillingDetails = [], allARInvoices = [];
         let glBalanceRows = [];
-
-        const now = new Date();
-        const currentMonth = now.getMonth() + 1;
-        const currentYear = now.getFullYear();
 
         const fetches = await Promise.allSettled([
           plexxis.getActiveCostProjections ? plexxis.getActiveCostProjections() : plexxis.getAllCostProjections(),
@@ -218,8 +217,6 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
 
       // ── YoY Trending: compare current pace to last year ──
       const prevYear = ANNUAL_HISTORY[2025] || {};
-      const now = new Date();
-      const currentMonth = now.getMonth() + 1;
       // Annualized pace from monthly billing
       const SEASONALITY = [6.58, 7.19, 8.17, 8.53, 8.16, 9.33, 9.47, 8.42, 10.16, 8.94, 8.16, 6.90];
       const share = (SEASONALITY[currentMonth - 1] || 8) / 100;
