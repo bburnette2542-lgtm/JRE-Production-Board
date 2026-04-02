@@ -28,7 +28,7 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       const warnings = [];
       let arDays = 0;
       let cashOnHand = 0, glARBalance = 0, glAPBalance = 0;
-      let ytdRevenue = 0, ytdCogs = 0, ytd4001 = 0;
+      let ytdRevenue = 0, ytdCogs = 0, ytd4001 = 0, completed4001 = 0;
       let bsActual = {}, bsProjected = {};
 
       if (plexxis) {
@@ -166,7 +166,10 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
             if (atype === 'income') {
               // Track 4001 Over/Under Billings separately — frontend toggles it
               if (acct === '4001') {
-                ytd4001 += Math.abs(amt);
+                var amt4001 = Math.abs(amt);
+                ytd4001 += amt4001;
+                // Completed months' 4001 is valid (Brian adjusted it at month-end)
+                if (period < currentMonth) completed4001 += amt4001;
                 continue;
               }
               byPeriod[period].revenue += Math.abs(amt);
@@ -309,7 +312,28 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
           cash_on_hand: Math.round(bsActual.cash || 0),
           gl_ar_balance: Math.round(bsActual.ar || 0),
           gl_ap_balance: Math.round(bsActual.ap || 0),
-          // YTD P&L — LIVE through today, 4001 tracked separately for toggle
+          // P&L Actual (completed months, 4001 included — Brian adjusted at month-end)
+          pl_actual: (function(){
+            var rev=marginTrend.reduce(function(s,m){return s+m.billable},0)+completed4001;
+            var cost=marginTrend.reduce(function(s,m){return s+m.cost},0);
+            var gp=rev-cost;
+            var monthNames=['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+            return {
+              revenue:Math.round(rev),cogs:Math.round(cost),gross_profit:Math.round(gp),
+              gm_pct:rev>0?Math.round(gp/rev*1000)/10:0,
+              label:monthNames[currentMonth>1?currentMonth-1:12]+' '+currentYear+' (Actual)'
+            };
+          })(),
+          // P&L Live (through today, 4001 tracked separately for toggle)
+          pl_live: {
+            revenue: Math.round(ytdRevenue),
+            cogs: Math.round(ytdCogs),
+            gross_profit: Math.round(ytdRevenue - ytdCogs),
+            gm_pct: ytdRevenue > 0 ? Math.round((ytdRevenue - ytdCogs) / ytdRevenue * 1000) / 10 : 0,
+            ytd_4001: Math.round(ytd4001),
+            label: 'Live (excl. 4001)',
+          },
+          // Legacy fields
           ytd_revenue: Math.round(ytdRevenue),
           ytd_cogs: Math.round(ytdCogs),
           ytd_gross_profit: Math.round(ytdRevenue - ytdCogs),
