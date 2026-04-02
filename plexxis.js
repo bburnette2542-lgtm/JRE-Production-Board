@@ -569,18 +569,25 @@ const getGLBalanceByFiscalYear = async function (fiscalYear) {
   return data;
 };
 
-// Fetches balance sheet account balances (all fiscal years).
-// Balance sheet accounts have is_profit_loss_account = 0.
-// No fiscal_year filter — accounts without current-year transactions still
-// carry cumulative balances from prior years that we need.
-// Callers should take the MAX fiscal_year + fiscal_period per account
-// to get the most current cumulative balance.
-const getGLBalanceSheet = async function () {
-  const cacheKey = 'gl-balance-sheet';
+// Fetches balance sheet account balances for current + prior fiscal year.
+// Two calls avoid hitting the API pagination limit that an unfiltered fetch would.
+// Returns merged array — callers take the latest year+period per account.
+const getGLBalanceSheet = async function (currentYear) {
+  const cacheKey = 'gl-balance-sheet-' + currentYear;
   if (_cache[cacheKey] && Date.now() < _cache[cacheKey].expiry) return _cache[cacheKey].data;
-  const data = await plexxisFetch('/gl_balance_by_fiscal_period', {
-    is_profit_loss_account: { $eq: 0 }
-  });
+  // Fetch current year + prior year in parallel — accounts with no current-year
+  // activity will have their cumulative balance from prior year
+  const [current, prior] = await Promise.all([
+    plexxisFetch('/gl_balance_by_fiscal_period', {
+      is_profit_loss_account: { $eq: 0 },
+      fiscal_year: { $eq: currentYear }
+    }),
+    plexxisFetch('/gl_balance_by_fiscal_period', {
+      is_profit_loss_account: { $eq: 0 },
+      fiscal_year: { $eq: currentYear - 1 }
+    })
+  ]);
+  const data = (current || []).concat(prior || []);
   _cache[cacheKey] = { data, expiry: Date.now() + CACHE_TTL };
   return data;
 };
