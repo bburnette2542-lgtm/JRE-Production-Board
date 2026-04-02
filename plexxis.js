@@ -569,25 +569,66 @@ const getGLBalanceByFiscalYear = async function (fiscalYear) {
   return data;
 };
 
-// Fetches balance sheet account balances for current + prior fiscal year.
-// Two calls avoid hitting the API pagination limit that an unfiltered fetch would.
-// Returns merged array — callers take the latest year+period per account.
+// Fetches balance sheet balances for specific account types.
+// Makes 4 small targeted queries (Bank, AR, AP, Credit Card) instead of one
+// massive unfiltered call that hits the API pagination limit.
+// Returns { cash, ar, ap } with summed balances.
 const getGLBalanceSheet = async function (currentYear) {
   const cacheKey = 'gl-balance-sheet-' + currentYear;
   if (_cache[cacheKey] && Date.now() < _cache[cacheKey].expiry) return _cache[cacheKey].data;
-  // Fetch current year + prior year in parallel — accounts with no current-year
-  // activity will have their cumulative balance from prior year
-  const [current, prior] = await Promise.all([
-    plexxisFetch('/gl_balance_by_fiscal_period', {
-      is_profit_loss_account: { $eq: 0 },
-      fiscal_year: { $eq: currentYear }
-    }),
-    plexxisFetch('/gl_balance_by_fiscal_period', {
-      is_profit_loss_account: { $eq: 0 },
-      fiscal_year: { $eq: currentYear - 1 }
-    })
-  ]);
-  const data = (current || []).concat(prior || []);
+
+  // Fetch each account type for current year + prior year in parallel
+  const types = ['Bank', 'Accounts Receivable', 'Accounts Payable', 'Credit Card'];
+  const fetches = [];
+  for (const atype of types) {
+    fetches.push(
+      plexxisFetch('/gl_balance_by_fiscal_period', {
+        is_profit_loss_account: { $eq: 0 },
+        account_type: { $eq: atype },
+        fiscal_year: { $eq: currentYear }
+      }).catch(function() { return []; })
+    );
+    fetches.push(
+      plexxisFetch('/gl_balance_by_fiscal_period', {
+        is_profit_loss_account: { $eq: 0 },
+        account_type: { $eq: atype },
+        fiscal_year: { $eq: currentYear - 1 }
+      }).catch(function() { return []; })
+    );
+  }
+
+  const results = await Promise.all(fetches);
+  // Merge all rows
+  let allRows = [];
+  for (const r of results) allRows = allRows.concat(r || []);
+
+  // Find latest row per account (highest fiscal_year * 100 + fiscal_period)
+  const latestByAccount = {};
+  for (const r of allRows) {
+    const acct = r.account_number;
+    const fy = parseInt(r.fiscal_year) || 0;
+    const fp = parseInt(r.fiscal_period) || 0;
+    if (!acct || fp < 1 || fp > 12) continue;
+    const rank = fy * 100 + fp;
+    if (!latestByAccount[acct] || rank > latestByAccount[acct].rank) {
+      latestByAccount[acct] = { rank, row: r };
+    }
+  }
+
+  // Sum by category
+  let cash = 0, ar = 0, ap = 0;
+  for (const acct of Object.keys(latestByAccount)) {
+    const r = latestByAccount[acct].row;
+    const balance = r.debit_balance != null ? r.debit_balance : (r.debit_balance_c || 0);
+    const atype = (r.account_type || '');
+    if (atype === 'Bank') cash += balance;
+    else if (atype === 'Accounts Receivable') ar += balance;
+    else if (atype === 'Accounts Payable' || atype === 'Credit Card') ap += Math.abs(balance);
+    console.log('[BS] ' + acct + ' ' + r.account_name + ' (' + atype + ') FY' + r.fiscal_year + ' P' + r.fiscal_period + ': $' + Math.round(balance));
+  }
+
+  const data = { cash: Math.round(cash), ar: Math.round(ar), ap: Math.round(ap) };
+  console.log('[BS] Totals: Cash $' + Math.round(cash/1000) + 'K, AR $' + Math.round(ar/1000) + 'K, AP $' + Math.round(ap/1000) + 'K');
   _cache[cacheKey] = { data, expiry: Date.now() + CACHE_TTL };
   return data;
 };
