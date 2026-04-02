@@ -8567,29 +8567,51 @@ function CEODashboard({apiFetch,user}){
           delta?React.createElement("div",{style:{fontSize:11,color:delta<=0?"#00ff88":"#ff3366",marginTop:6}},(delta>0?"\u2191":"\u2193")+" "+fmtK(Math.abs(delta))):null
         );
       })(),
-      // ── YTD P&L with 4001 toggle ──
+      // ── YTD P&L — Actual (last month) vs Live (today) with 4001 toggle ──
       (function(){
-        var rev=f.ytd_revenue||0;var cogs=f.ytd_cogs||0;var amt4001=f.ytd_4001||0;
-        var totalRev=show4001?rev+amt4001:rev;
-        var gp=totalRev-cogs;
-        var gmPct=totalRev>0?Math.round(gp/totalRev*1000)/10:0;
-        var gmColor=gmPct>=25?"#00ff88":gmPct>=20?"#ffaa00":"#ff3366";
+        var plA=f.pl_actual||{};var plL=f.pl_live||{};
+        var amt4001=plL.ytd_4001||f.ytd_4001||0;
+        // Live column: with or without 4001
+        var liveRev=show4001?(plL.revenue||0)+amt4001:(plL.revenue||0);
+        var liveCogs=plL.cogs||0;
+        var liveGP=liveRev-liveCogs;
+        var liveGM=liveRev>0?Math.round(liveGP/liveRev*1000)/10:0;
+        var actGM=plA.gm_pct||0;
+        var actColor=actGM>=25?"#00ff88":actGM>=20?"#ffaa00":"#ff3366";
+        var liveColor=liveGM>=25?"#00ff88":liveGM>=20?"#ffaa00":"#ff3366";
         return React.createElement("div",{style:{...CARD,borderLeft:"4px solid #a855f7"}},
           React.createElement("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center"}},
-            React.createElement("div",{style:LBL},"YTD P&L (Live)"),
+            React.createElement("div",{style:LBL},"YTD P&L"),
             React.createElement("button",{onClick:function(){setShow4001(!show4001)},style:{fontSize:9,padding:"2px 6px",borderRadius:4,border:"1px solid "+(show4001?"#a855f7":"#2a3040"),background:show4001?"#a855f718":"transparent",color:show4001?"#a855f7":"#5a6a7a",cursor:"pointer",fontWeight:600}},show4001?"4001 ON":"4001 OFF")
           ),
-          React.createElement("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:2,marginTop:4}},
-            React.createElement("div",{style:{fontSize:11,color:"#94a3b8"}},"Revenue"),
-            React.createElement("div",{style:{fontSize:13,fontWeight:700,color:"#00ff88",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},fmtK(totalRev)),
-            show4001?React.createElement("div",{style:{fontSize:10,color:"#a855f7",fontStyle:"italic"}},"  incl. 4001"):null,
-            show4001?React.createElement("div",{style:{fontSize:11,color:"#a855f7",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right",fontStyle:"italic"}},fmtK(amt4001)):null,
-            React.createElement("div",{style:{fontSize:11,color:"#94a3b8"}},"COGS"),
-            React.createElement("div",{style:{fontSize:13,fontWeight:700,color:"#f59e0b",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},fmtK(cogs)),
-            React.createElement("div",{style:{fontSize:11,color:"#94a3b8",borderTop:"1px solid #2a3040",paddingTop:3}},"Gross Profit"),
-            React.createElement("div",{style:{fontSize:13,fontWeight:700,color:"#a855f7",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right",borderTop:"1px solid #2a3040",paddingTop:3}},fmtK(gp))
-          ),
-          React.createElement("div",{style:{fontSize:13,fontWeight:700,color:gmColor,marginTop:6}},gmPct+"% GM")
+          React.createElement("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginTop:6}},
+            // ── Actual column (completed months, 4001 included) ──
+            React.createElement("div",null,
+              React.createElement("div",{style:{fontSize:10,color:"#5a6a7a",marginBottom:4}},plA.label||"Actual"),
+              React.createElement("div",{style:{display:"grid",gridTemplateColumns:"auto 1fr",gap:"1px 6px"}},
+                React.createElement("div",{style:{fontSize:10,color:"#94a3b8"}},"Rev"),
+                React.createElement("div",{style:{fontSize:12,fontWeight:700,color:"#00ff88",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},fmtK(plA.revenue||0)),
+                React.createElement("div",{style:{fontSize:10,color:"#94a3b8"}},"COGS"),
+                React.createElement("div",{style:{fontSize:12,fontWeight:700,color:"#f59e0b",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},fmtK(plA.cogs||0)),
+                React.createElement("div",{style:{fontSize:10,color:"#94a3b8",borderTop:"1px solid #2a3040",paddingTop:2}},"GP"),
+                React.createElement("div",{style:{fontSize:12,fontWeight:700,color:"#a855f7",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right",borderTop:"1px solid #2a3040",paddingTop:2}},fmtK(plA.gross_profit||0))
+              ),
+              React.createElement("div",{style:{fontSize:12,fontWeight:700,color:actColor,marginTop:4}},actGM+"% GM")
+            ),
+            // ── Live column (through today, 4001 toggleable) ──
+            React.createElement("div",null,
+              React.createElement("div",{style:{fontSize:10,color:"#5a6a7a",marginBottom:4}},show4001?"Live (incl. 4001)":"Live (excl. 4001)"),
+              React.createElement("div",{style:{display:"grid",gridTemplateColumns:"auto 1fr",gap:"1px 6px"}},
+                React.createElement("div",{style:{fontSize:10,color:"#94a3b8"}},"Rev"),
+                React.createElement("div",{style:{fontSize:12,fontWeight:700,color:"#94a3b8",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},fmtK(liveRev)),
+                React.createElement("div",{style:{fontSize:10,color:"#94a3b8"}},"COGS"),
+                React.createElement("div",{style:{fontSize:12,fontWeight:700,color:"#94a3b8",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},fmtK(liveCogs)),
+                React.createElement("div",{style:{fontSize:10,color:"#94a3b8",borderTop:"1px solid #2a3040",paddingTop:2}},"GP"),
+                React.createElement("div",{style:{fontSize:12,fontWeight:700,color:"#94a3b8",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right",borderTop:"1px solid #2a3040",paddingTop:2}},fmtK(liveGP))
+              ),
+              React.createElement("div",{style:{fontSize:12,fontWeight:700,color:liveColor,marginTop:4}},liveGM+"% GM")
+            )
+          )
         );
       })()
     ),
