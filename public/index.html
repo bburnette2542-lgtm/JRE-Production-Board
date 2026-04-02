@@ -8391,6 +8391,7 @@ function CEODashboard({apiFetch,user}){
   const[fiData,setFiData]=useState(null);
   const[bvcData,setBvcData]=useState(null);
   const[ceoSubTab,setCeoSubTab]=useState("overview");
+  const[show4001,setShow4001]=useState(false);
   useEffect(function(){
     apiFetch("/api/ceo/dashboard").then(function(d){setData(d);setLoading(false)}).catch(function(){setLoading(false)});
     apiFetch("/api/financial-intelligence").then(function(d){setFiData(d)}).catch(function(){});
@@ -8498,56 +8499,97 @@ function CEODashboard({apiFetch,user}){
       );
     })(),
 
-    // ── SECTION 1: COMPANY SNAPSHOT — Cash / AR / AP / P&L ──
+    // ── SECTION 1: COMPANY SNAPSHOT — Actual (last month) vs Projected (current month) ──
     React.createElement("div",{style:{fontSize:14,fontWeight:700,color:"#00d4ff",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:10}},"Company Snapshot"),
     React.createElement("div",{style:{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:12,marginBottom:24}},
       // ── Cash on Hand ──
       (function(){
-        var cashMonths=f.cash_on_hand?Math.round(f.cash_on_hand/313686*10)/10:0;
-        var cashColor=cashMonths>=3?"#00ff88":cashMonths>=1.5?"#ffaa00":"#ff3366";
-        var cashPct=Math.min(100,Math.round(cashMonths/6*100));
+        var act=f.bs_actual||{};var proj=f.bs_projected||{};
+        var actMonths=act.cash?Math.round(act.cash/313686*10)/10:0;
+        var projMonths=proj.cash?Math.round(proj.cash/313686*10)/10:0;
+        var cashColor=actMonths>=3?"#00ff88":actMonths>=1.5?"#ffaa00":"#ff3366";
+        var delta=proj.cash&&act.cash?proj.cash-act.cash:0;
         return React.createElement("div",{style:{...CARD,borderLeft:"4px solid "+cashColor}},
           React.createElement("div",{style:LBL},"Cash on Hand"),
-          React.createElement("div",{style:{...NUM,fontSize:26,color:cashColor,textShadow:"0 0 12px "+cashColor+"33"}},fmtK(f.cash_on_hand||0)),
-          React.createElement("div",{style:{fontSize:12,color:"#94a3b8",marginTop:4}},cashMonths+" months overhead"),
-          React.createElement("div",{style:{marginTop:8,height:4,background:"#2a3040",borderRadius:2,overflow:"hidden"}},
-            React.createElement("div",{style:{width:cashPct+"%",height:"100%",background:cashColor,borderRadius:2}})
+          React.createElement("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginTop:4}},
+            React.createElement("div",null,
+              React.createElement("div",{style:{fontSize:10,color:"#5a6a7a",marginBottom:2}},act.label||"Actual"),
+              React.createElement("div",{style:{fontSize:20,fontWeight:700,color:cashColor,fontFamily:"'IBM Plex Mono',monospace"}},fmtK(act.cash||0)),
+              React.createElement("div",{style:{fontSize:10,color:"#94a3b8",marginTop:2}},actMonths+" mo OH")
+            ),
+            React.createElement("div",null,
+              React.createElement("div",{style:{fontSize:10,color:"#5a6a7a",marginBottom:2}},proj.label||"Projected"),
+              React.createElement("div",{style:{fontSize:20,fontWeight:700,color:"#94a3b8",fontFamily:"'IBM Plex Mono',monospace"}},fmtK(proj.cash||0)),
+              React.createElement("div",{style:{fontSize:10,color:"#94a3b8",marginTop:2}},projMonths+" mo OH")
+            )
           ),
-          React.createElement("div",{style:{fontSize:10,color:"#5a6a7a",marginTop:4}},"Bank accounts (GL)")
+          delta?React.createElement("div",{style:{fontSize:11,color:delta>=0?"#00ff88":"#ff3366",marginTop:6}},(delta>=0?"\u2191":"\u2193")+" "+fmtK(Math.abs(delta))):null
         );
       })(),
       // ── AR Balance ──
-      React.createElement("div",{style:{...CARD,borderLeft:"4px solid #f59e0b"}},
-        React.createElement("div",{style:LBL},"AR Balance"),
-        React.createElement("div",{style:{...NUM,fontSize:26,color:"#f59e0b",textShadow:"0 0 12px rgba(245,158,11,0.3)"}},fmtK(f.gl_ar_balance||f.total_ar_outstanding||0)),
-        React.createElement("div",{style:{display:"flex",gap:8,alignItems:"center",marginTop:4}},
-          f.ar_days?React.createElement("span",{style:{fontSize:12,fontWeight:700,color:f.ar_days<=45?"#00ff88":f.ar_days<=60?"#ffaa00":"#ff3366"}},f.ar_days+" days"):null,
-          f.ar_vs_last_year_pct?React.createElement("span",{style:{fontSize:11,color:f.ar_vs_last_year_pct<=0?"#00ff88":"#ff3366"}},f.ar_vs_last_year_pct>0?"+"+f.ar_vs_last_year_pct+"% vs 2025":f.ar_vs_last_year_pct+"% vs 2025"):null
-        ),
-        React.createElement("div",{style:{fontSize:10,color:"#5a6a7a",marginTop:4}},"Accounts 1200, 1201 (GL)")
-      ),
-      // ── AP Balance ──
-      React.createElement("div",{style:{...CARD,borderLeft:"4px solid #3b82f6"}},
-        React.createElement("div",{style:LBL},"AP Balance"),
-        React.createElement("div",{style:{...NUM,fontSize:26,color:"#3b82f6",textShadow:"0 0 12px rgba(59,130,246,0.3)"}},fmtK(f.gl_ap_balance||0)),
-        React.createElement("div",{style:{fontSize:12,color:"#94a3b8",marginTop:4}},"AP + Credit Cards"),
-        React.createElement("div",{style:{fontSize:10,color:"#5a6a7a",marginTop:4}},"Accounts 2000-2130 (GL)")
-      ),
-      // ── YTD P&L ──
       (function(){
-        var gmColor=f.latest_gm_pct>=25?"#00ff88":f.latest_gm_pct>=20?"#ffaa00":"#ff3366";
-        return React.createElement("div",{style:{...CARD,borderLeft:"4px solid #a855f7"}},
-          React.createElement("div",{style:LBL},"YTD P&L"),
-          React.createElement("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:2,marginTop:2}},
-            React.createElement("div",{style:{fontSize:11,color:"#94a3b8"}},"Revenue"),
-            React.createElement("div",{style:{fontSize:13,fontWeight:700,color:"#00ff88",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},fmtK(f.ytd_revenue||0)),
-            React.createElement("div",{style:{fontSize:11,color:"#94a3b8"}},"COGS"),
-            React.createElement("div",{style:{fontSize:13,fontWeight:700,color:"#f59e0b",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},fmtK(f.ytd_cogs||0)),
-            React.createElement("div",{style:{fontSize:11,color:"#94a3b8",borderTop:"1px solid #2a3040",paddingTop:3}},"Gross Profit"),
-            React.createElement("div",{style:{fontSize:13,fontWeight:700,color:"#a855f7",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right",borderTop:"1px solid #2a3040",paddingTop:3}},fmtK(f.ytd_gross_profit||0))
+        var act=f.bs_actual||{};var proj=f.bs_projected||{};
+        var delta=proj.ar&&act.ar?proj.ar-act.ar:0;
+        return React.createElement("div",{style:{...CARD,borderLeft:"4px solid #f59e0b"}},
+          React.createElement("div",{style:LBL},"AR Balance"),
+          React.createElement("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginTop:4}},
+            React.createElement("div",null,
+              React.createElement("div",{style:{fontSize:10,color:"#5a6a7a",marginBottom:2}},act.label||"Actual"),
+              React.createElement("div",{style:{fontSize:20,fontWeight:700,color:"#f59e0b",fontFamily:"'IBM Plex Mono',monospace"}},fmtK(act.ar||0))
+            ),
+            React.createElement("div",null,
+              React.createElement("div",{style:{fontSize:10,color:"#5a6a7a",marginBottom:2}},proj.label||"Projected"),
+              React.createElement("div",{style:{fontSize:20,fontWeight:700,color:"#94a3b8",fontFamily:"'IBM Plex Mono',monospace"}},fmtK(proj.ar||0))
+            )
           ),
-          React.createElement("div",{style:{fontSize:13,fontWeight:700,color:gmColor,marginTop:6}},f.latest_gm_pct?f.latest_gm_pct+"% GM":"--"),
-          f.margin_vs_last_year_pts?React.createElement("div",{style:{fontSize:11,color:f.margin_vs_last_year_pts>=0?"#00ff88":"#ff3366",marginTop:2}},(f.margin_vs_last_year_pts>=0?"\u2191+":"\u2193")+Math.abs(f.margin_vs_last_year_pts)+" pts vs 2025"):null
+          React.createElement("div",{style:{display:"flex",gap:8,alignItems:"center",marginTop:6}},
+            f.ar_days?React.createElement("span",{style:{fontSize:11,fontWeight:700,color:f.ar_days<=45?"#00ff88":f.ar_days<=60?"#ffaa00":"#ff3366"}},f.ar_days+" days"):null,
+            delta?React.createElement("span",{style:{fontSize:11,color:delta>=0?"#ff3366":"#00ff88"}},(delta>0?"\u2191":"\u2193")+" "+fmtK(Math.abs(delta))):null
+          )
+        );
+      })(),
+      // ── AP Balance ──
+      (function(){
+        var act=f.bs_actual||{};var proj=f.bs_projected||{};
+        var delta=proj.ap&&act.ap?proj.ap-act.ap:0;
+        return React.createElement("div",{style:{...CARD,borderLeft:"4px solid #3b82f6"}},
+          React.createElement("div",{style:LBL},"AP + Credit Cards"),
+          React.createElement("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginTop:4}},
+            React.createElement("div",null,
+              React.createElement("div",{style:{fontSize:10,color:"#5a6a7a",marginBottom:2}},act.label||"Actual"),
+              React.createElement("div",{style:{fontSize:20,fontWeight:700,color:"#3b82f6",fontFamily:"'IBM Plex Mono',monospace"}},fmtK(act.ap||0))
+            ),
+            React.createElement("div",null,
+              React.createElement("div",{style:{fontSize:10,color:"#5a6a7a",marginBottom:2}},proj.label||"Projected"),
+              React.createElement("div",{style:{fontSize:20,fontWeight:700,color:"#94a3b8",fontFamily:"'IBM Plex Mono',monospace"}},fmtK(proj.ap||0))
+            )
+          ),
+          delta?React.createElement("div",{style:{fontSize:11,color:delta<=0?"#00ff88":"#ff3366",marginTop:6}},(delta>0?"\u2191":"\u2193")+" "+fmtK(Math.abs(delta))):null
+        );
+      })(),
+      // ── YTD P&L with 4001 toggle ──
+      (function(){
+        var rev=f.ytd_revenue||0;var cogs=f.ytd_cogs||0;var amt4001=f.ytd_4001||0;
+        var totalRev=show4001?rev+amt4001:rev;
+        var gp=totalRev-cogs;
+        var gmPct=totalRev>0?Math.round(gp/totalRev*1000)/10:0;
+        var gmColor=gmPct>=25?"#00ff88":gmPct>=20?"#ffaa00":"#ff3366";
+        return React.createElement("div",{style:{...CARD,borderLeft:"4px solid #a855f7"}},
+          React.createElement("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center"}},
+            React.createElement("div",{style:LBL},"YTD P&L (Live)"),
+            React.createElement("button",{onClick:function(){setShow4001(!show4001)},style:{fontSize:9,padding:"2px 6px",borderRadius:4,border:"1px solid "+(show4001?"#a855f7":"#2a3040"),background:show4001?"#a855f718":"transparent",color:show4001?"#a855f7":"#5a6a7a",cursor:"pointer",fontWeight:600}},show4001?"4001 ON":"4001 OFF")
+          ),
+          React.createElement("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:2,marginTop:4}},
+            React.createElement("div",{style:{fontSize:11,color:"#94a3b8"}},"Revenue"),
+            React.createElement("div",{style:{fontSize:13,fontWeight:700,color:"#00ff88",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},fmtK(totalRev)),
+            show4001?React.createElement("div",{style:{fontSize:10,color:"#a855f7",fontStyle:"italic"}},"  incl. 4001"):null,
+            show4001?React.createElement("div",{style:{fontSize:11,color:"#a855f7",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right",fontStyle:"italic"}},fmtK(amt4001)):null,
+            React.createElement("div",{style:{fontSize:11,color:"#94a3b8"}},"COGS"),
+            React.createElement("div",{style:{fontSize:13,fontWeight:700,color:"#f59e0b",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},fmtK(cogs)),
+            React.createElement("div",{style:{fontSize:11,color:"#94a3b8",borderTop:"1px solid #2a3040",paddingTop:3}},"Gross Profit"),
+            React.createElement("div",{style:{fontSize:13,fontWeight:700,color:"#a855f7",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right",borderTop:"1px solid #2a3040",paddingTop:3}},fmtK(gp))
+          ),
+          React.createElement("div",{style:{fontSize:13,fontWeight:700,color:gmColor,marginTop:6}},gmPct+"% GM")
         );
       })()
     ),
