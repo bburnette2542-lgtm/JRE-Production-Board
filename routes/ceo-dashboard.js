@@ -48,7 +48,7 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
           plexxis.getActiveJobs(),
           plexxis.getARInvoices(),
           plexxis.getAllBudgetVsActual(),
-          currentYear >= 2026 && plexxis.getGLBalanceSheet ? plexxis.getGLBalanceSheet(currentYear) : Promise.resolve([]),
+          currentYear >= 2026 && plexxis.getGLBalanceSheet ? plexxis.getGLBalanceSheet() : Promise.resolve([]),
         ]);
 
         if (fetches[0].status === 'fulfilled') allCostProjections = fetches[0].value || [];
@@ -72,16 +72,19 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
         const bsRows = fetches[8] && fetches[8].status === 'fulfilled' ? fetches[8].value || [] : [];
 
         // ── Balance Sheet Snapshot: Cash / AR / AP from GL ──
-        // Balance sheet accounts use debit_balance (cumulative).
-        // Take the MAX fiscal_period per account to get current balance.
+        // Balance sheet debit_balance is cumulative. Take the row with
+        // the highest fiscal_year*100+fiscal_period per account (latest balance).
+        // No fiscal_year filter on the fetch — catches accounts with only prior-year data.
         if (bsRows.length > 0) {
           const latestByAccount = {};
           for (const r of bsRows) {
             const acct = r.account_number;
-            const period = parseInt(r.fiscal_period);
-            if (!acct || isNaN(period) || period < 1 || period > 12) continue;
-            if (!latestByAccount[acct] || period > latestByAccount[acct].period) {
-              latestByAccount[acct] = { period, row: r };
+            const fy = parseInt(r.fiscal_year) || 0;
+            const fp = parseInt(r.fiscal_period) || 0;
+            if (!acct || fp < 1 || fp > 12) continue;
+            const rank = fy * 100 + fp;
+            if (!latestByAccount[acct] || rank > latestByAccount[acct].rank) {
+              latestByAccount[acct] = { rank, row: r };
             }
           }
           for (const acct of Object.keys(latestByAccount)) {
