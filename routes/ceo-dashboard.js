@@ -27,6 +27,7 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       let marginTrend = [];
       const warnings = [];
       let arDays = 0;
+      let cashOnHand = 0, glARBalance = 0, glAPBalance = 0;
 
       if (plexxis) {
         // Fetch all Plexxis data in parallel (including GL for real margin data)
@@ -72,7 +73,6 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
         // ── Balance Sheet Snapshot: Cash / AR / AP from GL ──
         // Balance sheet accounts use debit_balance (cumulative).
         // Take the MAX fiscal_period per account to get current balance.
-        let cashOnHand = 0, glARBalance = 0, glAPBalance = 0;
         if (bsRows.length > 0) {
           const latestByAccount = {};
           for (const r of bsRows) {
