@@ -95,7 +95,8 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
               cashOnHand += balance;
             } else if (atype === 'accounts receivable' || atype.includes('receivable')) {
               glARBalance += balance;
-            } else if (atype === 'accounts payable' || atype.includes('payable')) {
+            } else if (atype === 'accounts payable' || atype.includes('payable') || atype === 'credit card') {
+              // AP + Credit Card = total short-term liabilities owed to vendors
               glAPBalance += Math.abs(balance);
             }
           }
