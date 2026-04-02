@@ -29,6 +29,7 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       let arDays = 0;
       let cashOnHand = 0, glARBalance = 0, glAPBalance = 0;
       let ytdRevenue = 0, ytdCogs = 0, ytd4001 = 0;
+      let bsActual = {}, bsProjected = {};
 
       if (plexxis) {
         // Fetch all Plexxis data in parallel (including GL for real margin data)
@@ -72,8 +73,8 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
         const bsData = fetches[8] && fetches[8].status === 'fulfilled' ? fetches[8].value || {} : {};
 
         // ── Balance Sheet: actual (last month) + projected (current month) ──
-        const bsActual = bsData.actual || {};
-        const bsProjected = bsData.projected || {};
+        bsActual = bsData.actual || {};
+        bsProjected = bsData.projected || {};
         cashOnHand = bsActual.cash || 0;
         glARBalance = bsActual.ar || 0;
         glAPBalance = bsActual.ap || 0;
