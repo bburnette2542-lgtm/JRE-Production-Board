@@ -602,13 +602,18 @@ const getGLBalanceSheet = async function (currentYear) {
   let allRows = [];
   for (const r of results) allRows = allRows.concat(r || []);
 
-  // Find latest row per account (highest fiscal_year * 100 + fiscal_period)
+  // Find latest row per account — only consider periods up to current month
+  // Future periods (e.g. P12 in April) have stale/empty balances
+  const now = new Date();
+  const currentMonth = now.getMonth() + 1; // 1-12
   const latestByAccount = {};
   for (const r of allRows) {
     const acct = r.account_number;
     const fy = parseInt(r.fiscal_year) || 0;
     const fp = parseInt(r.fiscal_period) || 0;
     if (!acct || fp < 1 || fp > 12) continue;
+    // Skip future periods in current year
+    if (fy === currentYear && fp > currentMonth) continue;
     const rank = fy * 100 + fp;
     if (!latestByAccount[acct] || rank > latestByAccount[acct].rank) {
       latestByAccount[acct] = { rank, row: r };
