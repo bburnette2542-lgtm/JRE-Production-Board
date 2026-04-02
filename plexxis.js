@@ -128,7 +128,8 @@ const getActiveJobs = cached('active-jobs', async function () {
     'Work in Progress - Green',
     'Work in Progress - Yellow',
     'Work in Progress - Red',
-    'Monthly Billing'
+    'Monthly Billing',
+    'Demobilized'
   ];
   let all = [];
   for (const status of statusValues) {
@@ -562,6 +563,22 @@ const getGLBalanceByFiscalYear = async function (fiscalYear) {
   if (_cache[cacheKey] && Date.now() < _cache[cacheKey].expiry) return _cache[cacheKey].data;
   const data = await plexxisFetch('/gl_balance_by_fiscal_period', {
     is_profit_loss_account: { $eq: 1 },
+    fiscal_year: { $eq: fiscalYear }
+  });
+  _cache[cacheKey] = { data, expiry: Date.now() + CACHE_TTL };
+  return data;
+};
+
+// Fetches balance sheet account balances for a specific fiscal year.
+// Balance sheet accounts have is_profit_loss_account = 0.
+// The debit_balance field is CUMULATIVE — callers should take the latest
+// fiscal_period per account to get the current running balance.
+// Account types: "Bank" (cash), "Accounts Receivable", "Accounts Payable"
+const getGLBalanceSheet = async function (fiscalYear) {
+  const cacheKey = 'gl-balance-sheet-' + fiscalYear;
+  if (_cache[cacheKey] && Date.now() < _cache[cacheKey].expiry) return _cache[cacheKey].data;
+  const data = await plexxisFetch('/gl_balance_by_fiscal_period', {
+    is_profit_loss_account: { $eq: 0 },
     fiscal_year: { $eq: fiscalYear }
   });
   _cache[cacheKey] = { data, expiry: Date.now() + CACHE_TTL };
@@ -1705,7 +1722,7 @@ module.exports = {
   getCustomers, getCustomerAddresses, getARProgressBillings,
   // General Ledger / Accounting
   getBranchGroups, getBranches,
-  getGLAccounts, getGLAccountBalances, getGLBalanceByFiscalPeriod, getGLBalanceByFiscalYear,
+  getGLAccounts, getGLAccountBalances, getGLBalanceByFiscalPeriod, getGLBalanceByFiscalYear, getGLBalanceSheet,
   getGLTransactions, getGLTransactionsWithPayroll,
   getTaxCodes, getTaxRates,
   // Accounts Payable — Views
