@@ -2614,6 +2614,11 @@ function BillingView({apiFetch,user}){
     try{await apiFetch("/api/invoices/"+id+"/flag",{method:"POST",body:JSON.stringify({})});loadInvoices();loadInvCounts()}catch(e){alert(e.message)}
   }
 
+  async function deleteInvoice(id){
+    if(!confirm("Permanently delete this invoice? This cannot be undone."))return;
+    try{await apiFetch("/api/invoices/"+id,{method:"DELETE"});loadInvoices();loadInvCounts();setInvExpanded(null)}catch(e){alert(e.message)}
+  }
+
   const fmt=v=>v==null||v===''?'—':'$'+Number(v).toLocaleString('en-US',{minimumFractionDigits:0,maximumFractionDigits:0});
   const fmtPct=v=>v==null||v===''?'—':Number(v).toFixed(1)+'%';
 
@@ -3210,7 +3215,9 @@ function BillingView({apiFetch,user}){
                   {inv.status!=="pushed"&&matches.length>0&&<button onClick={function(){approveInvoice(inv,null)}} style={{padding:"6px 14px",borderRadius:5,border:"none",background:"#00ff8833",color:"#00ff88",fontSize:12,fontWeight:700,cursor:"pointer"}}>Approve Best Match</button>}
                   <button onClick={function(){flagInvoice(inv.id)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #713f12",background:"transparent",color:"#ff6b00",fontSize:12,fontWeight:600,cursor:"pointer"}}>Flag</button>
                   <button onClick={function(){rejectInvoice(inv.id)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #3d4555",background:"transparent",color:"#94a3b8",fontSize:12,fontWeight:600,cursor:"pointer"}}>Reject</button>
+                  <button onClick={function(){deleteInvoice(inv.id)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #7f1d1d",background:"transparent",color:"#ef4444",fontSize:12,fontWeight:600,cursor:"pointer"}}>Delete</button>
                 </div>}
+                {inv.status==="rejected"&&<div style={{display:"flex",gap:8,marginTop:12}}><button onClick={function(){deleteInvoice(inv.id)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #7f1d1d",background:"transparent",color:"#ef4444",fontSize:12,fontWeight:600,cursor:"pointer"}}>Delete</button></div>}
                 {inv.status==="pushed"&&<div style={{marginTop:12,padding:8,borderRadius:6,backgroundColor:"#1e1b4b",border:"1px solid #5b21b6",fontSize:12,color:"#bf5af2"}}>Pushed to Plexxis — AP Bill ID: {inv.ap_bill_id}{inv.ap_bill_detail_id?" (Detail: "+inv.ap_bill_detail_id+")":""}</div>}
                 {inv.notes&&<div style={{marginTop:8,fontSize:12,color:"#94a3b8",fontStyle:"italic"}}>{inv.notes}</div>}
               </div>}

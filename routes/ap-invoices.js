@@ -378,5 +378,14 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
     res.json(stmts.getVendorInvoiceById.get(invoice.id));
   });
 
+  // ── DELETE /api/invoices/:id — Delete invoice (admin/office only) ──
+  router.delete('/api/invoices/:id', requireAuth, requireOffice, (req, res) => {
+    const invoice = stmts.getVendorInvoiceById.get(req.params.id);
+    if (!invoice) return res.status(404).json({ error: 'Invoice not found' });
+    if (invoice.status === 'pushed') return res.status(400).json({ error: 'Cannot delete invoice already pushed to Plexxis' });
+    db.prepare('DELETE FROM vendor_invoices WHERE id = ?').run(invoice.id);
+    res.json({ success: true, deleted_id: invoice.id });
+  });
+
   return router;
 };
