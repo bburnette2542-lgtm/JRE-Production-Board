@@ -11,6 +11,13 @@
 - Before calling any pricing feature "done": run it with sample takeoff inputs and confirm the output shape and values make sense
 - Ask: "Would this pass a PM's review against the actual Excel pricing module?"
 
+## DataVerse Documentation (READ BEFORE ANY PLEXXIS WORK)
+- `docs/(040326) NEXT_SESSION_PROMPT_V2.md` — Session build priorities, stack context, and critical API rules
+- `docs/JRE_DataVerse_Reference_Prompt.md` — Complete endpoint reference with field lists, gotchas, and endpoint map
+- `docs/JRE_DataVerse_Master_Reference.md` — Full 755-line audit: endpoint map, POST function schemas, data relationships, division master, and Sky cutover blockers
+
+Before writing any new Plexxis API call, check these references first — the endpoint, field names, filter syntax, and gotchas are already documented. Do not guess at endpoint names or field names.
+
 ## Plexxis API Rules (CRITICAL — read docs/Plexxis-Process-Logic-Reference.md for full detail)
 
 ### Cost Codes
