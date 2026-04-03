@@ -179,7 +179,8 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
         job_number: job_number || null, job_name: null, po_id: null, po_reference: po_reference || null,
         status: 'pending', match_confidence: null, match_details: null,
         file_name: file_name || null, file_data: file_data || null,
-        notes: null, created_by: req.user.id
+        notes: null, created_by: req.user.id,
+        source: 'manual', email_id: null
       });
       const invoice = stmts.getVendorInvoiceById.get(result.lastInsertRowid);
 

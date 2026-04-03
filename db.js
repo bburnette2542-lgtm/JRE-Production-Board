@@ -508,6 +508,8 @@ db.exec(`
 addCol('tm_ticket_labor', 'labor_type', "TEXT DEFAULT 'jre'");   // 'jre' (17.00.01) | 'sub' (17.00.04)
 addCol('tm_tickets', 'work_description', 'TEXT');                  // explicit work description (separate from notes)
 addCol('vendor_profiles', 'plexxis_vendor_code', 'TEXT');          // maps local vendor name to Plexxis vendor code
+addCol('vendor_invoices', 'source', "TEXT DEFAULT 'manual'");      // 'manual' | 'email'
+addCol('vendor_invoices', 'email_id', 'INTEGER');                  // links to inbound_emails.id for traceability
 
 // Stone lot billing tracking (invoice billing not exposed via Plexxis DataVerse API)
 db.exec(`CREATE TABLE IF NOT EXISTS stone_lot_billing (
@@ -1644,8 +1646,9 @@ const stmts = {
   deleteNeighborhood: db.prepare('DELETE FROM stone_neighborhoods WHERE id = ?'),
 
   // Vendor Invoice Queue (Build 5)
-  insertVendorInvoice: db.prepare(`INSERT INTO vendor_invoices (vendor_name, vendor_code, invoice_number, invoice_date, amount, due_date, memo, job_number, job_name, po_id, po_reference, status, match_confidence, match_details, file_name, file_data, notes, created_by) VALUES (@vendor_name, @vendor_code, @invoice_number, @invoice_date, @amount, @due_date, @memo, @job_number, @job_name, @po_id, @po_reference, @status, @match_confidence, @match_details, @file_name, @file_data, @notes, @created_by)`),
+  insertVendorInvoice: db.prepare(`INSERT INTO vendor_invoices (vendor_name, vendor_code, invoice_number, invoice_date, amount, due_date, memo, job_number, job_name, po_id, po_reference, status, match_confidence, match_details, file_name, file_data, notes, created_by, source, email_id) VALUES (@vendor_name, @vendor_code, @invoice_number, @invoice_date, @amount, @due_date, @memo, @job_number, @job_name, @po_id, @po_reference, @status, @match_confidence, @match_details, @file_name, @file_data, @notes, @created_by, @source, @email_id)`),
   getVendorInvoiceById: db.prepare('SELECT * FROM vendor_invoices WHERE id = ?'),
+  getVendorInvoiceByEmailId: db.prepare('SELECT * FROM vendor_invoices WHERE email_id = ? AND invoice_number = ?'),
   getAllVendorInvoices: db.prepare('SELECT * FROM vendor_invoices ORDER BY created_at DESC'),
   getVendorInvoicesByStatus: db.prepare('SELECT * FROM vendor_invoices WHERE status = ? ORDER BY created_at DESC'),
   getPendingVendorInvoices: db.prepare("SELECT * FROM vendor_invoices WHERE status IN ('pending','matched','flagged') ORDER BY created_at DESC"),
