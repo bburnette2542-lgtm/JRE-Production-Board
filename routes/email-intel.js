@@ -428,6 +428,13 @@ Rules:
       }
     }
 
+    // BULLETPROOF: Always restore AI-extracted job/PO — auto-match must not overwrite what the AI read from the invoice
+    if (invoiceData.job_reference || invoiceData.po_reference) {
+      db.prepare("UPDATE vendor_invoices SET job_number=COALESCE(?,job_number), po_reference=COALESCE(?,po_reference), updated_at=datetime('now') WHERE id=?")
+        .run(invoiceData.job_reference || null, invoiceData.po_reference || null, invoiceId);
+      console.log('[EMAIL-INTEL] Restored AI extraction — job:', invoiceData.job_reference, '| PO:', invoiceData.po_reference);
+    }
+
     return invoiceId;
   }
 
