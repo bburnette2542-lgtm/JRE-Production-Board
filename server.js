@@ -210,6 +210,14 @@ app.get('/api/financial/division-margin', requireAuth, async (req, res) => {
     }).filter(function(d) { return d.charge > 0 || d.cost > 0; })
       .sort(function(a, b) { return a.margin_pct - b.margin_pct; });
 
+    // Diagnostic: log sample txn fields and totals per division for data verification
+    if (result.length > 0) {
+      console.log('[Division Margin] ' + result.length + ' divisions, total charge $' + Math.round(result.reduce(function(s,d){return s+d.charge;},0)/1000) + 'K, total cost $' + Math.round(result.reduce(function(s,d){return s+d.cost;},0)/1000) + 'K');
+      // Log first 3 txns to verify field names exist
+      var sample = allTxns.slice(0, 3).map(function(t) { return { job: t.job_number, div: t.division_id, approved: t.amount_approved, actual: t.amount_actual, budget: t.amount_budget, type: t.expense_type }; });
+      console.log('[Division Margin] Sample txns:', JSON.stringify(sample));
+    }
+
     res.json(result);
   } catch (e) {
     console.error('[Division Margin] Error:', e);

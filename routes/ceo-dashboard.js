@@ -252,6 +252,27 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       }
       const winRate = (winCount + lossCount) > 0 ? Math.round((winCount / (winCount + lossCount)) * 100) : 0;
 
+      // Bid log grouped by division → result totals
+      const bidsByDivRows = stmts.getBidsByDivision.all();
+      const bidsByDivision = {};
+      for (const row of bidsByDivRows) {
+        if (!bidsByDivision[row.division]) bidsByDivision[row.division] = { division: row.division, won: 0, won_value: 0, pending: 0, pending_value: 0, loss: 0, loss_value: 0, no_bid: 0, no_bid_value: 0, total: 0, total_value: 0 };
+        const d = bidsByDivision[row.division];
+        const r = (row.result || '').toLowerCase();
+        if (r === 'win') { d.won = row.count; d.won_value = Math.round(row.total_value); }
+        else if (r === 'pending') { d.pending = row.count; d.pending_value = Math.round(row.total_value); }
+        else if (r === 'loss') { d.loss = row.count; d.loss_value = Math.round(row.total_value); }
+        else if (r === 'no-bid' || r === 'no bid') { d.no_bid = row.count; d.no_bid_value = Math.round(row.total_value); }
+        d.total += row.count;
+        d.total_value += Math.round(row.total_value);
+      }
+      // Compute win rate per division
+      const bidsByDivArray = Object.values(bidsByDivision).map(function(d) {
+        var decided = d.won + d.loss;
+        d.win_rate = decided > 0 ? Math.round(d.won / decided * 100) : null;
+        return d;
+      }).sort(function(a, b) { return b.total_value - a.total_value; });
+
       // ═══ SECTION 3: OPERATIONS PULSE (local) ═══
       const matCounts = stmts.getMaterialStatusCounts.all();
       const materialPipeline = {};
@@ -341,6 +362,7 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
           pending: { count: bidsPending ? bidsPending.count : 0, value: bidsPending ? bidsPending.value : 0 },
           win_rate_pct: winRate,
           avg_bid_size: avgBidSize ? Math.round(avgBidSize.avg_size || 0) : 0,
+          by_division: bidsByDivArray,
         },
         operations: {
           material_pipeline: materialPipeline,
