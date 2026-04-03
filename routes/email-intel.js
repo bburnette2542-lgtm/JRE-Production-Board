@@ -186,12 +186,16 @@ The following PDF attachments are included. Analyze EACH one to determine if it 
       type: 'text',
       text: `For each attachment above, determine: is this a vendor INVOICE?
 
-An invoice is a document requesting payment for goods/services. It typically has:
-- A vendor/company name
-- An invoice number
-- A date
-- A total amount due
-- Line items for goods/services
+This is a CONSTRUCTION SUBCONTRACTOR accounting inbox. Invoices from our suppliers (Sky Building Supply, White Cap, ABC Supply, etc.) typically have these fields — extract ALL of them:
+
+REQUIRED FIELDS TO EXTRACT:
+1. VENDOR NAME — the company sending the invoice (top of document, letterhead)
+2. INVOICE NUMBER — labeled "Invoice #", "Invoice Number", "Inv #", etc.
+3. INVOICE DATE — labeled "Invoice Date", "Date", etc.
+4. TOTAL AMOUNT — labeled "Total", "Amount Due", "Invoice Total", "Balance Due" — use the FINAL total, not subtotals
+5. CUSTOMER PO NUMBER — This is CRITICAL. Look for fields labeled "Customer PO", "PO Number", "PO#", "Purchase Order", "P.O.", "Order #", "Your Order". These are typically formatted like "125011" or "PO-00120". Extract the EXACT value shown.
+6. JOB NUMBER/NAME — Look for "Job", "Job #", "Job Number", "Job Name", "Project", "Ship To" address/project name, "Account Job No.", "Acct Job No.". JRE job numbers look like "421-019", "626-030", "525-123". The job name might be something like "The New Community School", "Brusters Bell Creek", "River Mill". Extract BOTH number and name if visible.
+7. DUE DATE — "Due Date", "Payment Due", "Terms" (e.g., "NET 30" means 30 days from invoice date)
 
 NOT invoices: payment confirmations, statements, credit memos, quotes, proposals, purchase orders, delivery tickets, packing slips, W-9s, certificates of insurance, lien waivers, spam.
 
@@ -202,12 +206,12 @@ Return a JSON object:
       "filename": "the attachment filename",
       "is_invoice": true,
       "vendor_name": "Company name as shown on invoice",
-      "invoice_number": "Invoice # or reference number",
+      "invoice_number": "Invoice # exactly as printed",
       "invoice_date": "YYYY-MM-DD format",
       "amount": 12345.67,
       "due_date": "YYYY-MM-DD or null if not shown",
-      "po_reference": "PO number if referenced on invoice, or null",
-      "job_reference": "Job number/name if referenced, or null",
+      "po_reference": "Customer PO number exactly as printed, or null",
+      "job_reference": "Job number AND name if found (e.g. '626-030 Mount Hermon'), or null",
       "memo": "Brief 1-line description of what was purchased",
       "confidence": 0.95
     }
@@ -226,21 +230,29 @@ Rules:
 - Extract amounts as plain numbers (no $ or commas)
 - Parse dates into YYYY-MM-DD format
 - If multiple invoices in one PDF, create separate entries
-- CRITICAL: Look carefully for PO numbers (labeled "PO", "PO#", "PO Number", "Purchase Order", "Customer PO", "Order #") and extract them into po_reference
-- CRITICAL: Look for job numbers/names (labeled "Job", "Job #", "Project", "Ship To" project name, "Account Job") and extract into job_reference. Use the job NUMBER format (like "421-019" or "626-030") if visible
+- CRITICAL: Do NOT return null for po_reference or job_reference if the info IS on the invoice. Read the ENTIRE document carefully.
 - Return ONLY valid JSON. No markdown fences.`
     });
 
     const response = await anthropic.messages.create({
       model: 'claude-sonnet-4-20250514',
-      max_tokens: 1500,
+      max_tokens: 2000,
       messages: [{ role: 'user', content: contentBlocks }]
     });
 
     const text = response.content[0].text;
+    console.log('[EMAIL-INTEL] AI extraction raw response:', text.substring(0, 500));
     const jsonMatch = text.match(/\{[\s\S]*\}/);
     if (!jsonMatch) return null;
-    try { return JSON.parse(jsonMatch[0]); } catch (_) { return null; }
+    try {
+      const parsed = JSON.parse(jsonMatch[0]);
+      if (parsed.invoices) {
+        for (const inv of parsed.invoices) {
+          console.log('[EMAIL-INTEL] Extracted:', inv.vendor_name, '| Inv#:', inv.invoice_number, '| $' + inv.amount, '| PO:', inv.po_reference, '| Job:', inv.job_reference);
+        }
+      }
+      return parsed;
+    } catch (_) { return null; }
   }
 
   // ── AUTO-CREATE INVOICE FROM EMAIL ──
@@ -342,18 +354,39 @@ Rules:
           if (!vendorMatch) continue;
 
           let confidence = 0, reason = '';
-          if (invoice.po_reference && po.po_reference &&
-              po.po_reference.toUpperCase().includes(invoice.po_reference.toUpperCase())) {
-            confidence = 95; reason = 'PO reference + vendor match';
+          const invPO = (invoice.po_reference || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+          const plxPO = (po.po_reference || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+          const plxCustPO = (po.customer_po || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+          const invJob = (invoice.job_number || '').replace(/\s+.*/, '').toUpperCase(); // just the number part
+          const poJob = (po.job_number || '').toUpperCase();
+
+          // PO reference match (direct or customer_po field)
+          const poRefMatch = invPO && (
+            (plxPO && (plxPO.includes(invPO) || invPO.includes(plxPO))) ||
+            (plxCustPO && (plxCustPO.includes(invPO) || invPO.includes(plxCustPO)))
+          );
+          // Job number match from AI extraction
+          const jobMatch = invJob && poJob && (poJob.includes(invJob) || invJob.includes(poJob));
+
+          if (poRefMatch) {
+            confidence = 98; reason = 'PO reference match + vendor';
+          } else if (jobMatch && po.sub_total && invoice.amount) {
+            const diff = Math.abs(invoice.amount - po.sub_total);
+            const pct = po.sub_total > 0 ? (diff / po.sub_total) * 100 : 100;
+            if (pct <= 5) { confidence = 95; reason = 'Job number + vendor + amount within 5%'; }
+            else if (pct <= 15) { confidence = 85; reason = 'Job number + vendor + amount within 15%'; }
+            else { confidence = 70; reason = 'Job number + vendor match'; }
+          } else if (jobMatch) {
+            confidence = 75; reason = 'Job number + vendor match';
           } else if (po.sub_total && invoice.amount) {
             const diff = Math.abs(invoice.amount - po.sub_total);
             const pct = po.sub_total > 0 ? (diff / po.sub_total) * 100 : 100;
-            if (pct <= 2) { confidence = 90; reason = 'Vendor + amount within 2%'; }
-            else if (pct <= 5) { confidence = 80; reason = 'Vendor + amount within 5%'; }
-            else if (pct <= 10) { confidence = 60; reason = 'Vendor + amount within 10%'; }
-            else { confidence = 40; reason = 'Vendor match only'; }
+            if (pct <= 2) { confidence = 80; reason = 'Vendor + amount within 2%'; }
+            else if (pct <= 5) { confidence = 70; reason = 'Vendor + amount within 5%'; }
+            else if (pct <= 10) { confidence = 55; reason = 'Vendor + amount within 10%'; }
+            else { confidence = 30; reason = 'Vendor match only'; }
           } else {
-            confidence = 40; reason = 'Vendor match only';
+            confidence = 30; reason = 'Vendor match only';
           }
 
           matches.push({
