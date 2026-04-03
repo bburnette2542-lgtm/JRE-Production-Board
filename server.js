@@ -122,6 +122,7 @@ app.use(require('./routes/logistics-ai')(deps));
 app.use(require('./routes/weekly-rollup')({ ...deps, getPlexxis }));
 app.use(require('./routes/stone-pipeline')({ ...deps, getPlexxis }));
 app.use(require('./routes/pl-report')(deps));
+app.use(require('./routes/ap-invoices')(deps));
 
 // ── FINANCIAL INTELLIGENCE — 15-min cache ──
 const _fiCache = {};

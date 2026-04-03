@@ -10,7 +10,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
     return j;
   }
 
-  router.get('/api/jobs', requireAuth, (req, res) => {
+  router.get('/api/jobs', requireAuth, async (req, res) => {
     // Admin and office roles see all jobs; pm and field see only assigned jobs
     const role = req.user.role;
     let jobs;
@@ -20,8 +20,25 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
       const dn = req.user.display_name;
       jobs = stmts.getAllJobsForUser.all(req.user.id, dn, dn, dn, dn);
     }
+
+    // Build Plexxis job_status lookup (cached — non-fatal if Plexxis is down)
+    let plexxisStatusMap = {};
+    const plexxis = getPlexxis();
+    if (plexxis) {
+      try {
+        const plexxisJobs = await plexxis.getJobs();
+        for (const pj of plexxisJobs) {
+          if (pj.job_number) plexxisStatusMap[pj.job_number] = pj.job_status || null;
+        }
+      } catch (_) { /* non-fatal — cards render without Plexxis status */ }
+    }
+
     const result = jobs.map(j => {
       attachPhaseCounts(j);
+      // Enrich with Plexxis WIP status
+      if (j.job_number && plexxisStatusMap[j.job_number]) {
+        j.plexxis_status = plexxisStatusMap[j.job_number];
+      }
       if (j.division === 'Package Project') {
         const scopes = stmts.getJobScopes.all(j.id);
         return { ...j, scopes };
