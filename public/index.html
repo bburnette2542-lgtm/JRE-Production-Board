@@ -3201,6 +3201,9 @@ function BillingView({apiFetch,user}){
                 </div>}
                 {matches.length===0&&inv.status!=="pushed"&&<div style={{marginTop:12,color:"#64748b",fontSize:12}}>No PO matches found.{inv.vendor_code?" Try adjusting vendor name or amount.":" Vendor code not resolved — check spelling against Plexxis vendors."}</div>}
 
+                {/* View PDF */}
+                {inv.file_name&&<div style={{marginTop:12}}><a href={"/api/invoices/"+inv.id+"/pdf"} target="_blank" rel="noopener noreferrer" style={{display:"inline-flex",alignItems:"center",gap:4,padding:"6px 14px",borderRadius:5,border:"1px solid #5b21b6",background:"#1e1b4b",color:"#bf5af2",fontSize:12,fontWeight:600,textDecoration:"none",cursor:"pointer"}}>{"\uD83D\uDCC4"} View PDF{inv.file_name?" — "+inv.file_name:""}</a></div>}
+
                 {/* Actions */}
                 {inv.status!=="pushed"&&inv.status!=="rejected"&&<div style={{display:"flex",gap:8,marginTop:12}}>
                   <button onClick={function(){rematchInvoice(inv.id)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #2a3040",background:"#1a1f2e",color:"#00d4ff",fontSize:12,fontWeight:600,cursor:"pointer"}}>Re-match</button>

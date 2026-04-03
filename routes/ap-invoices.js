@@ -14,6 +14,18 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
     next();
   }
 
+  // ── GET /api/invoices/:id/pdf — Serve invoice PDF inline ──
+  router.get('/api/invoices/:id/pdf', requireAuth, (req, res) => {
+    try {
+      const inv = stmts.getVendorInvoiceById.get(parseInt(req.params.id));
+      if (!inv || !inv.file_data) return res.status(404).json({ error: 'No PDF available' });
+      const buffer = Buffer.from(inv.file_data, 'base64');
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `inline; filename="${inv.file_name || 'invoice.pdf'}"`);
+      res.send(buffer);
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
   // ── GET /api/invoices — List all invoices (filterable by ?status=) ──
   router.get('/api/invoices', requireAuth, requireOffice, (req, res) => {
     try {
