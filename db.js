@@ -1527,6 +1527,7 @@ const stmts = {
   getBidsPending: db.prepare("SELECT COUNT(*) as count, SUM(estimated_amount) as value FROM bids WHERE result = 'Pending'"),
   getBidsDecidedLast90: db.prepare("SELECT result, COUNT(*) as count FROM bids WHERE result IN ('Win','Loss') AND updated_at >= date('now','-90 days') GROUP BY result"),
   getAvgBidSize: db.prepare("SELECT AVG(estimated_amount) as avg_size FROM bids WHERE estimated_amount > 0 AND updated_at >= date('now','-90 days')"),
+  getBidsByDivision: db.prepare("SELECT division, result, COUNT(*) as count, COALESCE(SUM(estimated_amount),0) as total_value FROM bids WHERE division IS NOT NULL GROUP BY division, result ORDER BY division"),
   getMaterialStatusCounts: db.prepare("SELECT material_status, COUNT(*) as count FROM jobs WHERE status = 'active' AND parent_id IS NULL AND material_status IS NOT NULL GROUP BY material_status"),
   getOverdueJobs: db.prepare("SELECT id, name, job_number, end_date, pm, division FROM jobs WHERE status = 'active' AND parent_id IS NULL AND end_date < date('now') ORDER BY end_date ASC LIMIT 10"),
   getUpcomingMobilizations: db.prepare("SELECT id, name, job_number, start_date, pm, division FROM jobs WHERE status = 'pending' AND parent_id IS NULL AND start_date <= date('now','+14 days') AND start_date >= date('now') ORDER BY start_date ASC LIMIT 10"),

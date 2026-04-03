@@ -8390,14 +8390,14 @@ function CEODashboard({apiFetch,user}){
   const[data,setData]=useState(null);const[loading,setLoading]=useState(true);
   const[fiData,setFiData]=useState(null);
   const[bvcData,setBvcData]=useState(null);
-  const[divMarginData,setDivMarginData]=useState(null);
+  // divMarginData removed — bid log by division now comes from dashboard API (b.by_division)
   const[ceoSubTab,setCeoSubTab]=useState("overview");
   const[show4001,setShow4001]=useState(false);
   useEffect(function(){
     apiFetch("/api/ceo/dashboard").then(function(d){setData(d);setLoading(false)}).catch(function(){setLoading(false)});
     apiFetch("/api/financial-intelligence").then(function(d){setFiData(d)}).catch(function(){});
     apiFetch("/api/ceo/billings-vs-cost?months=3").then(function(d){setBvcData(d)}).catch(function(){});
-    apiFetch("/api/financial/division-margin").then(function(d){setDivMarginData(d)}).catch(function(){});
+    // division-margin fetch removed — bid log by division now in dashboard API
   },[]);
   const fmt=function(v){return v==null?"$0":"$"+Math.round(Number(v)).toLocaleString()};
   const fmtK=function(v){if(!v)return"$0";var n=Number(v);if(n>=1000000){var m=Math.round(n/100000)/10;return"$"+(m%1===0?m.toFixed(0):m.toFixed(1))+"M"}return n>=1000?"$"+Math.round(n/1000)+"K":fmt(v)};
@@ -8739,30 +8739,35 @@ function CEODashboard({apiFetch,user}){
       );
     })(),
 
-    // ── MARGIN BY TRADE (Build 4 — division-level margin breakdown) ──
+    // ── BID LOG BY TRADE (division-level bid totals from bid calendar) ──
     (function(){
-      if(!divMarginData||!divMarginData.length)return null;
-      var fmtV=function(v){if(v==null)return"—";var a=Math.abs(v);return(v<0?"-":"")+(a>=1000000?"$"+(a/1000000).toFixed(1)+"M":a>=1000?"$"+Math.round(a/1000)+"K":"$"+Math.round(a))};
+      var byDiv=b.by_division;
+      if(!byDiv||!byDiv.length)return null;
+      var fmtV=function(v){if(v==null)return"—";var a=Math.abs(v);return a>=1000000?"$"+(a/1000000).toFixed(1)+"M":a>=1000?"$"+Math.round(a/1000)+"K":"$"+Math.round(a)};
       return React.createElement("div",{style:{marginBottom:24}},
-        React.createElement("div",{style:{fontSize:14,fontWeight:700,color:"#00d4ff",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:10}},"Margin by Trade"),
+        React.createElement("div",{style:{fontSize:14,fontWeight:700,color:"#00d4ff",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:10}},"Bid Log by Trade"),
         React.createElement("div",{style:{...CARD,padding:0,overflow:"hidden"}},
           // Table header
-          React.createElement("div",{style:{display:"grid",gridTemplateColumns:"1fr 100px 100px 100px 80px",gap:0,padding:"10px 16px",borderBottom:"1px solid #2a3040",backgroundColor:"#0d1117"}},
+          React.createElement("div",{style:{display:"grid",gridTemplateColumns:"1fr 70px 70px 70px 70px 90px 70px",gap:0,padding:"10px 16px",borderBottom:"1px solid #2a3040",backgroundColor:"#0d1117"}},
             React.createElement("span",{style:{fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase"}},"Division"),
-            React.createElement("span",{style:{fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",textAlign:"right"}},"Charge"),
-            React.createElement("span",{style:{fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",textAlign:"right"}},"Cost"),
-            React.createElement("span",{style:{fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",textAlign:"right"}},"Margin"),
-            React.createElement("span",{style:{fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",textAlign:"right"}},"GM%")
+            React.createElement("span",{style:{fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",textAlign:"center"}},"Won"),
+            React.createElement("span",{style:{fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",textAlign:"center"}},"Pending"),
+            React.createElement("span",{style:{fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",textAlign:"center"}},"Loss"),
+            React.createElement("span",{style:{fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",textAlign:"center"}},"No Bid"),
+            React.createElement("span",{style:{fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",textAlign:"right"}},"Total $"),
+            React.createElement("span",{style:{fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",textAlign:"right"}},"Win %")
           ),
           // Data rows
-          divMarginData.map(function(d,i){
-            var gmColor=d.margin_pct>=28?"#00ff88":d.margin_pct>=24?"#ffaa00":"#ff3366";
-            return React.createElement("div",{key:d.division_id,style:{display:"grid",gridTemplateColumns:"1fr 100px 100px 100px 80px",gap:0,padding:"8px 16px",borderBottom:i<divMarginData.length-1?"1px solid #1e2535":"none",backgroundColor:i%2===0?"transparent":"#0d111708"}},
+          byDiv.map(function(d,i){
+            var wrColor=d.win_rate==null?"#5a6a7a":d.win_rate>=50?"#00ff88":d.win_rate>=30?"#ffaa00":"#ff3366";
+            return React.createElement("div",{key:d.division,style:{display:"grid",gridTemplateColumns:"1fr 70px 70px 70px 70px 90px 70px",gap:0,padding:"8px 16px",borderBottom:i<byDiv.length-1?"1px solid #1e2535":"none",backgroundColor:i%2===0?"transparent":"#0d111708"}},
               React.createElement("span",{style:{fontSize:13,fontWeight:600,color:"#e2e8f0"}},d.division),
-              React.createElement("span",{style:{fontSize:13,fontWeight:600,color:"#4ade80",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},fmtV(d.charge)),
-              React.createElement("span",{style:{fontSize:13,fontWeight:600,color:"#f59e0b",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},fmtV(d.cost)),
-              React.createElement("span",{style:{fontSize:13,fontWeight:600,color:d.margin>=0?"#00d4ff":"#ff3366",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},fmtV(d.margin)),
-              React.createElement("span",{style:{fontSize:13,fontWeight:700,color:gmColor,fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},d.margin_pct+"%")
+              React.createElement("span",{style:{fontSize:13,fontWeight:700,color:"#00ff88",textAlign:"center"}},d.won||"—"),
+              React.createElement("span",{style:{fontSize:13,fontWeight:700,color:"#ffaa00",textAlign:"center"}},d.pending||"—"),
+              React.createElement("span",{style:{fontSize:13,fontWeight:700,color:"#ff3366",textAlign:"center"}},d.loss||"—"),
+              React.createElement("span",{style:{fontSize:13,fontWeight:600,color:"#5a6a7a",textAlign:"center"}},d.no_bid||"—"),
+              React.createElement("span",{style:{fontSize:13,fontWeight:600,color:"#e2e8f0",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},fmtV(d.total_value)),
+              React.createElement("span",{style:{fontSize:13,fontWeight:700,color:wrColor,fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},d.win_rate!=null?d.win_rate+"%":"—")
             );
           })
         )
