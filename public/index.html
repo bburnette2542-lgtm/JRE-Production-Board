@@ -3411,6 +3411,9 @@ function LogisticsHubView({apiFetch,user,refreshJobs}){
   var[fleetData,setFleetData]=useState(null);
   var[fleetLoading,setFleetLoading]=useState(false);
   var[fleetSeg,setFleetSeg]=useState('equipment');
+  var[showFleetForm,setShowFleetForm]=useState(false);
+  var[fleetForm,setFleetForm]=useState({name:'',vehicle_type:'Truck',make_model:'',year:'',vin:'',license_plate:'',capacity:'',status:'available',current_driver:'',mileage:'',next_service_date:'',next_service_type:'',insurance_expiry:'',notes:''});
+  var[fleetSubmitting,setFleetSubmitting]=useState(false);
   var[equipActive,setEquipActive]=useState([]);
   var[scaffActive,setScaffActive]=useState([]);
   var[delivAll,setDelivAll]=useState([]);
@@ -3458,6 +3461,29 @@ function LogisticsHubView({apiFetch,user,refreshJobs}){
       apiFetch('/api/inventory/storage').then(function(d){setStorageData(d);setStorageLoading(false)}).catch(function(){setStorageLoading(false)});
     }
   },[subTab]);
+
+  function submitFleetVehicle(){
+    if(!fleetForm.name||!fleetForm.vehicle_type)return;
+    setFleetSubmitting(true);
+    var body={name:fleetForm.name,vehicle_type:fleetForm.vehicle_type,status:fleetForm.status||'available'};
+    if(fleetForm.make_model)body.make_model=fleetForm.make_model;
+    if(fleetForm.year)body.year=parseInt(fleetForm.year)||null;
+    if(fleetForm.vin)body.vin=fleetForm.vin;
+    if(fleetForm.license_plate)body.license_plate=fleetForm.license_plate;
+    if(fleetForm.capacity)body.capacity=fleetForm.capacity;
+    if(fleetForm.current_driver)body.current_driver=fleetForm.current_driver;
+    if(fleetForm.mileage)body.mileage=parseInt(fleetForm.mileage)||null;
+    if(fleetForm.next_service_date)body.next_service_date=fleetForm.next_service_date;
+    if(fleetForm.next_service_type)body.next_service_type=fleetForm.next_service_type;
+    if(fleetForm.insurance_expiry)body.insurance_expiry=fleetForm.insurance_expiry;
+    if(fleetForm.notes)body.notes=fleetForm.notes;
+    apiFetch('/api/fleet',{method:'POST',body:JSON.stringify(body)}).then(function(){
+      setShowFleetForm(false);
+      setFleetForm({name:'',vehicle_type:'Truck',make_model:'',year:'',vin:'',license_plate:'',capacity:'',status:'available',current_driver:'',mileage:'',next_service_date:'',next_service_type:'',insurance_expiry:'',notes:''});
+      setFleetSubmitting(false);
+      apiFetch('/api/fleet').then(function(d){setFleetData(d||[])}).catch(function(){});
+    }).catch(function(e){alert('Failed to add vehicle: '+e.message);setFleetSubmitting(false)});
+  }
 
   function handleSuggestionAction(id,action){
     apiFetch('/api/logistics/ai/suggestions/'+id,{method:'PATCH',body:JSON.stringify({status:action})}).then(function(){
@@ -3624,7 +3650,7 @@ function LogisticsHubView({apiFetch,user,refreshJobs}){
       React.createElement('div',null,
         React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12}},
           React.createElement('div',{style:{fontSize:12,color:'#94a3b8'}},(fleetData?fleetData.length:0)+' vehicles'),
-          React.createElement('button',{onClick:function(){alert('Fleet vehicle form coming soon')},style:{padding:'6px 14px',borderRadius:6,border:'1px solid #00d4ff',background:'transparent',color:'#00d4ff',fontSize:12,fontWeight:600,cursor:'pointer'}},'+ Add Vehicle')
+          React.createElement('button',{onClick:function(){setShowFleetForm(true)},style:{padding:'6px 14px',borderRadius:6,border:'1px solid #00d4ff',background:'transparent',color:'#00d4ff',fontSize:12,fontWeight:600,cursor:'pointer'}},'+ Add Vehicle')
         ),
         fleetData&&fleetData.length>0?React.createElement('div',{style:{display:'grid',gridTemplateColumns:mob?'1fr':'repeat(auto-fill,minmax(280px,1fr))',gap:10}},
           fleetData.map(function(v){
@@ -3640,7 +3666,37 @@ function LogisticsHubView({apiFetch,user,refreshJobs}){
               v.next_service_date?React.createElement('div',{style:{fontSize:11,color:new Date(v.next_service_date)<new Date()?'#ff3366':'#ffaa00',marginTop:4}},'Service: '+v.next_service_date.slice(0,10)):null
             );
           })
-        ):React.createElement('div',{style:{padding:30,textAlign:'center',color:'#5a6a7a',fontSize:12,fontStyle:'italic',background:'#1a1f2e',borderRadius:8,border:'1px solid #2a3040'}},'No fleet vehicles added yet — click "+ Add Vehicle" to start tracking')
+        ):React.createElement('div',{style:{padding:30,textAlign:'center',color:'#5a6a7a',fontSize:12,fontStyle:'italic',background:'#1a1f2e',borderRadius:8,border:'1px solid #2a3040'}},'No fleet vehicles added yet — click "+ Add Vehicle" to start tracking'),
+
+        // Fleet Vehicle Form Modal
+        showFleetForm?React.createElement('div',{style:{position:'fixed',inset:0,zIndex:1000,display:'flex',alignItems:'center',justifyContent:'center'},onClick:function(){setShowFleetForm(false)}},
+          React.createElement('div',{style:{position:'fixed',inset:0,backgroundColor:'rgba(0,0,0,0.6)',backdropFilter:'blur(4px)'}}),
+          React.createElement('div',{onClick:function(e){e.stopPropagation()},style:{position:'relative',backgroundColor:'#1a1f2e',borderRadius:12,padding:24,width:Math.min(520,window.innerWidth-32),maxHeight:'90vh',overflowY:'auto',boxShadow:'0 20px 60px rgba(0,0,0,0.3)'}},
+            React.createElement('h2',{style:{fontSize:16,fontWeight:700,marginBottom:4}},'Add Fleet Vehicle'),
+            React.createElement('p',{style:{fontSize:12,color:'#94a3b8',marginBottom:16}},'Register a new vehicle to the fleet.'),
+            React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10}},
+              React.createElement('div',null,React.createElement('div',{style:{fontSize:12,fontWeight:600,color:'#94a3b8',textTransform:'uppercase',marginBottom:2}},'Vehicle Name *'),React.createElement('input',{value:fleetForm.name,onChange:function(e){setFleetForm(Object.assign({},fleetForm,{name:e.target.value}))},placeholder:'e.g. Truck #12',style:{width:'100%',padding:'6px 8px',borderRadius:5,border:'1px solid #3d4555',fontSize:12},autoFocus:true})),
+              React.createElement('div',null,React.createElement('div',{style:{fontSize:12,fontWeight:600,color:'#94a3b8',textTransform:'uppercase',marginBottom:2}},'Vehicle Type *'),React.createElement('select',{value:fleetForm.vehicle_type,onChange:function(e){setFleetForm(Object.assign({},fleetForm,{vehicle_type:e.target.value}))},style:{width:'100%',padding:'6px 8px',borderRadius:5,border:'1px solid #3d4555',fontSize:12}},React.createElement('option',null,'Truck'),React.createElement('option',null,'Van'),React.createElement('option',null,'Trailer'),React.createElement('option',null,'Pickup'),React.createElement('option',null,'SUV'),React.createElement('option',null,'Heavy Equipment'),React.createElement('option',null,'Other'))),
+              React.createElement('div',null,React.createElement('div',{style:{fontSize:12,fontWeight:600,color:'#94a3b8',textTransform:'uppercase',marginBottom:2}},'Make / Model'),React.createElement('input',{value:fleetForm.make_model,onChange:function(e){setFleetForm(Object.assign({},fleetForm,{make_model:e.target.value}))},placeholder:'e.g. Ford F-250',style:{width:'100%',padding:'6px 8px',borderRadius:5,border:'1px solid #3d4555',fontSize:12}})),
+              React.createElement('div',null,React.createElement('div',{style:{fontSize:12,fontWeight:600,color:'#94a3b8',textTransform:'uppercase',marginBottom:2}},'Year'),React.createElement('input',{type:'number',value:fleetForm.year,onChange:function(e){setFleetForm(Object.assign({},fleetForm,{year:e.target.value}))},placeholder:'2024',style:{width:'100%',padding:'6px 8px',borderRadius:5,border:'1px solid #3d4555',fontSize:12}})),
+              React.createElement('div',null,React.createElement('div',{style:{fontSize:12,fontWeight:600,color:'#94a3b8',textTransform:'uppercase',marginBottom:2}},'License Plate'),React.createElement('input',{value:fleetForm.license_plate,onChange:function(e){setFleetForm(Object.assign({},fleetForm,{license_plate:e.target.value}))},placeholder:'ABC-1234',style:{width:'100%',padding:'6px 8px',borderRadius:5,border:'1px solid #3d4555',fontSize:12}})),
+              React.createElement('div',null,React.createElement('div',{style:{fontSize:12,fontWeight:600,color:'#94a3b8',textTransform:'uppercase',marginBottom:2}},'VIN'),React.createElement('input',{value:fleetForm.vin,onChange:function(e){setFleetForm(Object.assign({},fleetForm,{vin:e.target.value}))},placeholder:'Optional',style:{width:'100%',padding:'6px 8px',borderRadius:5,border:'1px solid #3d4555',fontSize:12}})),
+              React.createElement('div',null,React.createElement('div',{style:{fontSize:12,fontWeight:600,color:'#94a3b8',textTransform:'uppercase',marginBottom:2}},'Current Driver'),React.createElement('input',{value:fleetForm.current_driver,onChange:function(e){setFleetForm(Object.assign({},fleetForm,{current_driver:e.target.value}))},placeholder:'e.g. J. Smith',style:{width:'100%',padding:'6px 8px',borderRadius:5,border:'1px solid #3d4555',fontSize:12}})),
+              React.createElement('div',null,React.createElement('div',{style:{fontSize:12,fontWeight:600,color:'#94a3b8',textTransform:'uppercase',marginBottom:2}},'Mileage'),React.createElement('input',{type:'number',value:fleetForm.mileage,onChange:function(e){setFleetForm(Object.assign({},fleetForm,{mileage:e.target.value}))},placeholder:'0',style:{width:'100%',padding:'6px 8px',borderRadius:5,border:'1px solid #3d4555',fontSize:12}})),
+              React.createElement('div',null,React.createElement('div',{style:{fontSize:12,fontWeight:600,color:'#94a3b8',textTransform:'uppercase',marginBottom:2}},'Status'),React.createElement('select',{value:fleetForm.status,onChange:function(e){setFleetForm(Object.assign({},fleetForm,{status:e.target.value}))},style:{width:'100%',padding:'6px 8px',borderRadius:5,border:'1px solid #3d4555',fontSize:12}},React.createElement('option',{value:'available'},'Available'),React.createElement('option',{value:'in_use'},'In Use'),React.createElement('option',{value:'maintenance'},'Maintenance'),React.createElement('option',{value:'out_of_service'},'Out of Service'))),
+              React.createElement('div',null,React.createElement('div',{style:{fontSize:12,fontWeight:600,color:'#94a3b8',textTransform:'uppercase',marginBottom:2}},'Capacity'),React.createElement('input',{value:fleetForm.capacity,onChange:function(e){setFleetForm(Object.assign({},fleetForm,{capacity:e.target.value}))},placeholder:'e.g. 1 ton',style:{width:'100%',padding:'6px 8px',borderRadius:5,border:'1px solid #3d4555',fontSize:12}})),
+              React.createElement('div',null,React.createElement('div',{style:{fontSize:12,fontWeight:600,color:'#94a3b8',textTransform:'uppercase',marginBottom:2}},'Next Service Date'),React.createElement('input',{type:'date',value:fleetForm.next_service_date,onChange:function(e){setFleetForm(Object.assign({},fleetForm,{next_service_date:e.target.value}))},style:{width:'100%',padding:'6px 8px',borderRadius:5,border:'1px solid #3d4555',fontSize:12}})),
+              React.createElement('div',null,React.createElement('div',{style:{fontSize:12,fontWeight:600,color:'#94a3b8',textTransform:'uppercase',marginBottom:2}},'Service Type'),React.createElement('input',{value:fleetForm.next_service_type,onChange:function(e){setFleetForm(Object.assign({},fleetForm,{next_service_type:e.target.value}))},placeholder:'e.g. Oil change',style:{width:'100%',padding:'6px 8px',borderRadius:5,border:'1px solid #3d4555',fontSize:12}})),
+              React.createElement('div',null,React.createElement('div',{style:{fontSize:12,fontWeight:600,color:'#94a3b8',textTransform:'uppercase',marginBottom:2}},'Insurance Expiry'),React.createElement('input',{type:'date',value:fleetForm.insurance_expiry,onChange:function(e){setFleetForm(Object.assign({},fleetForm,{insurance_expiry:e.target.value}))},style:{width:'100%',padding:'6px 8px',borderRadius:5,border:'1px solid #3d4555',fontSize:12}})),
+              React.createElement('div',null),
+              React.createElement('div',{style:{gridColumn:'1 / -1'}},React.createElement('div',{style:{fontSize:12,fontWeight:600,color:'#94a3b8',textTransform:'uppercase',marginBottom:2}},'Notes'),React.createElement('textarea',{value:fleetForm.notes,onChange:function(e){setFleetForm(Object.assign({},fleetForm,{notes:e.target.value}))},placeholder:'Any additional notes...',rows:2,style:{width:'100%',padding:'6px 8px',borderRadius:5,border:'1px solid #3d4555',fontSize:12,resize:'vertical'}}))
+            ),
+            React.createElement('div',{style:{display:'flex',justifyContent:'flex-end',gap:8,marginTop:16}},
+              React.createElement('button',{onClick:function(){setShowFleetForm(false)},style:{padding:'8px 16px',borderRadius:6,border:'1px solid #3d4555',background:'#1a1f2e',fontSize:12,fontWeight:600,cursor:'pointer'}},'Cancel'),
+              React.createElement('button',{onClick:submitFleetVehicle,disabled:fleetSubmitting||!fleetForm.name,style:{padding:'8px 20px',borderRadius:6,border:'none',background:'#00d4ff',color:'white',fontSize:12,fontWeight:600,cursor:'pointer',opacity:(fleetSubmitting||!fleetForm.name)?0.5:1}},fleetSubmitting?'Saving...':'Add Vehicle')
+            )
+          )
+        ):null
       )
 
     // ═══ DELIVERIES ═══
