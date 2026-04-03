@@ -360,6 +360,117 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
     }
   });
 
+  // ── POST /api/invoices/:id/create-po-and-approve — Create PO in Plexxis, then push AP bill ──
+  router.post('/api/invoices/:id/create-po-and-approve', requireAuth, requireOffice, async (req, res) => {
+    const invoice = stmts.getVendorInvoiceById.get(req.params.id);
+    if (!invoice) return res.status(404).json({ error: 'Invoice not found' });
+    if (invoice.status === 'pushed') return res.status(400).json({ error: 'Invoice already pushed' });
+
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not available' });
+
+    if (!invoice.vendor_code) {
+      return res.status(400).json({ error: 'Cannot create PO — vendor code not resolved' });
+    }
+
+    // Extract job number (strip name portion if present: "626-030 Mount Hermon 8-1" → "626-030")
+    const jobNum = (req.body.job_number || invoice.job_number || '').replace(/\s+.*/, '').trim();
+    if (!jobNum) {
+      return res.status(400).json({ error: 'Cannot create PO — no job number on invoice' });
+    }
+
+    try {
+      // Step 1: Resolve Plexxis job_id from job number
+      let plexxisJobId = null;
+      try {
+        const pJob = await plexxis.getJobByNumber(jobNum);
+        plexxisJobId = pJob ? (pJob.job_id || pJob.id) : null;
+      } catch (_) {}
+
+      if (!plexxisJobId) {
+        return res.status(400).json({ error: 'Job ' + jobNum + ' not found in Plexxis. Create the job first.' });
+      }
+
+      // Step 2: Create PO header
+      console.log('[AP-INVOICE] Creating PO for invoice', invoice.id, '| vendor:', invoice.vendor_code, '| job:', jobNum, '(Plexxis ID:', plexxisJobId + ')');
+      const poResp = await plexxis.poUpsert({
+        job_id: plexxisJobId,
+        po_type: 'PO',
+        vendor_code: invoice.vendor_code,
+        po_date: invoice.invoice_date || new Date().toISOString().split('T')[0],
+      });
+
+      if (poResp.success !== "true" && !poResp.po_id && !poResp.id) {
+        return res.status(500).json({ error: 'PO creation failed: ' + (poResp.error || JSON.stringify(poResp)) });
+      }
+
+      const plexxisPoId = poResp.po_id || poResp.id;
+      const poReference = poResp.po_reference || ('PO-' + plexxisPoId);
+      console.log('[AP-INVOICE] Created PO', poReference, '(id:', plexxisPoId + ') for invoice', invoice.id);
+
+      // Step 3: Add single line item for the invoice amount
+      try {
+        await plexxis.poDetailsUpsert({
+          po_id: plexxisPoId,
+          item_id: 'MISC',
+          dimension_id: 'EA',
+          qty: 1,
+        });
+      } catch (detailErr) {
+        console.warn('[AP-INVOICE] PO detail push failed (non-fatal):', detailErr.message);
+      }
+
+      // Step 4: Update invoice with PO info
+      stmts.updateVendorInvoiceMatch.run({
+        id: invoice.id, vendor_code: invoice.vendor_code,
+        po_id: plexxisPoId, po_reference: poReference,
+        job_number: jobNum, job_name: invoice.job_name || null,
+        match_confidence: 100,
+        match_details: JSON.stringify([{ po_id: plexxisPoId, po_reference: poReference, job_number: jobNum, confidence: 100, reason: 'PO created from invoice' }])
+      });
+
+      // Step 5: Mark as approved
+      stmts.updateVendorInvoiceApproved.run({ id: invoice.id, approved_by: req.user.id });
+
+      // Step 6: Create AP bill
+      const billResp = await plexxis.apBillUpsert({
+        vendor: invoice.vendor_code,
+        vendor_ref: (invoice.invoice_number || 'INV-' + invoice.id).substring(0, 30),
+        invoice_date: invoice.invoice_date,
+        due_date: invoice.due_date || undefined,
+        memo: invoice.memo ? invoice.memo.substring(0, 100) : undefined,
+        type: 'BILL'
+      });
+
+      if (billResp.success !== "true") {
+        stmts.updateVendorInvoiceStatus.run({ id: invoice.id, status: 'approved', notes: 'PO created (' + poReference + ') but AP bill failed: ' + (billResp.error || 'unknown') });
+        return res.json({ success: false, po_created: true, po_reference: poReference, error: 'AP bill failed: ' + (billResp.error || 'unknown') });
+      }
+
+      const ap_bill_id = billResp.ap_bill_id;
+
+      // Step 7: AP bill detail line
+      let ap_bill_detail_id = null;
+      try {
+        const detailResp = await plexxis.apBillDetailsUpsert({
+          ap_bill_id, tab: 'EXP', amount: invoice.amount
+        });
+        if (detailResp.success === "true") ap_bill_detail_id = detailResp.ap_bill_detail_id || null;
+      } catch (_) {}
+
+      // Step 8: Mark as pushed
+      stmts.updateVendorInvoicePushed.run({ id: invoice.id, ap_bill_id, ap_bill_detail_id: ap_bill_detail_id || null });
+
+      const final = stmts.getVendorInvoiceById.get(invoice.id);
+      console.log('[AP-INVOICE] Invoice', invoice.id, 'fully pushed: PO', poReference, '+ AP Bill', ap_bill_id);
+      res.json({ success: true, po_created: true, po_reference: poReference, po_id: plexxisPoId, ap_bill_id, ap_bill_detail_id, invoice: final });
+    } catch (err) {
+      console.error('[AP-INVOICE] Create PO & approve error:', err.message);
+      stmts.updateVendorInvoiceStatus.run({ id: invoice.id, status: 'pending', notes: 'Create PO error: ' + err.message });
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   // ── POST /api/invoices/:id/reject — Reject invoice ──
   router.post('/api/invoices/:id/reject', requireAuth, requireOffice, (req, res) => {
     const invoice = stmts.getVendorInvoiceById.get(req.params.id);

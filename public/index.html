@@ -2601,6 +2601,16 @@ function BillingView({apiFetch,user}){
     }catch(e){alert("Error: "+e.message)}
   }
 
+  async function createPOAndApprove(inv){
+    if(!confirm("Create a new PO in Plexxis for "+inv.vendor_name+" ("+inv.job_number+") and push as AP bill?"))return;
+    try{
+      var r=await apiFetch("/api/invoices/"+inv.id+"/create-po-and-approve",{method:"POST",body:JSON.stringify({job_number:inv.job_number})});
+      if(r.success){alert("PO "+r.po_reference+" created + AP Bill "+r.ap_bill_id+" pushed!")}
+      else{alert("Error: "+(r.error||"Unknown"))}
+      loadInvoices();loadInvCounts();setInvExpanded(null);
+    }catch(e){alert("Error: "+e.message)}
+  }
+
   async function rematchInvoice(id){
     try{await apiFetch("/api/invoices/"+id+"/match",{method:"POST"});loadInvoices()}catch(e){alert("Match error: "+e.message)}
   }
@@ -3213,6 +3223,7 @@ function BillingView({apiFetch,user}){
                 {inv.status!=="pushed"&&inv.status!=="rejected"&&<div style={{display:"flex",gap:8,marginTop:12}}>
                   <button onClick={function(){rematchInvoice(inv.id)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #2a3040",background:"#1a1f2e",color:"#00d4ff",fontSize:12,fontWeight:600,cursor:"pointer"}}>Re-match</button>
                   {inv.status!=="pushed"&&matches.length>0&&<button onClick={function(){approveInvoice(inv,null)}} style={{padding:"6px 14px",borderRadius:5,border:"none",background:"#00ff8833",color:"#00ff88",fontSize:12,fontWeight:700,cursor:"pointer"}}>Approve Best Match</button>}
+                  {inv.job_number&&inv.vendor_code&&<button onClick={function(){createPOAndApprove(inv)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #065f46",background:"#064e3b",color:"#34d399",fontSize:12,fontWeight:700,cursor:"pointer"}}>Create PO & Approve</button>}
                   <button onClick={function(){flagInvoice(inv.id)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #713f12",background:"transparent",color:"#ff6b00",fontSize:12,fontWeight:600,cursor:"pointer"}}>Flag</button>
                   <button onClick={function(){rejectInvoice(inv.id)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #3d4555",background:"transparent",color:"#94a3b8",fontSize:12,fontWeight:600,cursor:"pointer"}}>Reject</button>
                   <button onClick={function(){deleteInvoice(inv.id)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #7f1d1d",background:"transparent",color:"#ef4444",fontSize:12,fontWeight:600,cursor:"pointer"}}>Delete</button>
