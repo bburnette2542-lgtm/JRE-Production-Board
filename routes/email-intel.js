@@ -221,7 +221,7 @@ Rules:
   }
 
   // ── AUTO-CREATE INVOICE FROM EMAIL ──
-  async function createInvoiceFromEmail(emailId, invoiceData) {
+  async function createInvoiceFromEmail(emailId, invoiceData, bufferMap) {
     // Dedup: don't process same email+invoice# twice
     const existing = stmts.getVendorInvoiceByEmailId.get(emailId, invoiceData.invoice_number || '');
     if (existing) {
@@ -231,7 +231,7 @@ Rules:
 
     const plexxis = getPlexxis ? getPlexxis() : null;
 
-    // Resolve vendor code (same logic as ap-invoices.js)
+    // Resolve vendor code — fuzzy match handles name variations
     let vendor_code = null;
     if (plexxis && invoiceData.vendor_name) {
       try {
@@ -240,12 +240,37 @@ Rules:
           vendor_code = local.plexxis_vendor_code;
         } else {
           const vendors = await plexxis.getVendors();
-          const nameLower = invoiceData.vendor_name.toLowerCase();
-          const exact = vendors.find(v => v.name && v.name.toLowerCase() === nameLower);
-          if (exact) { vendor_code = exact.code; }
-          else {
-            const partial = vendors.find(v => v.name && v.name.toLowerCase().includes(nameLower));
-            if (partial) vendor_code = partial.code;
+          const normalize = (s) => (s || '').toLowerCase()
+            .replace(/[,.\-\/\\()]+/g, ' ')
+            .replace(/\b(inc|llc|llp|lp|l\.p|ltd|co|corp|company|group|enterprises|services|supply)\b/g, '')
+            .replace(/\s+/g, ' ').trim();
+          const invNorm = normalize(invoiceData.vendor_name);
+          const invWords = invNorm.split(' ').filter(w => w.length > 1);
+
+          let bestMatch = null, bestScore = 0;
+          for (const v of vendors) {
+            if (!v.name) continue;
+            const vNorm = normalize(v.name);
+            // Exact normalized match
+            if (vNorm === invNorm) { bestMatch = v; bestScore = 100; break; }
+            // One contains the other
+            if (vNorm.includes(invNorm) || invNorm.includes(vNorm)) {
+              if (90 > bestScore) { bestMatch = v; bestScore = 90; continue; }
+            }
+            // Word overlap — "White Cap" matches "HDS White Cap"
+            const vWords = vNorm.split(' ').filter(w => w.length > 1);
+            const shared = invWords.filter(w => vWords.includes(w)).length;
+            const overlapPct = Math.max(
+              invWords.length > 0 ? (shared / invWords.length) * 100 : 0,
+              vWords.length > 0 ? (shared / vWords.length) * 100 : 0
+            );
+            if (overlapPct >= 50 && shared >= 2 && overlapPct > bestScore) {
+              bestMatch = v; bestScore = overlapPct;
+            }
+          }
+          if (bestMatch && bestScore >= 50) {
+            vendor_code = bestMatch.code;
+            console.log('[EMAIL-INTEL] Fuzzy vendor match:', invoiceData.vendor_name, '→', bestMatch.name, '(' + bestMatch.code + ') score:', bestScore);
           }
         }
       } catch (_) {}
@@ -263,7 +288,8 @@ Rules:
       job_name: null, po_id: null,
       po_reference: invoiceData.po_reference || null,
       status: 'pending', match_confidence: null, match_details: null,
-      file_name: invoiceData.filename || null, file_data: null,
+      file_name: invoiceData.filename || null,
+      file_data: (bufferMap && invoiceData.filename && bufferMap[invoiceData.filename]) ? bufferMap[invoiceData.filename].toString('base64') : null,
       notes: 'Auto-ingested from email',
       created_by: null, source: 'email', email_id: emailId
     });
@@ -352,7 +378,7 @@ Rules:
             try {
               const pdfData = await pdfParse(file.buffer);
               if (pdfData.text) {
-                pdfBuffers.push({ filename: file.originalname || 'document.pdf', text: pdfData.text });
+                pdfBuffers.push({ filename: file.originalname || 'document.pdf', text: pdfData.text, buffer: file.buffer });
                 bodyText += '\n\n--- ATTACHMENT: ' + (file.originalname || 'document.pdf') + ' ---\n' + pdfData.text.substring(0, 2000);
               }
             } catch (pdfErr) {
@@ -391,8 +417,11 @@ Rules:
               if (classification && classification.invoices) {
                 const invoiceItems = classification.invoices.filter(inv => inv.is_invoice && inv.confidence >= 0.7);
                 console.log('[EMAIL-INTEL] Classified', invoiceItems.length, 'invoice(s) from', pdfBuffers.length, 'PDFs');
+                // Build filename→buffer map for PDF storage
+                const bufferMap = {};
+                for (const pb of pdfBuffers) { bufferMap[pb.filename] = pb.buffer; }
                 for (const inv of invoiceItems) {
-                  try { await createInvoiceFromEmail(emailId, inv); }
+                  try { await createInvoiceFromEmail(emailId, inv, bufferMap); }
                   catch (invErr) { console.error('[EMAIL-INTEL] Failed to create invoice from email', emailId, ':', invErr.message); }
                 }
               }
