@@ -142,33 +142,49 @@ Return ONLY JSON. No markdown.`
     const email = stmts.getInboundEmail.get(emailId);
     if (!email) return null;
 
-    const attachmentContent = pdfAttachments.map(att =>
-      `--- FILE: ${att.filename} ---\n${att.text}`
-    ).join('\n\n');
-
     const Anthropic = require('@anthropic-ai/sdk');
     const anthropic = new Anthropic();
 
-    const response = await anthropic.messages.create({
-      model: 'claude-sonnet-4-20250514',
-      max_tokens: 1500,
-      messages: [{
-        role: 'user',
-        content: `You are an accounts payable assistant for James River Exteriors (JRE), a construction subcontractor.
+    // Build content blocks: send PDFs as native documents (handles scanned/image PDFs)
+    const contentBlocks = [];
+
+    contentBlocks.push({
+      type: 'text',
+      text: `You are an accounts payable assistant for James River Exteriors (JRE), a construction subcontractor.
 
 An email arrived at the accounting inbox with PDF attachments.
 
-<email>
-From: ${email.from_addr}
+Email from: ${email.from_addr}
 Subject: ${email.subject}
 Body: ${(email.body_text || '').substring(0, 500)}
-</email>
 
-<attachments>
-${attachmentContent.substring(0, 8000)}
-</attachments>
+The following PDF attachments are included. Analyze EACH one to determine if it is a vendor INVOICE.`
+    });
 
-Analyze EACH attachment. For each one, determine: is this a vendor INVOICE?
+    // Attach each PDF as a document block (Claude reads scanned PDFs natively)
+    for (const att of pdfAttachments) {
+      if (att.buffer) {
+        contentBlocks.push({
+          type: 'document',
+          source: {
+            type: 'base64',
+            media_type: 'application/pdf',
+            data: att.buffer.toString('base64')
+          },
+          title: att.filename
+        });
+      } else if (att.text) {
+        // Fallback: text-only (no buffer available)
+        contentBlocks.push({
+          type: 'text',
+          text: `--- FILE: ${att.filename} ---\n${att.text.substring(0, 4000)}`
+        });
+      }
+    }
+
+    contentBlocks.push({
+      type: 'text',
+      text: `For each attachment above, determine: is this a vendor INVOICE?
 
 An invoice is a document requesting payment for goods/services. It typically has:
 - A vendor/company name
@@ -211,7 +227,12 @@ Rules:
 - Parse dates into YYYY-MM-DD format
 - If multiple invoices in one PDF, create separate entries
 - Return ONLY valid JSON. No markdown fences.`
-      }]
+    });
+
+    const response = await anthropic.messages.create({
+      model: 'claude-sonnet-4-20250514',
+      max_tokens: 1500,
+      messages: [{ role: 'user', content: contentBlocks }]
     });
 
     const text = response.content[0].text;
