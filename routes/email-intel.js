@@ -320,39 +320,79 @@ Rules:
     }
 
     // Resolve AI-extracted job reference to actual JRE job number
-    // AI may extract vendor's internal account # (e.g. "10006114304 Brusters Bell Creek") instead of JRE job # (e.g. "626-030")
     let resolvedJobNumber = invoiceData.job_reference || null;
     let resolvedJobName = null;
+    const activeJobs = db.prepare("SELECT job_number, name FROM jobs WHERE status IN ('active','pending')").all();
+
+    // Helper: try to find JRE job from a number (with or without dash)
+    function tryResolveJobNum(raw) {
+      if (!raw) return null;
+      const clean = raw.replace(/[^0-9]/g, '');
+      // Try as-is with dash: "125011" → "125-011"
+      if (clean.length === 6) {
+        const withDash = clean.substring(0, 3) + '-' + clean.substring(3);
+        const match = activeJobs.find(j => j.job_number === withDash);
+        if (match) return match;
+      }
+      // Try exact match on job_number
+      const exact = activeJobs.find(j => j.job_number === raw || j.job_number === clean);
+      if (exact) return exact;
+      // Try if raw contains a job number pattern
+      const jreMatch = raw.match(/(\d{3}-\d{3})/);
+      if (jreMatch) {
+        const found = activeJobs.find(j => j.job_number === jreMatch[1]);
+        if (found) return found;
+      }
+      return null;
+    }
+
+    // Helper: fuzzy match by project name
+    function tryResolveJobName(text) {
+      if (!text || text.length < 3) return null;
+      const namePart = text.replace(/^\d+\s*/, '').trim().toLowerCase();
+      if (namePart.length < 3) return null;
+      const nameWords = namePart.split(/\s+/).filter(w => w.length > 2);
+      let bestJob = null, bestScore = 0;
+      for (const j of activeJobs) {
+        const jName = (j.name || '').toLowerCase();
+        if (jName.includes(namePart) || namePart.includes(jName)) return j;
+        const jWords = jName.split(/\s+/).filter(w => w.length > 2);
+        const shared = nameWords.filter(w => jWords.some(jw => jw.includes(w) || w.includes(jw))).length;
+        const overlap = nameWords.length > 0 ? (shared / nameWords.length) * 100 : 0;
+        if (overlap > bestScore && shared >= 2) { bestJob = j; bestScore = overlap; }
+      }
+      return (bestJob && bestScore >= 60) ? bestJob : null;
+    }
+
     if (resolvedJobNumber) {
-      const jreJobPattern = /^\d{3}-\d{3}/; // JRE format: 626-030, 421-019, etc.
+      const jreJobPattern = /^\d{3}-\d{3}/;
       const numPart = resolvedJobNumber.replace(/\s+.*/, '').trim();
-      if (!jreJobPattern.test(numPart)) {
-        // Not a JRE job number — try to match by project name
-        const namePart = resolvedJobNumber.replace(/^\d+\s*/, '').trim().toLowerCase(); // strip leading numbers
-        if (namePart.length >= 3) {
-          const activeJobs = db.prepare("SELECT job_number, name FROM jobs WHERE status IN ('active','pending')").all();
-          let bestJob = null, bestScore = 0;
-          const nameWords = namePart.split(/\s+/).filter(w => w.length > 2);
-          for (const j of activeJobs) {
-            const jName = (j.name || '').toLowerCase();
-            // Exact substring match
-            if (jName.includes(namePart) || namePart.includes(jName)) {
-              bestJob = j; bestScore = 100; break;
-            }
-            // Word overlap
-            const jWords = jName.split(/\s+/).filter(w => w.length > 2);
-            const shared = nameWords.filter(w => jWords.some(jw => jw.includes(w) || w.includes(jw))).length;
-            const overlap = nameWords.length > 0 ? (shared / nameWords.length) * 100 : 0;
-            if (overlap > bestScore && shared >= 2) { bestJob = j; bestScore = overlap; }
-          }
-          if (bestJob && bestScore >= 60) {
-            console.log('[EMAIL-INTEL] Job name resolved:', resolvedJobNumber, '→', bestJob.job_number, bestJob.name, '(score:', bestScore + ')');
-            resolvedJobNumber = bestJob.job_number;
-            resolvedJobName = bestJob.name;
-          } else {
-            console.warn('[EMAIL-INTEL] Could not resolve job name:', resolvedJobNumber, '— no matching JRE job found');
-          }
+      if (jreJobPattern.test(numPart)) {
+        // Already a JRE job number — verify it exists
+        const verified = activeJobs.find(j => j.job_number === numPart);
+        if (verified) { resolvedJobNumber = verified.job_number; resolvedJobName = verified.name; }
+      } else {
+        // Try the job_reference as a number (with dash insertion)
+        let found = tryResolveJobNum(numPart);
+        // Try the PO reference as a job number (e.g. "125011" → "125-011")
+        if (!found && invoiceData.po_reference) found = tryResolveJobNum(invoiceData.po_reference);
+        // Try matching by project name
+        if (!found) found = tryResolveJobName(resolvedJobNumber);
+        if (found) {
+          console.log('[EMAIL-INTEL] Job resolved:', resolvedJobNumber, '→', found.job_number, found.name);
+          resolvedJobNumber = found.job_number;
+          resolvedJobName = found.name;
+        } else {
+          console.warn('[EMAIL-INTEL] Could not resolve job:', resolvedJobNumber, '(PO:', invoiceData.po_reference + ')');
         }
+      }
+    } else if (invoiceData.po_reference) {
+      // No job reference but PO might be a job number (e.g. "125011" → "125-011")
+      const found = tryResolveJobNum(invoiceData.po_reference);
+      if (found) {
+        console.log('[EMAIL-INTEL] Job resolved from PO ref:', invoiceData.po_reference, '→', found.job_number, found.name);
+        resolvedJobNumber = found.job_number;
+        resolvedJobName = found.name;
       }
     }
 
