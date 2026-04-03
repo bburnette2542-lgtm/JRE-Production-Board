@@ -215,6 +215,11 @@ const getJobBudgetTransactions = cached('budget-transactions', async function (j
   return plexxisFetch('/job_budget_transactions', { job_number: { $eq: jobNumber } });
 });
 
+// GET /job_budget_transactions — ALL jobs (bulk, for division margin breakdown)
+const getAllJobBudgetTransactions = cached('all-budget-transactions', async function () {
+  return plexxisFetch('/job_budget_transactions');
+});
+
 // GET /job_cost_balances
 const getJobCostBalances = cached('cost-balances', async function (jobNumber) {
   return plexxisFetch('/job_cost_balances', { job_number: { $eq: jobNumber } });
@@ -1777,7 +1782,7 @@ module.exports = {
   getJobBudgetedHours,
   getJobBudgets, getAllBudgets, getJobBudgetDetails,
   getJobCostProjections, getAllCostProjections, getActiveCostProjections, getJobCostProjectionDetails,
-  getJobBudgetTransactions,
+  getJobBudgetTransactions, getAllJobBudgetTransactions,
   getJobCostBalances, getAllCostBalances,
   getJobContracts, getJobContractDetails, getAllContracts,
   getJobProgressBillings, getJobProgressBillingDetails, getAllProgressBillingDetails,

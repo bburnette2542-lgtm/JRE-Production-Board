@@ -8390,12 +8390,14 @@ function CEODashboard({apiFetch,user}){
   const[data,setData]=useState(null);const[loading,setLoading]=useState(true);
   const[fiData,setFiData]=useState(null);
   const[bvcData,setBvcData]=useState(null);
+  const[divMarginData,setDivMarginData]=useState(null);
   const[ceoSubTab,setCeoSubTab]=useState("overview");
   const[show4001,setShow4001]=useState(false);
   useEffect(function(){
     apiFetch("/api/ceo/dashboard").then(function(d){setData(d);setLoading(false)}).catch(function(){setLoading(false)});
     apiFetch("/api/financial-intelligence").then(function(d){setFiData(d)}).catch(function(){});
     apiFetch("/api/ceo/billings-vs-cost?months=3").then(function(d){setBvcData(d)}).catch(function(){});
+    apiFetch("/api/financial/division-margin").then(function(d){setDivMarginData(d)}).catch(function(){});
   },[]);
   const fmt=function(v){return v==null?"$0":"$"+Math.round(Number(v)).toLocaleString()};
   const fmtK=function(v){if(!v)return"$0";var n=Number(v);if(n>=1000000){var m=Math.round(n/100000)/10;return"$"+(m%1===0?m.toFixed(0):m.toFixed(1))+"M"}return n>=1000?"$"+Math.round(n/1000)+"K":fmt(v)};
@@ -8415,14 +8417,14 @@ function CEODashboard({apiFetch,user}){
 
     // Sub-tabs
     React.createElement("div",{style:{display:"flex",gap:6,marginBottom:20}},
-      [["overview","Overview"],["pl","P&L Report"],["fi","Financials"],["jobs","Billings vs Cost"],["history","Historical"],["chat","AI Advisor"]].map(function(t){return React.createElement("button",{key:t[0],onClick:function(){setCeoSubTab(t[0])},style:{padding:"6px 14px",borderRadius:6,border:ceoSubTab===t[0]?"1px solid #00d4ff":"1px solid #2a3040",background:ceoSubTab===t[0]?"#00d4ff18":"transparent",color:ceoSubTab===t[0]?"#00d4ff":"#94a3b8",fontSize:12,fontWeight:700,cursor:"pointer"}},t[1])})
+      [["overview","Overview"],["pl","P&L Report"],["jobs","Billings vs Cost"],["history","Historical"],["chat","AI Advisor"]].map(function(t){return React.createElement("button",{key:t[0],onClick:function(){setCeoSubTab(t[0])},style:{padding:"6px 14px",borderRadius:6,border:ceoSubTab===t[0]?"1px solid #00d4ff":"1px solid #2a3040",background:ceoSubTab===t[0]?"#00d4ff18":"transparent",color:ceoSubTab===t[0]?"#00d4ff":"#94a3b8",fontSize:12,fontWeight:700,cursor:"pointer"}},t[1])})
     ),
 
     // P&L Report tab
     ceoSubTab==="pl"?React.createElement(PLDashboard,{apiFetch:apiFetch}):null,
 
-    // Financial Intelligence sub-tabs (consolidated from standalone Financials tab)
-    ["fi","history","chat"].indexOf(ceoSubTab)>=0?React.createElement(FinancialIntelView,{apiFetch:apiFetch,user:user,defaultSubTab:ceoSubTab==="fi"?"overview":ceoSubTab}):null,
+    // Financial Intelligence sub-tabs (Historical + AI Advisor)
+    ["history","chat"].indexOf(ceoSubTab)>=0?React.createElement(FinancialIntelView,{apiFetch:apiFetch,user:user,defaultSubTab:ceoSubTab}):null,
 
     // Billings vs Cost — dedicated profitability table
     ceoSubTab==="jobs"?React.createElement(BillingsVsCost,{apiFetch:apiFetch}):null,
@@ -8551,6 +8553,39 @@ function CEODashboard({apiFetch,user}){
       })()
     ),
 
+    // ── COMPANY HEALTH — FI Score + Key Metrics (moved from Financials tab) ──
+    (function(){
+      if(!fiData||!fiData.score)return null;
+      var sc=fiData.score||{};var mt=fiData.metrics||{};
+      var fmtV=function(v){if(v==null)return"—";var a=Math.abs(v);var s=a>=1000000?"$"+(a/1000000).toFixed(1)+"M":a>=1000?"$"+Math.round(a/1000)+"K":"$"+Math.round(a);return(v<0?"-"+s:s)};
+      var fmtPct=function(v){return v==null?"—":v.toFixed(1)+"%"};
+      var totalNetPos=(fiData.job_costing_summary||{}).total_net_position||0;
+      return React.createElement("div",{style:{marginBottom:20}},
+        React.createElement("div",{style:{fontSize:14,fontWeight:700,color:"#00d4ff",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:10}},"Company Health"),
+        React.createElement("div",{style:{display:"grid",gridTemplateColumns:"180px 1fr",gap:14,marginBottom:0}},
+          // Score gauge
+          React.createElement("div",{style:{...CARD,textAlign:"center",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center"}},
+            React.createElement("div",{style:{fontSize:52,fontWeight:800,color:sc.traffic_light==="green"?"#00ff88":sc.traffic_light==="yellow"?"#ffaa00":"#ff3366",fontFamily:"'IBM Plex Mono',monospace",lineHeight:1}},sc.total||0),
+            React.createElement("div",{style:{fontSize:15,fontWeight:700,color:"#e2e8f0",marginTop:4}},sc.grade+" — "+(sc.status_label||"")),
+            React.createElement("div",{style:{display:"flex",gap:8,marginTop:8,fontSize:11}},
+              React.createElement("span",{style:{color:"#ff3366"}},"\u25cf "+(mt.redJobCount||0)+" R"),
+              React.createElement("span",{style:{color:"#ffaa00"}},"\u25cf "+(mt.yellowJobCount||0)+" Y"),
+              React.createElement("span",{style:{color:"#00ff88"}},"\u25cf "+(mt.greenJobCount||0)+" G")
+            )
+          ),
+          // Key metrics grid
+          React.createElement("div",{style:{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10}},
+            [["Revenue Pace",fmtV(mt.annualPace),"#00d4ff"],["Backlog",fmtV(mt.totalBacklog),"#a855f7"],["GM%",fmtPct(mt.currentGmPct),mt.currentGmPct>=28?"#00ff88":mt.currentGmPct>=24?"#ffaa00":"#ff3366"],["Active Jobs",(mt.totalActiveJobs||0).toString(),"#e2e8f0"],["Net Position",fmtV(totalNetPos),totalNetPos>=0?"#00ff88":"#ff3366"],["Billed YTD",fmtV(mt.totalBilledToDate),"#00d4ff"]].map(function(item){
+              return React.createElement("div",{key:item[0],style:CARD},
+                React.createElement("div",{style:LBL},item[0]),
+                React.createElement("div",{style:{...NUM,fontSize:24,color:item[2]}},item[1])
+              );
+            })
+          )
+        )
+      );
+    })(),
+
     // ── SECTION 1B: MONTHLY BILLING VS COST SUMMARY ──
     bvcData&&bvcData.months&&bvcData.grand_totals?React.createElement(React.Fragment,null,
       React.createElement("div",{style:{display:"flex",alignItems:"center",gap:8,marginBottom:10}},
@@ -8583,6 +8618,117 @@ function CEODashboard({apiFetch,user}){
         })
       )
     ):null,
+
+    // ── COST BREAKDOWN BY TYPE (moved from Financials tab) ──
+    (function(){
+      var cb=fiData&&fiData.metrics?fiData.metrics.costBreakdown:null;
+      if(!cb)return null;
+      var fmtV=function(v){if(v==null)return"—";var a=Math.abs(v);return a>=1000000?"$"+(a/1000000).toFixed(1)+"M":a>=1000?"$"+Math.round(a/1000)+"K":"$"+Math.round(a)};
+      return React.createElement("div",{style:{marginBottom:24}},
+        React.createElement("div",{style:{fontSize:14,fontWeight:700,color:"#00d4ff",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:10}},"Cost Breakdown by Type"),
+        React.createElement("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(180px,1fr))",gap:10}},
+          ["equipment","material","labor","sub","overhead"].map(function(key){
+            var d=cb[key];if(!d)return null;
+            var label={equipment:"Equipment",material:"Material",labor:"Labor",sub:"Sub-Contract",overhead:"Overhead"}[key];
+            var pct=d.budget>0?Math.round(d.actual/d.budget*100):0;
+            var color=pct>100?"#ff3366":pct>=90?"#ffaa00":"#00ff88";
+            var shareOfTotal=d.pctOfTotal||0;
+            return React.createElement("div",{key:key,style:{padding:"12px 14px",borderRadius:8,background:"#1a1f2e",border:"1px solid #2a3040"}},
+              React.createElement("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}},
+                React.createElement("span",{style:{fontSize:12,fontWeight:700,color:"#e2e8f0"}},label),
+                React.createElement("span",{style:{fontSize:11,color:"#94a3b8"}},shareOfTotal+"% of total")
+              ),
+              React.createElement("div",{style:{fontSize:16,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:color,marginBottom:2}},fmtV(d.actual)),
+              React.createElement("div",{style:{display:"flex",justifyContent:"space-between",fontSize:11,color:"#71717a",marginBottom:4}},
+                React.createElement("span",null,"Budget: "+fmtV(d.budget)),
+                d.committed>0?React.createElement("span",null,"Committed: "+fmtV(d.committed)):null
+              ),
+              React.createElement("div",{style:{height:6,borderRadius:3,backgroundColor:"#2a3040",overflow:"hidden"}},
+                React.createElement("div",{style:{height:"100%",borderRadius:3,width:Math.min(pct,120)+"%",backgroundColor:color,transition:"width 0.3s"}})
+              ),
+              React.createElement("div",{style:{fontSize:10,color:color,fontWeight:600,marginTop:2}},d.budget>0?pct+"% of budget consumed":"No budget set")
+            );
+          })
+        )
+      );
+    })(),
+
+    // ── MARGIN BY TRADE (Build 4 — division-level margin breakdown) ──
+    (function(){
+      if(!divMarginData||!divMarginData.length)return null;
+      var fmtV=function(v){if(v==null)return"—";var a=Math.abs(v);return(v<0?"-":"")+(a>=1000000?"$"+(a/1000000).toFixed(1)+"M":a>=1000?"$"+Math.round(a/1000)+"K":"$"+Math.round(a))};
+      return React.createElement("div",{style:{marginBottom:24}},
+        React.createElement("div",{style:{fontSize:14,fontWeight:700,color:"#00d4ff",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:10}},"Margin by Trade"),
+        React.createElement("div",{style:{...CARD,padding:0,overflow:"hidden"}},
+          // Table header
+          React.createElement("div",{style:{display:"grid",gridTemplateColumns:"1fr 100px 100px 100px 80px",gap:0,padding:"10px 16px",borderBottom:"1px solid #2a3040",backgroundColor:"#0d1117"}},
+            React.createElement("span",{style:{fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase"}},"Division"),
+            React.createElement("span",{style:{fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",textAlign:"right"}},"Charge"),
+            React.createElement("span",{style:{fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",textAlign:"right"}},"Cost"),
+            React.createElement("span",{style:{fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",textAlign:"right"}},"Margin"),
+            React.createElement("span",{style:{fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",textAlign:"right"}},"GM%")
+          ),
+          // Data rows
+          divMarginData.map(function(d,i){
+            var gmColor=d.margin_pct>=28?"#00ff88":d.margin_pct>=24?"#ffaa00":"#ff3366";
+            return React.createElement("div",{key:d.division_id,style:{display:"grid",gridTemplateColumns:"1fr 100px 100px 100px 80px",gap:0,padding:"8px 16px",borderBottom:i<divMarginData.length-1?"1px solid #1e2535":"none",backgroundColor:i%2===0?"transparent":"#0d111708"}},
+              React.createElement("span",{style:{fontSize:13,fontWeight:600,color:"#e2e8f0"}},d.division),
+              React.createElement("span",{style:{fontSize:13,fontWeight:600,color:"#4ade80",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},fmtV(d.charge)),
+              React.createElement("span",{style:{fontSize:13,fontWeight:600,color:"#f59e0b",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},fmtV(d.cost)),
+              React.createElement("span",{style:{fontSize:13,fontWeight:600,color:d.margin>=0?"#00d4ff":"#ff3366",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},fmtV(d.margin)),
+              React.createElement("span",{style:{fontSize:13,fontWeight:700,color:gmColor,fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},d.margin_pct+"%")
+            );
+          })
+        )
+      );
+    })(),
+
+    // ── BACKLOG SUPPLEMENTAL SCHEDULE (moved from Financials tab) ──
+    (function(){
+      var bs=fiData?fiData.backlog_supplemental:null;
+      if(!bs)return null;
+      var fmtV=function(v){if(v==null)return"—";var a=Math.abs(v);return(v<0?"-":"")+(a>=1000000?"$"+(a/1000000).toFixed(1)+"M":a>=1000?"$"+Math.round(a/1000)+"K":"$"+Math.round(a))};
+      return React.createElement("div",{style:{marginBottom:24}},
+        React.createElement("div",{style:{fontSize:14,fontWeight:700,color:"#a855f7",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:10}},"Backlog Supplemental Schedule"),
+        React.createElement("div",{style:CARD},
+          React.createElement("div",{style:{display:"grid",gridTemplateColumns:"1fr 180px 140px",gap:8,padding:"8px 0",borderBottom:"1px solid #2a3040",marginBottom:4}},
+            React.createElement("span",{style:{fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase"}},"Category"),
+            React.createElement("span",{style:{fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",textAlign:"right"}},"Basis"),
+            React.createElement("span",{style:{fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",textAlign:"right"}},"Value")
+          ),
+          React.createElement("div",{style:{display:"grid",gridTemplateColumns:"1fr 180px 140px",gap:8,padding:"6px 0",borderBottom:"1px solid #1e2535"}},
+            React.createElement("span",{style:{fontSize:13,fontWeight:700,color:"#00ff88"}},"\u25cf Contracted Backlog"),
+            React.createElement("span",{style:{fontSize:12,color:"#94a3b8",textAlign:"right"}},"Contract \u2212 Billed"),
+            React.createElement("span",{style:{fontSize:14,fontWeight:700,color:"#00ff88",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},fmtV(bs.contracted_backlog))
+          ),
+          React.createElement("div",{style:{display:"grid",gridTemplateColumns:"1fr 180px 140px",gap:8,padding:"6px 0",borderBottom:"1px solid #1e2535"}},
+            React.createElement("span",{style:{fontSize:13,fontWeight:700,color:"#a855f7"}},"\u25cf Stone Pipeline"),
+            React.createElement("span",{style:{fontSize:12,color:"#94a3b8",textAlign:"right"}},(bs.stone_pipeline?bs.stone_pipeline.unreleased_lots:0)+" unreleased lots"),
+            React.createElement("span",{style:{fontSize:14,fontWeight:700,color:"#a855f7",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},fmtV(bs.stone_pipeline?bs.stone_pipeline.value:0))
+          ),
+          React.createElement("div",{style:{display:"grid",gridTemplateColumns:"1fr 180px 140px",gap:8,padding:"6px 0",borderBottom:"1px solid #1e2535"}},
+            React.createElement("span",{style:{fontSize:13,fontWeight:700,color:"#ffaa00"}},"\u25cf Repair / Maintenance"),
+            React.createElement("span",{style:{fontSize:12,color:"#94a3b8",textAlign:"right"}},"TTM \u00d7 65% \u00d7 4mo"),
+            React.createElement("span",{style:{fontSize:14,fontWeight:700,color:"#ffaa00",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},fmtV(bs.repair_maintenance?bs.repair_maintenance.soft_backlog:0))
+          ),
+          React.createElement("div",{style:{display:"grid",gridTemplateColumns:"1fr 180px 140px",gap:8,padding:"10px 0",borderTop:"2px solid #2a3040",marginTop:4}},
+            React.createElement("span",{style:{fontSize:14,fontWeight:800,color:"#e2e8f0"}},"Adjusted Total Backlog"),
+            React.createElement("span",{style:{fontSize:12,color:"#94a3b8",textAlign:"right"}},(bs.contracted_months||0)+"mo \u2192 "+(bs.adjusted_months||0)+"mo"),
+            React.createElement("span",{style:{fontSize:16,fontWeight:800,color:"#e2e8f0",fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}},fmtV(bs.adjusted_total))
+          ),
+          bs.stone_pipeline&&bs.stone_pipeline.by_builder?React.createElement("div",{style:{marginTop:8,padding:"8px 0",borderTop:"1px solid #2a3040"}},
+            React.createElement("div",{style:{fontSize:11,fontWeight:700,color:"#5a6a7a",marginBottom:6}},"Pipeline by Builder"),
+            Object.keys(bs.stone_pipeline.by_builder).sort().map(function(bld){
+              var bd=bs.stone_pipeline.by_builder[bld];
+              return React.createElement("div",{key:bld,style:{display:"flex",justifyContent:"space-between",padding:"3px 0",fontSize:12}},
+                React.createElement("span",{style:{color:"#94a3b8"}},bld+" ("+bd.unreleased+" lots)"),
+                React.createElement("span",{style:{color:"#a855f7",fontFamily:"'IBM Plex Mono',monospace"}},fmtV(bd.pipeline))
+              );
+            })
+          ):null
+        )
+      );
+    })(),
 
     // ── SECTION 2: BID PIPELINE ──
     React.createElement("div",{style:{fontSize:14,fontWeight:700,color:"#ffaa00",textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:10}},"Bid Pipeline"),
