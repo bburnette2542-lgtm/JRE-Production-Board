@@ -319,6 +319,43 @@ Rules:
       } catch (_) {}
     }
 
+    // Resolve AI-extracted job reference to actual JRE job number
+    // AI may extract vendor's internal account # (e.g. "10006114304 Brusters Bell Creek") instead of JRE job # (e.g. "626-030")
+    let resolvedJobNumber = invoiceData.job_reference || null;
+    let resolvedJobName = null;
+    if (resolvedJobNumber) {
+      const jreJobPattern = /^\d{3}-\d{3}/; // JRE format: 626-030, 421-019, etc.
+      const numPart = resolvedJobNumber.replace(/\s+.*/, '').trim();
+      if (!jreJobPattern.test(numPart)) {
+        // Not a JRE job number — try to match by project name
+        const namePart = resolvedJobNumber.replace(/^\d+\s*/, '').trim().toLowerCase(); // strip leading numbers
+        if (namePart.length >= 3) {
+          const activeJobs = db.prepare("SELECT job_number, name FROM jobs WHERE status IN ('active','pending')").all();
+          let bestJob = null, bestScore = 0;
+          const nameWords = namePart.split(/\s+/).filter(w => w.length > 2);
+          for (const j of activeJobs) {
+            const jName = (j.name || '').toLowerCase();
+            // Exact substring match
+            if (jName.includes(namePart) || namePart.includes(jName)) {
+              bestJob = j; bestScore = 100; break;
+            }
+            // Word overlap
+            const jWords = jName.split(/\s+/).filter(w => w.length > 2);
+            const shared = nameWords.filter(w => jWords.some(jw => jw.includes(w) || w.includes(jw))).length;
+            const overlap = nameWords.length > 0 ? (shared / nameWords.length) * 100 : 0;
+            if (overlap > bestScore && shared >= 2) { bestJob = j; bestScore = overlap; }
+          }
+          if (bestJob && bestScore >= 60) {
+            console.log('[EMAIL-INTEL] Job name resolved:', resolvedJobNumber, '→', bestJob.job_number, bestJob.name, '(score:', bestScore + ')');
+            resolvedJobNumber = bestJob.job_number;
+            resolvedJobName = bestJob.name;
+          } else {
+            console.warn('[EMAIL-INTEL] Could not resolve job name:', resolvedJobNumber, '— no matching JRE job found');
+          }
+        }
+      }
+    }
+
     const result = stmts.insertVendorInvoice.run({
       vendor_name: invoiceData.vendor_name || 'Unknown',
       vendor_code,
@@ -327,8 +364,8 @@ Rules:
       amount: invoiceData.amount || 0,
       due_date: invoiceData.due_date || null,
       memo: invoiceData.memo ? invoiceData.memo.substring(0, 100) : null,
-      job_number: invoiceData.job_reference || null,
-      job_name: null, po_id: null,
+      job_number: resolvedJobNumber,
+      job_name: resolvedJobName, po_id: null,
       po_reference: invoiceData.po_reference || null,
       status: 'pending', match_confidence: null, match_details: null,
       file_name: invoiceData.filename || null,
@@ -428,11 +465,11 @@ Rules:
       }
     }
 
-    // BULLETPROOF: Always restore AI-extracted job/PO — auto-match must not overwrite what the AI read from the invoice
-    if (invoiceData.job_reference || invoiceData.po_reference) {
-      db.prepare("UPDATE vendor_invoices SET job_number=COALESCE(?,job_number), po_reference=COALESCE(?,po_reference), updated_at=datetime('now') WHERE id=?")
-        .run(invoiceData.job_reference || null, invoiceData.po_reference || null, invoiceId);
-      console.log('[EMAIL-INTEL] Restored AI extraction — job:', invoiceData.job_reference, '| PO:', invoiceData.po_reference);
+    // BULLETPROOF: Always restore resolved job/PO — auto-match must not overwrite
+    if (resolvedJobNumber || invoiceData.po_reference) {
+      db.prepare("UPDATE vendor_invoices SET job_number=COALESCE(?,job_number), job_name=COALESCE(?,job_name), po_reference=COALESCE(?,po_reference), updated_at=datetime('now') WHERE id=?")
+        .run(resolvedJobNumber || null, resolvedJobName || null, invoiceData.po_reference || null, invoiceId);
+      console.log('[EMAIL-INTEL] Restored — job:', resolvedJobNumber, resolvedJobName || '', '| PO:', invoiceData.po_reference);
     }
 
     return invoiceId;
