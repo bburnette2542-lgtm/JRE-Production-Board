@@ -186,15 +186,30 @@ The following PDF attachments are included. Analyze EACH one to determine if it 
       type: 'text',
       text: `For each attachment above, determine: is this a vendor INVOICE?
 
-This is a CONSTRUCTION SUBCONTRACTOR accounting inbox. Invoices from our suppliers (Sky Building Supply, White Cap, ABC Supply, etc.) typically have these fields — extract ALL of them:
+This is a CONSTRUCTION SUBCONTRACTOR accounting inbox for James River Exteriors (JRE). Invoices from suppliers (Sky Building Supply, White Cap, ABC Supply, etc.) typically have these fields — extract ALL of them:
+
+CRITICAL CONTEXT — JRE JOB NUMBERING:
+JRE job numbers follow the format XXX-XXX (e.g., 326-001, 421-019, 626-030).
+Structure: [Scope digit][Year 2 digits]-[Sequential 3 digits]
+- First digit = division/scope: 1=Residential, 2=Commercial Repairs, 3=Siding, 4=EIFS/Stucco, 5=Stone/Masonry, 6=Unit Masonry, 7=Waterproofing/Joint Sealants
+- Digits 2-3 = year (25=2025, 26=2026)
+- Digits 4-6 = sequential job number
+
+IMPORTANT: Vendors often print the JRE job number WITHOUT the dash. For example:
+- "125011" on a vendor invoice = JRE job "125-011"
+- "626030" = JRE job "626-030"
+- "Customer PO: 325013" = JRE job "325-013"
+If you see a 6-digit number in the Customer PO, PO Number, Order #, or Job # field, it is VERY LIKELY a JRE job number. Extract it WITH the dash inserted (XXX-XXX format).
+
+Also check "Ship To" address for project names (e.g., "BRUSTERS BELL CREEK", "RIVER MILL", "MOUNT HERMON") — these are job names.
 
 REQUIRED FIELDS TO EXTRACT:
 1. VENDOR NAME — the company sending the invoice (top of document, letterhead)
 2. INVOICE NUMBER — labeled "Invoice #", "Invoice Number", "Inv #", etc.
 3. INVOICE DATE — labeled "Invoice Date", "Date", etc.
 4. TOTAL AMOUNT — labeled "Total", "Amount Due", "Invoice Total", "Balance Due" — use the FINAL total, not subtotals
-5. CUSTOMER PO NUMBER — This is CRITICAL. Look for fields labeled "Customer PO", "PO Number", "PO#", "Purchase Order", "P.O.", "Order #", "Your Order". These are typically formatted like "125011" or "PO-00120". Extract the EXACT value shown.
-6. JOB NUMBER/NAME — Look for "Job", "Job #", "Job Number", "Job Name", "Project", "Ship To" address/project name, "Account Job No.", "Acct Job No.". JRE job numbers look like "421-019", "626-030", "525-123". The job name might be something like "The New Community School", "Brusters Bell Creek", "River Mill". Extract BOTH number and name if visible.
+5. CUSTOMER PO NUMBER — Look for "Customer PO", "PO Number", "PO#", "Purchase Order", "P.O.", "Order #", "Your Order". If it's a 6-digit number, it's likely a JRE job number — still extract it as-is into po_reference.
+6. JOB NUMBER/NAME — Look for "Job", "Job #", "Job Number", "Job Name", "Project", "Ship To" project name, "Account Job No.", "Acct Job No.", "Customer Job No.". If you find a 6-digit number, INSERT THE DASH to make it XXX-XXX format. Also extract the project name. Format: "325-013 Brusters Bell Creek" (number + name).
 7. DUE DATE — "Due Date", "Payment Due", "Terms" (e.g., "NET 30" means 30 days from invoice date)
 
 NOT invoices: payment confirmations, statements, credit memos, quotes, proposals, purchase orders, delivery tickets, packing slips, W-9s, certificates of insurance, lien waivers, spam.
