@@ -471,6 +471,26 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
     }
   });
 
+  // ── POST /api/invoices/:id/reverse — Reverse a pushed invoice back to pending ──
+  router.post('/api/invoices/:id/reverse', requireAuth, requireOffice, (req, res) => {
+    const invoice = stmts.getVendorInvoiceById.get(req.params.id);
+    if (!invoice) return res.status(404).json({ error: 'Invoice not found' });
+    if (invoice.status !== 'pushed') return res.status(400).json({ error: 'Only pushed invoices can be reversed' });
+
+    const reverseNote = 'Reversed from pushed (was AP Bill: ' + (invoice.ap_bill_id || 'N/A') +
+      ', PO: ' + (invoice.po_reference || 'N/A') + ') at ' + new Date().toISOString() +
+      '. Void the AP bill and PO manually in Plexxis.';
+
+    db.prepare(`UPDATE vendor_invoices SET
+      status='pending', ap_bill_id=NULL, ap_bill_detail_id=NULL,
+      approved_by=NULL, approved_at=NULL,
+      notes=?, updated_at=datetime('now') WHERE id=?`
+    ).run(reverseNote, invoice.id);
+
+    console.log('[AP-INVOICE] Reversed invoice', invoice.id, '— was AP Bill:', invoice.ap_bill_id, 'PO:', invoice.po_reference);
+    res.json({ success: true, invoice: stmts.getVendorInvoiceById.get(invoice.id), note: 'Invoice reset to pending. Void AP Bill ' + invoice.ap_bill_id + ' and PO in Plexxis manually.' });
+  });
+
   // ── POST /api/invoices/:id/update-job — Manually set job number ──
   router.post('/api/invoices/:id/update-job', requireAuth, requireOffice, (req, res) => {
     const invoice = stmts.getVendorInvoiceById.get(req.params.id);
