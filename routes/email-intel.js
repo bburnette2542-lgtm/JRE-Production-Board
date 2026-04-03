@@ -404,14 +404,21 @@ Rules:
 
         if (topMatches.length > 0 && topMatches[0].confidence >= 60) {
           const best = topMatches[0];
+          // Preserve AI-extracted job/PO if PO match is only vendor+amount based (no PO ref or job match)
+          const aiJob = invoice.job_number;  // from AI extraction
+          const aiPO = invoice.po_reference; // from AI extraction
+          const useMatchJob = best.confidence >= 90 || !aiJob; // only override AI job if high-confidence match
+          const useMatchPO = best.confidence >= 90 || !aiPO;
           stmts.updateVendorInvoiceMatch.run({
             id: invoiceId, vendor_code,
-            po_id: best.po_id, po_reference: best.po_reference,
-            job_number: best.job_number, job_name: best.job_name,
+            po_id: best.po_id,
+            po_reference: useMatchPO ? best.po_reference : aiPO,
+            job_number: useMatchJob ? best.job_number : aiJob,
+            job_name: useMatchJob ? best.job_name : invoice.job_name,
             match_confidence: best.confidence,
             match_details: JSON.stringify(topMatches)
           });
-          console.log('[EMAIL-INTEL] Auto-matched invoice', invoiceId, 'to PO', best.po_reference, 'at', best.confidence + '%');
+          console.log('[EMAIL-INTEL] Auto-matched invoice', invoiceId, 'to PO', best.po_reference, 'at', best.confidence + '% (AI job:', aiJob, '| AI PO:', aiPO, '| used match:', useMatchJob, ')');
         } else if (topMatches.length > 0) {
           db.prepare("UPDATE vendor_invoices SET vendor_code=?, match_details=?, updated_at=datetime('now') WHERE id=?")
             .run(vendor_code, JSON.stringify(topMatches), invoiceId);
