@@ -3219,6 +3219,13 @@ function BillingView({apiFetch,user}){
                 {/* View PDF */}
                 {inv.file_name&&<div style={{marginTop:12}}><button onClick={function(){var w=window.open("","_blank");if(!w){alert("Popup blocked — allow popups for this site");return}w.document.write("<html><body style='margin:0;background:#111;color:#fff;display:flex;align-items:center;justify-content:center;height:100vh'>Loading PDF...</body></html>");fetch("/api/invoices/"+inv.id+"/pdf",{headers:{Authorization:"Bearer "+token}}).then(function(r){if(!r.ok)throw new Error("Failed");return r.blob()}).then(function(b){var url=URL.createObjectURL(b);w.location.href=url}).catch(function(e){w.close();alert("Could not load PDF: "+e.message)})}} style={{display:"inline-flex",alignItems:"center",gap:4,padding:"6px 14px",borderRadius:5,border:"1px solid #5b21b6",background:"#1e1b4b",color:"#bf5af2",fontSize:12,fontWeight:600,cursor:"pointer"}}>{"\uD83D\uDCC4"} View PDF{inv.file_name?" — "+inv.file_name:""}</button></div>}
 
+                {/* Editable Job # */}
+                {inv.status!=="pushed"&&<div style={{marginTop:10,display:"flex",alignItems:"center",gap:8}}>
+                  <label style={{fontSize:12,color:"#94a3b8",fontWeight:600}}>Job #:</label>
+                  <input id={"inv-job-"+inv.id} defaultValue={inv.job_number||""} placeholder="e.g. 325-013" style={{padding:"4px 8px",fontSize:12,borderRadius:4,border:"1px solid #3d4555",background:"#0f1420",color:"#e2e8f0",width:180}}/>
+                  <button onClick={function(){var val=document.getElementById("inv-job-"+inv.id).value.trim();if(!val)return;apiFetch("/api/invoices/"+inv.id+"/update-job",{method:"POST",body:JSON.stringify({job_number:val})}).then(function(){loadInvoices()}).catch(function(e){alert(e.message)})}} style={{padding:"4px 10px",fontSize:11,borderRadius:4,border:"1px solid #2a3040",background:"#1a1f2e",color:"#00d4ff",cursor:"pointer"}}>Save</button>
+                </div>}
+
                 {/* Actions */}
                 {inv.status!=="pushed"&&inv.status!=="rejected"&&<div style={{display:"flex",gap:8,marginTop:12}}>
                   <button onClick={function(){rematchInvoice(inv.id)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #2a3040",background:"#1a1f2e",color:"#00d4ff",fontSize:12,fontWeight:600,cursor:"pointer"}}>Re-match</button>

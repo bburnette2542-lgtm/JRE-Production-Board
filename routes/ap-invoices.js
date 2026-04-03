@@ -471,6 +471,17 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
     }
   });
 
+  // ── POST /api/invoices/:id/update-job — Manually set job number ──
+  router.post('/api/invoices/:id/update-job', requireAuth, requireOffice, (req, res) => {
+    const invoice = stmts.getVendorInvoiceById.get(req.params.id);
+    if (!invoice) return res.status(404).json({ error: 'Invoice not found' });
+    if (invoice.status === 'pushed') return res.status(400).json({ error: 'Cannot edit pushed invoice' });
+    const { job_number } = req.body;
+    if (!job_number) return res.status(400).json({ error: 'Job number required' });
+    db.prepare("UPDATE vendor_invoices SET job_number=?, updated_at=datetime('now') WHERE id=?").run(job_number.trim(), invoice.id);
+    res.json(stmts.getVendorInvoiceById.get(invoice.id));
+  });
+
   // ── POST /api/invoices/:id/reject — Reject invoice ──
   router.post('/api/invoices/:id/reject', requireAuth, requireOffice, (req, res) => {
     const invoice = stmts.getVendorInvoiceById.get(req.params.id);
