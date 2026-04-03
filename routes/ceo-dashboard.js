@@ -151,9 +151,9 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
         // ── Margin Trend: use GL balance data for real monthly margins (2026+) ──
         if (glBalanceRows.length > 0) {
           // Group GL rows by period to get real monthly P&L
-          // Exclude account 4001 (Over/Under Billings) from ALL periods.
-          // 4001 is Brian's month-end WIP adjustment — stale intra-month.
-          // Revenue = 4000 (Contract Revenue) + 4005 (Interest Income) only.
+          // Exclude account 4001 (Over/Under Billings) from current partial month only.
+          // 4001 is Brian's month-end WIP adjustment — stale intra-month but valid for completed months.
+          // Revenue = 4000 + 4005 + 4001 (completed months only).
           const byPeriod = {};
           for (const r of glBalanceRows) {
             const period = parseInt(r.fiscal_period);
@@ -163,12 +163,15 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
             const atype = (r.account_type || '').toLowerCase();
             const acct = (r.account_number || '').toString();
             if (atype === 'income') {
-              // Track 4001 Over/Under Billings separately — frontend toggles it
+              // 4001 Over/Under Billings: include for completed months, exclude for current
               if (acct === '4001') {
                 var amt4001 = Math.abs(amt);
                 ytd4001 += amt4001;
-                // Completed months' 4001 is valid (Brian adjusted it at month-end)
-                if (period < currentMonth) completed4001 += amt4001;
+                if (period < currentMonth) {
+                  completed4001 += amt4001;
+                  // Include in period revenue so per-month margin matches P&L
+                  byPeriod[period].revenue += amt4001;
+                }
                 continue;
               }
               byPeriod[period].revenue += Math.abs(amt);
@@ -332,9 +335,9 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
           cash_on_hand: Math.round(bsActual.cash || 0),
           gl_ar_balance: Math.round(bsActual.ar || 0),
           gl_ap_balance: Math.round(bsActual.ap || 0),
-          // P&L Actual (completed months, 4001 included — Brian adjusted at month-end)
+          // P&L Actual (completed months, 4001 now included in per-month billable)
           pl_actual: (function(){
-            var rev=marginTrend.reduce(function(s,m){return s+m.billable},0)+completed4001;
+            var rev=marginTrend.reduce(function(s,m){return s+m.billable},0);
             var cost=marginTrend.reduce(function(s,m){return s+m.cost},0);
             var gp=rev-cost;
             var monthNames=['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
