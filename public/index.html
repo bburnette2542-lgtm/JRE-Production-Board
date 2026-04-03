@@ -8507,7 +8507,8 @@ function BillingsVsCost({apiFetch}){
             React.createElement("option",{value:"stable"},"\u2192 Stable"),
             React.createElement("option",{value:"none"},"\u2014 No Data")
           )
-        )
+        ),
+        React.createElement("button",{onClick:function(){var token=localStorage.jre_token;var qs="?months="+monthCount+(committed?"&committed=true":"")+(inclCurrent?"&current=true":"")+(trendFilter?"&trend="+trendFilter:"");fetch("/api/ceo/billings-vs-cost/pdf"+qs,{headers:{"Authorization":"Bearer "+token}}).then(function(resp){if(!resp.ok){alert("PDF export failed");return}return resp.blob()}).then(function(blob){if(!blob)return;var url=URL.createObjectURL(blob);var a=document.createElement("a");a.href=url;a.download="Billings-vs-Cost-"+new Date().toISOString().split("T")[0]+".pdf";a.click();URL.revokeObjectURL(url)}).catch(function(e){alert(e.message)})},style:{padding:"4px 10px",borderRadius:4,border:"1px solid #3d4555",background:"#2a3040",color:"#94a3b8",fontSize:11,fontWeight:600,cursor:"pointer"}},"Export PDF")
       )
     ),
     // Scrollable table
