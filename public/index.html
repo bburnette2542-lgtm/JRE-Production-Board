@@ -3236,7 +3236,10 @@ function BillingView({apiFetch,user}){
                   <button onClick={function(){deleteInvoice(inv.id)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #7f1d1d",background:"transparent",color:"#ef4444",fontSize:12,fontWeight:600,cursor:"pointer"}}>Delete</button>
                 </div>}
                 {inv.status==="rejected"&&<div style={{display:"flex",gap:8,marginTop:12}}><button onClick={function(){deleteInvoice(inv.id)}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #7f1d1d",background:"transparent",color:"#ef4444",fontSize:12,fontWeight:600,cursor:"pointer"}}>Delete</button></div>}
-                {inv.status==="pushed"&&<div style={{marginTop:12,padding:8,borderRadius:6,backgroundColor:"#1e1b4b",border:"1px solid #5b21b6",fontSize:12,color:"#bf5af2"}}>Pushed to Plexxis — AP Bill ID: {inv.ap_bill_id}{inv.ap_bill_detail_id?" (Detail: "+inv.ap_bill_detail_id+")":""}</div>}
+                {inv.status==="pushed"&&<div style={{marginTop:12}}>
+                  <div style={{padding:8,borderRadius:6,backgroundColor:"#1e1b4b",border:"1px solid #5b21b6",fontSize:12,color:"#bf5af2",marginBottom:8}}>Pushed to Plexxis — AP Bill ID: {inv.ap_bill_id}{inv.ap_bill_detail_id?" (Detail: "+inv.ap_bill_detail_id+")":""}{inv.po_reference?" | PO: "+inv.po_reference:""}</div>
+                  <button onClick={function(){if(!confirm("Reverse this invoice back to pending?\n\nThis resets it in the portal. You will need to VOID AP Bill "+inv.ap_bill_id+" and PO "+(inv.po_reference||"N/A")+" manually in Plexxis."))return;apiFetch("/api/invoices/"+inv.id+"/reverse",{method:"POST",body:JSON.stringify({})}).then(function(r){if(r.success){alert("Invoice reversed to pending.\n\nRemember to void in Plexxis:\n• AP Bill: "+inv.ap_bill_id+"\n• PO: "+(inv.po_reference||"N/A"))}else{alert("Error: "+(r.error||"Unknown"))}loadInvoices();loadInvCounts();setInvExpanded(null)}).catch(function(e){alert(e.message)})}} style={{padding:"6px 14px",borderRadius:5,border:"1px solid #7f1d1d",background:"#450a0a",color:"#ef4444",fontSize:12,fontWeight:600,cursor:"pointer"}}>Reverse (Reset to Pending)</button>
+                </div>}
                 {inv.notes&&<div style={{marginTop:8,fontSize:12,color:"#94a3b8",fontStyle:"italic"}}>{inv.notes}</div>}
               </div>}
             </div>;
