@@ -22,6 +22,15 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
     } catch (e) { res.status(500).json({ error: safeError(e) }); }
   });
 
+  // GET /api/temp-po/stale — All open POs on completed/closed jobs (must be before :jobId)
+  router.get('/api/temp-po/stale', requireAuth, (req, res) => {
+    try {
+      const stale = stmts.getStalePOs.all();
+      const totalValue = stale.reduce(function(s, p) { return s + (p.total || 0); }, 0);
+      res.json({ pos: stale, count: stale.length, total_value: totalValue });
+    } catch (e) { res.status(500).json({ error: safeError(e) }); }
+  });
+
   // GET /api/temp-po/:jobId — Get ALL temp POs for a job (with items)
   router.get('/api/temp-po/:jobId', requireAuth, (req, res) => {
     try {
@@ -450,6 +459,167 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
         totals.total += cost;
       }
       res.json({ summary, totals, line_count: summary.reduce((s, r) => s + r.line_count, 0) });
+    } catch (e) { res.status(500).json({ error: safeError(e) }); }
+  });
+
+  // ═══════════════════════════════════════════════════════════
+  // PO ITEM EDITING (ADJUST) — only draft/pending_submittal
+  // ═══════════════════════════════════════════════════════════
+
+  // PATCH /api/temp-po/:jobId/:poId — Update PO header (vendor_name)
+  router.patch('/api/temp-po/:jobId/:poId', requireAuth, (req, res) => {
+    try {
+      const po = stmts.getTempPOById.get(parseInt(req.params.poId));
+      if (!po) return res.status(404).json({ error: 'PO not found' });
+      if (!['draft', 'pending_submittal'].includes(po.status)) {
+        return res.status(400).json({ error: 'Cannot edit PO in ' + po.status + ' status' });
+      }
+      const { vendor_name } = req.body;
+      if (vendor_name !== undefined) stmts.updateTempPOVendor.run(vendor_name, po.id);
+      const updated = stmts.getTempPOById.get(po.id);
+      updated.items = stmts.getTempPOItems.all(updated.id);
+      res.json(updated);
+    } catch (e) { res.status(500).json({ error: safeError(e) }); }
+  });
+
+  // PATCH /api/temp-po/:jobId/:poId/items/:itemId — Edit a PO item
+  router.patch('/api/temp-po/:jobId/:poId/items/:itemId', requireAuth, (req, res) => {
+    try {
+      const poId = parseInt(req.params.poId);
+      const itemId = parseInt(req.params.itemId);
+      const po = stmts.getTempPOById.get(poId);
+      if (!po) return res.status(404).json({ error: 'PO not found' });
+      if (!['draft', 'pending_submittal'].includes(po.status)) {
+        return res.status(400).json({ error: 'Cannot edit PO in ' + po.status + ' status' });
+      }
+      // Get existing item to merge with updates
+      const existing = stmts.getTempPOItems.all(poId).find(function(i) { return i.id === itemId; });
+      if (!existing) return res.status(404).json({ error: 'Item not found' });
+      const b = req.body;
+      const qty = b.qty !== undefined ? Number(b.qty) : existing.qty;
+      const unitCost = b.unit_cost !== undefined ? Number(b.unit_cost) : existing.unit_cost;
+      stmts.updateTempPOItem.run({
+        id: itemId,
+        temp_po_id: poId,
+        description: b.description !== undefined ? b.description : existing.description,
+        qty: qty,
+        unit: b.unit !== undefined ? b.unit : existing.unit,
+        unit_cost: unitCost,
+        extended_cost: (qty || 0) * (unitCost || 0),
+        vendor: b.vendor !== undefined ? b.vendor : existing.vendor,
+        pm_notes: b.pm_notes !== undefined ? b.pm_notes : existing.pm_notes,
+      });
+      // Recalculate PO total
+      const allItems = stmts.getTempPOItems.all(poId);
+      const newTotal = allItems.reduce(function(sum, it) { return sum + ((it.qty || 0) * (it.unit_cost || 0)); }, 0);
+      stmts.updateTempPOTotal.run(newTotal, poId);
+      const updated = stmts.getTempPOById.get(poId);
+      updated.items = allItems;
+      res.json(updated);
+    } catch (e) { res.status(500).json({ error: safeError(e) }); }
+  });
+
+  // POST /api/temp-po/:jobId/:poId/items — Add new item to existing PO
+  router.post('/api/temp-po/:jobId/:poId/items', requireAuth, (req, res) => {
+    try {
+      const poId = parseInt(req.params.poId);
+      const po = stmts.getTempPOById.get(poId);
+      if (!po) return res.status(404).json({ error: 'PO not found' });
+      if (!['draft', 'pending_submittal'].includes(po.status)) {
+        return res.status(400).json({ error: 'Cannot edit PO in ' + po.status + ' status' });
+      }
+      const item = req.body;
+      const qty = Number(item.qty) || 0;
+      const unitCost = Number(item.unit_cost) || 0;
+      stmts.insertTempPOItem.run({
+        temp_po_id: poId,
+        worksheet_item_id: item.worksheet_item_id || null,
+        description: item.description || '',
+        resolved_product: item.resolved_product || null,
+        resolved_manufacturer: item.resolved_manufacturer || null,
+        qty: qty,
+        unit: item.unit || null,
+        unit_cost: unitCost,
+        extended_cost: qty * unitCost,
+        cost_code: item.cost_code || null,
+        product_spec_id: item.product_spec_id || null,
+        pm_notes: item.pm_notes || null,
+        vendor: item.vendor || null,
+      });
+      // Recalculate PO total
+      const allItems = stmts.getTempPOItems.all(poId);
+      const newTotal = allItems.reduce(function(sum, it) { return sum + ((it.qty || 0) * (it.unit_cost || 0)); }, 0);
+      stmts.updateTempPOTotal.run(newTotal, poId);
+      const updated = stmts.getTempPOById.get(poId);
+      updated.items = allItems;
+      res.json(updated);
+    } catch (e) { res.status(500).json({ error: safeError(e) }); }
+  });
+
+  // DELETE /api/temp-po/:jobId/:poId/items/:itemId — Remove item from PO
+  router.delete('/api/temp-po/:jobId/:poId/items/:itemId', requireAuth, (req, res) => {
+    try {
+      const poId = parseInt(req.params.poId);
+      const itemId = parseInt(req.params.itemId);
+      const po = stmts.getTempPOById.get(poId);
+      if (!po) return res.status(404).json({ error: 'PO not found' });
+      if (!['draft', 'pending_submittal'].includes(po.status)) {
+        return res.status(400).json({ error: 'Cannot edit PO in ' + po.status + ' status' });
+      }
+      stmts.deleteTempPOItem.run(itemId, poId);
+      // Recalculate PO total
+      const allItems = stmts.getTempPOItems.all(poId);
+      const newTotal = allItems.reduce(function(sum, it) { return sum + ((it.qty || 0) * (it.unit_cost || 0)); }, 0);
+      stmts.updateTempPOTotal.run(newTotal, poId);
+      const updated = stmts.getTempPOById.get(poId);
+      updated.items = allItems;
+      res.json(updated);
+    } catch (e) { res.status(500).json({ error: safeError(e) }); }
+  });
+
+  // PATCH /api/temp-po/:jobId/:poId/close — Close a stale PO
+  router.patch('/api/temp-po/:jobId/:poId/close', requireAuth, async (req, res) => {
+    try {
+      const po = stmts.getTempPOById.get(parseInt(req.params.poId));
+      if (!po) return res.status(404).json({ error: 'PO not found' });
+      if (po.status === 'closed') return res.json({ message: 'Already closed', po: po });
+
+      // If pushed to Plexxis, lock then close in Plexxis
+      if (po.pushed_to_plexxis && po.plexxis_po_id) {
+        const plexxis = getPlexxis();
+        if (plexxis) {
+          try {
+            const lockResp = await plexxis.poChangeStatus({ po_id: po.plexxis_po_id, action: 'LOCK' });
+            if (!lockResp || lockResp.success === false) {
+              console.warn('[StalePO] Lock may have failed:', JSON.stringify(lockResp));
+            }
+            const closeResp = await plexxis.poChangeStatus({ po_id: po.plexxis_po_id, action: 'CLOSE' });
+            if (!closeResp || closeResp.success === false) {
+              console.warn('[StalePO] Close may have failed:', JSON.stringify(closeResp));
+            }
+          } catch (err) {
+            console.error('[StalePO] Plexxis close failed (non-fatal):', err.message);
+          }
+        }
+      }
+
+      stmts.closeTempPO.run(po.id);
+      const updated = stmts.getTempPOById.get(po.id);
+      res.json({ message: 'PO closed', po: updated });
+    } catch (e) { res.status(500).json({ error: safeError(e) }); }
+  });
+
+  // DELETE /api/temp-po/:jobId/:poId — Delete an entire draft PO
+  router.delete('/api/temp-po/:jobId/:poId', requireAuth, (req, res) => {
+    try {
+      const po = stmts.getTempPOById.get(parseInt(req.params.poId));
+      if (!po) return res.status(404).json({ error: 'PO not found' });
+      if (!['draft', 'pending_submittal'].includes(po.status)) {
+        return res.status(400).json({ error: 'Cannot delete PO in ' + po.status + ' status' });
+      }
+      stmts.deleteTempPOItems.run(po.id);
+      stmts.deleteTempPO.run(po.id);
+      res.json({ message: 'PO deleted' });
     } catch (e) { res.status(500).json({ error: safeError(e) }); }
   });
 

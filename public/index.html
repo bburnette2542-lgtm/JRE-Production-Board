@@ -549,7 +549,7 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
   const TABS=[
     {id:"overview",label:"Overview"},
     {id:"setup",label:"Setup"},
-    ...(user&&user.role==='admin'?[{id:"financials",label:"Financials"}]:[]),
+    {id:"financials",label:"Financials"},
     ...(job.job_track!=='B'?[{id:"materials",label:"Materials"}]:[]),
     {id:"changeorders",label:"Change Orders"},
     {id:"logistics",label:"Logistics"},
@@ -4416,7 +4416,7 @@ function SOVConfigPanel({job,apiFetch,d,fmtCur,contractValue}){
 // ═══════════════════════════════════════════
 // FINANCIALS TAB — Contract value, worksheet budget, billing data
 // ═══════════════════════════════════════════
-function FinancialsTab({job,apiFetch,fmtD,d}){
+function FinancialsTab({job,apiFetch,fmtD,d,user}){
   const[wsData,setWsData]=useState(null);
   const[intake,setIntake]=useState(null);
   const[plexxisFin,setPlexxisFin]=useState(null);
@@ -4428,19 +4428,31 @@ function FinancialsTab({job,apiFetch,fmtD,d}){
   const[sovLoading,setSovLoading]=useState(false);
   const[sovEditing,setSovEditing]=useState(null); // index of line being edited
   const[sovLocalEdits,setSovLocalEdits]=useState({}); // {index: {field:value}}
+  // PO state
+  const[pos,setPos]=useState(null);
+  const[expandedPO,setExpandedPO]=useState(null);
+  const[editingItem,setEditingItem]=useState(null); // {poId, itemId, field, value}
+  const[addingItemTo,setAddingItemTo]=useState(null); // poId to add item to
+  const[newItem,setNewItem]=useState({description:'',qty:'',unit:'EA',unit_cost:'',cost_code:''});
+  const[creatingPO,setCreatingPO]=useState(false);
+  const[newPO,setNewPO]=useState({vendor_name:'',items:[{description:'',qty:'',unit:'EA',unit_cost:''}]});
+  const canEditPO=user&&(user.role==='admin'||user.role==='pm');
 
+  const loadPOs=()=>{apiFetch('/api/temp-po/'+job.id).then(function(data){setPos(Array.isArray(data)?data:data?[data]:null)}).catch(function(){setPos(null)})};
   useEffect(()=>{
     Promise.all([
       apiFetch('/api/worksheet/'+job.id+'/summary').catch(()=>null),
       apiFetch('/api/genesis/'+job.id+'/intake').catch(()=>null),
+      apiFetch('/api/temp-po/'+job.id).catch(()=>null),
       // Always load SOV data from Plexxis if job has a number
       ...(job.job_number?[
         apiFetch('/api/plexxis/progress-billing-details/'+job.job_number).catch(()=>[]),
         apiFetch('/api/plexxis/job-contracts/'+job.job_number).catch(()=>[]),
         apiFetch('/api/plexxis/job-financials/'+job.job_number).catch(()=>null),
       ]:[]),
-    ]).then(([ws,gi,details,contracts,pFin])=>{
+    ]).then(([ws,gi,poData,details,contracts,pFin])=>{
       setWsData(ws);setIntake(gi?.intake||gi||null);
+      setPos(Array.isArray(poData)?poData:poData?[poData]:null);
       if(pFin)setPlexxisFin(pFin);
       if(details){
         const latest=(details||[]).filter(d=>!d.latest_rev_pb_detail_id||d.pb_detail_id===d.latest_rev_pb_detail_id);
@@ -4476,7 +4488,7 @@ function FinancialsTab({job,apiFetch,fmtD,d}){
   return<div style={{display:"flex",flexDirection:"column",gap:16}}>
     {/* Sub-tabs */}
     <div style={{display:"flex",gap:0}}>
-      {[{id:"summary",label:"Summary"},{id:"sov_config",label:"SOV Config"},{id:"sov",label:"Schedule of Values"}].map(t=><button key={t.id} onClick={()=>setFinSubTab(t.id)} style={{padding:"8px 16px",fontSize:12,fontWeight:finSubTab===t.id?700:500,color:finSubTab===t.id?d.color:"#94a3b8",borderBottom:finSubTab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>)}
+      {[{id:"summary",label:"Summary"},{id:"pos",label:"Purchase Orders"+(pos&&pos.length>0?" ("+pos.length+")":"")},{id:"sov_config",label:"SOV Config"},{id:"sov",label:"Schedule of Values"}].map(t=><button key={t.id} onClick={()=>setFinSubTab(t.id)} style={{padding:"8px 16px",fontSize:12,fontWeight:finSubTab===t.id?700:500,color:finSubTab===t.id?d.color:"#94a3b8",borderBottom:finSubTab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>)}
     </div>
 
     {finSubTab==="summary"&&<div>
@@ -4527,6 +4539,143 @@ function FinancialsTab({job,apiFetch,fmtD,d}){
           {intake?.gc_name&&<div style={{fontSize:12,color:"#8b8b94"}}>GC: <span style={{fontWeight:600,color:"#94a3b8"}}>{intake.gc_name}</span></div>}
         </div>}
       </div>
+    </div>}
+
+    {/* ── PURCHASE ORDERS SUB-TAB ── */}
+    {finSubTab==="pos"&&<div style={{display:"flex",flexDirection:"column",gap:16}}>
+      {/* PO Summary Bar */}
+      {pos&&pos.length>0&&<div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:8}}>
+        {[
+          ["Total POs",pos.length,"#e8eaed"],
+          ["Draft",pos.filter(function(p){return p.status==='draft'}).length,"#71717a"],
+          ["Pending",pos.filter(function(p){return p.status==='pending_submittal'||p.status==='submitted'}).length,"#ffaa00"],
+          ["Approved",pos.filter(function(p){return p.status==='approved'||p.status==='ordered'}).length,"#00ff88"],
+        ].map(function(r){return React.createElement('div',{key:r[0],style:{padding:12,borderRadius:6,backgroundColor:"#0f0f10",border:"1px solid #2a3040",textAlign:"center"}},
+          React.createElement('div',{style:{fontSize:20,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:r[2]}},r[1]),
+          React.createElement('div',{style:{fontSize:11,color:"#94a3b8",marginTop:2}},r[0])
+        )})}
+      </div>}
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+        <div style={{padding:12,borderRadius:6,backgroundColor:"#0f0f10",border:"1px solid #2a3040",textAlign:"center"}}>
+          <div style={{fontSize:18,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:d.color}}>{fmtCur(pos?pos.reduce(function(s,p){return s+(p.total||0)},0):0)}</div>
+          <div style={{fontSize:11,color:"#94a3b8",marginTop:2}}>Total PO Value</div>
+        </div>
+        <div style={{padding:12,borderRadius:6,backgroundColor:"#0f0f10",border:"1px solid #2a3040",textAlign:"center"}}>
+          <div style={{fontSize:18,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#00ff88"}}>{fmtCur(pos?pos.filter(function(p){return p.status==='approved'||p.status==='ordered'}).reduce(function(s,p){return s+(p.total||0)},0):0)}</div>
+          <div style={{fontSize:11,color:"#94a3b8",marginTop:2}}>Approved Value</div>
+        </div>
+      </div>
+
+      {/* Stale PO warning for completed jobs */}
+      {['done','complete','closed','demobilized','archived'].includes(job.status)&&pos&&pos.length>0&&pos.some(function(p){return p.status!=='closed'&&p.status!=='cancelled'})&&<div style={{padding:"10px 14px",borderRadius:6,backgroundColor:"#2a2006",border:"1px solid #854d0e",color:"#ffaa00",fontSize:12,fontWeight:600}}>
+        This job is {job.status} but has open POs. Review and close them below.
+      </div>}
+
+      {/* Create PO Button */}
+      {canEditPO&&!creatingPO&&<button onClick={function(){setCreatingPO(true)}} style={{padding:"10px 16px",borderRadius:8,border:"1px dashed #3d4555",background:"transparent",color:d.color,fontSize:13,fontWeight:700,cursor:"pointer",textAlign:"center"}}>+ Create New Purchase Order</button>}
+
+      {/* Create PO Form */}
+      {creatingPO&&<div style={{background:"#1a1f2e",borderRadius:10,border:"1px solid "+d.color+"44",padding:20}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+          <h4 style={{fontSize:14,fontWeight:700,color:"#e8eaed",margin:0}}>New Purchase Order</h4>
+          <button onClick={function(){setCreatingPO(false);setNewPO({vendor_name:'',items:[{description:'',qty:'',unit:'EA',unit_cost:''}]})}} style={{background:"none",border:"none",color:"#94a3b8",cursor:"pointer",fontSize:16}}>x</button>
+        </div>
+        <div style={{marginBottom:12}}>
+          <label style={{fontSize:12,color:"#94a3b8",display:"block",marginBottom:4}}>Vendor Name</label>
+          <input value={newPO.vendor_name} onChange={function(e){setNewPO(Object.assign({},newPO,{vendor_name:e.target.value}))}} placeholder="Enter vendor name..." style={{padding:"8px 12px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:6,color:"#e8eaed",width:"100%",boxSizing:"border-box"}}/>
+        </div>
+        <div style={{fontSize:12,color:"#94a3b8",marginBottom:8}}>Line Items</div>
+        {newPO.items.map(function(item,idx){return React.createElement('div',{key:idx,style:{display:"grid",gridTemplateColumns:"2fr 1fr 1fr 1fr 30px",gap:8,marginBottom:6}},
+          React.createElement('input',{value:item.description,onChange:function(e){var items=newPO.items.slice();items[idx]=Object.assign({},items[idx],{description:e.target.value});setNewPO(Object.assign({},newPO,{items:items}))},placeholder:"Description",style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}),
+          React.createElement('input',{value:item.qty,onChange:function(e){var items=newPO.items.slice();items[idx]=Object.assign({},items[idx],{qty:e.target.value});setNewPO(Object.assign({},newPO,{items:items}))},placeholder:"Qty",type:"number",style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}),
+          React.createElement('input',{value:item.unit,onChange:function(e){var items=newPO.items.slice();items[idx]=Object.assign({},items[idx],{unit:e.target.value});setNewPO(Object.assign({},newPO,{items:items}))},placeholder:"Unit",style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}),
+          React.createElement('input',{value:item.unit_cost,onChange:function(e){var items=newPO.items.slice();items[idx]=Object.assign({},items[idx],{unit_cost:e.target.value});setNewPO(Object.assign({},newPO,{items:items}))},placeholder:"Unit Cost",type:"number",step:"0.01",style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}),
+          newPO.items.length>1?React.createElement('button',{onClick:function(){var items=newPO.items.filter(function(_,i){return i!==idx});setNewPO(Object.assign({},newPO,{items:items}))},style:{background:"none",border:"none",color:"#ff3366",cursor:"pointer",fontSize:14}},"x"):React.createElement('div',null)
+        )})}
+        <div style={{display:"flex",gap:8,marginTop:8}}>
+          <button onClick={function(){setNewPO(Object.assign({},newPO,{items:newPO.items.concat([{description:'',qty:'',unit:'EA',unit_cost:''}])}))}} style={{padding:"4px 10px",fontSize:12,borderRadius:4,background:"none",border:"1px solid #3d4555",color:"#94a3b8",cursor:"pointer"}}>+ Add Line</button>
+          <button onClick={function(){
+            if(!newPO.vendor_name.trim()){alert('Vendor name required');return}
+            if(!newPO.items.some(function(i){return i.description.trim()})){alert('At least one item needed');return}
+            var items=newPO.items.filter(function(i){return i.description.trim()}).map(function(i){return{description:i.description,qty:Number(i.qty)||0,unit:i.unit||'EA',unit_cost:Number(i.unit_cost)||0}});
+            apiFetch('/api/temp-po/'+job.id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({vendor_name:newPO.vendor_name,items:items})}).then(function(){loadPOs();setCreatingPO(false);setNewPO({vendor_name:'',items:[{description:'',qty:'',unit:'EA',unit_cost:''}]})}).catch(function(e){alert(e.message||'Failed')})
+          }} style={{padding:"6px 14px",fontSize:12,borderRadius:6,border:"none",background:d.color,color:"#000",fontWeight:700,cursor:"pointer"}}>Create PO</button>
+        </div>
+      </div>}
+
+      {/* PO List */}
+      {!pos||pos.length===0?<div style={{background:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040",padding:40,textAlign:"center"}}>
+        <div style={{fontSize:13,color:"#94a3b8"}}>No purchase orders yet for this job.</div>
+      </div>:
+      pos.map(function(po){
+        var vendorLabel=po.vendor_name||po.scope_group||"General";
+        var statusColors={draft:"#71717a",pending_submittal:"#ffaa00",submitted:"#00d4ff",approved:"#00ff88",ordered:"#ff6b00",closed:"#8b8b94"};
+        var sc=statusColors[po.status]||"#71717a";
+        var isExpanded=expandedPO===po.id;
+        var isEditable=canEditPO&&(po.status==='draft'||po.status==='pending_submittal');
+        var isStale=['done','complete','closed','demobilized','archived'].includes(job.status)&&po.status!=='closed'&&po.status!=='cancelled';
+        return React.createElement('div',{key:po.id,style:{background:"#1a1f2e",borderRadius:10,border:isStale?"1px solid #854d0e":"1px solid #2a3040",overflow:"hidden"}},
+          /* PO Header */
+          React.createElement('div',{onClick:function(){setExpandedPO(isExpanded?null:po.id)},style:{padding:"14px 20px",display:"flex",justifyContent:"space-between",alignItems:"center",borderBottom:"1px solid #2a3040",background:"#0f0f10",cursor:"pointer"}},
+            React.createElement('div',{style:{display:"flex",alignItems:"center",gap:10}},
+              React.createElement('span',{style:{fontSize:12,color:"#8b8b94",transition:"transform 0.2s",transform:isExpanded?"rotate(90deg)":"rotate(0deg)"}},"▶"),
+              React.createElement('span',{style:{fontSize:14,fontWeight:700,color:"#e8eaed"}},vendorLabel),
+              React.createElement('span',{style:{fontSize:12,color:"#94a3b8"}},(po.items||[]).length+" item"+((po.items||[]).length!==1?"s":"")),
+              React.createElement('span',{style:{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:d.color}},fmtCur(po.total)),
+              po.pushed_to_plexxis?React.createElement('span',{style:{fontSize:10,padding:"2px 6px",borderRadius:3,background:"#0a2615",color:"#00ff88",border:"1px solid #166534"}},"Plexxis"):null,
+              isStale?React.createElement('span',{style:{fontSize:10,padding:"2px 6px",borderRadius:3,background:"#2a2006",color:"#ffaa00",border:"1px solid #854d0e"}},"STALE"):null
+            ),
+            React.createElement('span',{style:{fontSize:12,fontWeight:700,padding:"3px 10px",borderRadius:4,background:sc+"18",color:sc,border:"1px solid "+sc+"44",textTransform:"uppercase"}},(po.status||"draft").replace(/_/g," "))
+          ),
+          /* PO Items — expanded */
+          isExpanded?React.createElement('div',{style:{padding:"0 20px"}},
+            (po.items||[]).map(function(item,i){
+              return React.createElement('div',{key:item.id||i,style:{display:"grid",gridTemplateColumns:isEditable?"2fr 80px 60px 80px 80px 30px":"2fr 80px 60px 80px 80px",gap:8,padding:"10px 0",borderBottom:i<(po.items||[]).length-1?"1px solid #1f1f23":"none",alignItems:"center"}},
+                isEditable?React.createElement('input',{defaultValue:item.description,onBlur:function(e){if(e.target.value!==item.description)apiFetch('/api/temp-po/'+job.id+'/'+po.id+'/items/'+item.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({description:e.target.value})}).then(function(){loadPOs()})},style:{padding:"4px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}):
+                  React.createElement('div',{style:{fontSize:12,color:"#e8eaed"}},item.description,item.pm_notes?React.createElement('div',{style:{fontSize:11,color:"#94a3b8",fontStyle:"italic",marginTop:2}},item.pm_notes):null),
+                isEditable?React.createElement('input',{defaultValue:item.qty||'',onBlur:function(e){var v=Number(e.target.value);if(v!==(item.qty||0))apiFetch('/api/temp-po/'+job.id+'/'+po.id+'/items/'+item.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({qty:v})}).then(function(){loadPOs()})},type:"number",style:{padding:"4px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed",textAlign:"right"}}):
+                  React.createElement('span',{style:{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",color:"#94a3b8",textAlign:"right"}},item.qty||"—"),
+                React.createElement('span',{style:{fontSize:12,color:"#94a3b8",textAlign:"center"}},item.unit||""),
+                isEditable?React.createElement('input',{defaultValue:item.unit_cost||'',onBlur:function(e){var v=Number(e.target.value);if(v!==(item.unit_cost||0))apiFetch('/api/temp-po/'+job.id+'/'+po.id+'/items/'+item.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({unit_cost:v})}).then(function(){loadPOs()})},type:"number",step:"0.01",style:{padding:"4px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed",textAlign:"right"}}):
+                  React.createElement('span',{style:{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",color:"#94a3b8",textAlign:"right"}},item.unit_cost?"$"+Number(item.unit_cost).toFixed(2):"—"),
+                React.createElement('span',{style:{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#e8eaed",textAlign:"right"}},fmtCur((item.qty||0)*(item.unit_cost||0))),
+                isEditable?React.createElement('button',{onClick:function(){if(confirm('Remove this item?'))apiFetch('/api/temp-po/'+job.id+'/'+po.id+'/items/'+item.id,{method:'DELETE'}).then(function(){loadPOs()})},style:{background:"none",border:"none",color:"#ff3366",cursor:"pointer",fontSize:14}},"x"):null
+              )
+            }),
+            /* Add item row for editable POs */
+            isEditable&&addingItemTo===po.id?React.createElement('div',{style:{display:"grid",gridTemplateColumns:"2fr 80px 60px 80px 80px 30px",gap:8,padding:"10px 0",borderTop:"1px dashed #3d4555",alignItems:"center"}},
+              React.createElement('input',{value:newItem.description,onChange:function(e){setNewItem(Object.assign({},newItem,{description:e.target.value}))},placeholder:"Description",style:{padding:"4px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #3d4555",borderRadius:4,color:"#e8eaed"}}),
+              React.createElement('input',{value:newItem.qty,onChange:function(e){setNewItem(Object.assign({},newItem,{qty:e.target.value}))},placeholder:"Qty",type:"number",style:{padding:"4px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #3d4555",borderRadius:4,color:"#e8eaed",textAlign:"right"}}),
+              React.createElement('input',{value:newItem.unit,onChange:function(e){setNewItem(Object.assign({},newItem,{unit:e.target.value}))},placeholder:"Unit",style:{padding:"4px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #3d4555",borderRadius:4,color:"#e8eaed",textAlign:"center"}}),
+              React.createElement('input',{value:newItem.unit_cost,onChange:function(e){setNewItem(Object.assign({},newItem,{unit_cost:e.target.value}))},placeholder:"$/unit",type:"number",step:"0.01",style:{padding:"4px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #3d4555",borderRadius:4,color:"#e8eaed",textAlign:"right"}}),
+              React.createElement('span',{style:{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",color:"#94a3b8",textAlign:"right"}},fmtCur((Number(newItem.qty)||0)*(Number(newItem.unit_cost)||0))),
+              React.createElement('button',{onClick:function(){
+                if(!newItem.description.trim()){alert('Description required');return}
+                apiFetch('/api/temp-po/'+job.id+'/'+po.id+'/items',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({description:newItem.description,qty:Number(newItem.qty)||0,unit:newItem.unit||'EA',unit_cost:Number(newItem.unit_cost)||0})}).then(function(){loadPOs();setNewItem({description:'',qty:'',unit:'EA',unit_cost:'',cost_code:''});setAddingItemTo(null)}).catch(function(e){alert(e.message||'Failed')})
+              },style:{background:"none",border:"none",color:"#00ff88",cursor:"pointer",fontSize:14}},"✓")
+            ):isEditable?React.createElement('button',{onClick:function(){setAddingItemTo(po.id);setNewItem({description:'',qty:'',unit:'EA',unit_cost:'',cost_code:''})},style:{padding:"6px 0",fontSize:12,color:"#94a3b8",background:"none",border:"none",cursor:"pointer",borderTop:"1px dashed #3d4555",width:"100%",textAlign:"center"}},"+  Add Item"):null
+          ):null,
+          /* PO Actions */
+          isExpanded?React.createElement('div',{style:{padding:"12px 20px",borderTop:"1px solid #2a3040",display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}},
+            canEditPO&&po.status==='draft'?React.createElement('button',{onClick:function(){apiFetch('/api/temp-po/'+job.id+'/status',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:'pending_submittal',po_id:po.id})}).then(function(){loadPOs()})},style:{padding:"6px 14px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #2563eb, #7c3aed)",color:"white",fontSize:12,fontWeight:700,cursor:"pointer"}},"Submit for Approval"):null,
+            canEditPO&&po.status==='pending_submittal'?React.createElement('button',{onClick:function(){apiFetch('/api/temp-po/'+job.id+'/status',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:'submitted',po_id:po.id})}).then(function(){loadPOs()})},style:{padding:"6px 14px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #00d4ff, #2563eb)",color:"white",fontSize:12,fontWeight:700,cursor:"pointer"}},"Mark Submitted to Vendor"):null,
+            canEditPO&&po.status==='pending_submittal'?React.createElement('button',{onClick:function(){apiFetch('/api/temp-po/'+job.id+'/status',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:'draft',po_id:po.id})}).then(function(){loadPOs()})},style:{padding:"6px 14px",borderRadius:6,border:"1px solid #3d4555",background:"transparent",color:"#94a3b8",fontSize:12,fontWeight:700,cursor:"pointer"}},"Back to Draft"):null,
+            canEditPO&&po.status==='submitted'?React.createElement('button',{onClick:function(){apiFetch('/api/temp-po/'+job.id+'/status',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:'approved',po_id:po.id})}).then(function(){loadPOs()})},style:{padding:"6px 14px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #00ff88, #00d4ff)",color:"#0f0f10",fontSize:12,fontWeight:700,cursor:"pointer"}},"Approve \u2014 Push to Plexxis"):null,
+            canEditPO&&po.status==='submitted'?React.createElement('button',{onClick:function(){apiFetch('/api/temp-po/'+job.id+'/status',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:'draft',po_id:po.id})}).then(function(){loadPOs()})},style:{padding:"6px 14px",borderRadius:6,border:"1px solid #7f1d1d",background:"transparent",color:"#ff3366",fontSize:12,fontWeight:700,cursor:"pointer"}},"Rejected \u2014 Revise"):null,
+            po.status==='approved'?React.createElement('div',{style:{padding:"6px 14px",borderRadius:6,background:"#0a2615",border:"1px solid #166534",color:"#00ff88",fontSize:12,fontWeight:600}},"Approved"+(po.pushed_to_plexxis?" \u2014 Pushed to Plexxis":"")):null,
+            po.status==='closed'?React.createElement('div',{style:{padding:"6px 14px",borderRadius:6,background:"#2a3040",border:"1px solid #3d4555",color:"#8b8b94",fontSize:12,fontWeight:600}},"Closed"+(po.closed_at?" on "+po.closed_at.split('T')[0]:"")):null,
+            /* Close stale PO */
+            canEditPO&&isStale?React.createElement('button',{onClick:function(){if(!confirm('Close this PO? '+(po.pushed_to_plexxis?'This will also close it in Plexxis.':'')))return;apiFetch('/api/temp-po/'+job.id+'/'+po.id+'/close',{method:'PATCH'}).then(function(){loadPOs()}).catch(function(e){alert(e.message||'Failed')})},style:{padding:"6px 14px",borderRadius:6,border:"1px solid #854d0e",background:"#2a2006",color:"#ffaa00",fontSize:12,fontWeight:700,cursor:"pointer"}},"Close PO"):null,
+            /* Delete draft PO */
+            canEditPO&&isEditable?React.createElement('button',{onClick:function(){if(!confirm('Delete this PO? This cannot be undone.'))return;apiFetch('/api/temp-po/'+job.id+'/'+po.id,{method:'DELETE'}).then(function(){loadPOs()}).catch(function(e){alert(e.message||'Failed')})},style:{marginLeft:"auto",padding:"6px 14px",borderRadius:6,border:"1px solid #7f1d1d",background:"transparent",color:"#ff3366",fontSize:12,fontWeight:700,cursor:"pointer"}},"Delete PO"):null,
+            /* PDF + Email for approved */
+            (po.status==='approved'||po.status==='ordered')?React.createElement('div',{style:{marginLeft:"auto",display:"flex",gap:6}},
+              React.createElement('button',{onClick:function(){var token=localStorage.jre_token;fetch('/api/temp-po/'+job.id+'/'+po.id+'/pdf',{headers:{'Authorization':'Bearer '+token}}).then(function(resp){if(!resp.ok){alert('PDF generation failed');return}return resp.blob()}).then(function(blob){if(!blob)return;var url=URL.createObjectURL(blob);var a=document.createElement('a');a.href=url;a.download='PO-'+(job.job_number||'DRAFT')+'-'+po.id+'.pdf';a.click();URL.revokeObjectURL(url)}).catch(function(e){alert(e.message)})},style:{padding:"4px 10px",fontSize:12,borderRadius:3,background:"#2a3040",color:"#94a3b8",border:"1px solid #3d4555",cursor:"pointer"}},"Download PDF"),
+              React.createElement('button',{onClick:function(){var to=prompt('Vendor email address:');if(!to)return;apiFetch('/api/temp-po/'+job.id+'/'+po.id+'/email',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to:to,subject:'Purchase Order \u2014 '+job.name})}).then(function(r){if(r.success)alert('PO emailed to '+to);else if(r.pdf_base64){alert('Email not configured. Downloading PDF instead.');var a=document.createElement('a');a.href='data:application/pdf;base64,'+r.pdf_base64;a.download=r.filename;a.click()}else alert(r.error||'Failed')}).catch(function(e){alert(e.message)})},style:{padding:"4px 10px",fontSize:12,borderRadius:3,background:"#0a1628",color:"#00d4ff",border:"1px solid #1e3a5f",cursor:"pointer"}},"Email to Vendor")
+            ):null
+          ):null
+        )
+      })}
     </div>}
 
     {finSubTab==="sov_config"&&<SOVConfigPanel job={job} apiFetch={apiFetch} d={d} fmtCur={fmtCur} contractValue={cv||originalCv} />}
@@ -6807,7 +6956,7 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
     {id:"changeorders",label:"Change Orders",icon:"±"},
     {id:"logistics",label:"Logistics",icon:"▶"},
     {id:"comms",label:"Comms",icon:"◈"},
-    ...(user&&user.role==='admin'?[{id:"financials",label:"Financials",icon:"$"}]:[]),
+    {id:"financials",label:"Financials",icon:"$"},
     {id:"admin",label:"Project Admin",icon:"☰"},
     {id:"history",label:"History",icon:"↻"},
   ];
@@ -6959,12 +7108,12 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
       {tab==="submittals"&&<SubmittalTab job={job} apiFetch={apiFetch} fmtD={fmtD} d={d} docRequirements={docRequirements} setDocRequirements={setDocRequirements} refDocs={refDocs} setRefDocs={setRefDocs} showAddDoc={showAddDoc} setShowAddDoc={setShowAddDoc} docForm={docForm} setDocForm={setDocForm} docSaving={docSaving} handleCreateDoc={handleCreateDoc} handleUploadFile={handleUploadFile} uploading={uploading}/>}
 
       {tab==="financials"&&<div>
-        <div style={{marginBottom:12,padding:"0 0 12px 0",borderBottom:"1px solid #2a3040",display:"flex",gap:8,flexWrap:"wrap"}}>
+        {user&&user.role==='admin'&&<div style={{marginBottom:12,padding:"0 0 12px 0",borderBottom:"1px solid #2a3040",display:"flex",gap:8,flexWrap:"wrap"}}>
           <button onClick={function(){if(!confirm("Request billing for "+job.name+" at 100%?"))return;apiFetch("/api/billing/requests",{method:"POST",body:JSON.stringify({job_id:job.id,amount_type:"percent",amount_value:100,notes:"Requested from portal financials"})}).then(function(){alert("Billing request sent! Admin will see it in the Billing queue.")}).catch(function(e){alert("Error: "+e.message)})}} style={{padding:"10px 20px",borderRadius:8,border:"1px solid #00ff88",background:"transparent",color:"#00ff88",fontSize:14,fontWeight:700,cursor:"pointer"}}>$ Request Billing (100%)</button>
           <button onClick={function(){if(!confirm("Send commercial billing request for "+job.name+" (due by 20th)?"))return;apiFetch("/api/billing/requests",{method:"POST",body:JSON.stringify({job_id:job.id,amount_type:"commercial_deadline",amount_value:100,notes:"COMMERCIAL BILLING - Due by the 20th"})}).then(function(){alert("Commercial billing request sent! Due by the 20th.")}).catch(function(e){alert("Error: "+e.message)})}} style={{padding:"10px 20px",borderRadius:8,border:"1px solid #00d4ff",background:"transparent",color:"#00d4ff",fontSize:14,fontWeight:700,cursor:"pointer"}}>Send Commercial Bill by the 20th</button>
           <button onClick={function(){if(!confirm("Send residential billing request for "+job.name+" (due by 31st)?"))return;apiFetch("/api/billing/requests",{method:"POST",body:JSON.stringify({job_id:job.id,amount_type:"residential_deadline",amount_value:100,notes:"RESIDENTIAL BILLING - Due by the 31st"})}).then(function(){alert("Residential billing request sent! Due by the 31st.")}).catch(function(e){alert("Error: "+e.message)})}} style={{padding:"10px 20px",borderRadius:8,border:"1px solid #ffaa00",background:"transparent",color:"#ffaa00",fontSize:14,fontWeight:700,cursor:"pointer"}}>Send Residential Billing by the 31st</button>
-        </div>
-        <FinancialsTab job={job} apiFetch={apiFetch} fmtD={fmtD} d={d}/>
+        </div>}
+        <FinancialsTab job={job} apiFetch={apiFetch} fmtD={fmtD} d={d} user={user}/>
       </div>}
 
       {tab==="materials"&&<MaterialsTab job={job} apiFetch={apiFetch} fmtD={fmtD} d={d}/>}
@@ -8924,7 +9073,15 @@ function CEODashboard({apiFetch,user}){
         React.createElement("div",{style:LBL},"Mobilizing Soon"),
         React.createElement("div",{style:{...NUM,color:"#ffaa00"}},o.upcoming_mobilizations.length),
         o.upcoming_mobilizations.length>0?React.createElement("div",{style:{marginTop:6}},o.upcoming_mobilizations.slice(0,3).map(function(j){return React.createElement("div",{key:j.id,style:{fontSize:11,color:"#ffaa00",marginBottom:2}},j.job_number+" "+j.name+" \u2192 "+j.start_date)})):React.createElement("div",{style:SUB},"None in next 14 days")
-      )
+      ),
+      o.stale_pos?React.createElement("div",{style:{...CARD,borderLeft:o.stale_pos.count>0?"4px solid #f59e0b":"4px solid #166534"}},
+        React.createElement("div",{style:LBL},"Stale POs"),
+        React.createElement("div",{style:{...NUM,color:o.stale_pos.count>0?"#f59e0b":"#00ff88"}},o.stale_pos.count),
+        o.stale_pos.count>0?React.createElement("div",null,
+          React.createElement("div",{style:{fontSize:12,color:"#f59e0b",marginBottom:4}},"$"+Number(o.stale_pos.total_value).toLocaleString()+" open on completed jobs"),
+          React.createElement("div",{style:{marginTop:4}},o.stale_pos.items.map(function(p){return React.createElement("div",{key:p.id,style:{fontSize:11,color:"#94a3b8",marginBottom:2}},(p.job_number||"")+" \u2014 "+(p.vendor_name||"Unknown")+" \u2014 $"+Number(p.total||0).toLocaleString())}))
+        ):React.createElement("div",{style:SUB},"All POs reconciled")
+      ):null
     ),
 
     // ── SECTION 4: MARGIN TREND + CO EXPOSURE ──
