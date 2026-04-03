@@ -688,7 +688,15 @@ async function buildReport(plexxis, options) {
   var stoneNeighborhoods = (options && options.stoneNeighborhoods) || [];
   var repairJobNumbers = (options && options.repairJobNumbers) || [];
 
-  if (stoneNeighborhoods.length > 0 || repairJobNumbers.length > 0) {
+  // Always compute backlog supplemental — use historical averages as conservative floor
+  // Historical data (2023-2025, 3 years):
+  //   Stone residential completed: $5,028,245.84 → $1,676,082/yr annual run rate
+  //   Repair/maintenance completed: $3,160,829.77 → $1,053,610/yr → $87,801/mo
+  var STONE_ANNUAL_HIST = 1676082;   // $5,028,245.84 / 3 years
+  var REPAIR_ANNUAL_HIST = 1053610;  // $3,160,829.77 / 3 years
+  var REPAIR_MONTHLY_HIST = 87801;   // annual / 12
+
+  {
     // Stone pipeline: unreleased lots × avg value per builder
     var stoneByBuilder = {};
     var totalPipelineValue = 0;
@@ -698,7 +706,6 @@ async function buildReport(plexxis, options) {
       var n = stoneNeighborhoods[si];
       var njn = n.job_number;
       var avgVal = n.avg_lot_value || 0;
-      // Estimate contracted lots from contract sum already in memory
       var contractedForJob = contractSumByJob[njn] || 0;
       var contractedLots = avgVal > 0 ? Math.round(contractedForJob / avgVal) : 0;
       var unreleased = Math.max(0, (n.total_planned_lots || 0) - contractedLots);
@@ -715,6 +722,14 @@ async function buildReport(plexxis, options) {
       stoneByBuilder[builder].pipeline += pipelineVal;
     }
 
+    // If no neighborhood data, use conservative historical annual estimate
+    // Scale by remaining months in year for pipeline value
+    var remainingMonths = 12 - monthIdx;
+    var stoneBasis = totalPipelineValue > 0 ? 'lots' : 'historical';
+    if (totalPipelineValue === 0) {
+      totalPipelineValue = Math.round(STONE_ANNUAL_HIST * remainingMonths / 12);
+    }
+
     // Repair/maintenance soft backlog
     var repairBilledTotal = 0;
     var repairJobCount = 0;
@@ -724,8 +739,11 @@ async function buildReport(plexxis, options) {
         repairJobCount++;
       }
     }
+    // Use higher of: current TTM rate or historical average (conservative floor)
     var repairMonthlyRate = repairBilledTotal > 0 ? Math.round(repairBilledTotal / 12) : 0;
-    var repairSoftBacklog = Math.round(repairMonthlyRate * 4 * 0.65);
+    var repairMonthlyUsed = Math.max(repairMonthlyRate, REPAIR_MONTHLY_HIST);
+    var repairBasis = repairMonthlyRate >= REPAIR_MONTHLY_HIST ? 'TTM' : 'historical avg';
+    var repairSoftBacklog = Math.round(repairMonthlyUsed * 4 * 0.65);
 
     var adjustedTotal = totalBacklog + totalPipelineValue + repairSoftBacklog;
     var monthlyBurn = sBacklog.monthly_burn || 1;
@@ -737,18 +755,20 @@ async function buildReport(plexxis, options) {
         value: Math.round(totalPipelineValue),
         unreleased_lots: totalUnreleasedLots,
         by_builder: stoneByBuilder,
+        basis: stoneBasis,
       },
       repair_maintenance: {
         trailing_12mo: Math.round(repairBilledTotal),
-        monthly_rate: repairMonthlyRate,
+        monthly_rate: repairMonthlyUsed,
         soft_backlog: repairSoftBacklog,
         job_count: repairJobCount,
+        basis: repairBasis,
       },
       adjusted_total: Math.round(adjustedTotal),
       adjusted_months: adjustedMonths,
       contracted_months: Math.round((sBacklog.backlog_months || 0) * 10) / 10,
     };
-    console.log('[FI] Backlog supplemental: contracted $' + Math.round(totalBacklog/1000) + 'K + pipeline $' + Math.round(totalPipelineValue/1000) + 'K + repair $' + Math.round(repairSoftBacklog/1000) + 'K = adjusted $' + Math.round(adjustedTotal/1000) + 'K (' + adjustedMonths + ' months)');
+    console.log('[FI] Backlog supplemental: contracted $' + Math.round(totalBacklog/1000) + 'K + pipeline $' + Math.round(totalPipelineValue/1000) + 'K (' + stoneBasis + ') + repair $' + Math.round(repairSoftBacklog/1000) + 'K (' + repairBasis + ') = adjusted $' + Math.round(adjustedTotal/1000) + 'K (' + adjustedMonths + ' months)');
   }
 
   var actions = generateActions(metrics, { margin: scoreMargin, cashflow: scoreCash, backlog: sBacklog, cost: scoreCost, billing: scoreBilling });
@@ -782,6 +802,7 @@ async function buildReport(plexxis, options) {
       green_count: jobsReport.length - redJobs.length - yellowJobs.length,
       red_exposure: Math.round(redJobs.reduce(function (s, j) { return s + j.net_position; }, 0)),
       yellow_monthly_bleed: Math.round(yellowJobs.reduce(function (s, j) { return s + j.monthly_net; }, 0)),
+      total_net_position: Math.round(totalBilledToDate - totalCostToDate),
       month_label: MONTH_NAMES[monthIdx],
     },
     actions: actions, win_conditions: winConditions,
