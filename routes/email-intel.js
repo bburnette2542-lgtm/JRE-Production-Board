@@ -3,7 +3,7 @@ const router = express.Router();
 const multer = require('multer');
 const mailgunUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
 
-module.exports = function ({ db, stmts, requireAuth, broadcastToJob }) {
+module.exports = function ({ db, stmts, requireAuth, broadcastToJob, getPlexxis }) {
 
   // ── AI PROCESSING PIPELINE ──
   async function processInboundEmail(emailId) {
@@ -136,16 +136,233 @@ Return ONLY JSON. No markdown.`
     }
   }
 
+  // ── AI INVOICE CLASSIFICATION ──
+  async function classifyAndExtractInvoice(emailId, pdfAttachments) {
+    if (!pdfAttachments || pdfAttachments.length === 0) return null;
+    const email = stmts.getInboundEmail.get(emailId);
+    if (!email) return null;
+
+    const attachmentContent = pdfAttachments.map(att =>
+      `--- FILE: ${att.filename} ---\n${att.text}`
+    ).join('\n\n');
+
+    const Anthropic = require('@anthropic-ai/sdk');
+    const anthropic = new Anthropic();
+
+    const response = await anthropic.messages.create({
+      model: 'claude-sonnet-4-20250514',
+      max_tokens: 1500,
+      messages: [{
+        role: 'user',
+        content: `You are an accounts payable assistant for James River Exteriors (JRE), a construction subcontractor.
+
+An email arrived at the accounting inbox with PDF attachments.
+
+<email>
+From: ${email.from_addr}
+Subject: ${email.subject}
+Body: ${(email.body_text || '').substring(0, 500)}
+</email>
+
+<attachments>
+${attachmentContent.substring(0, 8000)}
+</attachments>
+
+Analyze EACH attachment. For each one, determine: is this a vendor INVOICE?
+
+An invoice is a document requesting payment for goods/services. It typically has:
+- A vendor/company name
+- An invoice number
+- A date
+- A total amount due
+- Line items for goods/services
+
+NOT invoices: payment confirmations, statements, credit memos, quotes, proposals, purchase orders, delivery tickets, packing slips, W-9s, certificates of insurance, lien waivers, spam.
+
+Return a JSON object:
+{
+  "invoices": [
+    {
+      "filename": "the attachment filename",
+      "is_invoice": true,
+      "vendor_name": "Company name as shown on invoice",
+      "invoice_number": "Invoice # or reference number",
+      "invoice_date": "YYYY-MM-DD format",
+      "amount": 12345.67,
+      "due_date": "YYYY-MM-DD or null if not shown",
+      "po_reference": "PO number if referenced on invoice, or null",
+      "job_reference": "Job number/name if referenced, or null",
+      "memo": "Brief 1-line description of what was purchased",
+      "confidence": 0.95
+    }
+  ],
+  "non_invoices": [
+    {
+      "filename": "file.pdf",
+      "document_type": "payment confirmation",
+      "reason": "This is a payment receipt, not an invoice"
+    }
+  ]
+}
+
+Rules:
+- Only mark is_invoice: true if you are 70%+ confident
+- Extract amounts as plain numbers (no $ or commas)
+- Parse dates into YYYY-MM-DD format
+- If multiple invoices in one PDF, create separate entries
+- Return ONLY valid JSON. No markdown fences.`
+      }]
+    });
+
+    const text = response.content[0].text;
+    const jsonMatch = text.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) return null;
+    try { return JSON.parse(jsonMatch[0]); } catch (_) { return null; }
+  }
+
+  // ── AUTO-CREATE INVOICE FROM EMAIL ──
+  async function createInvoiceFromEmail(emailId, invoiceData) {
+    // Dedup: don't process same email+invoice# twice
+    const existing = stmts.getVendorInvoiceByEmailId.get(emailId, invoiceData.invoice_number || '');
+    if (existing) {
+      console.log('[EMAIL-INTEL] Invoice already exists for email', emailId, '— skipping');
+      return existing.id;
+    }
+
+    const plexxis = getPlexxis ? getPlexxis() : null;
+
+    // Resolve vendor code (same logic as ap-invoices.js)
+    let vendor_code = null;
+    if (plexxis && invoiceData.vendor_name) {
+      try {
+        const local = db.prepare('SELECT plexxis_vendor_code FROM vendor_profiles WHERE LOWER(name) = LOWER(?) AND plexxis_vendor_code IS NOT NULL').get(invoiceData.vendor_name);
+        if (local) {
+          vendor_code = local.plexxis_vendor_code;
+        } else {
+          const vendors = await plexxis.getVendors();
+          const nameLower = invoiceData.vendor_name.toLowerCase();
+          const exact = vendors.find(v => v.name && v.name.toLowerCase() === nameLower);
+          if (exact) { vendor_code = exact.code; }
+          else {
+            const partial = vendors.find(v => v.name && v.name.toLowerCase().includes(nameLower));
+            if (partial) vendor_code = partial.code;
+          }
+        }
+      } catch (_) {}
+    }
+
+    const result = stmts.insertVendorInvoice.run({
+      vendor_name: invoiceData.vendor_name || 'Unknown',
+      vendor_code,
+      invoice_number: invoiceData.invoice_number || null,
+      invoice_date: invoiceData.invoice_date || new Date().toISOString().split('T')[0],
+      amount: invoiceData.amount || 0,
+      due_date: invoiceData.due_date || null,
+      memo: invoiceData.memo ? invoiceData.memo.substring(0, 100) : null,
+      job_number: invoiceData.job_reference || null,
+      job_name: null, po_id: null,
+      po_reference: invoiceData.po_reference || null,
+      status: 'pending', match_confidence: null, match_details: null,
+      file_name: invoiceData.filename || null, file_data: null,
+      notes: 'Auto-ingested from email',
+      created_by: null, source: 'email', email_id: emailId
+    });
+
+    const invoiceId = result.lastInsertRowid;
+    console.log('[EMAIL-INTEL] Created vendor invoice', invoiceId, 'from email', emailId, ':', invoiceData.vendor_name, '$' + invoiceData.amount);
+
+    // Auto-trigger PO matching
+    if (vendor_code && plexxis) {
+      try {
+        const invoice = stmts.getVendorInvoiceById.get(invoiceId);
+        const allPOs = await plexxis.getPOs();
+        const openPOs = allPOs.filter(p => p.void_flag !== 'Y' && p.order_status !== 'VOID');
+        const matches = [];
+
+        for (const po of openPOs) {
+          const vendorMatch = invoice.vendor_code && po.vendor_code &&
+            invoice.vendor_code.toUpperCase() === po.vendor_code.toUpperCase();
+          if (!vendorMatch) continue;
+
+          let confidence = 0, reason = '';
+          if (invoice.po_reference && po.po_reference &&
+              po.po_reference.toUpperCase().includes(invoice.po_reference.toUpperCase())) {
+            confidence = 95; reason = 'PO reference + vendor match';
+          } else if (po.sub_total && invoice.amount) {
+            const diff = Math.abs(invoice.amount - po.sub_total);
+            const pct = po.sub_total > 0 ? (diff / po.sub_total) * 100 : 100;
+            if (pct <= 2) { confidence = 90; reason = 'Vendor + amount within 2%'; }
+            else if (pct <= 5) { confidence = 80; reason = 'Vendor + amount within 5%'; }
+            else if (pct <= 10) { confidence = 60; reason = 'Vendor + amount within 10%'; }
+            else { confidence = 40; reason = 'Vendor match only'; }
+          } else {
+            confidence = 40; reason = 'Vendor match only';
+          }
+
+          matches.push({
+            po_id: po.po_id, po_reference: po.po_reference,
+            vendor_code: po.vendor_code, vendor_name: po.vendor_name,
+            job_number: po.job_number, job_name: po.job_name,
+            po_amount: po.sub_total, invoice_amount: invoice.amount,
+            delta: invoice.amount - (po.sub_total || 0),
+            delta_pct: po.sub_total ? (((invoice.amount - po.sub_total) / po.sub_total) * 100).toFixed(1) : null,
+            confidence, reason
+          });
+        }
+        matches.sort((a, b) => b.confidence - a.confidence);
+        const topMatches = matches.slice(0, 10);
+
+        if (topMatches.length > 0 && topMatches[0].confidence >= 60) {
+          const best = topMatches[0];
+          stmts.updateVendorInvoiceMatch.run({
+            id: invoiceId, vendor_code,
+            po_id: best.po_id, po_reference: best.po_reference,
+            job_number: best.job_number, job_name: best.job_name,
+            match_confidence: best.confidence,
+            match_details: JSON.stringify(topMatches)
+          });
+          console.log('[EMAIL-INTEL] Auto-matched invoice', invoiceId, 'to PO', best.po_reference, 'at', best.confidence + '%');
+        } else if (topMatches.length > 0) {
+          db.prepare("UPDATE vendor_invoices SET vendor_code=?, match_details=?, updated_at=datetime('now') WHERE id=?")
+            .run(vendor_code, JSON.stringify(topMatches), invoiceId);
+        }
+      } catch (matchErr) {
+        console.warn('[EMAIL-INTEL] Auto-match failed for invoice', invoiceId, ':', matchErr.message);
+      }
+    }
+
+    return invoiceId;
+  }
+
   // ── MAILGUN INBOUND WEBHOOK ──
   // Mailgun sends multipart/form-data — must use multer, not express.urlencoded
   router.post('/api/email/inbound', mailgunUpload.any(), express.urlencoded({ extended: false }), async (req, res) => {
     try {
       const from = req.body.from || req.body.sender || '';
       const subject = req.body.subject || '';
-      const bodyText = req.body['stripped-text'] || req.body['body-plain'] || '';
+      let bodyText = req.body['stripped-text'] || req.body['body-plain'] || '';
       const bodyHtml = req.body['body-html'] || '';
 
-      console.log('[EMAIL-INTEL] Inbound email received:', { from, subject, bodyLength: bodyText.length, contentType: req.headers['content-type'] });
+      // Extract PDF attachments
+      const pdfBuffers = [];
+      if (req.files && req.files.length > 0) {
+        const pdfParse = require('pdf-parse');
+        for (const file of req.files) {
+          if (file.mimetype === 'application/pdf' || (file.originalname && file.originalname.toLowerCase().endsWith('.pdf'))) {
+            try {
+              const pdfData = await pdfParse(file.buffer);
+              if (pdfData.text) {
+                pdfBuffers.push({ filename: file.originalname || 'document.pdf', text: pdfData.text });
+                bodyText += '\n\n--- ATTACHMENT: ' + (file.originalname || 'document.pdf') + ' ---\n' + pdfData.text.substring(0, 2000);
+              }
+            } catch (pdfErr) {
+              console.error('[EMAIL-INTEL] PDF parse error for', file.originalname, pdfErr.message);
+            }
+          }
+        }
+      }
+
+      console.log('[EMAIL-INTEL] Inbound email received:', { from, subject, bodyLength: bodyText.length, pdfs: pdfBuffers.length, contentType: req.headers['content-type'] });
 
       if (!from && !subject && !bodyText) {
         console.warn('[EMAIL-INTEL] Empty payload — content-type may not be parsed. Headers:', req.headers['content-type']);
@@ -159,12 +376,40 @@ Return ONLY JSON. No markdown.`
 
       console.log('[EMAIL-INTEL] Stored email id:', emailId, '— starting AI processing');
 
-      processInboundEmail(emailId).then(() => {
-        console.log('[EMAIL-INTEL] Processing complete for email:', emailId);
-      }).catch(err => {
-        console.error('[EMAIL-INTEL] Processing failed for email:', emailId, err);
-        stmts.updateEmailProcessed.run({ id: emailId, status: 'error', matched_job_number: null, ai_summary: null, action_needed: 0, urgency: 'low' });
-      });
+      // Async processing pipeline: general intel + invoice classification
+      (async () => {
+        try {
+          // Step 1: Existing general email AI processing
+          await processInboundEmail(emailId);
+          console.log('[EMAIL-INTEL] General processing complete for email:', emailId);
+
+          // Step 2: Invoice classification (only if PDFs attached)
+          if (pdfBuffers.length > 0) {
+            console.log('[EMAIL-INTEL] Found', pdfBuffers.length, 'PDF(s) — running invoice classification');
+            try {
+              const classification = await classifyAndExtractInvoice(emailId, pdfBuffers);
+              if (classification && classification.invoices) {
+                const invoiceItems = classification.invoices.filter(inv => inv.is_invoice && inv.confidence >= 0.7);
+                console.log('[EMAIL-INTEL] Classified', invoiceItems.length, 'invoice(s) from', pdfBuffers.length, 'PDFs');
+                for (const inv of invoiceItems) {
+                  try { await createInvoiceFromEmail(emailId, inv); }
+                  catch (invErr) { console.error('[EMAIL-INTEL] Failed to create invoice from email', emailId, ':', invErr.message); }
+                }
+              }
+              if (classification && classification.non_invoices) {
+                for (const ni of classification.non_invoices) {
+                  console.log('[EMAIL-INTEL] Skipped non-invoice:', ni.filename, '—', ni.document_type, ':', ni.reason);
+                }
+              }
+            } catch (classErr) {
+              console.error('[EMAIL-INTEL] Invoice classification failed for email', emailId, ':', classErr.message);
+            }
+          }
+        } catch (err) {
+          console.error('[EMAIL-INTEL] Processing failed for email:', emailId, err);
+          stmts.updateEmailProcessed.run({ id: emailId, status: 'error', matched_job_number: null, ai_summary: null, action_needed: 0, urgency: 'low' });
+        }
+      })();
 
       res.json({ success: true, email_id: emailId });
     } catch (e) {
