@@ -448,6 +448,7 @@ addCol('product_specs','pm_notes','TEXT');          // flexible PM comment box �
 try{addCol('temp_po_items','product_spec_id','INTEGER')}catch(e){}  // links back to product_specs
 try{addCol('temp_po_items','pm_notes','TEXT')}catch(e){}             // PM notes copied from product_specs
 try{addCol('temp_po_items','vendor','TEXT')}catch(e){}               // vendor copied from product_specs
+addCol('temp_purchase_orders','closed_at','TEXT');                    // timestamp when PO was closed
 
 // Migrate old status values to new scheme
 db.exec(`UPDATE jobs SET status = 'demobilized' WHERE status = 'demobilizing'`);
@@ -1323,6 +1324,18 @@ const stmts = {
   updateTempPOApproved: db.prepare(`UPDATE temp_purchase_orders SET status='approved', approved_at=datetime('now'), updated_at=datetime('now') WHERE id=?`),
   updateTempPOPushed: db.prepare(`UPDATE temp_purchase_orders SET pushed_to_plexxis=1, plexxis_po_id=?, updated_at=datetime('now') WHERE id=?`),
   getJobsNeedingConfirmation: db.prepare(`SELECT j.*, tpo.status as po_status, tpo.confirm_deadline FROM jobs j LEFT JOIN temp_purchase_orders tpo ON j.id = tpo.job_id WHERE j.parent_id IS NULL AND j.status IN ('active','pending') AND j.material_status IN ('not_started','submittals_pending') AND (tpo.id IS NULL OR tpo.status = 'draft') ORDER BY j.created_at ASC`),
+  // PO item editing (adjust)
+  updateTempPOItem: db.prepare(`UPDATE temp_po_items SET description=@description, qty=@qty, unit=@unit, unit_cost=@unit_cost, extended_cost=@extended_cost, vendor=@vendor, pm_notes=@pm_notes WHERE id=@id AND temp_po_id=@temp_po_id`),
+  deleteTempPOItem: db.prepare('DELETE FROM temp_po_items WHERE id = ? AND temp_po_id = ?'),
+  updateTempPOVendor: db.prepare(`UPDATE temp_purchase_orders SET vendor_name=?, updated_at=datetime('now') WHERE id=?`),
+  updateTempPOTotal: db.prepare(`UPDATE temp_purchase_orders SET total=?, updated_at=datetime('now') WHERE id=?`),
+  closeTempPO: db.prepare(`UPDATE temp_purchase_orders SET status='closed', closed_at=datetime('now'), updated_at=datetime('now') WHERE id=?`),
+  // Stale POs: open POs on completed/closed jobs
+  getStalePOs: db.prepare(`SELECT tpo.*, j.name as job_name, j.job_number, j.status as job_status
+    FROM temp_purchase_orders tpo JOIN jobs j ON tpo.job_id = j.id
+    WHERE j.status IN ('done','complete','closed','demobilized','archived')
+    AND tpo.status NOT IN ('closed','cancelled')
+    ORDER BY j.name, tpo.vendor_name`),
 
   // ═══ JOB USERS (role-based visibility) ═══
   getJobUsers: db.prepare('SELECT ju.*, u.display_name, u.username, u.role FROM job_users ju JOIN users u ON ju.user_id = u.id WHERE ju.job_id = ? ORDER BY u.display_name'),

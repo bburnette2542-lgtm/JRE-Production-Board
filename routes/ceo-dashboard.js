@@ -281,6 +281,8 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       const billingQueueRow = stmts.getPendingBillingCount.get('pending');
       const overdueJobs = stmts.getOverdueJobs.all();
       const upcomingMobs = stmts.getUpcomingMobilizations.all();
+      const stalePOs = stmts.getStalePOs.all();
+      const stalePOValue = stalePOs.reduce(function(s, p) { return s + (p.total || 0); }, 0);
       const fleetGrade = stmts.getFleetGradeAvg.get();
       const worst3 = stmts.getWorst3Jobs.all();
 
@@ -371,6 +373,7 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
           upcoming_mobilizations: upcomingMobs,
           fleet_grade: { avg_score: fleetGrade ? Math.round(fleetGrade.avg_score || 0) : 0, letter: gradeLetter },
           worst_3: worst3,
+          stale_pos: { count: stalePOs.length, total_value: stalePOValue, items: stalePOs.slice(0, 5) },
         },
         aging: {
           margin_trend: marginTrend,
