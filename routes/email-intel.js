@@ -226,6 +226,8 @@ Rules:
 - Extract amounts as plain numbers (no $ or commas)
 - Parse dates into YYYY-MM-DD format
 - If multiple invoices in one PDF, create separate entries
+- CRITICAL: Look carefully for PO numbers (labeled "PO", "PO#", "PO Number", "Purchase Order", "Customer PO", "Order #") and extract them into po_reference
+- CRITICAL: Look for job numbers/names (labeled "Job", "Job #", "Project", "Ship To" project name, "Account Job") and extract into job_reference. Use the job NUMBER format (like "421-019" or "626-030") if visible
 - Return ONLY valid JSON. No markdown fences.`
     });
 
@@ -243,11 +245,19 @@ Rules:
 
   // ── AUTO-CREATE INVOICE FROM EMAIL ──
   async function createInvoiceFromEmail(emailId, invoiceData, bufferMap) {
-    // Dedup: don't process same email+invoice# twice
+    // Dedup: check email_id+invoice# AND vendor+invoice#+amount (catches resends)
     const existing = stmts.getVendorInvoiceByEmailId.get(emailId, invoiceData.invoice_number || '');
     if (existing) {
       console.log('[EMAIL-INTEL] Invoice already exists for email', emailId, '— skipping');
       return existing.id;
+    }
+    if (invoiceData.invoice_number) {
+      const dupe = db.prepare("SELECT id FROM vendor_invoices WHERE invoice_number = ? AND LOWER(vendor_name) = LOWER(?) AND amount = ?")
+        .get(invoiceData.invoice_number, invoiceData.vendor_name || '', invoiceData.amount || 0);
+      if (dupe) {
+        console.log('[EMAIL-INTEL] Duplicate invoice detected:', invoiceData.invoice_number, invoiceData.vendor_name, '— skipping');
+        return dupe.id;
+      }
     }
 
     const plexxis = getPlexxis ? getPlexxis() : null;
