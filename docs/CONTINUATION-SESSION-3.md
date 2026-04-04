@@ -126,3 +126,33 @@ po_upsert({ job_id, po_type: 'PO', vendor_code })
 5. **Void stale test data in Plexxis** — AP Bills 45739, 45741 and POs 158735, 158736 need manual voiding.
 
 6. **PDF viewer improvement** — Consider PDF.js library for in-browser rendering on Chromebooks, or Google Docs viewer URL approach.
+
+## Late Addition: Two-Stage Approval (committed end of session)
+
+### Structure Built (needs fine-tuning tomorrow)
+
+**New Status Flow:** `pending` → `matched` → `assigned` → `approved` → `pushed`
+
+**Stage 1 — Office (Billing tab → Invoices):**
+- Email invoices auto-ingested with AI extraction
+- Office reviews, corrects job number in editable field
+- Clicks **"Assign to Job"** → status becomes `assigned`
+- Invoice linked to job via `assigned_to_job` column
+
+**Stage 2 — PM (Job → Financials → Purchase Orders tab):**
+- Purple "Vendor Invoices" section at top of PO tab
+- Shows all invoices assigned to that job
+- PM can download PDF, set cost code
+- Clicks **"Approve & Push"** → creates PO + AP bill in Plexxis
+
+**New DB Columns:** `assigned_to_job`, `assigned_by`, `assigned_at`, `cost_code`
+**New Endpoints:** `POST /assign`, `GET /jobs/:jobNumber/invoices`, `POST /pm-approve`
+**New Status:** `assigned` (purple badge)
+
+### What Needs Fine-Tuning
+1. PM should be able to reject/send back to office (not just approve)
+2. Cost code field should have a dropdown of valid codes for that job
+3. The PO tab invoice count should show in the tab label (like POs do)
+4. Office should see which invoices are assigned vs waiting
+5. Filter invoices view by status (pending / assigned / pushed)
+6. Notifications: when invoice is assigned, PM should see it flagged
