@@ -491,6 +491,118 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
     res.json({ success: true, invoice: stmts.getVendorInvoiceById.get(invoice.id), note: 'Invoice reset to pending. Void AP Bill ' + invoice.ap_bill_id + ' and PO in Plexxis manually.' });
   });
 
+  // ── POST /api/invoices/:id/assign — Office assigns invoice to a job (goes to PM queue) ──
+  router.post('/api/invoices/:id/assign', requireAuth, requireOffice, (req, res) => {
+    const invoice = stmts.getVendorInvoiceById.get(req.params.id);
+    if (!invoice) return res.status(404).json({ error: 'Invoice not found' });
+    const { job_number } = req.body;
+    if (!job_number) return res.status(400).json({ error: 'Job number required' });
+    stmts.assignVendorInvoice.run({ id: invoice.id, job_number: job_number.trim(), assigned_by: req.user.id });
+    console.log('[AP-INVOICE] Invoice', invoice.id, 'assigned to job', job_number, 'by user', req.user.id);
+    res.json(stmts.getVendorInvoiceById.get(invoice.id));
+  });
+
+  // ── GET /api/jobs/:jobNumber/invoices — Get invoices assigned to a job (PM view) ──
+  router.get('/api/jobs/:jobNumber/invoices', requireAuth, (req, res) => {
+    try {
+      const invoices = stmts.getVendorInvoicesByJob.all(req.params.jobNumber);
+      res.json(invoices);
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
+  // ── POST /api/invoices/:id/pm-approve — PM approves and pushes to Plexxis ──
+  router.post('/api/invoices/:id/pm-approve', requireAuth, async (req, res) => {
+    const invoice = stmts.getVendorInvoiceById.get(req.params.id);
+    if (!invoice) return res.status(404).json({ error: 'Invoice not found' });
+    if (invoice.status === 'pushed') return res.status(400).json({ error: 'Already pushed' });
+    if (invoice.status !== 'assigned') return res.status(400).json({ error: 'Invoice must be assigned before PM can approve' });
+
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not available' });
+    if (!invoice.vendor_code) return res.status(400).json({ error: 'Vendor code not resolved' });
+
+    const jobNum = (req.body.job_number || invoice.assigned_to_job || invoice.job_number || '').replace(/\s+.*/, '').trim();
+    if (!jobNum) return res.status(400).json({ error: 'No job number' });
+
+    // Allow PM to update cost_code before push
+    if (req.body.cost_code) {
+      db.prepare("UPDATE vendor_invoices SET cost_code=?, updated_at=datetime('now') WHERE id=?").run(req.body.cost_code, invoice.id);
+    }
+
+    try {
+      // Resolve Plexxis job_id
+      let plexxisJobId = null;
+      try {
+        const pJob = await plexxis.getJobByNumber(jobNum);
+        plexxisJobId = pJob ? (pJob.job_id || pJob.id) : null;
+      } catch (_) {}
+      if (!plexxisJobId) return res.status(400).json({ error: 'Job ' + jobNum + ' not found in Plexxis' });
+
+      // Create PO
+      console.log('[AP-INVOICE] PM approve: Creating PO for invoice', invoice.id, '| vendor:', invoice.vendor_code, '| job:', jobNum);
+      const poResp = await plexxis.poUpsert({
+        job_id: plexxisJobId, po_type: 'PO', vendor_code: invoice.vendor_code,
+        po_date: invoice.invoice_date || new Date().toISOString().split('T')[0],
+      });
+      if (poResp.success !== "true" && !poResp.po_id && !poResp.id) {
+        return res.status(500).json({ error: 'PO creation failed: ' + (poResp.error || JSON.stringify(poResp)) });
+      }
+      const plexxisPoId = poResp.po_id || poResp.id;
+      const poReference = poResp.po_reference || ('PO-' + plexxisPoId);
+
+      // PO detail line
+      const costCode = req.body.cost_code || invoice.cost_code || 'MISC';
+      try {
+        await plexxis.poDetailsUpsert({ po_id: plexxisPoId, item_id: costCode, dimension_id: 'EA', qty: 1 });
+      } catch (_) {}
+
+      // Update invoice with PO info
+      stmts.updateVendorInvoiceMatch.run({
+        id: invoice.id, vendor_code: invoice.vendor_code,
+        po_id: plexxisPoId, po_reference: poReference,
+        job_number: jobNum, job_name: invoice.job_name || null,
+        match_confidence: 100,
+        match_details: JSON.stringify([{ po_id: plexxisPoId, po_reference: poReference, job_number: jobNum, confidence: 100, reason: 'PM approved' }])
+      });
+
+      // Mark approved
+      stmts.updateVendorInvoiceApproved.run({ id: invoice.id, approved_by: req.user.id });
+
+      // Create AP bill
+      const billResp = await plexxis.apBillUpsert({
+        vendor: invoice.vendor_code,
+        vendor_ref: (invoice.invoice_number || 'INV-' + invoice.id).substring(0, 30),
+        invoice_date: invoice.invoice_date,
+        due_date: invoice.due_date || undefined,
+        memo: invoice.memo ? invoice.memo.substring(0, 100) : undefined,
+        type: 'BILL'
+      });
+      if (billResp.success !== "true") {
+        stmts.updateVendorInvoiceStatus.run({ id: invoice.id, status: 'assigned', notes: 'AP bill failed: ' + (billResp.error || 'unknown') });
+        return res.json({ success: false, po_reference: poReference, error: 'AP bill failed' });
+      }
+      const ap_bill_id = billResp.ap_bill_id;
+
+      // AP bill detail
+      let ap_bill_detail_id = null;
+      try {
+        const detailResp = await plexxis.apBillDetailsUpsert({ ap_bill_id, tab: 'EXP', amount: invoice.amount });
+        if (detailResp.success === "true") ap_bill_detail_id = detailResp.ap_bill_detail_id || null;
+      } catch (_) {}
+
+      // Mark pushed
+      stmts.updateVendorInvoicePushed.run({ id: invoice.id, ap_bill_id, ap_bill_detail_id: ap_bill_detail_id || null });
+
+      const final = stmts.getVendorInvoiceById.get(invoice.id);
+      console.log('[AP-INVOICE] PM approved invoice', invoice.id, '→ PO', poReference, '+ AP Bill', ap_bill_id);
+      res.json({ success: true, po_reference: poReference, po_id: plexxisPoId, ap_bill_id, ap_bill_detail_id, invoice: final });
+    } catch (err) {
+      console.error('[AP-INVOICE] PM approve error:', err.message);
+      stmts.updateVendorInvoiceStatus.run({ id: invoice.id, status: 'assigned', notes: 'PM approve error: ' + err.message });
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   // ── POST /api/invoices/:id/update-job — Manually set job number ──
   router.post('/api/invoices/:id/update-job', requireAuth, requireOffice, (req, res) => {
     const invoice = stmts.getVendorInvoiceById.get(req.params.id);
