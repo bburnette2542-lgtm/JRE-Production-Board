@@ -510,6 +510,10 @@ addCol('tm_tickets', 'work_description', 'TEXT');                  // explicit w
 addCol('vendor_profiles', 'plexxis_vendor_code', 'TEXT');          // maps local vendor name to Plexxis vendor code
 addCol('vendor_invoices', 'source', "TEXT DEFAULT 'manual'");      // 'manual' | 'email'
 addCol('vendor_invoices', 'email_id', 'INTEGER');                  // links to inbound_emails.id for traceability
+addCol('vendor_invoices', 'assigned_to_job', 'TEXT');              // JRE job number assigned by office
+addCol('vendor_invoices', 'assigned_by', 'INTEGER');               // user who assigned
+addCol('vendor_invoices', 'assigned_at', 'TEXT');                  // when assigned
+addCol('vendor_invoices', 'cost_code', 'TEXT');                    // PM can set cost code before push
 
 // Stone lot billing tracking (invoice billing not exposed via Plexxis DataVerse API)
 db.exec(`CREATE TABLE IF NOT EXISTS stone_lot_billing (
@@ -1657,6 +1661,8 @@ const stmts = {
   updateVendorInvoiceApproved: db.prepare("UPDATE vendor_invoices SET approved_by=@approved_by, approved_at=datetime('now'), status='approved', updated_at=datetime('now') WHERE id=@id"),
   updateVendorInvoicePushed: db.prepare("UPDATE vendor_invoices SET ap_bill_id=@ap_bill_id, ap_bill_detail_id=@ap_bill_detail_id, status='pushed', pushed_at=datetime('now'), updated_at=datetime('now') WHERE id=@id"),
   getVendorInvoiceCounts: db.prepare("SELECT status, COUNT(*) as count FROM vendor_invoices GROUP BY status"),
+  getVendorInvoicesByJob: db.prepare("SELECT * FROM vendor_invoices WHERE assigned_to_job = ? ORDER BY created_at DESC"),
+  assignVendorInvoice: db.prepare("UPDATE vendor_invoices SET assigned_to_job=@job_number, job_number=@job_number, assigned_by=@assigned_by, assigned_at=datetime('now'), status='assigned', updated_at=datetime('now') WHERE id=@id"),
 
 };
 
