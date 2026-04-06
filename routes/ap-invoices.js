@@ -422,47 +422,59 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       console.log('[AP-INVOICE] Created PO', poReference, '(id:', plexxisPoId + ') for invoice', invoice.id);
 
       // Step 3: Add single line item for the invoice amount
-      // po_details_upsert requires numeric item_id and dimension_id
+      // po_details_upsert requires numeric item_id and dimension_id (integers, not strings)
       const detailCostCode = invoice.cost_code || '04.20.02';
       try {
         const allItems = await plexxis.getInventoryItems();
         const activeItems = (allItems || []).filter(i => i.is_active === 1 || i.is_active === '1' || i.is_active === true);
 
-        // Try real material item first, fall back to MISC. EXPENSE
-        let match = activeItems.find(i => i.code && i.code.includes(detailCostCode) && !i.code.toUpperCase().startsWith('MISC'));
-        if (!match) match = activeItems.find(i => i.code && i.code.includes(detailCostCode));
+        // Match by default_cost_code first, then by code string, MISC. EXPENSE as fallback
+        let match = activeItems.find(i => i.default_cost_code === detailCostCode && !i.code.toUpperCase().startsWith('MISC'));
+        if (!match) match = activeItems.find(i => i.code && i.code.includes(detailCostCode) && !i.code.toUpperCase().startsWith('MISC'));
+        if (!match) match = activeItems.find(i => i.default_cost_code === detailCostCode);
         if (!match) match = activeItems.find(i => i.code && i.code.toUpperCase().includes('MISC') && i.code.includes(detailCostCode));
 
         if (!match) {
           console.warn('[AP-INVOICE] No item found for cost code', detailCostCode, '— skipping PO detail');
         } else {
-          const numericItemId = match.item_id || match.id;
-          console.log('[AP-INVOICE] Matched item:', match.code, '(id:', numericItemId + ') for cost code', detailCostCode);
+          const numericItemId = match.item_id;
+          const mainUom = (match.main_uom || 'EA').toUpperCase();
+          console.log('[AP-INVOICE] Matched item:', match.code, '(item_id:', numericItemId, ', main_uom:', mainUom + ') for cost code', detailCostCode);
 
-          // Look up dimension_id for EA
+          // Look up dimension_id — filter all dimensions for this item_id
           let numericDimId = null;
           try {
-            const dims = await plexxis.getItemDimensions({ item_id: numericItemId });
-            const eaDim = (dims || []).find(d => (d.code || d.dimension_code || '').toUpperCase() === 'EA');
-            numericDimId = eaDim ? (eaDim.dimension_id || eaDim.id) : null;
-            if (!numericDimId && dims && dims.length > 0) numericDimId = dims[0].dimension_id || dims[0].id;
-          } catch (_) {}
+            const allDims = await plexxis.getItemDimensions();
+            const itemDims = allDims.filter(d => d.item_id === numericItemId);
+            console.log('[AP-INVOICE] Found', itemDims.length, 'dimensions for item_id', numericItemId);
+            if (itemDims.length > 0) {
+              // Prefer EA dimension, fall back to first available
+              const eaDim = itemDims.find(d => (d.code || '').toUpperCase() === mainUom);
+              numericDimId = eaDim ? eaDim.dimension_id : itemDims[0].dimension_id;
+              console.log('[AP-INVOICE] Using dimension_id:', numericDimId, '(code:', (eaDim || itemDims[0]).code + ')');
+            }
+          } catch (dimErr) {
+            console.error('[AP-INVOICE] Dimension lookup failed:', dimErr.message);
+          }
 
           if (!numericDimId) {
-            console.warn('[AP-INVOICE] Could not resolve dimension_id for EA — skipping PO detail');
+            console.warn('[AP-INVOICE] Could not resolve dimension_id — skipping PO detail');
           } else {
-            const poDetailResp = await plexxis.poDetailsUpsert({
+            const poDetailPayload = {
               po_id: plexxisPoId,
               item_id: numericItemId,
               dimension_id: numericDimId,
               qty: 1,
               unit_cost: Number(invoice.amount) || 0,
-              unit_cost_uom: 'EA'
-            });
+              unit_cost_uom: mainUom,
+              cost_code: detailCostCode
+            };
+            console.log('[AP-INVOICE] PO detail payload:', JSON.stringify(poDetailPayload));
+            const poDetailResp = await plexxis.poDetailsUpsert(poDetailPayload);
             if (poDetailResp.success !== "true") {
               console.warn('[AP-INVOICE] PO detail response:', JSON.stringify(poDetailResp));
             } else {
-              console.log('[AP-INVOICE] PO detail created successfully');
+              console.log('[AP-INVOICE] PO detail created successfully, po_detail_id:', poDetailResp.po_detail_id);
             }
           }
         }
@@ -607,40 +619,52 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
         const allItems = await plexxis.getInventoryItems();
         const activeItems = (allItems || []).filter(i => i.is_active === 1 || i.is_active === '1' || i.is_active === true);
 
-        // Try real material item first, fall back to MISC. EXPENSE
-        let match = activeItems.find(i => i.code && i.code.includes(costCode) && !i.code.toUpperCase().startsWith('MISC'));
-        if (!match) match = activeItems.find(i => i.code && i.code.includes(costCode));
+        // Match by default_cost_code first, then by code string, MISC. EXPENSE as fallback
+        let match = activeItems.find(i => i.default_cost_code === costCode && !i.code.toUpperCase().startsWith('MISC'));
+        if (!match) match = activeItems.find(i => i.code && i.code.includes(costCode) && !i.code.toUpperCase().startsWith('MISC'));
+        if (!match) match = activeItems.find(i => i.default_cost_code === costCode);
+        if (!match) match = activeItems.find(i => i.code && i.code.toUpperCase().includes('MISC') && i.code.includes(costCode));
 
         if (!match) {
           console.warn('[AP-INVOICE] PM no item found for cost code', costCode, '— skipping PO detail');
         } else {
-          const numericItemId = match.item_id || match.id;
-          console.log('[AP-INVOICE] PM matched item:', match.code, '(id:', numericItemId + ') for cost code', costCode);
+          const numericItemId = match.item_id;
+          const mainUom = (match.main_uom || 'EA').toUpperCase();
+          console.log('[AP-INVOICE] PM matched item:', match.code, '(item_id:', numericItemId, ', main_uom:', mainUom + ') for cost code', costCode);
 
-          // Look up dimension_id for EA
+          // Look up dimension_id — filter all dimensions for this item_id
           let numericDimId = null;
           try {
-            const dims = await plexxis.getItemDimensions({ item_id: numericItemId });
-            const eaDim = (dims || []).find(d => (d.code || d.dimension_code || '').toUpperCase() === 'EA');
-            numericDimId = eaDim ? (eaDim.dimension_id || eaDim.id) : null;
-            if (!numericDimId && dims && dims.length > 0) numericDimId = dims[0].dimension_id || dims[0].id;
-          } catch (_) {}
+            const allDims = await plexxis.getItemDimensions();
+            const itemDims = allDims.filter(d => d.item_id === numericItemId);
+            console.log('[AP-INVOICE] PM found', itemDims.length, 'dimensions for item_id', numericItemId);
+            if (itemDims.length > 0) {
+              const eaDim = itemDims.find(d => (d.code || '').toUpperCase() === mainUom);
+              numericDimId = eaDim ? eaDim.dimension_id : itemDims[0].dimension_id;
+              console.log('[AP-INVOICE] PM using dimension_id:', numericDimId, '(code:', (eaDim || itemDims[0]).code + ')');
+            }
+          } catch (dimErr) {
+            console.error('[AP-INVOICE] PM dimension lookup failed:', dimErr.message);
+          }
 
           if (!numericDimId) {
-            console.warn('[AP-INVOICE] PM could not resolve dimension_id for EA — skipping PO detail');
+            console.warn('[AP-INVOICE] PM could not resolve dimension_id — skipping PO detail');
           } else {
-            const poDetailResp = await plexxis.poDetailsUpsert({
+            const poDetailPayload = {
               po_id: plexxisPoId,
               item_id: numericItemId,
               dimension_id: numericDimId,
               qty: 1,
               unit_cost: Number(invoice.amount) || 0,
-              unit_cost_uom: 'EA'
-            });
+              unit_cost_uom: mainUom,
+              cost_code: costCode
+            };
+            console.log('[AP-INVOICE] PM PO detail payload:', JSON.stringify(poDetailPayload));
+            const poDetailResp = await plexxis.poDetailsUpsert(poDetailPayload);
             if (poDetailResp.success !== "true") {
               console.warn('[AP-INVOICE] PM PO detail response:', JSON.stringify(poDetailResp));
             } else {
-              console.log('[AP-INVOICE] PM PO detail created successfully');
+              console.log('[AP-INVOICE] PM PO detail created successfully, po_detail_id:', poDetailResp.po_detail_id);
             }
           }
         }
