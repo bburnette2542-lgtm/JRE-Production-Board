@@ -7231,6 +7231,61 @@ function JobMasterPanel({job,apiFetch,d}){
   );
 }
 
+// ═══════════════════════════════════════════
+// BILLINGS VS COST TREND (P1 Sprint Item 2)
+// ═══════════════════════════════════════════
+function BillingsTrendChart({job,apiFetch,d}){
+  var ref=useRef(null);
+  var _s=useState(null);var data=_s[0];var setData=_s[1];
+  var _l=useState(true);var loading=_l[0];var setLoading=_l[1];
+  useEffect(function(){
+    if(!job||!job.job_number)return;
+    setLoading(true);
+    apiFetch('/api/plexxis/job-billings-trend/'+job.job_number)
+      .then(function(r){setData(r)})
+      .catch(function(){setData(null)})
+      .finally(function(){setLoading(false)});
+  },[job.job_number]);
+
+  if(!job.job_number||loading)return null;
+  if(!data||!data.months)return null;
+  // Skip if no data at all
+  var hasData=data.months.some(function(m){return m.billed>0||m.cost>0});
+  if(!hasData)return null;
+
+  var maxVal=Math.max.apply(null,data.months.map(function(m){return Math.max(m.billed,m.cost)}))||1;
+  var fmt=function(v){if(!v)return'$0';if(v>=1000000)return'$'+(v/1000000).toFixed(1)+'M';if(v>=1000)return'$'+Math.round(v/1000)+'K';return'$'+Math.round(v)};
+
+  return React.createElement('div',{style:{background:'#1a1f2e',borderRadius:10,border:'1px solid #2a3040',padding:16,marginTop:12}},
+    React.createElement('div',{style:{fontSize:10,fontWeight:700,color:'#94a3b8',textTransform:'uppercase',letterSpacing:'0.06em',marginBottom:12}},'Billings vs Cost (6 Mo)'),
+    React.createElement('div',{style:{display:'grid',gridTemplateColumns:'repeat('+data.months.length+',1fr)',gap:6,alignItems:'end',height:100}},
+      data.months.map(function(m){
+        var bH=maxVal>0?Math.max((m.billed/maxVal)*80,m.billed>0?3:0):0;
+        var cH=maxVal>0?Math.max((m.cost/maxVal)*80,m.cost>0?3:0):0;
+        return React.createElement('div',{key:m.key,style:{display:'flex',flexDirection:'column',alignItems:'center',gap:2}},
+          React.createElement('div',{style:{display:'flex',gap:2,alignItems:'end',height:80}},
+            React.createElement('div',{title:'Billed: '+fmt(m.billed),style:{width:12,height:bH,borderRadius:'2px 2px 0 0',background:'#00ff88'}}),
+            React.createElement('div',{title:'Cost: '+fmt(m.cost),style:{width:12,height:cH,borderRadius:'2px 2px 0 0',background:'#ff3366'}})
+          ),
+          React.createElement('div',{style:{fontSize:9,color:'#64748b',marginTop:2}},m.label)
+        );
+      })
+    ),
+    // Legend
+    React.createElement('div',{style:{display:'flex',gap:12,marginTop:8,justifyContent:'center'}},
+      React.createElement('div',{style:{display:'flex',alignItems:'center',gap:4}},
+        React.createElement('div',{style:{width:8,height:8,borderRadius:2,background:'#00ff88'}}),
+        React.createElement('span',{style:{fontSize:10,color:'#94a3b8'}},'Billed')
+      ),
+      React.createElement('div',{style:{display:'flex',alignItems:'center',gap:4}},
+        React.createElement('div',{style:{width:8,height:8,borderRadius:2,background:'#ff3366'}}),
+        React.createElement('span',{style:{fontSize:10,color:'#94a3b8'}},'Cost')
+      ),
+      data.months.length>0&&React.createElement('span',{style:{fontSize:10,color:data.months[data.months.length-1].cumulative_margin>=0?'#00ff88':'#ff3366',fontWeight:600,fontFamily:"'IBM Plex Mono',monospace"}},'Margin: '+fmt(data.months[data.months.length-1].cumulative_margin))
+    )
+  );
+}
+
 // JOB PORTAL VIEW — Full-page job detail
 // ═══════════════════════════════════════════
 function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onEdit,initialTab}){
@@ -7388,6 +7443,8 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
       {tab==="overview"&&<div>
         {/* Job Master Panel — Financial Truth */}
         {job.job_number&&<JobMasterPanel job={job} apiFetch={apiFetch} d={d}/>}
+        {/* Billings vs Cost Trend */}
+        {job.job_number&&<BillingsTrendChart job={job} apiFetch={apiFetch} d={d}/>}
         <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"2fr 1fr",gap:mob?12:20,marginTop:16}}>
         {/* Left Column */}
         <div style={{display:"flex",flexDirection:"column",gap:16}}>

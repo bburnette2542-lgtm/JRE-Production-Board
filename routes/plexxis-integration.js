@@ -356,6 +356,79 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
     }
   });
 
+  // ── Billings vs Cost Trend (per job, last 6 months) ──
+  router.get('/api/plexxis/job-billings-trend/:jobNumber', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    const jobNumber = req.params.jobNumber;
+    try {
+      const [arInvoices, costBalances] = await Promise.all([
+        plexxis.getARInvoices(jobNumber).catch(() => []),
+        plexxis.getJobCostBalances(jobNumber).catch(() => [])
+      ]);
+
+      // Build last 6 months labels
+      const months = [];
+      const now = new Date();
+      for (let i = 5; i >= 0; i--) {
+        const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        months.push({
+          key: d.toISOString().slice(0, 7), // YYYY-MM
+          label: d.toLocaleDateString('en-US', { month: 'short', year: '2-digit' }),
+          billed: 0,
+          cost: 0
+        });
+      }
+      const monthKeys = months.map(m => m.key);
+
+      // Group AR invoices by month
+      for (const inv of arInvoices) {
+        if (!inv.invoice_date) continue;
+        const mk = inv.invoice_date.slice(0, 7);
+        const idx = monthKeys.indexOf(mk);
+        if (idx >= 0) months[idx].billed += inv.invoice_amount || inv.full_sales || 0;
+      }
+
+      // Group cost balances by fiscal period (if available) or use aggregated data
+      // cost_balances have fiscal_period and amounts by period
+      for (const cb of costBalances) {
+        if (!cb.fiscal_period && !cb.transaction_date && !cb.posting_date) continue;
+        const dateStr = cb.transaction_date || cb.posting_date || '';
+        const mk = dateStr.slice(0, 7);
+        const idx = monthKeys.indexOf(mk);
+        if (idx >= 0) months[idx].cost += cb.amount || cb.cost_actual_total || cb.period_amount || 0;
+      }
+
+      // If cost_balances didn't have per-period data, fall back to flat total from BVA
+      const hasCostData = months.some(m => m.cost > 0);
+      if (!hasCostData) {
+        // Use budget transactions as fallback
+        try {
+          const txns = await plexxis.getJobBudgetTransactions(jobNumber);
+          for (const t of txns) {
+            const dateStr = t.transaction_date || t.posting_date || t.cost_date || '';
+            const mk = dateStr.slice(0, 7);
+            const idx = monthKeys.indexOf(mk);
+            if (idx >= 0) months[idx].cost += t.amount_actual || t.cost_amount || 0;
+          }
+        } catch (_) {}
+      }
+
+      // Calculate running margin
+      let cumBilled = 0, cumCost = 0;
+      for (const m of months) {
+        cumBilled += m.billed;
+        cumCost += m.cost;
+        m.cumulative_margin = cumBilled - cumCost;
+      }
+
+      res.json({ months, job_number: jobNumber });
+    } catch (err) {
+      console.error('Billings trend error:', err.message);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   // ── Reconciliation — Plexxis vs Board ──
   router.get('/api/plexxis/reconciliation', requireAuth, async (req, res) => {
     const plexxis = getPlexxis();
