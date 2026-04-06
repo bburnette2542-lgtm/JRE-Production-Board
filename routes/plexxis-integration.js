@@ -169,6 +169,193 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
     }
   });
 
+  // ── Job Master — Full Plexxis Job Master report data ──
+  router.get('/api/plexxis/job-master/:jobNumber', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
+    const jobNumber = req.params.jobNumber;
+    try {
+      const [projections, bva, progressBillings, billingDetails, contracts, arInvoices] = await Promise.all([
+        plexxis.getJobCostProjections(jobNumber),
+        plexxis.getJobBudgetVsActual(jobNumber),
+        plexxis.getJobProgressBillings(jobNumber),
+        plexxis.getJobProgressBillingDetails(jobNumber),
+        plexxis.getJobContracts(jobNumber),
+        plexxis.getARInvoices(jobNumber).catch(() => [])
+      ]);
+
+      const proj = projections[0] || {};
+
+      // ── Contract Status ──
+      const originalContract = proj.original_contract || 0;
+      const approvedExtras = proj.approved_change_orders || 0;
+      const pendingContracts = proj.pending_change_orders || 0;
+      const projectedRevised = originalContract + approvedExtras + pendingContracts;
+      const contractCommitted = contracts.reduce((s, c) => s + (c.committed_amount || 0), 0);
+
+      // Contract detail breakdown
+      const openContracts = contracts.filter(c => (c.contract_status || '').toLowerCase().includes('open')).reduce((s, c) => s + (c.committed_amount || 0), 0);
+      const voidContracts = contracts.filter(c => (c.contract_status || '').toLowerCase().includes('void')).reduce((s, c) => s + (c.committed_amount || 0), 0);
+      const onHoldContracts = contracts.filter(c => (c.contract_status || '').toLowerCase().includes('hold')).reduce((s, c) => s + (c.committed_amount || 0), 0);
+
+      // ── Budget Status (from BVA) ──
+      const budgetOriginal = bva.reduce((s, r) => s + (r.cost_budget_original || 0), 0);
+      const budgetRevised = bva.reduce((s, r) => s + (r.cost_budget_revised || r.cost_budget_original || 0), 0);
+      const budgetAdjustments = budgetRevised - budgetOriginal;
+
+      // ── Cost by expense type (Job Master grid rows) ──
+      const expenseTypes = ['Material', 'Labor', 'Sub-Contract', 'Equipment'];
+      const byExpenseType = {};
+      for (const et of expenseTypes) {
+        byExpenseType[et] = { budget_original: 0, budget_revised: 0, actual: 0, committed: 0, posted: 0 };
+      }
+      byExpenseType['Other'] = { budget_original: 0, budget_revised: 0, actual: 0, committed: 0, posted: 0 };
+
+      for (const row of bva) {
+        const et = expenseTypes.includes(row.expense_type) ? row.expense_type : 'Other';
+        byExpenseType[et].budget_original += row.cost_budget_original || 0;
+        byExpenseType[et].budget_revised += row.cost_budget_revised || row.cost_budget_original || 0;
+        byExpenseType[et].actual += row.cost_actual_total || 0;
+        byExpenseType[et].committed += row.cost_actual_committed || 0;
+        byExpenseType[et].posted += row.cost_actual_posted || 0;
+      }
+
+      // Totals
+      const totalBudget = budgetRevised;
+      const totalActual = bva.reduce((s, r) => s + (r.cost_actual_total || 0), 0);
+      const totalCommitted = bva.reduce((s, r) => s + (r.cost_actual_committed || 0), 0);
+      const totalPosted = bva.reduce((s, r) => s + (r.cost_actual_posted || 0), 0);
+      const jobToDate = totalActual + totalCommitted;
+      const remainingTotal = budgetRevised - jobToDate;
+
+      // ── Progress Billing / Receivable ──
+      const latestDetails = billingDetails.filter(b => b.pb_detail_id === b.latest_rev_pb_detail_id);
+      const grossBilled = latestDetails.reduce((s, b) => s + ((b.total_subcontract || 0) - (b.outstanding_amount || 0)), 0);
+      const retainageAR = latestDetails.reduce((s, b) => s + (b.hold_back_outstanding || 0), 0);
+      const netBilled = grossBilled - retainageAR;
+      const balanceToBill = latestDetails.reduce((s, b) => s + (b.outstanding_amount || 0), 0);
+      const storedMaterials = latestDetails.reduce((s, b) => s + (b.stored_materials || 0), 0);
+
+      // Latest billing header
+      const latestBilling = progressBillings.sort((a, b) => (b.revision_number || 0) - (a.revision_number || 0))[0] || {};
+
+      // ── AR Status ──
+      const totalARInvoiced = arInvoices.reduce((s, i) => s + (i.invoice_amount || i.full_sales || 0), 0);
+      const totalARPaid = arInvoices.reduce((s, i) => s + (i.amount_paid || 0), 0);
+      const totalAROutstanding = arInvoices.reduce((s, i) => s + (i.outstanding_amount || 0), 0);
+      const lastInvoiceDate = arInvoices.length > 0 ? arInvoices.sort((a, b) => (b.invoice_date || '').localeCompare(a.invoice_date || ''))[0].invoice_date : null;
+      const lastPaymentDate = arInvoices.filter(i => i.amount_paid > 0).sort((a, b) => (b.invoice_date || '').localeCompare(a.invoice_date || ''))[0];
+
+      // ── Margins ──
+      const revisedContract = contractCommitted || (originalContract + approvedExtras);
+      const grossMargin = revisedContract - totalBudget;
+      const grossMarginPct = revisedContract > 0 ? (grossMargin / revisedContract) * 100 : 0;
+      const actualMargin = grossBilled - totalPosted;
+      const pctSpent = budgetRevised > 0 ? (jobToDate / budgetRevised) * 100 : 0;
+      const pctBilled = revisedContract > 0 ? (grossBilled / revisedContract) * 100 : 0;
+
+      // ── Over/Under Billings ──
+      const percentComplete = proj.percent_complete || 0;
+      const earnedRevenue = revisedContract * (percentComplete / 100);
+      const overUnderBillings = grossBilled - earnedRevenue;
+
+      // ── Cash Flow ──
+      const netCashFlow = totalARPaid - totalPosted;
+
+      res.json({
+        job_number: jobNumber,
+        job_name: proj.job_name || '',
+        job_status: proj.job_status || '',
+        customer_name: proj.customer_name || '',
+        percent_complete: percentComplete,
+
+        // Job Overview Grid (rows × columns)
+        grid: {
+          revenue: {
+            contract: revisedContract,
+            original: originalContract,
+            extras: approvedExtras,
+            pending: pendingContracts,
+            revised: revisedContract,
+            billed: grossBilled,
+            balance: balanceToBill
+          },
+          by_expense_type: byExpenseType,
+          totals: {
+            budget_original: budgetOriginal,
+            budget_revised: budgetRevised,
+            actual: totalActual,
+            committed: totalCommitted,
+            posted: totalPosted,
+            job_to_date: jobToDate,
+            remaining: remainingTotal,
+            pct_spent: pctSpent
+          },
+          gross_margin: {
+            amount: grossMargin,
+            pct: grossMarginPct,
+            actual: actualMargin
+          }
+        },
+
+        // Five Status Blocks
+        contract_status: {
+          original_contract: originalContract,
+          approved_extras: approvedExtras,
+          pending_contracts: pendingContracts,
+          projected_revised: projectedRevised,
+          on_hold: onHoldContracts,
+          open: openContracts,
+          void: voidContracts
+        },
+        budget_status: {
+          original_budget: budgetOriginal,
+          approved_adjustments: budgetAdjustments,
+          revised_budget: budgetRevised,
+          open_budget: budgetRevised - jobToDate
+        },
+        receivable_status: {
+          gross_billed: grossBilled,
+          retainage_ar: retainageAR,
+          net_billed: netBilled,
+          payments_received: totalARPaid,
+          total_ar: totalAROutstanding,
+          last_date_billed: latestBilling.thru_date || lastInvoiceDate || null,
+          last_date_paid: lastPaymentDate ? lastPaymentDate.invoice_date : null
+        },
+        cash_flow_status: {
+          posted_cost: totalPosted,
+          total_ap: totalCommitted,
+          retainage_ap: 0, // AP retainage not directly available
+          payments_made: totalPosted,
+          payments_received: totalARPaid,
+          net_cash_flow: netCashFlow
+        },
+        project_status: {
+          over_under_billings: overUnderBillings,
+          pct_billed: pctBilled,
+          pct_complete: percentComplete,
+          job_start_date: proj.start_date || null,
+          job_end_date: proj.est_completion_date || proj.completion_date || null,
+          job_status: proj.job_status || '',
+          stored_materials: storedMaterials
+        },
+
+        // Buyout status (for Item 3)
+        buyout: Object.entries(byExpenseType).map(([type, data]) => ({
+          expense_type: type,
+          budget: data.budget_revised,
+          committed: data.committed,
+          open: data.budget_revised - data.committed,
+          pct: data.budget_revised > 0 ? Math.round((data.committed / data.budget_revised) * 100) : 0
+        })).filter(b => b.budget > 0)
+      });
+    } catch (err) {
+      console.error('Job Master error:', err.message);
+      res.status(500).json({ error: 'Failed to fetch Job Master data: ' + err.message });
+    }
+  });
+
   // ── Reconciliation — Plexxis vs Board ──
   router.get('/api/plexxis/reconciliation', requireAuth, async (req, res) => {
     const plexxis = getPlexxis();
