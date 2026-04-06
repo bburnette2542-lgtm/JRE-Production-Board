@@ -444,8 +444,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
           item_id: detailItemId,
           dimension_id: 'EA',
           qty: 1,
-          unit_cost: invoice.amount || 0,
-          description: (invoice.memo || invoice.vendor_name || '').substring(0, 100)
+          unit_cost: Number(invoice.amount) || 0
         });
         if (poDetailResp.success !== "true") {
           console.warn('[AP-INVOICE] PO detail response:', JSON.stringify(poDetailResp));
@@ -607,8 +606,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
           item_id: pmDetailItemId,
           dimension_id: 'EA',
           qty: 1,
-          unit_cost: invoice.amount || 0,
-          description: (invoice.memo || invoice.vendor_name || '').substring(0, 100)
+          unit_cost: Number(invoice.amount) || 0
         });
         if (poDetailResp.success !== "true") {
           console.warn('[AP-INVOICE] PM PO detail response:', JSON.stringify(poDetailResp));
