@@ -356,6 +356,50 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
     }
   });
 
+  // ── Budget Lines for PO Creation (Item 4) ──
+  router.get('/api/plexxis/budget-lines/:jobNumber', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const bva = await plexxis.getJobBudgetVsActual(req.params.jobNumber);
+      // Return material and sub-contract lines grouped by cost code
+      const lines = bva
+        .filter(r => r.expense_type && (r.cost_budget_revised || r.cost_budget_original || 0) > 0)
+        .map(r => ({
+          cost_code: r.cost_code || '',
+          description: r.description || r.cost_code || '',
+          expense_type: r.expense_type || 'Other',
+          budget: r.cost_budget_revised || r.cost_budget_original || 0,
+          actual: r.cost_actual_total || 0,
+          committed: r.cost_actual_committed || 0,
+          open: (r.cost_budget_revised || r.cost_budget_original || 0) - (r.cost_actual_total || 0) - (r.cost_actual_committed || 0),
+          item_code: r.item_code || null,
+          activity_code: r.activity_code || null,
+          subsection_code: r.subsection_code || null
+        }))
+        .sort((a, b) => a.cost_code.localeCompare(b.cost_code));
+      res.json({ lines, job_number: req.params.jobNumber });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // ── Vendor Search (for PO creation) ──
+  router.get('/api/plexxis/vendor-search', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    try {
+      const vendors = await plexxis.getVendors();
+      const q = (req.query.q || '').toLowerCase();
+      const filtered = q
+        ? vendors.filter(v => v.name && (v.name.toLowerCase().includes(q) || (v.code || '').toLowerCase().includes(q)))
+        : vendors;
+      res.json(filtered.slice(0, 50).map(v => ({ code: v.code, name: v.name })));
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   // ── Billings vs Cost Trend (per job, last 6 months) ──
   router.get('/api/plexxis/job-billings-trend/:jobNumber', requireAuth, async (req, res) => {
     const plexxis = getPlexxis();

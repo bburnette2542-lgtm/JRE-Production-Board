@@ -6157,7 +6157,7 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
     </datalist>
     {/* Sub-tabs */}
     <div style={{display:"flex",gap:0}}>
-      {[{id:"materials",label:"Material Lines"+(totalCount?" ("+specifiedCount+"/"+totalCount+")":"")},{id:"pos",label:"Purchase Orders"+(poCount?" ("+poCount+")":"")}].map(t=><button key={t.id} onClick={()=>setMatSubTab(t.id)} style={{padding:"8px 16px",fontSize:12,fontWeight:matSubTab===t.id?700:500,color:matSubTab===t.id?d.color:"#94a3b8",borderBottom:matSubTab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>)}
+      {[{id:"materials",label:"Material Lines"+(totalCount?" ("+specifiedCount+"/"+totalCount+")":"")},{id:"pos",label:"Purchase Orders"+(poCount?" ("+poCount+")":"")},{id:"buyout",label:"Budget Buyout"}].map(t=><button key={t.id} onClick={()=>setMatSubTab(t.id)} style={{padding:"8px 16px",fontSize:12,fontWeight:matSubTab===t.id?700:500,color:matSubTab===t.id?d.color:"#94a3b8",borderBottom:matSubTab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>)}
     </div>
 
     {/* ── UNIFIED MATERIAL LINES ── */}
@@ -6279,7 +6279,139 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
         </div>;
       })}
     </div>}
+
+    {/* ── BUDGET BUYOUT SUB-TAB (P1 Item 4) ── */}
+    {matSubTab==="buyout"&&<BudgetBuyoutPanel job={job} apiFetch={apiFetch} d={d} vendors={vendors} onPOCreated={function(){loadData();setMatSubTab("pos")}}/>}
   </div>;
+}
+
+// ═══════════════════════════════════════════
+// BUDGET BUYOUT PANEL — Create POs from Plexxis Budget Lines (P1 Item 4)
+// ═══════════════════════════════════════════
+function BudgetBuyoutPanel({job,apiFetch,d,vendors,onPOCreated}){
+  var _b=useState([]);var budgetLines=_b[0];var setBudgetLines=_b[1];
+  var _l=useState(true);var loading=_l[0];var setLoading=_l[1];
+  var _s=useState([]);var selected=_s[0];var setSelected=_s[1];
+  var _v=useState("");var vendorSearch=_v[0];var setVendorSearch=_v[1];
+  var _vr=useState([]);var vendorResults=_vr[0];var setVendorResults=_vr[1];
+  var _sv=useState(null);var selectedVendor=_sv[0];var setSelectedVendor=_sv[1];
+  var _c=useState(false);var creating=_c[0];var setCreating=_c[1];
+  var _f=useState("Material");var filterType=_f[0];var setFilterType=_f[1];
+
+  useEffect(function(){
+    if(!job||!job.job_number)return;
+    setLoading(true);
+    apiFetch('/api/plexxis/budget-lines/'+job.job_number)
+      .then(function(r){setBudgetLines(r.lines||[])})
+      .catch(function(){setBudgetLines([])})
+      .finally(function(){setLoading(false)});
+  },[job.job_number]);
+
+  var searchVendors=function(q){
+    setVendorSearch(q);
+    if(q.length<2){setVendorResults([]);return}
+    apiFetch('/api/plexxis/vendor-search?q='+encodeURIComponent(q))
+      .then(function(r){setVendorResults(r||[])})
+      .catch(function(){setVendorResults([])});
+  };
+
+  var toggleLine=function(idx){
+    var s=selected.indexOf(idx);
+    if(s>=0){var n=selected.slice();n.splice(s,1);setSelected(n)}
+    else setSelected(selected.concat([idx]));
+  };
+  var selectAll=function(){
+    var filtered=budgetLines.map(function(l,i){return l.expense_type===filterType&&l.open>0?i:null}).filter(function(i){return i!==null});
+    setSelected(filtered);
+  };
+
+  var createPO=function(){
+    if(!selectedVendor||selected.length===0)return;
+    setCreating(true);
+    var items=selected.map(function(idx){
+      var l=budgetLines[idx];
+      return{description:l.description||l.cost_code,qty:1,unit:'LS',unit_cost:l.open,cost_code:l.cost_code};
+    });
+    apiFetch('/api/temp-po/'+job.id,{method:'POST',body:JSON.stringify({vendor_name:selectedVendor.name,vendor_code:selectedVendor.code,items:items,notes:'Created from budget buyout'})})
+      .then(function(){
+        setSelected([]);setSelectedVendor(null);setVendorSearch("");
+        if(onPOCreated)onPOCreated();
+      })
+      .catch(function(e){alert('Failed to create PO: '+e.message)})
+      .finally(function(){setCreating(false)});
+  };
+
+  var fmt=function(v){return'$'+Math.round(v||0).toLocaleString()};
+  var filtered=budgetLines.filter(function(l){return l.expense_type===filterType});
+  var selectedTotal=selected.reduce(function(s,idx){return s+(budgetLines[idx]?budgetLines[idx].open:0)},0);
+  var expenseTypes=['Material','Sub-Contract','Equipment','Labor','Other'];
+  var typeCounts={};expenseTypes.forEach(function(t){typeCounts[t]=budgetLines.filter(function(l){return l.expense_type===t&&l.open>0}).length});
+
+  if(loading)return React.createElement('div',{style:{padding:40,textAlign:'center',color:'#94a3b8',fontSize:13}},'Loading budget lines...');
+  if(budgetLines.length===0)return React.createElement('div',{style:{padding:40,textAlign:'center',color:'#94a3b8',fontSize:13}},'No budget lines found. Push budget to Plexxis first.');
+
+  return React.createElement('div',{style:{background:'#1a1f2e',borderRadius:10,border:'1px solid #2a3040',padding:20}},
+    // Header
+    React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:16}},
+      React.createElement('h3',{style:{fontSize:15,fontWeight:700,color:'#e8eaed',margin:0}},'Create PO from Budget'),
+      React.createElement('div',{style:{display:'flex',gap:6}},
+        expenseTypes.filter(function(t){return typeCounts[t]>0}).map(function(t){
+          var colors={Material:'#00d4ff',Labor:'#ffaa00','Sub-Contract':'#bf5af2',Equipment:'#ff6b00',Other:'#94a3b8'};
+          return React.createElement('button',{key:t,onClick:function(){setFilterType(t);setSelected([])},style:{padding:'4px 10px',borderRadius:5,border:filterType===t?'1px solid '+(colors[t]||'#3d4555'):'1px solid #3d4555',background:filterType===t?'#0a1628':'#1a1f2e',color:filterType===t?(colors[t]||'#94a3b8'):'#94a3b8',fontSize:11,fontWeight:600,cursor:'pointer'}},t+' ('+typeCounts[t]+')');
+        })
+      )
+    ),
+    // Budget lines table
+    React.createElement('div',{style:{overflowX:'auto'}},
+      React.createElement('table',{style:{width:'100%',borderCollapse:'collapse',fontSize:12}},
+        React.createElement('thead',null,
+          React.createElement('tr',{style:{color:'#64748b',fontSize:10,fontWeight:700,textTransform:'uppercase'}},
+            React.createElement('th',{style:{padding:'6px 8px',textAlign:'left',borderBottom:'1px solid #2a3040'}},
+              React.createElement('input',{type:'checkbox',checked:selected.length>0&&selected.length===filtered.filter(function(l){return l.open>0}).length,onChange:function(){if(selected.length>0)setSelected([]);else selectAll()},style:{cursor:'pointer'}})
+            ),
+            React.createElement('th',{style:{padding:'6px 8px',textAlign:'left',borderBottom:'1px solid #2a3040'}},'Cost Code'),
+            React.createElement('th',{style:{padding:'6px 8px',textAlign:'left',borderBottom:'1px solid #2a3040'}},'Description'),
+            React.createElement('th',{style:{padding:'6px 8px',textAlign:'right',borderBottom:'1px solid #2a3040'}},'Budget'),
+            React.createElement('th',{style:{padding:'6px 8px',textAlign:'right',borderBottom:'1px solid #2a3040'}},'Committed'),
+            React.createElement('th',{style:{padding:'6px 8px',textAlign:'right',borderBottom:'1px solid #2a3040'}},'Open')
+          )
+        ),
+        React.createElement('tbody',null,
+          filtered.map(function(l,fi){
+            var realIdx=budgetLines.indexOf(l);
+            var isSelected=selected.indexOf(realIdx)>=0;
+            var hasOpen=l.open>0;
+            return React.createElement('tr',{key:realIdx,style:{opacity:hasOpen?1:0.4,background:isSelected?'#0a1628':'transparent'}},
+              React.createElement('td',{style:{padding:'6px 8px',borderBottom:'1px solid #1e293b'}},
+                hasOpen?React.createElement('input',{type:'checkbox',checked:isSelected,onChange:function(){toggleLine(realIdx)},style:{cursor:'pointer'}}):null
+              ),
+              React.createElement('td',{style:{padding:'6px 8px',borderBottom:'1px solid #1e293b',fontFamily:"'IBM Plex Mono',monospace",color:'#e2e8f0',fontWeight:600}},l.cost_code),
+              React.createElement('td',{style:{padding:'6px 8px',borderBottom:'1px solid #1e293b',color:'#94a3b8'}},l.description),
+              React.createElement('td',{style:{padding:'6px 8px',borderBottom:'1px solid #1e293b',textAlign:'right',fontFamily:"'IBM Plex Mono',monospace",color:'#e2e8f0'}},fmt(l.budget)),
+              React.createElement('td',{style:{padding:'6px 8px',borderBottom:'1px solid #1e293b',textAlign:'right',fontFamily:"'IBM Plex Mono',monospace",color:l.committed>0?'#00ff88':'#94a3b8'}},fmt(l.committed)),
+              React.createElement('td',{style:{padding:'6px 8px',borderBottom:'1px solid #1e293b',textAlign:'right',fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:hasOpen?'#ffaa00':'#94a3b8'}},fmt(l.open))
+            );
+          })
+        )
+      )
+    ),
+    // Vendor selection + Create PO
+    selected.length>0&&React.createElement('div',{style:{marginTop:16,padding:16,background:'#0f1420',borderRadius:8,border:'1px solid #2a3040'}},
+      React.createElement('div',{style:{display:'flex',gap:12,alignItems:'center',flexWrap:'wrap'}},
+        React.createElement('div',{style:{fontSize:12,fontWeight:700,color:'#e8eaed'}},selected.length+' line'+(selected.length!==1?'s':'')+' selected: '+fmt(selectedTotal)),
+        React.createElement('div',{style:{position:'relative',flex:1,minWidth:200}},
+          React.createElement('input',{value:selectedVendor?selectedVendor.name:vendorSearch,onChange:function(e){setSelectedVendor(null);searchVendors(e.target.value)},placeholder:'Search Plexxis vendor...',style:{width:'100%',padding:'6px 10px',borderRadius:5,border:'1px solid #3d4555',background:'#1a1f2e',color:'#e2e8f0',fontSize:12}}),
+          vendorResults.length>0&&!selectedVendor&&React.createElement('div',{style:{position:'absolute',top:'100%',left:0,right:0,zIndex:10,background:'#1a1f2e',border:'1px solid #3d4555',borderRadius:'0 0 5px 5px',maxHeight:200,overflowY:'auto'}},
+            vendorResults.map(function(v){return React.createElement('div',{key:v.code,onClick:function(){setSelectedVendor(v);setVendorSearch(v.name);setVendorResults([])},style:{padding:'6px 10px',cursor:'pointer',fontSize:12,color:'#e2e8f0',borderBottom:'1px solid #2a3040'}},
+              React.createElement('span',{style:{fontWeight:600}},v.name),
+              React.createElement('span',{style:{color:'#64748b',marginLeft:8}},v.code)
+            )})
+          )
+        ),
+        React.createElement('button',{onClick:createPO,disabled:!selectedVendor||creating,style:{padding:'8px 20px',borderRadius:6,border:'none',background:selectedVendor?'linear-gradient(135deg, #00ff88, #00d4ff)':'#3d4555',color:selectedVendor?'#0f172a':'#94a3b8',fontSize:12,fontWeight:700,cursor:selectedVendor?'pointer':'not-allowed'}},creating?'Creating...':'Create PO')
+      )
+    )
+  );
 }
 
 // ═══════════════════════════════════════════
