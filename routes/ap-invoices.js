@@ -422,9 +422,22 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       console.log('[AP-INVOICE] Created PO', poReference, '(id:', plexxisPoId + ') for invoice', invoice.id);
 
       // Step 3: Add single line item for the invoice amount
-      // item_id format: "MISC. EXPENSE - XX.XX.XX" per Plexxis item codes
+      // Try to find a real item from Plexxis item catalog by cost code, fall back to MISC. EXPENSE
       const detailCostCode = invoice.cost_code || '04.20.02';
-      const detailItemId = 'MISC. EXPENSE - ' + detailCostCode;
+      let detailItemId = 'MISC. EXPENSE - ' + detailCostCode;
+      try {
+        const allItems = await plexxis.getInventoryItems();
+        const activeItems = (allItems || []).filter(i => i.is_active === 1 || i.is_active === '1' || i.is_active === true);
+        const match = activeItems.find(i => i.code && i.code.includes(detailCostCode) && !i.code.startsWith('MISC'));
+        if (match) {
+          detailItemId = match.code;
+          console.log('[AP-INVOICE] Matched item:', match.code, 'for cost code', detailCostCode);
+        } else {
+          console.log('[AP-INVOICE] No material item for cost code', detailCostCode, '— using MISC. EXPENSE');
+        }
+      } catch (itemErr) {
+        console.warn('[AP-INVOICE] Item lookup failed, using MISC. EXPENSE:', itemErr.message);
+      }
       try {
         const poDetailResp = await plexxis.poDetailsUpsert({
           po_id: plexxisPoId,
@@ -572,13 +585,26 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       const plexxisPoId = poResp.po_id || poResp.id;
       const poReference = poResp.po_reference || ('PO-' + plexxisPoId);
 
-      // PO detail line — item_id format: "MISC. EXPENSE - XX.XX.XX"
+      // PO detail line — try material item catalog first, fall back to MISC. EXPENSE
       const costCode = req.body.cost_code || invoice.cost_code || '04.20.02';
-      const detailItemId = 'MISC. EXPENSE - ' + costCode;
+      let pmDetailItemId = 'MISC. EXPENSE - ' + costCode;
+      try {
+        const allItems = await plexxis.getInventoryItems();
+        const activeItems = (allItems || []).filter(i => i.is_active === 1 || i.is_active === '1' || i.is_active === true);
+        const match = activeItems.find(i => i.code && i.code.includes(costCode) && !i.code.startsWith('MISC'));
+        if (match) {
+          pmDetailItemId = match.code;
+          console.log('[AP-INVOICE] PM matched item:', match.code, 'for cost code', costCode);
+        } else {
+          console.log('[AP-INVOICE] PM no material item for cost code', costCode, '— using MISC. EXPENSE');
+        }
+      } catch (itemErr) {
+        console.warn('[AP-INVOICE] PM item lookup failed, using MISC. EXPENSE:', itemErr.message);
+      }
       try {
         const poDetailResp = await plexxis.poDetailsUpsert({
           po_id: plexxisPoId,
-          item_id: detailItemId,
+          item_id: pmDetailItemId,
           dimension_id: 'EA',
           qty: 1,
           unit_cost: invoice.amount || 0,
