@@ -7217,6 +7217,7 @@ function JobMasterPanel({job,apiFetch,d}){
   const[loading,setLoading]=useState(true);
   const[err,setErr]=useState(null);
   const[collapsed,setCollapsed]=useState(false);
+  const[showCommitted,setShowCommitted]=useState(true);
   useEffect(function(){
     if(!job||!job.job_number)return;
     setLoading(true);setErr(null);
@@ -7239,7 +7240,10 @@ function JobMasterPanel({job,apiFetch,d}){
         data&&React.createElement('span',{style:{fontSize:12,color:'#94a3b8'}},'Job Master'),
         data&&data.percent_complete>0&&React.createElement('span',{style:{fontSize:12,fontWeight:700,color:d.color||'#00d4ff',fontFamily:"'IBM Plex Mono',monospace"}},fmtPct(data.percent_complete)+' complete')
       ),
-      React.createElement('span',{style:{fontSize:14,color:'#64748b'}},collapsed?'\u25BC':'\u25B2')
+      React.createElement('div',{style:{display:'flex',alignItems:'center',gap:8}},
+        !collapsed&&data&&React.createElement('button',{onClick:function(e){e.stopPropagation();setShowCommitted(!showCommitted)},style:{padding:'3px 10px',borderRadius:4,border:showCommitted?'1px solid #00d4ff':'1px solid #3d4555',background:showCommitted?'#0a1628':'transparent',color:showCommitted?'#00d4ff':'#94a3b8',fontSize:10,fontWeight:600,cursor:'pointer'}},showCommitted?'Committed Included':'Committed Excluded'),
+        React.createElement('span',{style:{fontSize:14,color:'#64748b'}},collapsed?'\u25BC':'\u25B2')
+      )
     ),
     !collapsed&&React.createElement('div',{style:{padding:'0 20px 20px'}},
       loading?React.createElement('div',{style:{padding:20,textAlign:'center',color:'#94a3b8',fontSize:13}},'Loading financial data...'):
@@ -7275,7 +7279,7 @@ function JobMasterPanel({job,apiFetch,d}){
               ['Material','Labor','Sub-Contract','Equipment'].map(function(et){
                 var row=data.grid.by_expense_type[et];
                 if(!row||row.budget_revised===0&&row.actual===0)return null;
-                var jtd=row.actual+row.committed;
+                var jtd=showCommitted?(row.actual+row.committed):row.actual;
                 var rem=row.budget_revised-jtd;
                 var pct=row.budget_revised>0?(jtd/row.budget_revised)*100:0;
                 var colors={Material:'#00d4ff',Labor:'#ffaa00','Sub-Contract':'#bf5af2',Equipment:'#ff6b00'};
@@ -7283,7 +7287,7 @@ function JobMasterPanel({job,apiFetch,d}){
                   React.createElement('td',{style:{padding:'8px',fontWeight:600,color:colors[et]||'#e2e8f0'}},et),
                   React.createElement('td',{style:{padding:'8px',textAlign:'right',color:'#e2e8f0'}},fmt(row.budget_revised)),
                   React.createElement('td',{style:{padding:'8px',textAlign:'right',color:'#e2e8f0'}},fmt(row.actual)),
-                  React.createElement('td',{style:{padding:'8px',textAlign:'right',color:'#e2e8f0'}},fmt(row.committed)),
+                  React.createElement('td',{style:{padding:'8px',textAlign:'right',color:showCommitted?'#e2e8f0':'#64748b'}},showCommitted?fmt(row.committed):'--'),
                   React.createElement('td',{style:{padding:'8px',textAlign:'right',color:'#e2e8f0'}},fmt(jtd)),
                   React.createElement('td',{style:{padding:'8px',textAlign:'right',color:rem<0?'#ff3366':'#e2e8f0'}},fmt(rem)),
                   React.createElement('td',{style:{padding:'8px',textAlign:'right',color:pct>100?'#ff3366':pct>85?'#ffaa00':'#94a3b8'}},fmtPct(pct))
@@ -7300,15 +7304,15 @@ function JobMasterPanel({job,apiFetch,d}){
                 React.createElement('td',{style:{padding:'8px',textAlign:'right',color:'#94a3b8'}},'--')
               ):null,
               // Cost Subtotal row
-              React.createElement('tr',{style:{borderTop:'2px solid #2a3040',background:'#0f1420'}},
+              (function(){var tjtd=showCommitted?data.grid.totals.job_to_date:data.grid.totals.actual;var trem=data.grid.totals.budget_revised-tjtd;var tpct=data.grid.totals.budget_revised>0?(tjtd/data.grid.totals.budget_revised)*100:0;return React.createElement('tr',{style:{borderTop:'2px solid #2a3040',background:'#0f1420'}},
                 React.createElement('td',{style:{padding:'8px',fontWeight:700,color:'#e8eaed'}},'Cost Subtotal'),
                 React.createElement('td',{style:{padding:'8px',textAlign:'right',fontWeight:700,color:'#e8eaed'}},fmt(data.grid.totals.budget_revised)),
                 React.createElement('td',{style:{padding:'8px',textAlign:'right',fontWeight:700,color:'#e8eaed'}},fmt(data.grid.totals.actual)),
-                React.createElement('td',{style:{padding:'8px',textAlign:'right',fontWeight:700,color:'#e8eaed'}},fmt(data.grid.totals.committed)),
-                React.createElement('td',{style:{padding:'8px',textAlign:'right',fontWeight:700,color:'#e8eaed'}},fmt(data.grid.totals.job_to_date)),
-                React.createElement('td',{style:{padding:'8px',textAlign:'right',fontWeight:700,color:data.grid.totals.remaining<0?'#ff3366':'#e8eaed'}},fmt(data.grid.totals.remaining)),
-                React.createElement('td',{style:{padding:'8px',textAlign:'right',fontWeight:700,color:data.grid.totals.pct_spent>100?'#ff3366':'#e8eaed'}},fmtPct(data.grid.totals.pct_spent))
-              ),
+                React.createElement('td',{style:{padding:'8px',textAlign:'right',fontWeight:700,color:'#e8eaed'}},showCommitted?fmt(data.grid.totals.committed):'--'),
+                React.createElement('td',{style:{padding:'8px',textAlign:'right',fontWeight:700,color:'#e8eaed'}},fmt(tjtd)),
+                React.createElement('td',{style:{padding:'8px',textAlign:'right',fontWeight:700,color:trem<0?'#ff3366':'#e8eaed'}},fmt(trem)),
+                React.createElement('td',{style:{padding:'8px',textAlign:'right',fontWeight:700,color:tpct>100?'#ff3366':'#e8eaed'}},fmtPct(tpct))
+              )})(),
               // Gross Margin row
               React.createElement('tr',{style:{background:'#0a1628'}},
                 React.createElement('td',{style:{padding:'8px',fontWeight:700,color:data.grid.gross_margin.amount>=0?'#00ff88':'#ff3366'}},'Gross Margin'),
