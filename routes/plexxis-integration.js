@@ -175,6 +175,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
     if (!plexxis) return res.status(503).json({ error: 'Plexxis integration not configured' });
     const jobNumber = req.params.jobNumber;
     try {
+      const boardJob = stmts.getJobByNumber ? stmts.getJobByNumber.get(jobNumber) : null;
       const [projections, bva, progressBillings, billingDetails, contracts, arInvoices] = await Promise.all([
         plexxis.getJobCostProjections(jobNumber),
         plexxis.getJobBudgetVsActual(jobNumber),
@@ -326,7 +327,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
           original_budget: budgetOriginal,
           approved_adjustments: budgetAdjustments,
           revised_budget: budgetRevised,
-          open_budget: budgetRevised - jobToDate
+          open_budget: 0  // Open = pending/unapproved budget adjustments (not remaining)
         },
         receivable_status: {
           gross_billed: grossBilled,
@@ -334,8 +335,8 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
           net_billed: netBilled,
           payments_received: totalARPaid,
           total_ar: totalAROutstanding,
-          last_date_billed: latestBilling.thru_date || lastInvoiceDate || null,
-          last_date_paid: lastPaymentDate ? lastPaymentDate.invoice_date : null
+          last_date_billed: (latestBilling.thru_date || lastInvoiceDate || '').slice(0, 10) || null,
+          last_date_paid: lastPaymentDate ? (lastPaymentDate.invoice_date || '').slice(0, 10) : null
         },
         cash_flow_status: {
           posted_cost: totalPosted,
@@ -349,8 +350,8 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
           over_under_billings: overUnderBillings,
           pct_billed: pctBilled,
           pct_complete: percentComplete,
-          job_start_date: proj.start_date || null,
-          job_end_date: proj.est_completion_date || proj.completion_date || null,
+          job_start_date: boardJob ? boardJob.start_date : null,
+          job_end_date: boardJob ? boardJob.end_date : null,
           job_status: proj.job_status || '',
           stored_materials: storedMaterials
         },
@@ -359,11 +360,11 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
         buyout: Object.entries(byExpenseType).map(([type, data]) => ({
           expense_type: type,
           budget: data.budget_revised,
-          actual: data.actual,
+          actual: data.actual_net,
           committed: data.committed,
-          bought_out: data.actual + data.committed,
-          open: data.budget_revised - (data.actual + data.committed),
-          pct: data.budget_revised > 0 ? Math.round(((data.actual + data.committed) / data.budget_revised) * 100) : 0
+          bought_out: data.actual_total,
+          open: data.budget_revised - data.actual_total,
+          pct: data.budget_revised > 0 ? Math.round((data.actual_total / data.budget_revised) * 100) : 0
         })).filter(b => b.budget > 0)
       });
     } catch (err) {
