@@ -276,9 +276,13 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
       const pctSpent = budgetRevised > 0 ? (jobToDate / budgetRevised) * 100 : 0;
       const pctBilled = revisedContract > 0 ? (grossBilled / revisedContract) * 100 : 0;
 
-      // ── Over/Under Billings ──
-      const percentComplete = proj.percent_complete || 0;
-      const earnedRevenue = revisedContract * (percentComplete / 100);
+      // ── Over/Under Billings (WIP calculation) ──
+      // % Complete = JTD (actual only, excl committed) / Revised Budget
+      // Earned Revenue = % Complete × Revised Contract
+      // Over/Under = Gross Billed - Earned Revenue (positive = overbilled, negative = underbilled)
+      const wipPctComplete = budgetRevised > 0 ? (totalActualNet / budgetRevised) * 100 : 0;
+      const percentComplete = proj.percent_complete || wipPctComplete;
+      const earnedRevenue = revisedContract * (wipPctComplete / 100);
       const overUnderBillings = grossBilled - earnedRevenue;
 
       // ── Cash Flow (from AP Bill Details filtered by job) ──
@@ -434,9 +438,10 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
     if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
     const jobNumber = req.params.jobNumber;
     try {
-      const [arInvoices, costBalances] = await Promise.all([
+      const [arInvoices, costBalances, progressBillings] = await Promise.all([
         plexxis.getARInvoices(jobNumber).catch(() => []),
-        plexxis.getJobCostBalances(jobNumber).catch(() => [])
+        plexxis.getJobCostBalances(jobNumber).catch(() => []),
+        plexxis.getJobProgressBillings(jobNumber).catch(() => [])
       ]);
 
       // Build last 6 months labels
@@ -453,12 +458,23 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
       }
       const monthKeys = months.map(m => m.key);
 
-      // Group AR invoices by month (invoice_date may have timestamp: "2026-03-31T00:00:00Z")
+      // Try AR invoices first for billing data
       for (const inv of arInvoices) {
         if (!inv.invoice_date) continue;
         const mk = (inv.invoice_date || '').slice(0, 7);
         const idx = monthKeys.indexOf(mk);
         if (idx >= 0) months[idx].billed += inv.full_sales || inv.invoice_amount || 0;
+      }
+
+      // If no AR invoice data, use progress billings (thru_date + invoice amounts)
+      const hasBillingData = months.some(m => m.billed > 0);
+      if (!hasBillingData && progressBillings.length > 0) {
+        for (const pb of progressBillings) {
+          const dateStr = pb.thru_date || pb.invoice_date || '';
+          const mk = dateStr.slice(0, 7);
+          const idx = monthKeys.indexOf(mk);
+          if (idx >= 0) months[idx].billed += pb.invoice_amount || pb.total_amount || 0;
+        }
       }
 
       // Group cost balances by transaction_date
