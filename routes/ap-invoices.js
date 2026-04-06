@@ -423,14 +423,19 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
 
       // Step 3: Add single line item for the invoice amount
       try {
-        await plexxis.poDetailsUpsert({
+        const poDetailResp = await plexxis.poDetailsUpsert({
           po_id: plexxisPoId,
           item_id: 'MISC',
           dimension_id: 'EA',
           qty: 1,
+          unit_cost: invoice.amount || 0,
+          description: (invoice.memo || invoice.vendor_name || '').substring(0, 100)
         });
+        if (poDetailResp.success !== "true") {
+          console.warn('[AP-INVOICE] PO detail response:', JSON.stringify(poDetailResp));
+        }
       } catch (detailErr) {
-        console.warn('[AP-INVOICE] PO detail push failed (non-fatal):', detailErr.message);
+        console.error('[AP-INVOICE] PO detail push failed:', detailErr.message);
       }
 
       // Step 4: Update invoice with PO info
@@ -567,8 +572,20 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       // PO detail line
       const costCode = req.body.cost_code || invoice.cost_code || 'MISC';
       try {
-        await plexxis.poDetailsUpsert({ po_id: plexxisPoId, item_id: costCode, dimension_id: 'EA', qty: 1 });
-      } catch (_) {}
+        const poDetailResp = await plexxis.poDetailsUpsert({
+          po_id: plexxisPoId,
+          item_id: costCode,
+          dimension_id: 'EA',
+          qty: 1,
+          unit_cost: invoice.amount || 0,
+          description: (invoice.memo || invoice.vendor_name || '').substring(0, 100)
+        });
+        if (poDetailResp.success !== "true") {
+          console.warn('[AP-INVOICE] PM PO detail response:', JSON.stringify(poDetailResp));
+        }
+      } catch (detailErr) {
+        console.error('[AP-INVOICE] PM PO detail push failed:', detailErr.message);
+      }
 
       // Update invoice with PO info
       stmts.updateVendorInvoiceMatch.run({
