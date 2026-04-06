@@ -422,10 +422,13 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       console.log('[AP-INVOICE] Created PO', poReference, '(id:', plexxisPoId + ') for invoice', invoice.id);
 
       // Step 3: Add single line item for the invoice amount
+      // item_id format: "MISC. EXPENSE - XX.XX.XX" per Plexxis item codes
+      const detailCostCode = invoice.cost_code || '04.20.02';
+      const detailItemId = 'MISC. EXPENSE - ' + detailCostCode;
       try {
         const poDetailResp = await plexxis.poDetailsUpsert({
           po_id: plexxisPoId,
-          item_id: 'MISC',
+          item_id: detailItemId,
           dimension_id: 'EA',
           qty: 1,
           unit_cost: invoice.amount || 0,
@@ -569,12 +572,13 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       const plexxisPoId = poResp.po_id || poResp.id;
       const poReference = poResp.po_reference || ('PO-' + plexxisPoId);
 
-      // PO detail line
-      const costCode = req.body.cost_code || invoice.cost_code || 'MISC';
+      // PO detail line — item_id format: "MISC. EXPENSE - XX.XX.XX"
+      const costCode = req.body.cost_code || invoice.cost_code || '04.20.02';
+      const detailItemId = 'MISC. EXPENSE - ' + costCode;
       try {
         const poDetailResp = await plexxis.poDetailsUpsert({
           po_id: plexxisPoId,
-          item_id: costCode,
+          item_id: detailItemId,
           dimension_id: 'EA',
           qty: 1,
           unit_cost: invoice.amount || 0,
