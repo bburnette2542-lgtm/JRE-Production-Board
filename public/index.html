@@ -10240,6 +10240,7 @@ function BidCalendarView({apiFetch,user,refData,setView,onOpenPortal}){
   const[bFEstimator,setBFEstimator]=useState("All");
   const[bFScope,setBFScope]=useState("All");
   const[bFResult,setBFResult]=useState("All");
+  const[hideNoBid,setHideNoBid]=useState(true);
   // Bid Comms
   const[bidMsgs,setBidMsgs]=useState([]);
   const[bidNewMsg,setBidNewMsg]=useState("");
@@ -10312,6 +10313,7 @@ function BidCalendarView({apiFetch,user,refData,setView,onOpenPortal}){
   // Sort + filter bids for list view
   const sortedBids=useMemo(()=>[...bids]
     .filter(b=>{
+      if(hideNoBid&&b.result==='No-Bid')return false;
       if(bSearch.trim()&&!(b.project_name||'').toLowerCase().includes(bSearch.toLowerCase()))return false;
       if(bFEstimator!=="All"&&b.estimator!==bFEstimator)return false;
       if(bFScope!=="All"&&b.division!==bFScope)return false;
@@ -10323,11 +10325,12 @@ function BidCalendarView({apiFetch,user,refData,setView,onOpenPortal}){
       if(!a.bid_due)return 1;
       if(!b.bid_due)return -1;
       return a.bid_due.localeCompare(b.bid_due);
-    }),[bids,bSearch,bFEstimator,bFScope,bFResult]);
+    }),[bids,bSearch,bFEstimator,bFScope,bFResult,hideNoBid]);
   // Also filter calendar bids
   const filteredBidsByDate=useMemo(()=>{
     const map={};
     bids.filter(b=>{
+      if(hideNoBid&&b.result==='No-Bid')return false;
       if(bSearch.trim()&&!(b.project_name||'').toLowerCase().includes(bSearch.toLowerCase()))return false;
       if(bFEstimator!=="All"&&b.estimator!==bFEstimator)return false;
       if(bFScope!=="All"&&b.division!==bFScope)return false;
@@ -10340,7 +10343,7 @@ function BidCalendarView({apiFetch,user,refData,setView,onOpenPortal}){
       map[d].push(b);
     });
     return map;
-  },[bids,bSearch,bFEstimator,bFScope,bFResult]);
+  },[bids,bSearch,bFEstimator,bFScope,bFResult,hideNoBid]);
 
   const resultCounts=useMemo(()=>{
     const c={Win:0,Loss:0,Pending:0,'No-Bid':0};
@@ -10360,7 +10363,13 @@ function BidCalendarView({apiFetch,user,refData,setView,onOpenPortal}){
 
   function BidChip({bid,onClick}){
     const rc=bidColor(bid);
-    const due=bid.bid_due?new Date(bid.bid_due).toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"}):'';
+    // Only show time if it's not midnight (i.e., an actual time was set)
+    let due='';
+    if(bid.bid_due){
+      const d=new Date(bid.bid_due);
+      const h=d.getHours(),m=d.getMinutes();
+      if(h!==0||m!==0) due=d.toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"});
+    }
     return(
       <div onClick={e=>{e.stopPropagation();onClick(bid);}}
         style={{fontSize:12,padding:"2px 5px",borderRadius:3,backgroundColor:rc.bg,color:rc.color,border:"1px solid "+rc.border,fontWeight:600,cursor:"pointer",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",marginBottom:1}}
@@ -10416,6 +10425,7 @@ function BidCalendarView({apiFetch,user,refData,setView,onOpenPortal}){
         <select value={bFResult} onChange={e=>setBFResult(e.target.value)} style={{padding:"5px 8px",borderRadius:5,border:"1px solid #3d4555",fontSize:12}}>
           <option value="All">All Results</option>{Object.keys(RESULT_CFG).map(r=><option key={r}>{r}</option>)}
         </select>
+        <button onClick={()=>setHideNoBid(!hideNoBid)} style={{padding:"4px 10px",borderRadius:5,border:hideNoBid?"1px solid #2563eb":"1px solid #3d4555",background:hideNoBid?"#0a1628":"#1a1f2e",color:hideNoBid?"#00d4ff":"#94a3b8",fontSize:12,fontWeight:600,cursor:"pointer"}}>{hideNoBid?"No-Bid Hidden":"Show All"}</button>
         {(bSearch||bFEstimator!=="All"||bFScope!=="All"||bFResult!=="All")&&<button onClick={()=>{setBSearch("");setBFEstimator("All");setBFScope("All");setBFResult("All");}} style={{padding:"4px 8px",borderRadius:5,border:"1px solid #7f1d1d",background:"#2a1215",color:"#ff3366",fontSize:12,fontWeight:600,cursor:"pointer"}}>&#x2715; Clear</button>}
         <span style={{fontSize:12,color:"#94a3b8",marginLeft:4}}>{sortedBids.length} bid{sortedBids.length!==1?"s":""}</span>
       </div>
