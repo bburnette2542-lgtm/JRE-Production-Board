@@ -187,11 +187,15 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
       const proj = projections[0] || {};
 
       // ── Contract Status ──
-      const originalContract = proj.original_contract || 0;
-      const approvedExtras = proj.approved_change_orders || 0;
+      // cost_projections fields: original_contract, approved_change_orders, pending_change_orders
+      // contracts endpoint: committed_amount per contract record
+      const contractCommitted = contracts.reduce((s, c) => s + (c.committed_amount || 0), 0);
+      // original_contract from contracts = first/main contract's original_amount or committed on base contract
+      const baseContract = contracts.find(c => !c.description || !(c.description || '').toLowerCase().includes('change'));
+      const originalContract = proj.original_contract || (baseContract ? (baseContract.original_amount || baseContract.committed_amount || 0) : 0);
+      const approvedExtras = proj.approved_change_orders || (contractCommitted - originalContract);
       const pendingContracts = proj.pending_change_orders || 0;
       const projectedRevised = originalContract + approvedExtras + pendingContracts;
-      const contractCommitted = contracts.reduce((s, c) => s + (c.committed_amount || 0), 0);
 
       // Contract detail breakdown
       const openContracts = contracts.filter(c => (c.contract_status || '').toLowerCase().includes('open')).reduce((s, c) => s + (c.committed_amount || 0), 0);
@@ -204,28 +208,37 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
       const budgetAdjustments = budgetRevised - budgetOriginal;
 
       // ── Cost by expense type (Job Master grid rows) ──
+      // CRITICAL: Plexxis cost_actual_total INCLUDES committed costs
+      // True actual = cost_actual_total - cost_actual_committed
+      // We store both so the frontend can handle the toggle
       const expenseTypes = ['Material', 'Labor', 'Sub-Contract', 'Equipment'];
       const byExpenseType = {};
       for (const et of expenseTypes) {
-        byExpenseType[et] = { budget_original: 0, budget_revised: 0, actual: 0, committed: 0, posted: 0 };
+        byExpenseType[et] = { budget_original: 0, budget_revised: 0, actual_total: 0, actual_net: 0, committed: 0, posted: 0 };
       }
-      byExpenseType['Other'] = { budget_original: 0, budget_revised: 0, actual: 0, committed: 0, posted: 0 };
+      byExpenseType['Other'] = { budget_original: 0, budget_revised: 0, actual_total: 0, actual_net: 0, committed: 0, posted: 0 };
 
       for (const row of bva) {
         const et = expenseTypes.includes(row.expense_type) ? row.expense_type : 'Other';
+        const committed = row.cost_actual_committed || 0;
+        const actualTotal = row.cost_actual_total || 0;
         byExpenseType[et].budget_original += row.cost_budget_original || 0;
         byExpenseType[et].budget_revised += row.cost_budget_revised || row.cost_budget_original || 0;
-        byExpenseType[et].actual += row.cost_actual_total || 0;
-        byExpenseType[et].committed += row.cost_actual_committed || 0;
+        byExpenseType[et].actual_total += actualTotal;
+        byExpenseType[et].actual_net += actualTotal - committed; // true actual without committed
+        byExpenseType[et].committed += committed;
         byExpenseType[et].posted += row.cost_actual_posted || 0;
       }
 
-      // Totals
+      // Totals — actual_total from Plexxis INCLUDES committed
       const totalBudget = budgetRevised;
-      const totalActual = bva.reduce((s, r) => s + (r.cost_actual_total || 0), 0);
+      const totalActualTotal = bva.reduce((s, r) => s + (r.cost_actual_total || 0), 0);
       const totalCommitted = bva.reduce((s, r) => s + (r.cost_actual_committed || 0), 0);
+      const totalActualNet = totalActualTotal - totalCommitted; // true actual spent
       const totalPosted = bva.reduce((s, r) => s + (r.cost_actual_posted || 0), 0);
-      const jobToDate = totalActual + totalCommitted;
+      // JTD with committed = actual_total (already includes committed)
+      // JTD without committed = actual_net
+      const jobToDate = totalActualTotal; // actual_total already includes committed
       const remainingTotal = budgetRevised - jobToDate;
 
       // ── Progress Billing / Receivable ──
@@ -284,7 +297,8 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
           totals: {
             budget_original: budgetOriginal,
             budget_revised: budgetRevised,
-            actual: totalActual,
+            actual_total: totalActualTotal,
+            actual_net: totalActualNet,
             committed: totalCommitted,
             posted: totalPosted,
             job_to_date: jobToDate,
