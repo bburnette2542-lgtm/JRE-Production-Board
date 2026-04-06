@@ -689,8 +689,17 @@ Job context: ${jobName}`;
         }
       }
       if (!customerCode) {
-        const gcLabel = intake ? ' for GC "' + (intake.gc_name || '') + '"' : '';
-        throw new Error('Cannot push to Plexxis: no customer match found' + gcLabel + '. Please set the GC/Owner in Genesis intake.');
+        // Check if job already exists in Plexxis — if so, skip customer requirement
+        let jobExistsInPlexxis = false;
+        try {
+          const existingJob = await plexxis.getJobByNumber(jobNumber);
+          if (existingJob) jobExistsInPlexxis = true;
+        } catch (_) {}
+        if (!jobExistsInPlexxis) {
+          const gcLabel = intake ? ' for GC "' + (intake.gc_name || '') + '"' : '';
+          throw new Error('Cannot push to Plexxis: no customer match found' + gcLabel + '. Please set the GC/Owner in Genesis intake.');
+        }
+        console.log('[Genesis] Job', jobNumber, 'already exists in Plexxis — skipping customer requirement');
       }
       // Use JRE as the default branch — validate against Plexxis branch list
       let branchCode = 'JRE';
@@ -716,7 +725,7 @@ Job context: ${jobName}`;
         job_name:            job.name,
         job_type:            'Commercial',
         branch_name:         branchCode,
-        customer_code:       customerCode,
+        customer_code:       customerCode || undefined,
         project_manager:     pmUsername || undefined,  // Resolved from /employees; omitted if not found
         address1:            intake && intake.location ? intake.location.substring(0, 40) : null,
         start_date:          job.start_date || null,
