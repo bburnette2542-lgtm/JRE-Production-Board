@@ -515,6 +515,42 @@ addCol('vendor_invoices', 'assigned_by', 'INTEGER');               // user who a
 addCol('vendor_invoices', 'assigned_at', 'TEXT');                  // when assigned
 addCol('vendor_invoices', 'cost_code', 'TEXT');                    // PM can set cost code before push
 
+// ── Billing Drafts (P1 Sprint Item 5) ──
+db.exec(`
+  CREATE TABLE IF NOT EXISTS billing_drafts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id),
+    job_number TEXT,
+    cycle_month INTEGER NOT NULL,
+    cycle_year INTEGER NOT NULL,
+    status TEXT DEFAULT 'draft',
+    total_proposed REAL DEFAULT 0,
+    notes TEXT,
+    submitted_by INTEGER,
+    submitted_at TEXT,
+    reviewed_by INTEGER,
+    reviewed_at TEXT,
+    review_notes TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS billing_draft_lines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    draft_id INTEGER NOT NULL REFERENCES billing_drafts(id) ON DELETE CASCADE,
+    sov_line_ref TEXT,
+    description TEXT NOT NULL,
+    scheduled_value REAL DEFAULT 0,
+    previous_billed REAL DEFAULT 0,
+    current_pct REAL DEFAULT 0,
+    current_amount REAL DEFAULT 0,
+    stored_materials REAL DEFAULT 0,
+    total_completed REAL DEFAULT 0,
+    balance_to_finish REAL DEFAULT 0,
+    sort_order INTEGER DEFAULT 0
+  );
+`);
+
 // Stone lot billing tracking (invoice billing not exposed via Plexxis DataVerse API)
 db.exec(`CREATE TABLE IF NOT EXISTS stone_lot_billing (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1663,6 +1699,17 @@ const stmts = {
   getVendorInvoiceCounts: db.prepare("SELECT status, COUNT(*) as count FROM vendor_invoices GROUP BY status"),
   getVendorInvoicesByJob: db.prepare("SELECT * FROM vendor_invoices WHERE assigned_to_job = ? ORDER BY created_at DESC"),
   assignVendorInvoice: db.prepare("UPDATE vendor_invoices SET assigned_to_job=@job_number, job_number=@job_number, assigned_by=@assigned_by, assigned_at=datetime('now'), status='assigned', updated_at=datetime('now') WHERE id=@id"),
+
+  // Billing Drafts (P1 Item 5)
+  createBillingDraft: db.prepare("INSERT INTO billing_drafts (job_id, job_number, cycle_month, cycle_year, status, notes, submitted_by) VALUES (@job_id, @job_number, @cycle_month, @cycle_year, @status, @notes, @submitted_by)"),
+  getBillingDraftsByJob: db.prepare("SELECT * FROM billing_drafts WHERE job_id = ? ORDER BY cycle_year DESC, cycle_month DESC"),
+  getBillingDraftById: db.prepare("SELECT * FROM billing_drafts WHERE id = ?"),
+  getPendingBillingDrafts: db.prepare("SELECT bd.*, j.name as job_name, j.division, j.pm FROM billing_drafts bd JOIN jobs j ON bd.job_id = j.id WHERE bd.status IN ('submitted','draft') ORDER BY bd.updated_at DESC"),
+  updateBillingDraftStatus: db.prepare("UPDATE billing_drafts SET status=@status, reviewed_by=@reviewed_by, reviewed_at=datetime('now'), review_notes=@review_notes, updated_at=datetime('now') WHERE id=@id"),
+  updateBillingDraftTotal: db.prepare("UPDATE billing_drafts SET total_proposed=@total, updated_at=datetime('now') WHERE id=@id"),
+  insertBillingDraftLine: db.prepare("INSERT INTO billing_draft_lines (draft_id, sov_line_ref, description, scheduled_value, previous_billed, current_pct, current_amount, stored_materials, total_completed, balance_to_finish, sort_order) VALUES (@draft_id, @sov_line_ref, @description, @scheduled_value, @previous_billed, @current_pct, @current_amount, @stored_materials, @total_completed, @balance_to_finish, @sort_order)"),
+  getBillingDraftLines: db.prepare("SELECT * FROM billing_draft_lines WHERE draft_id = ? ORDER BY sort_order"),
+  deleteBillingDraftLines: db.prepare("DELETE FROM billing_draft_lines WHERE draft_id = ?"),
 
 };
 
