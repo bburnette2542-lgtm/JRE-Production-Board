@@ -303,6 +303,16 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
     // Mark as approved
     stmts.updateVendorInvoiceApproved.run({ id: invoice.id, approved_by: req.user.id });
 
+    // Resolve Plexxis job_id for AP bill detail linkage
+    const effectiveJobNum = (job_number || invoice.job_number || '').replace(/\s+.*/, '').trim();
+    let plexxisJobId = null;
+    if (effectiveJobNum) {
+      try {
+        const pJob = await plexxis.getJobByNumber(effectiveJobNum);
+        plexxisJobId = pJob ? (pJob.job_id || pJob.id) : null;
+      } catch (_) {}
+    }
+
     try {
       // Step 1: Create AP bill header
       const billResp = await plexxis.apBillUpsert({
@@ -326,10 +336,13 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       // Step 2: Create AP bill detail line
       let ap_bill_detail_id = null;
       try {
+        const effectivePoId = po_id || invoice.po_id || undefined;
         const detailResp = await plexxis.apBillDetailsUpsert({
           ap_bill_id: ap_bill_id,
           tab: 'EXP',
-          amount: invoice.amount
+          amount: invoice.amount,
+          po_id: effectivePoId,
+          job_id: plexxisJobId || undefined
         });
 
         if (detailResp.success === "true") {
@@ -453,7 +466,8 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       let ap_bill_detail_id = null;
       try {
         const detailResp = await plexxis.apBillDetailsUpsert({
-          ap_bill_id, tab: 'EXP', amount: invoice.amount
+          ap_bill_id, tab: 'EXP', amount: invoice.amount,
+          po_id: plexxisPoId, job_id: plexxisJobId
         });
         if (detailResp.success === "true") ap_bill_detail_id = detailResp.ap_bill_detail_id || null;
       } catch (_) {}
@@ -586,7 +600,10 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       // AP bill detail
       let ap_bill_detail_id = null;
       try {
-        const detailResp = await plexxis.apBillDetailsUpsert({ ap_bill_id, tab: 'EXP', amount: invoice.amount });
+        const detailResp = await plexxis.apBillDetailsUpsert({
+          ap_bill_id, tab: 'EXP', amount: invoice.amount,
+          po_id: plexxisPoId, job_id: plexxisJobId
+        });
         if (detailResp.success === "true") ap_bill_detail_id = detailResp.ap_bill_detail_id || null;
       } catch (_) {}
 
