@@ -176,13 +176,15 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
     const jobNumber = req.params.jobNumber;
     try {
       const boardJob = stmts.getJobByNumber ? stmts.getJobByNumber.get(jobNumber) : null;
-      const [projections, bva, progressBillings, billingDetails, contracts, arInvoices] = await Promise.all([
+      const [projections, bva, progressBillings, billingDetails, contracts, arInvoices, apBillDetails, arPaymentDetails] = await Promise.all([
         plexxis.getJobCostProjections(jobNumber),
         plexxis.getJobBudgetVsActual(jobNumber),
         plexxis.getJobProgressBillings(jobNumber),
         plexxis.getJobProgressBillingDetails(jobNumber),
         plexxis.getJobContracts(jobNumber),
-        plexxis.getARInvoices(jobNumber).catch(() => [])
+        plexxis.getARInvoices(jobNumber).catch(() => []),
+        plexxis.getAPBillDetails({ job_number: { $eq: jobNumber } }).catch(() => []),
+        plexxis.getARPaymentDetails(jobNumber).catch(() => [])
       ]);
 
       const proj = projections[0] || {};
@@ -254,12 +256,17 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
       const latestBilling = progressBillings.sort((a, b) => (b.revision_number || 0) - (a.revision_number || 0))[0] || {};
 
       // ── AR Status ──
-      // AR Invoice fields: full_sales (gross), holdback (retainage), sub_total, paid_amount, outstanding_amount
+      // AR Invoices: full_sales (gross), holdback (retainage), sub_total, paid_amount, outstanding_amount
+      // AR Payment Details: net_payment per payment application, job_number for filtering
       const totalARInvoiced = arInvoices.reduce((s, i) => s + (i.full_sales || i.invoice_amount || 0), 0);
-      const totalARPaid = arInvoices.reduce((s, i) => s + (i.paid_amount || i.amount_paid || 0), 0);
       const totalAROutstanding = arInvoices.reduce((s, i) => s + (i.outstanding_amount || 0), 0);
+      // Use AR Payment Details for payments received (most accurate, matches Plexxis Job Master)
+      const totalARPaid = arPaymentDetails.length > 0
+        ? arPaymentDetails.reduce((s, p) => s + (p.net_payment || 0), 0)
+        : arInvoices.reduce((s, i) => s + (i.paid_amount || 0), 0); // fallback to AR Invoices
       const lastInvoiceDate = arInvoices.length > 0 ? arInvoices.sort((a, b) => (b.invoice_date || '').localeCompare(a.invoice_date || ''))[0].invoice_date : null;
-      const lastPaymentDate = arInvoices.filter(i => (i.paid_amount || i.amount_paid || 0) > 0).sort((a, b) => (b.invoice_date || '').localeCompare(a.invoice_date || ''))[0];
+      // Last payment date from AR Payment Details → look up payment header date
+      const lastPaymentDetail = arPaymentDetails.length > 0 ? arPaymentDetails.sort((a, b) => (b.create_date || '').localeCompare(a.create_date || ''))[0] : null;
 
       // ── Margins ──
       const revisedContract = contractCommitted || (originalContract + approvedExtras);
@@ -274,8 +281,11 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
       const earnedRevenue = revisedContract * (percentComplete / 100);
       const overUnderBillings = grossBilled - earnedRevenue;
 
-      // ── Cash Flow ──
-      const netCashFlow = totalARPaid - totalPosted;
+      // ── Cash Flow (from AP Bill Details filtered by job) ──
+      const totalAPBilled = apBillDetails.reduce((s, d) => s + (d.line_total || d.line_amount || 0), 0);
+      const totalAPPaid = apBillDetails.reduce((s, d) => s + (d.paid_amount || 0), 0);
+      const totalAPOutstanding = apBillDetails.reduce((s, d) => s + (d.outstanding_amount || 0), 0);
+      const netCashFlow = totalARPaid - totalAPPaid;
 
       res.json({
         job_number: jobNumber,
@@ -337,13 +347,13 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
           payments_received: totalARPaid,
           total_ar: totalAROutstanding,
           last_date_billed: (latestBilling.thru_date || lastInvoiceDate || '').slice(0, 10) || null,
-          last_date_paid: lastPaymentDate ? (lastPaymentDate.invoice_date || '').slice(0, 10) : null
+          last_date_paid: lastPaymentDetail ? (lastPaymentDetail.create_date || '').slice(0, 10) : null
         },
         cash_flow_status: {
           posted_cost: totalPosted,
-          total_ap: totalCommitted,
-          retainage_ap: 0, // AP retainage not directly available
-          payments_made: totalPosted,
+          total_ap: totalAPBilled,
+          retainage_ap: 0, // AP retainage not directly available from this endpoint
+          payments_made: totalAPPaid,
           payments_received: totalARPaid,
           net_cash_flow: netCashFlow
         },
