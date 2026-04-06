@@ -254,11 +254,12 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
       const latestBilling = progressBillings.sort((a, b) => (b.revision_number || 0) - (a.revision_number || 0))[0] || {};
 
       // ── AR Status ──
-      const totalARInvoiced = arInvoices.reduce((s, i) => s + (i.invoice_amount || i.full_sales || 0), 0);
-      const totalARPaid = arInvoices.reduce((s, i) => s + (i.amount_paid || 0), 0);
+      // AR Invoice fields: full_sales (gross), holdback (retainage), sub_total, paid_amount, outstanding_amount
+      const totalARInvoiced = arInvoices.reduce((s, i) => s + (i.full_sales || i.invoice_amount || 0), 0);
+      const totalARPaid = arInvoices.reduce((s, i) => s + (i.paid_amount || i.amount_paid || 0), 0);
       const totalAROutstanding = arInvoices.reduce((s, i) => s + (i.outstanding_amount || 0), 0);
       const lastInvoiceDate = arInvoices.length > 0 ? arInvoices.sort((a, b) => (b.invoice_date || '').localeCompare(a.invoice_date || ''))[0].invoice_date : null;
-      const lastPaymentDate = arInvoices.filter(i => i.amount_paid > 0).sort((a, b) => (b.invoice_date || '').localeCompare(a.invoice_date || ''))[0];
+      const lastPaymentDate = arInvoices.filter(i => (i.paid_amount || i.amount_paid || 0) > 0).sort((a, b) => (b.invoice_date || '').localeCompare(a.invoice_date || ''))[0];
 
       // ── Margins ──
       const revisedContract = contractCommitted || (originalContract + approvedExtras);
