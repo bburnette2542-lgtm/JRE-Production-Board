@@ -11,14 +11,14 @@
 // PMs can: start from a template and customize, or build from scratch.
 
 const DIVISION_COST_CODE_MAP = {
-  'Unit Masonry':        { base: '04.20', material: '04.20.02', equipment: '04.20.04', labor: '04.20.01' },
-  'EIFS/Stucco':         { base: '07.20', material: '07.20.02', equipment: '07.20.04', labor: '07.20.01', freight: '07.20.02', secondary: '09.24' },
-  'Siding & Trim':       { base: '07.46', material: '07.46.02', equipment: '07.46.04', labor: '07.46.01' },
-  'Stone':               { base: '04.72', material: '04.72.02', equipment: '04.72.04', labor: '04.72.01' },
-  'Air & Water Barrier': { base: '07.27', material: '07.27.02', equipment: '07.27.04', labor: '07.27.01' },
-  'Joint Sealants':      { base: '07.92', material: '07.92.02', equipment: '07.92.04', labor: '07.92.01' },
-  'Waterproofing':       { base: '07.10', material: '07.10.02', equipment: '07.10.04', labor: '07.10.01' },
-  'Coatings':            { base: '09.96', material: '09.96.02', equipment: '09.96.04', labor: '09.96.01' },
+  'Unit Masonry':        { base: '04.20', material: '04.20.02', equipment: '04.20.00', labor: '04.20.01', sub: '04.20.04' },
+  'EIFS/Stucco':         { base: '07.20', material: '07.20.02', equipment: '07.20.00', labor: '07.20.01', sub: '07.20.04', freight: '07.20.02', secondary: '09.24' },
+  'Siding & Trim':       { base: '07.46', material: '07.46.02', equipment: '07.46.00', labor: '07.46.01', sub: '07.46.04' },
+  'Stone':               { base: '04.72', material: '04.72.02', equipment: '04.72.00', labor: '04.72.01', sub: '04.72.04' },
+  'Air & Water Barrier': { base: '07.27', material: '07.27.02', equipment: '07.27.00', labor: '07.27.01', sub: '07.27.04' },
+  'Joint Sealants':      { base: '07.92', material: '07.92.02', equipment: '07.92.00', labor: '07.92.01', sub: '07.92.04' },
+  'Waterproofing':       { base: '07.10', material: '07.10.02', equipment: '07.10.00', labor: '07.10.01', sub: '07.10.04' },
+  'Coatings':            { base: '09.96', material: '09.96.02', equipment: '09.96.00', labor: '09.96.01', sub: '09.96.04' },
 };
 
 // Default cost split ratios (% of contract value)

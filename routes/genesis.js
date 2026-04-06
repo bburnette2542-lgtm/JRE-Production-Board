@@ -374,8 +374,9 @@ Job context: ${jobName}`;
     const psSheet = psSheetName ? wb.Sheets[psSheetName] : null;
     if (psSheet) {
       const rows = XLSX.utils.sheet_to_json(psSheet, { header: 1, defval: null });
-      const laborCode = (divCodes && divCodes.labor) || costCodes.material.replace(/\.\d{2}$/, '.04');
-      const eqpCode = costCodes.equipment;
+      const subCode = (divCodes && divCodes.sub) || costCodes.material.replace(/\.\d{2}$/, '.04');
+      const laborCode = (divCodes && divCodes.labor) || costCodes.material.replace(/\.\d{2}$/, '.01');
+      const eqpCode = (divCodes && divCodes.equipment) || costCodes.material.replace(/\.\d{2}$/, '.00');
 
       // Auto-detect column layout: find the header row with "Category" and "Amount"
       let labelCol = -1, amtCol = -1;
@@ -446,18 +447,19 @@ Job context: ${jobName}`;
             source: 'Pricing Summary', category: 'Sub-Labor', description: label,
             qty: 1, unit: 'LS', unit_cost: amt,
             extended_cost: amt, cost_with_tax: amt,
-            cost_code: laborCode, tab: 'SUB', expense_type: 'Sub-Contract',
+            cost_code: subCode, tab: 'SUB', expense_type: 'Sub-Contract',
             cost_uom: null, labor_hours: null,
             plexxis_item_code: null, item_dimension: null, subsection: null,
             sort_order: sort++,
           });
-        // Caulking Sub, Joint Sealant Sub → SUB
+        // Caulking Sub, Joint Sealant Sub → SUB with Joint Sealants cost code (07.92.04)
         } else if (/caulk|sealant/i.test(label)) {
+          const caulkCode = pricingTemplates.getCostCodes('Joint Sealants');
           items.push({
             source: 'Pricing Summary', category: 'Sub-Labor', description: label,
             qty: 1, unit: 'LS', unit_cost: amt,
             extended_cost: amt, cost_with_tax: amt,
-            cost_code: laborCode, tab: 'SUB', expense_type: 'Sub-Contract',
+            cost_code: (caulkCode && caulkCode.sub) || '07.92.04', tab: 'SUB', expense_type: 'Sub-Contract',
             cost_uom: null, labor_hours: null,
             plexxis_item_code: null, item_dimension: null, subsection: null,
             sort_order: sort++,
