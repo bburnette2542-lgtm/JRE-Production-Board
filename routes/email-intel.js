@@ -27,7 +27,7 @@ module.exports = function ({ db, stmts, requireAuth, broadcastToJob, getPlexxis 
       max_tokens: 2000,
       messages: [{
         role: 'user',
-        content: `You are an assistant for Brian Burnette, owner of James River Exteriors (JRE), a specialty exterior subcontractor in Richmond, VA.
+        content: `You are an assistant for Brian Burnette, owner of James River Exteriors (JRE), a specialty exterior subcontractor in Richmond, VA. JRE scopes: EIFS/Stucco, Siding & Trim, Unit Masonry, Stone, Air & Water Barrier, Joint Sealants, Waterproofing, Coatings.
 
 Brian received this email:
 
@@ -43,29 +43,41 @@ Active JRE jobs:
 ${jobList}
 </jobs>
 
-Analyze this email and return a JSON object:
+Analyze this email and return a JSON object with these fields:
 
 {
   "job_number": "best matching job number from the list, or null if no match",
   "action_needed": true or false,
   "urgency": "high" or "medium" or "low",
-  "headline": "One-line plain English summary (max 15 words)",
-  "body": "2-3 sentences. What does this mean for JRE? What should Brian do?",
+  "headline": "One-line plain English summary (max 15 words). Be specific — what exactly is being asked.",
+  "body": "2-3 sentences explaining what this means for JRE and what Brian should do.",
+  "specific_ask": "Exactly what is being asked of JRE (e.g., 'Resubmit shop drawings with load calcs by Friday', 'Provide 3-week lookahead for masonry'). Null if no ask.",
+  "who_is_asking": "Person's name and role/company (e.g., 'Mike Rodriguez, PM at Whiting-Turner'). Null if unclear.",
+  "deadline": "Explicit deadline if mentioned (date/time string), or implied urgency phrase ('end of day', 'ASAP', 'before next OAC'). Null if none.",
+  "jre_action_required": "What specifically JRE needs to do (e.g., 'Submit updated RFI response', 'Send PM to Thursday site meeting', 'Resubmit EIFS samples'). Null if no action.",
+  "response_type": "email_reply" or "document_submission" or "site_meeting" or "phone_call" or "none",
   "people": ["Names and companies of people involved"],
   "tags": ["2-3 short category tags"],
-  "source_type": "procore_submittal" or "procore_rfi" or "procore_co" or "gc_email" or "supplier_email" or "other",
+  "source_type": "procore_submittal" or "procore_rfi" or "procore_co" or "procore_daily_log" or "procore_schedule" or "gc_email" or "supplier_email" or "safety" or "billing" or "other",
   "billing_request": true or false,
   "billing_pct": 100
 }
 
-Rules:
-- "billing_request" = true ONLY if the sender is explicitly asking to bill/invoice a job (e.g., "ready to bill", "bill this 100%", "send invoice")
-- "billing_pct" = the percentage to bill (default 100 if not specified)
-- "action_needed" = true ONLY if Brian or his team must DO something
-- "urgency": high = needs response today, medium = this week, low = FYI only
-- Write the headline like a text message, not a corporate memo
-- Match to a job using project names, job numbers, addresses, GC names, or context clues
-- If the email is from Procore, detect the event type from the subject/body
+URGENCY RULES (be aggressive with flagging):
+- HIGH: explicit deadline within 48 hours, words like "immediately"/"ASAP"/"critical"/"urgent", RFIs with deadlines, safety issues, stop-work notices, pre-con meetings within 48hrs, rejected submittals that block work
+- MEDIUM: deadline within a week, schedule update requests, submittal resubmissions, material delivery coordination, GC requesting lookaheads, OAC meeting prep
+- LOW: FYIs, meeting minutes, newsletters, daily logs with no issues, general updates, vendor marketing
+
+HEADLINE RULES:
+- Write like a text message, not a corporate memo
+- Be SPECIFIC about what's being asked: "GC wants updated masonry lookahead by Friday" not "Schedule Update Request"
+- Include the project name or job number if known
+- If it's an RFI or submittal, include the number
+
+"billing_request" = true ONLY if the sender is explicitly asking to bill/invoice a job
+"action_needed" = true if Brian or his team must DO something (reply, submit, attend, provide)
+Match to a job using project names, job numbers, addresses, GC names, or context clues.
+If the email is from Procore, detect the event type from the subject/body.
 
 Return ONLY JSON. No markdown.`
       }],

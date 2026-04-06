@@ -5603,6 +5603,14 @@ function CommsTab({job,apiFetch,user,d}){
               <div style={{fontSize:16,fontWeight:700,color:"#f4f4f5",marginBottom:8,lineHeight:"1.3"}}>{summary.headline||m.message}</div>
               {/* Row 3: Body */}
               {summary.body?<div style={{fontSize:14,color:"#d4d4d8",marginBottom:10,lineHeight:"1.5"}}>{summary.body}</div>:null}
+              {/* Row 3b: Structured action fields */}
+              {(summary.specific_ask||summary.jre_action_required||summary.deadline||summary.who_is_asking)?<div style={{background:"#0a0e14",borderRadius:6,padding:"10px 14px",marginBottom:10,border:"1px solid #2a3040",display:"flex",flexDirection:"column",gap:6}}>
+                {summary.specific_ask?<div style={{fontSize:12}}><span style={{color:"#ff6b00",fontWeight:700,marginRight:6}}>ASK:</span><span style={{color:"#e2e8f0"}}>{summary.specific_ask}</span></div>:null}
+                {summary.jre_action_required?<div style={{fontSize:12}}><span style={{color:"#00d4ff",fontWeight:700,marginRight:6}}>ACTION:</span><span style={{color:"#e2e8f0"}}>{summary.jre_action_required}</span></div>:null}
+                {summary.deadline?<div style={{fontSize:12}}><span style={{color:"#ff3366",fontWeight:700,marginRight:6}}>DEADLINE:</span><span style={{color:"#e2e8f0"}}>{summary.deadline}</span></div>:null}
+                {summary.who_is_asking?<div style={{fontSize:12}}><span style={{color:"#94a3b8",fontWeight:700,marginRight:6}}>FROM:</span><span style={{color:"#e2e8f0"}}>{summary.who_is_asking}</span></div>:null}
+                {summary.response_type&&summary.response_type!=="none"?<div style={{fontSize:12}}><span style={{color:"#bf5af2",fontWeight:700,marginRight:6}}>RESPOND VIA:</span><span style={{color:"#e2e8f0"}}>{summary.response_type.replace(/_/g," ")}</span></div>:null}
+              </div>:null}
               {/* Row 4: People involved */}
               {(summary.people||[]).length>0?<div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:10}}>
                 <span style={{fontSize:11,color:"#71717a",alignSelf:"center",fontWeight:600}}>Involves:</span>
