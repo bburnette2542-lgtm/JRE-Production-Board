@@ -176,13 +176,14 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
     const jobNumber = req.params.jobNumber;
     try {
       const boardJob = stmts.getJobByNumber ? stmts.getJobByNumber.get(jobNumber) : null;
-      const [projections, bva, progressBillings, billingDetails, contracts, arInvoices] = await Promise.all([
+      const [projections, bva, progressBillings, billingDetails, contracts, arInvoices, apBillDetails] = await Promise.all([
         plexxis.getJobCostProjections(jobNumber),
         plexxis.getJobBudgetVsActual(jobNumber),
         plexxis.getJobProgressBillings(jobNumber),
         plexxis.getJobProgressBillingDetails(jobNumber),
         plexxis.getJobContracts(jobNumber),
-        plexxis.getARInvoices(jobNumber).catch(() => [])
+        plexxis.getARInvoices(jobNumber).catch(() => []),
+        plexxis.getAPBillDetails({ job_number: { $eq: jobNumber } }).catch(() => [])
       ]);
 
       const proj = projections[0] || {};
@@ -274,8 +275,11 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
       const earnedRevenue = revisedContract * (percentComplete / 100);
       const overUnderBillings = grossBilled - earnedRevenue;
 
-      // ── Cash Flow ──
-      const netCashFlow = totalARPaid - totalPosted;
+      // ── Cash Flow (from AP Bill Details filtered by job) ──
+      const totalAPBilled = apBillDetails.reduce((s, d) => s + (d.line_total || d.line_amount || 0), 0);
+      const totalAPPaid = apBillDetails.reduce((s, d) => s + (d.paid_amount || 0), 0);
+      const totalAPOutstanding = apBillDetails.reduce((s, d) => s + (d.outstanding_amount || 0), 0);
+      const netCashFlow = totalARPaid - totalAPPaid;
 
       res.json({
         job_number: jobNumber,
@@ -341,9 +345,9 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
         },
         cash_flow_status: {
           posted_cost: totalPosted,
-          total_ap: totalCommitted,
-          retainage_ap: 0, // AP retainage not directly available
-          payments_made: totalPosted,
+          total_ap: totalAPBilled,
+          retainage_ap: 0, // AP retainage not directly available from this endpoint
+          payments_made: totalAPPaid,
           payments_received: totalARPaid,
           net_cash_flow: netCashFlow
         },
