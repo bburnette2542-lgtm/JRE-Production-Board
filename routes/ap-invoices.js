@@ -422,15 +422,36 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       console.log('[AP-INVOICE] Created PO', poReference, '(id:', plexxisPoId + ') for invoice', invoice.id);
 
       // Step 3: Add single line item for the invoice amount
+      // Try to find a real item from Plexxis item catalog by cost code, fall back to MISC. EXPENSE
+      const detailCostCode = invoice.cost_code || '04.20.02';
+      let detailItemId = 'MISC. EXPENSE - ' + detailCostCode;
       try {
-        await plexxis.poDetailsUpsert({
+        const allItems = await plexxis.getInventoryItems();
+        const activeItems = (allItems || []).filter(i => i.is_active === 1 || i.is_active === '1' || i.is_active === true);
+        const match = activeItems.find(i => i.code && i.code.includes(detailCostCode) && !i.code.startsWith('MISC'));
+        if (match) {
+          detailItemId = match.code;
+          console.log('[AP-INVOICE] Matched item:', match.code, 'for cost code', detailCostCode);
+        } else {
+          console.log('[AP-INVOICE] No material item for cost code', detailCostCode, '— using MISC. EXPENSE');
+        }
+      } catch (itemErr) {
+        console.warn('[AP-INVOICE] Item lookup failed, using MISC. EXPENSE:', itemErr.message);
+      }
+      try {
+        const poDetailResp = await plexxis.poDetailsUpsert({
           po_id: plexxisPoId,
-          item_id: 'MISC',
+          item_id: detailItemId,
           dimension_id: 'EA',
           qty: 1,
+          unit_cost: invoice.amount || 0,
+          description: (invoice.memo || invoice.vendor_name || '').substring(0, 100)
         });
+        if (poDetailResp.success !== "true") {
+          console.warn('[AP-INVOICE] PO detail response:', JSON.stringify(poDetailResp));
+        }
       } catch (detailErr) {
-        console.warn('[AP-INVOICE] PO detail push failed (non-fatal):', detailErr.message);
+        console.error('[AP-INVOICE] PO detail push failed:', detailErr.message);
       }
 
       // Step 4: Update invoice with PO info
@@ -564,11 +585,37 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       const plexxisPoId = poResp.po_id || poResp.id;
       const poReference = poResp.po_reference || ('PO-' + plexxisPoId);
 
-      // PO detail line
-      const costCode = req.body.cost_code || invoice.cost_code || 'MISC';
+      // PO detail line — try material item catalog first, fall back to MISC. EXPENSE
+      const costCode = req.body.cost_code || invoice.cost_code || '04.20.02';
+      let pmDetailItemId = 'MISC. EXPENSE - ' + costCode;
       try {
-        await plexxis.poDetailsUpsert({ po_id: plexxisPoId, item_id: costCode, dimension_id: 'EA', qty: 1 });
-      } catch (_) {}
+        const allItems = await plexxis.getInventoryItems();
+        const activeItems = (allItems || []).filter(i => i.is_active === 1 || i.is_active === '1' || i.is_active === true);
+        const match = activeItems.find(i => i.code && i.code.includes(costCode) && !i.code.startsWith('MISC'));
+        if (match) {
+          pmDetailItemId = match.code;
+          console.log('[AP-INVOICE] PM matched item:', match.code, 'for cost code', costCode);
+        } else {
+          console.log('[AP-INVOICE] PM no material item for cost code', costCode, '— using MISC. EXPENSE');
+        }
+      } catch (itemErr) {
+        console.warn('[AP-INVOICE] PM item lookup failed, using MISC. EXPENSE:', itemErr.message);
+      }
+      try {
+        const poDetailResp = await plexxis.poDetailsUpsert({
+          po_id: plexxisPoId,
+          item_id: pmDetailItemId,
+          dimension_id: 'EA',
+          qty: 1,
+          unit_cost: invoice.amount || 0,
+          description: (invoice.memo || invoice.vendor_name || '').substring(0, 100)
+        });
+        if (poDetailResp.success !== "true") {
+          console.warn('[AP-INVOICE] PM PO detail response:', JSON.stringify(poDetailResp));
+        }
+      } catch (detailErr) {
+        console.error('[AP-INVOICE] PM PO detail push failed:', detailErr.message);
+      }
 
       // Update invoice with PO info
       stmts.updateVendorInvoiceMatch.run({
