@@ -7278,15 +7278,17 @@ function JobMasterPanel({job,apiFetch,d}){
               // Expense type rows
               ['Material','Labor','Sub-Contract','Equipment'].map(function(et){
                 var row=data.grid.by_expense_type[et];
-                if(!row||row.budget_revised===0&&row.actual===0)return null;
-                var jtd=showCommitted?(row.actual+row.committed):row.actual;
+                if(!row||row.budget_revised===0&&row.actual_total===0&&row.actual_net===0)return null;
+                // actual_total from Plexxis includes committed. actual_net = actual_total - committed
+                var actualDisplay=row.actual_net!==undefined?row.actual_net:row.actual_total;
+                var jtd=showCommitted?row.actual_total:actualDisplay;
                 var rem=row.budget_revised-jtd;
                 var pct=row.budget_revised>0?(jtd/row.budget_revised)*100:0;
                 var colors={Material:'#00d4ff',Labor:'#ffaa00','Sub-Contract':'#bf5af2',Equipment:'#ff6b00'};
                 return React.createElement('tr',{key:et},
                   React.createElement('td',{style:{padding:'8px',fontWeight:600,color:colors[et]||'#e2e8f0'}},et),
                   React.createElement('td',{style:{padding:'8px',textAlign:'right',color:'#e2e8f0'}},fmt(row.budget_revised)),
-                  React.createElement('td',{style:{padding:'8px',textAlign:'right',color:'#e2e8f0'}},fmt(row.actual)),
+                  React.createElement('td',{style:{padding:'8px',textAlign:'right',color:'#e2e8f0'}},fmt(actualDisplay)),
                   React.createElement('td',{style:{padding:'8px',textAlign:'right',color:showCommitted?'#e2e8f0':'#64748b'}},showCommitted?fmt(row.committed):'--'),
                   React.createElement('td',{style:{padding:'8px',textAlign:'right',color:'#e2e8f0'}},fmt(jtd)),
                   React.createElement('td',{style:{padding:'8px',textAlign:'right',color:rem<0?'#ff3366':'#e2e8f0'}},fmt(rem)),
@@ -7304,10 +7306,10 @@ function JobMasterPanel({job,apiFetch,d}){
                 React.createElement('td',{style:{padding:'8px',textAlign:'right',color:'#94a3b8'}},'--')
               ):null,
               // Cost Subtotal row
-              (function(){var tjtd=showCommitted?data.grid.totals.job_to_date:data.grid.totals.actual;var trem=data.grid.totals.budget_revised-tjtd;var tpct=data.grid.totals.budget_revised>0?(tjtd/data.grid.totals.budget_revised)*100:0;return React.createElement('tr',{style:{borderTop:'2px solid #2a3040',background:'#0f1420'}},
+              (function(){var tActual=data.grid.totals.actual_net!==undefined?data.grid.totals.actual_net:data.grid.totals.actual_total;var tjtd=showCommitted?data.grid.totals.job_to_date:tActual;var trem=data.grid.totals.budget_revised-tjtd;var tpct=data.grid.totals.budget_revised>0?(tjtd/data.grid.totals.budget_revised)*100:0;return React.createElement('tr',{style:{borderTop:'2px solid #2a3040',background:'#0f1420'}},
                 React.createElement('td',{style:{padding:'8px',fontWeight:700,color:'#e8eaed'}},'Cost Subtotal'),
                 React.createElement('td',{style:{padding:'8px',textAlign:'right',fontWeight:700,color:'#e8eaed'}},fmt(data.grid.totals.budget_revised)),
-                React.createElement('td',{style:{padding:'8px',textAlign:'right',fontWeight:700,color:'#e8eaed'}},fmt(data.grid.totals.actual)),
+                React.createElement('td',{style:{padding:'8px',textAlign:'right',fontWeight:700,color:'#e8eaed'}},fmt(tActual)),
                 React.createElement('td',{style:{padding:'8px',textAlign:'right',fontWeight:700,color:'#e8eaed'}},showCommitted?fmt(data.grid.totals.committed):'--'),
                 React.createElement('td',{style:{padding:'8px',textAlign:'right',fontWeight:700,color:'#e8eaed'}},fmt(tjtd)),
                 React.createElement('td',{style:{padding:'8px',textAlign:'right',fontWeight:700,color:trem<0?'#ff3366':'#e8eaed'}},fmt(trem)),
@@ -7328,7 +7330,7 @@ function JobMasterPanel({job,apiFetch,d}){
           // Contract Status
           React.createElement('div',{style:{background:'#0f1420',borderRadius:8,padding:12,border:'1px solid #2a3040'}},
             React.createElement('div',{style:{fontSize:10,fontWeight:700,color:'#94a3b8',textTransform:'uppercase',letterSpacing:'0.06em',marginBottom:8}},'Contract Status'),
-            [['Original',data.contract_status.original_contract],['Approved Extras',data.contract_status.approved_extras],['Pending',data.contract_status.pending_contracts],['Projected Revised',data.contract_status.projected_revised]].map(function(r){return React.createElement('div',{key:r[0],style:{display:'flex',justifyContent:'space-between',padding:'3px 0',fontSize:11}},React.createElement('span',{style:{color:'#94a3b8'}},r[0]),React.createElement('span',{style:{fontWeight:600,color:'#e2e8f0',fontFamily:"'IBM Plex Mono',monospace"}},fmt(r[1])))})
+            [['Original',data.contract_status.original_contract],['Approved Extras',data.contract_status.approved_extras],['Pending',data.contract_status.pending_contracts],['Projected Revised',data.contract_status.projected_revised],['On-Hold',data.contract_status.on_hold],['Open',data.contract_status.open],['Void',data.contract_status.void]].map(function(r){return React.createElement('div',{key:r[0],style:{display:'flex',justifyContent:'space-between',padding:'3px 0',fontSize:11}},React.createElement('span',{style:{color:'#94a3b8'}},r[0]),React.createElement('span',{style:{fontWeight:600,color:r[0]==='Projected Revised'?'#e8eaed':'#e2e8f0',fontFamily:"'IBM Plex Mono',monospace"}},fmt(r[1])))})
           ),
           // Budget Status
           React.createElement('div',{style:{background:'#0f1420',borderRadius:8,padding:12,border:'1px solid #2a3040'}},
@@ -7338,18 +7340,17 @@ function JobMasterPanel({job,apiFetch,d}){
           // Receivable Status
           React.createElement('div',{style:{background:'#0f1420',borderRadius:8,padding:12,border:'1px solid #2a3040'}},
             React.createElement('div',{style:{fontSize:10,fontWeight:700,color:'#94a3b8',textTransform:'uppercase',letterSpacing:'0.06em',marginBottom:8}},'Receivable Status'),
-            [['Gross Billed',data.receivable_status.gross_billed],['Retainage AR',data.receivable_status.retainage_ar],['Net Billed',data.receivable_status.net_billed],['Payments Received',data.receivable_status.payments_received],['Total AR',data.receivable_status.total_ar]].map(function(r){return React.createElement('div',{key:r[0],style:{display:'flex',justifyContent:'space-between',padding:'3px 0',fontSize:11}},React.createElement('span',{style:{color:'#94a3b8'}},r[0]),React.createElement('span',{style:{fontWeight:600,color:'#e2e8f0',fontFamily:"'IBM Plex Mono',monospace"}},fmt(r[1])))})
+            [['Gross Billed',data.receivable_status.gross_billed,true],['Retainage AR',data.receivable_status.retainage_ar,true],['Net Billed',data.receivable_status.net_billed,true],['Payments Received',data.receivable_status.payments_received,true],['Total AR',data.receivable_status.total_ar,true],['Last Date Billed',data.receivable_status.last_date_billed,false],['Last Date Paid',data.receivable_status.last_date_paid,false]].map(function(r){return React.createElement('div',{key:r[0],style:{display:'flex',justifyContent:'space-between',padding:'3px 0',fontSize:11}},React.createElement('span',{style:{color:'#94a3b8'}},r[0]),React.createElement('span',{style:{fontWeight:600,color:'#e2e8f0',fontFamily:"'IBM Plex Mono',monospace"}},r[2]?fmt(r[1]):(r[1]||'--')))})
           ),
           // Cash Flow Status
           React.createElement('div',{style:{background:'#0f1420',borderRadius:8,padding:12,border:'1px solid #2a3040'}},
             React.createElement('div',{style:{fontSize:10,fontWeight:700,color:'#94a3b8',textTransform:'uppercase',letterSpacing:'0.06em',marginBottom:8}},'Cash Flow'),
-            [['Posted Cost',data.cash_flow_status.posted_cost],['Payments Made',data.cash_flow_status.payments_made],['Payments Received',data.cash_flow_status.payments_received],['Net Cash Flow',data.cash_flow_status.net_cash_flow]].map(function(r){return React.createElement('div',{key:r[0],style:{display:'flex',justifyContent:'space-between',padding:'3px 0',fontSize:11}},React.createElement('span',{style:{color:'#94a3b8'}},r[0]),React.createElement('span',{style:{fontWeight:600,color:r[0]==='Net Cash Flow'?(r[1]>=0?'#00ff88':'#ff3366'):'#e2e8f0',fontFamily:"'IBM Plex Mono',monospace"}},fmt(r[1])))})
+            [['Posted Cost',data.cash_flow_status.posted_cost],['Total AP',data.cash_flow_status.total_ap],['Payments Made',data.cash_flow_status.payments_made],['Payments Received',data.cash_flow_status.payments_received],['Net Cash Flow',data.cash_flow_status.net_cash_flow]].map(function(r){return React.createElement('div',{key:r[0],style:{display:'flex',justifyContent:'space-between',padding:'3px 0',fontSize:11}},React.createElement('span',{style:{color:'#94a3b8'}},r[0]),React.createElement('span',{style:{fontWeight:600,color:r[0]==='Net Cash Flow'?(r[1]>=0?'#00ff88':'#ff3366'):'#e2e8f0',fontFamily:"'IBM Plex Mono',monospace"}},fmt(r[1])))})
           ),
           // Project Status
           React.createElement('div',{style:{background:'#0f1420',borderRadius:8,padding:12,border:'1px solid #2a3040'}},
             React.createElement('div',{style:{fontSize:10,fontWeight:700,color:'#94a3b8',textTransform:'uppercase',letterSpacing:'0.06em',marginBottom:8}},'Project Status'),
-            [['Over/Under Billings',data.project_status.over_under_billings],['% Billed',null,fmtPct(data.project_status.pct_billed)],['% Complete',null,fmtPct(data.project_status.pct_complete)],['Stored Materials',data.project_status.stored_materials]].map(function(r){return React.createElement('div',{key:r[0],style:{display:'flex',justifyContent:'space-between',padding:'3px 0',fontSize:11}},React.createElement('span',{style:{color:'#94a3b8'}},r[0]),React.createElement('span',{style:{fontWeight:600,color:r[0]==='Over/Under Billings'?(r[1]>0?'#ffaa00':r[1]<0?'#00ff88':'#e2e8f0'):'#e2e8f0',fontFamily:"'IBM Plex Mono',monospace"}},r[2]||fmt(r[1])))}),
-            data.project_status.job_status&&React.createElement('div',{style:{marginTop:4,fontSize:11,fontWeight:600,color:d.color||'#00d4ff',textAlign:'center',padding:'4px 0',borderTop:'1px solid #2a3040'}},data.project_status.job_status)
+            [['Over/Under Billings',data.project_status.over_under_billings,null,true],['% Billed',null,fmtPct(data.project_status.pct_billed),false],['% Complete',null,fmtPct(data.project_status.pct_complete),false],['Stored Materials',data.project_status.stored_materials,null,true],['Job Start',null,data.project_status.job_start_date||'--',false],['Job End',null,data.project_status.job_end_date||'--',false],['Job Status',null,data.project_status.job_status||'--',false]].map(function(r){return React.createElement('div',{key:r[0],style:{display:'flex',justifyContent:'space-between',padding:'3px 0',fontSize:11}},React.createElement('span',{style:{color:'#94a3b8'}},r[0]),React.createElement('span',{style:{fontWeight:600,color:r[0]==='Over/Under Billings'?(r[1]>0?'#ffaa00':r[1]<0?'#00ff88':'#e2e8f0'):'#e2e8f0',fontFamily:"'IBM Plex Mono',monospace"}},r[2]||(r[3]?fmt(r[1]):r[1])))})
           )
         ),
         // ── Buyout Status (Item 3) ──
