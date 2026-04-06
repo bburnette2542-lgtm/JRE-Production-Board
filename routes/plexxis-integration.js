@@ -345,9 +345,11 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
         buyout: Object.entries(byExpenseType).map(([type, data]) => ({
           expense_type: type,
           budget: data.budget_revised,
+          actual: data.actual,
           committed: data.committed,
-          open: data.budget_revised - data.committed,
-          pct: data.budget_revised > 0 ? Math.round((data.committed / data.budget_revised) * 100) : 0
+          bought_out: data.actual + data.committed,
+          open: data.budget_revised - (data.actual + data.committed),
+          pct: data.budget_revised > 0 ? Math.round(((data.actual + data.committed) / data.budget_revised) * 100) : 0
         })).filter(b => b.budget > 0)
       });
     } catch (err) {

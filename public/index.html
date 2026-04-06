@@ -7356,16 +7356,31 @@ function JobMasterPanel({job,apiFetch,d}){
         data.buyout&&data.buyout.length>0&&React.createElement('div',{style:{marginTop:16}},
           React.createElement('div',{style:{fontSize:10,fontWeight:700,color:'#94a3b8',textTransform:'uppercase',letterSpacing:'0.06em',marginBottom:8}},'Buyout Status'),
           React.createElement('div',{style:{display:'flex',flexDirection:'column',gap:6}},
+            // Header
+            React.createElement('div',{style:{display:'grid',gridTemplateColumns:'120px 1fr 80px 80px 80px 50px',gap:8,fontSize:10,color:'#64748b',fontWeight:700,textTransform:'uppercase',marginBottom:4}},
+              React.createElement('span',null,''),
+              React.createElement('span',null,''),
+              React.createElement('span',{style:{textAlign:'right'}},'Bought Out'),
+              React.createElement('span',{style:{textAlign:'right'}},'Open'),
+              React.createElement('span',{style:{textAlign:'right'}},'Budget'),
+              React.createElement('span',{style:{textAlign:'right'}},'')
+            ),
             data.buyout.map(function(b){
               var colors={Material:'#00d4ff',Labor:'#ffaa00','Sub-Contract':'#bf5af2',Equipment:'#ff6b00'};
-              return React.createElement('div',{key:b.expense_type,style:{display:'grid',gridTemplateColumns:'120px 1fr 80px 80px 50px',gap:8,alignItems:'center',fontSize:12}},
+              var barPct=Math.min(b.pct,100);
+              // Split bar: actual portion vs committed portion
+              var actPct=b.budget>0?Math.round((b.actual/b.budget)*100):0;
+              var comPct=b.budget>0?Math.round((b.committed/b.budget)*100):0;
+              return React.createElement('div',{key:b.expense_type,style:{display:'grid',gridTemplateColumns:'120px 1fr 80px 80px 80px 50px',gap:8,alignItems:'center',fontSize:12}},
                 React.createElement('span',{style:{fontWeight:600,color:colors[b.expense_type]||'#e2e8f0'}},b.expense_type),
-                React.createElement('div',{style:{height:8,borderRadius:4,background:'#2a3040',overflow:'hidden'}},
-                  React.createElement('div',{style:{height:'100%',borderRadius:4,width:Math.min(b.pct,100)+'%',background:b.pct>=80?'#00ff88':b.pct>=50?'#ffaa00':'#ff3366',transition:'width 0.3s'}})
+                React.createElement('div',{style:{height:8,borderRadius:4,background:'#2a3040',overflow:'hidden',display:'flex'}},
+                  React.createElement('div',{title:'Actual: '+fmt(b.actual),style:{height:'100%',width:Math.min(actPct,100)+'%',background:colors[b.expense_type]||'#00d4ff'}}),
+                  React.createElement('div',{title:'Committed: '+fmt(b.committed),style:{height:'100%',width:Math.min(comPct,100)+'%',background:(colors[b.expense_type]||'#00d4ff')+'66'}})
                 ),
-                React.createElement('span',{style:{textAlign:'right',color:'#00ff88',fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}},fmt(b.committed)),
-                React.createElement('span',{style:{textAlign:'right',color:'#94a3b8',fontFamily:"'IBM Plex Mono',monospace"}},fmt(b.open)),
-                React.createElement('span',{style:{textAlign:'right',fontWeight:700,color:b.pct>=80?'#00ff88':b.pct>=50?'#ffaa00':'#ff3366',fontFamily:"'IBM Plex Mono',monospace"}},b.pct+'%')
+                React.createElement('span',{style:{textAlign:'right',color:'#00ff88',fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}},fmt(b.bought_out)),
+                React.createElement('span',{style:{textAlign:'right',color:b.open<0?'#ff3366':'#94a3b8',fontFamily:"'IBM Plex Mono',monospace"}},fmt(b.open)),
+                React.createElement('span',{style:{textAlign:'right',color:'#e2e8f0',fontFamily:"'IBM Plex Mono',monospace"}},fmt(b.budget)),
+                React.createElement('span',{style:{textAlign:'right',fontWeight:700,color:b.pct>=100?'#ff3366':b.pct>=80?'#00ff88':b.pct>=50?'#ffaa00':'#94a3b8',fontFamily:"'IBM Plex Mono',monospace"}},b.pct+'%')
               );
             })
           )
