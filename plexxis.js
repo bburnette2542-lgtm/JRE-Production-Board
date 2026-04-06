@@ -88,14 +88,15 @@ async function plexxisFetch(endpoint, params = {}) {
   while (hasMore) {
     const url = `${PLEXXIS_BASE}${endpoint}?limit=${PAGE_SIZE}&offset=${offset}${qParam}`;
 
-    // Retry once on transient 5xx errors (503/502/504) with 2s delay
+    // Retry up to 3 times on transient 5xx errors (503/502/504) with exponential backoff
     let resp;
-    for (let attempt = 0; attempt <= 1; attempt++) {
+    for (let attempt = 0; attempt <= 3; attempt++) {
       resp = await fetch(url, { headers: { 'Authorization': 'Bearer ' + token } });
       if (resp.ok || ![502, 503, 504].includes(resp.status)) break;
-      if (attempt === 0) {
-        console.warn(`[Plexxis] ${resp.status} on ${endpoint} — retrying in 2s...`);
-        await new Promise(r => setTimeout(r, 2000));
+      if (attempt < 3) {
+        const delay = [2000, 4000, 8000][attempt];
+        console.warn(`[Plexxis] ${resp.status} on ${endpoint} — retrying in ${delay/1000}s... (attempt ${attempt+1}/3)`);
+        await new Promise(r => setTimeout(r, delay));
       }
     }
 
