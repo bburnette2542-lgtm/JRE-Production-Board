@@ -423,7 +423,7 @@ const getJobPMDocResponses = cached('job-pm-doc-responses', async function (jobN
 // ═══════════════════════════════════════════════════════
 
 const getARInvoices = cached('ar-invoices', async function (jobNumber = null) {
-  const params = jobNumber ? { job_number: { $eq: jobNumber } } : {};
+  const params = jobNumber ? { main_job_number: { $eq: jobNumber } } : {};
   return plexxisFetch('/ar_invoices', params);
 });
 
