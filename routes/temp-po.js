@@ -225,25 +225,30 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
                 vendor_code: po.vendor_name || 'MISC',
               });
 
-              const plexxisPoId = poResp?.po_id || poResp?.id;
-              if (plexxisPoId) {
-                for (const item of poItems) {
-                  try {
-                    await plexxis.poDetailsUpsert({
-                      po_id: plexxisPoId,
-                      item_id: item.cost_code || 'MISC',
-                      dimension_id: item.unit || 'EA',
-                      qty: item.qty || 0,
-                    });
-                  } catch (detailErr) {
-                    console.warn('[TempPO] PO detail push failed:', detailErr.message);
+              if (!plexxis.isUpsertSuccess(poResp)) {
+                console.error('[TempPO] Plexxis PO push FAILED:', plexxis.extractUpsertError(poResp));
+                // Don't mark as pushed — leave in board-only state
+              } else {
+                var plexxisPoId = poResp.po_id || (poResp.results && poResp.results[0] ? poResp.results[0].po_id : null) || poResp.id;
+                if (plexxisPoId) {
+                  for (const item of poItems) {
+                    try {
+                      await plexxis.poDetailsUpsert({
+                        po_id: plexxisPoId,
+                        item_id: item.cost_code || 'MISC',
+                        dimension_id: item.unit || 'EA',
+                        qty: item.qty || 0,
+                      });
+                    } catch (detailErr) {
+                      console.warn('[TempPO] PO detail push failed:', detailErr.message);
+                    }
                   }
+                  stmts.updateTempPOPushed.run(String(plexxisPoId), po.id);
                 }
-                stmts.updateTempPOPushed.run(String(plexxisPoId), po.id);
               }
             }
           } catch (err) {
-            console.error('Plexxis PO push failed (non-fatal):', err.message);
+            console.error('Plexxis PO push failed:', err.message);
           }
         }
       } else {
@@ -590,11 +595,11 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
         if (plexxis) {
           try {
             const lockResp = await plexxis.poChangeStatus({ po_id: po.plexxis_po_id, action: 'LOCK' });
-            if (!lockResp || lockResp.success === false) {
+            if (!plexxis.isUpsertSuccess(lockResp)) {
               console.warn('[StalePO] Lock may have failed:', JSON.stringify(lockResp));
             }
             const closeResp = await plexxis.poChangeStatus({ po_id: po.plexxis_po_id, action: 'CLOSE' });
-            if (!closeResp || closeResp.success === false) {
+            if (!plexxis.isUpsertSuccess(closeResp)) {
               console.warn('[StalePO] Close may have failed:', JSON.stringify(closeResp));
             }
           } catch (err) {

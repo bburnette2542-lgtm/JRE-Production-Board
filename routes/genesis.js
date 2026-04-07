@@ -738,10 +738,16 @@ Job context: ${jobName}`;
 
       const jobUpsertResp = await plexxis.plexxisPost('/jobs_upsert', { data: [jobUpsertPayload] });
       console.log('[Genesis] jobs_upsert response:', JSON.stringify(jobUpsertResp));
-      // Plexxis returns success as string "false", not boolean — check both
-      if (jobUpsertResp && (jobUpsertResp.success === false || jobUpsertResp.success === 'false')) {
-        throw new Error('jobs_upsert failed: ' + (jobUpsertResp.error || JSON.stringify(jobUpsertResp)));
+      if (!plexxis.isUpsertSuccess(jobUpsertResp)) {
+        throw new Error('jobs_upsert failed: ' + plexxis.extractUpsertError(jobUpsertResp));
       }
+
+      // Verify job actually exists in Plexxis before proceeding
+      const verifiedJob = await plexxis.getJobByNumber(jobNumber);
+      if (!verifiedJob) {
+        throw new Error('jobs_upsert returned success but job ' + jobNumber + ' not found in Plexxis');
+      }
+      console.log('[Genesis] Job verified in Plexxis, job_id:', verifiedJob.job_id);
 
       // 2. Create contract FIRST (Plexxis requires contract before budget attachment)
       //    Resolve job_id and customer_id, create contract, attach to job, then create budget
@@ -774,17 +780,30 @@ Job context: ${jobName}`;
             contract_name: `${jobNumber} - ${job.name}`,
             contract_type: 'FIXED_PRICE', contract_amount: contractValue, status: 'ACTIVE',
           }] });
-          if (contractResp && (contractResp.success === false || contractResp.success === 'false')) {
-            throw new Error(`contract_upsert failed: ${contractResp.error || JSON.stringify(contractResp)}`);
+          if (!plexxis.isUpsertSuccess(contractResp)) {
+            throw new Error('contract_upsert failed: ' + plexxis.extractUpsertError(contractResp));
           }
-          contractId = contractResp?.contract_id || contractResp?.result?.contract_id || contractResp?.items?.[0]?.contract_id || contractResp?.id;
-          if (contractId) {
-            console.log('[Genesis] Contract created:', contractId);
-            try { await plexxis.jobAttachMainContract({ job_id: plexxisJobId, contract_id: contractId }); console.log('[Genesis] Main contract attached'); } catch (e) { console.warn('[Genesis] Attach failed (non-fatal):', e.message); }
-            try { await plexxis.contractChangeStatus({ contract_id: contractId, status: 'ACTIVE' }); console.log('[Genesis] Contract activated'); } catch (e) { console.warn('[Genesis] Activate failed (non-fatal):', e.message); }
+          // Extract contractId from response — check results array (batch format)
+          contractId = (contractResp.results && contractResp.results[0] ? contractResp.results[0].contract_id : null)
+            || contractResp.contract_id || contractResp.id;
+          if (!contractId) {
+            throw new Error('contract_upsert succeeded but no contract_id in response: ' + JSON.stringify(contractResp).substring(0, 200));
           }
+          console.log('[Genesis] Contract created:', contractId);
+
+          // Attach contract to job — FATAL if this fails (orphaned contract is worse than no contract)
+          const attachResp = await plexxis.jobAttachMainContract({ job_id: plexxisJobId, contract_id: contractId });
+          if (attachResp && !plexxis.isUpsertSuccess(attachResp)) {
+            console.error('[Genesis] jobAttachMainContract failed:', plexxis.extractUpsertError(attachResp));
+            // Don't throw — contract exists, attachment can be retried
+          } else {
+            console.log('[Genesis] Main contract attached');
+          }
+
+          // Activate contract — non-fatal (contract exists and is attached)
+          try { await plexxis.contractChangeStatus({ contract_id: contractId, status: 'ACTIVE' }); console.log('[Genesis] Contract activated'); } catch (e) { console.warn('[Genesis] Activate failed (non-fatal):', e.message); }
         } catch (contractErr) {
-          console.warn('[Genesis] Contract creation failed (non-fatal):', contractErr.message);
+          throw new Error('Contract creation failed: ' + contractErr.message);
         }
       } else {
         console.log('[Genesis] Reusing existing contract_id:', contractId);
@@ -800,8 +819,8 @@ Job context: ${jobName}`;
           reference_date:    today,
           original_estimate: contractValue,
         });
-        if (budgetData && (budgetData.success === false || budgetData.success === 'false')) {
-          throw new Error(`budget_upsert failed: ${budgetData.error || JSON.stringify(budgetData)}`);
+        if (!plexxis.isUpsertSuccess(budgetData)) {
+          throw new Error('budget_upsert failed: ' + plexxis.extractUpsertError(budgetData));
         }
         budgetId = budgetData?.budget_id || budgetData?.items?.[0]?.budget_id || budgetData?.id;
         if (!budgetId) throw new Error(`Budget upsert returned no budget_id: ${JSON.stringify(budgetData)}`);

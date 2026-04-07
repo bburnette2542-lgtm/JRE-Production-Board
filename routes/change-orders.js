@@ -165,19 +165,21 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
         status: 'ACTIVE',
       }] });
 
-      if (contractResp && (contractResp.success === false || contractResp.success === 'false')) {
-        return res.status(400).json({ error: 'Plexxis contract_upsert failed: ' + (contractResp.error || JSON.stringify(contractResp)) });
+      if (!plexxis.isUpsertSuccess(contractResp)) {
+        return res.status(400).json({ error: 'Plexxis contract_upsert failed: ' + plexxis.extractUpsertError(contractResp) });
       }
 
-      const contractId = contractResp?.contract_id || contractResp?.result?.contract_id
-        || contractResp?.items?.[0]?.contract_id || contractResp?.id;
+      // Extract contractId — check results array (batch format)
+      const contractId = (contractResp.results && contractResp.results[0] ? contractResp.results[0].contract_id : null)
+        || contractResp.contract_id || contractResp.id;
 
       // Push detail lines if present
+      let detailWarning = null;
       if (contractId && co.detail_lines) {
         try {
           const lines = JSON.parse(co.detail_lines);
           if (lines.length > 0) {
-            await plexxis.contractDetailsUpsert({
+            const detailResp = await plexxis.contractDetailsUpsert({
               data: lines.map(line => ({
                 contract_id: contractId,
                 description: line.description,
@@ -188,16 +190,21 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
                 contract_amount: line.charge_qty && line.charge_cost ? line.charge_qty * line.charge_cost : (line.charge_cost || undefined),
               })),
             });
+            if (!plexxis.isUpsertSuccess(detailResp)) {
+              detailWarning = plexxis.extractUpsertError(detailResp);
+              console.warn('[CO Push] detail lines push failed:', detailWarning);
+            }
           }
         } catch (detailErr) {
-          console.warn('[CO Push] detail lines push failed (non-fatal):', detailErr.message);
+          detailWarning = detailErr.message;
+          console.warn('[CO Push] detail lines push failed:', detailErr.message);
         }
       }
 
       // Mark as pushed
       stmts.updateCOPushed.run({ id: co.id, plexxis_contract_id: contractId || null });
 
-      res.json({ ok: true, contract_id: contractId, co: stmts.getCO.get(co.id) });
+      res.json({ ok: true, contract_id: contractId, detail_warning: detailWarning || undefined, co: stmts.getCO.get(co.id) });
     } catch (e) { res.status(500).json({ error: safeError(e) }); }
   });
 
