@@ -8080,7 +8080,7 @@ function ActionDashboard({jobs,onSelectJob,refData,apiFetch,user,refreshJobs,unr
   ];
 
   // Grade distribution
-  const allGradeable=filtered.filter(j=>j.status!=='archived');
+  const allGradeable=jobs.filter(j=>j.status!=='archived'&&j.status!=='demobilized');
   const gradeDistro={};
   allGradeable.forEach(j=>{const{grade}=gradeJob(j);gradeDistro[grade]=(gradeDistro[grade]||0)+1});
   const gradeOrder=['A+','A','B+','B','C+','C','D','F'];
