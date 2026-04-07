@@ -337,7 +337,7 @@ router.post('/api/bids/:eventId/promote', requireAuth, async (req, res) => {
         }
       } catch (_) {}
 
-      await plexxis.plexxisPost('/jobs_upsert', {
+      const jobResp = await plexxis.plexxisPost('/jobs_upsert', {
         job_number:           plexxisJobNumber,
         job_name:             project_name,
         job_type:             'Commercial',
@@ -350,6 +350,14 @@ router.post('/api/bids/:eventId/promote', requireAuth, async (req, res) => {
         original_contract:    Number(estimated_amount) || 0,
         original_estimate:    Number(estimated_amount) || 0,
       });
+
+      if (!plexxis.isUpsertSuccess(jobResp)) {
+        throw new Error('Plexxis jobs_upsert failed: ' + plexxis.extractUpsertError(jobResp));
+      }
+
+      // Verify job exists in Plexxis
+      const verified = await plexxis.getJobByNumber(plexxisJobNumber);
+      if (!verified) throw new Error('Job ' + plexxisJobNumber + ' not found in Plexxis after upsert');
 
       plexxisCreated = true;
       console.log(`Promote: created Plexxis job ${plexxisJobNumber} for "${project_name}"`);

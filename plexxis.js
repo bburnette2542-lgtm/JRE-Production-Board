@@ -1924,6 +1924,42 @@ module.exports = {
   itemCustomInfoUpsert, vendorItemPricingUpsert,
   // Accounting Functions — GL entry upserts
   glEntryUpsert, glEntryDetailsUpsert,
+// ═══════════════════════════════════════════════════════
+// RESPONSE VALIDATION HELPERS — Use these in ALL route files
+// Plexxis returns success as STRING "true"/"false", not boolean.
+// Batch responses wrap results in arrays. These handle all cases.
+// ═══════════════════════════════════════════════════════
+
+function isUpsertSuccess(resp) {
+  if (!resp) return false;
+  // Top-level explicit failure
+  if (resp.success === false || resp.success === 'false') return false;
+  // Batch response: check if any items succeeded
+  if (resp.total_processed !== undefined) return resp.successful > 0;
+  // Results array: check first item
+  if (resp.results && resp.results.length > 0) {
+    var first = resp.results[0];
+    if (first.success === false || first.success === 'false') return false;
+  }
+  // Top-level explicit success
+  if (resp.success === true || resp.success === 'true') return true;
+  // Has an ID field — likely succeeded
+  if (resp.id || resp.job_id || resp.contract_id || resp.budget_id || resp.po_id || resp.ap_bill_id) return true;
+  // Ambiguous — treat as failure (safe default)
+  return false;
+}
+
+function extractUpsertError(resp) {
+  if (!resp) return 'No response from Plexxis';
+  if (resp.error) return resp.error;
+  if (resp.results && resp.results.length > 0) {
+    return resp.results.filter(function(r) { return r.error; }).map(function(r) { return r.error; }).join('; ') || JSON.stringify(resp);
+  }
+  return JSON.stringify(resp).substring(0, 200);
+}
+
   // Billing — trade-scoped cost
   getTradeMatCost, getDivisionCostCodePrefixes, DIVISION_COST_CODE_MAP,
+  // Response validation
+  isUpsertSuccess, extractUpsertError,
 };
