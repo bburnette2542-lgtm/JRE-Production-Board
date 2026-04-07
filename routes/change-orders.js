@@ -25,14 +25,15 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
           const contracts = await plexxis.getJobContracts(job.job_number);
           plexxisCOs = (contracts || []).filter(c => {
             const type = (c.contract_type || '').toLowerCase();
-            return type.includes('change') || type.includes('extra') || type.includes('co');
+            const desc = (c.description || '').toLowerCase();
+            return type.includes('change') || type.includes('extra') || type.includes('co') || desc.includes('change') || desc.includes('co#');
           }).map(c => ({
             id: 'plexxis_' + (c.contract_id || c.id),
             job_id: jobId,
             co_number: c.seq || null,
             description: c.description || c.contract_description || c.contract_name || 'Change Order',
-            budget_amount: c.budget_value || c.contract_value || 0,
-            charge_amount: c.contract_value || c.charge_value || 0,
+            budget_amount: c.budget_cost || c.committed_amount || c.original_amount || c.budget_value || 0,
+            charge_amount: c.committed_amount || c.original_amount || c.contract_value || 0,
             markup_pct: null,
             status: 'pushed',
             plexxis_contract_id: c.contract_id || c.id,
