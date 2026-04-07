@@ -408,6 +408,8 @@ router.post('/api/bids/:eventId/promote', requireAuth, async (req, res) => {
       division:         division || null,
       estimated_amount: estimated_amount || null,
       board_notes:      null,
+      takeoff_complete: 0,
+      chaney_input_needed: 0,
     });
     stmts.linkBidToJob.run(newJobId, eventId);
 
