@@ -39,6 +39,11 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
       if (j.job_number && plexxisStatusMap[j.job_number]) {
         j.plexxis_status = plexxisStatusMap[j.job_number];
       }
+      // Include assigned user IDs for edit permission checks
+      try {
+        const jobUsers = stmts.getJobUsers.all(j.id);
+        j.assigned_user_ids = jobUsers.map(u => u.user_id);
+      } catch (_) { j.assigned_user_ids = []; }
       if (j.division === 'Package Project') {
         const scopes = stmts.getJobScopes.all(j.id);
         return { ...j, scopes };
