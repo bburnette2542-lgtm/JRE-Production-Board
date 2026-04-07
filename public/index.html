@@ -10271,7 +10271,7 @@ function Dashboard(){
   const byCrew=useMemo(()=>{const g={};filtered.forEach(j=>{const k=j.crew||"Unassigned";(g[k]=g[k]||[]).push(j)});return g},[filtered]);
   const byDiv=useMemo(()=>{const g={};filtered.forEach(j=>(g[j.division]=g[j.division]||[]).push(j));return g},[filtered]);
 
-  function canEditJob(j){return user?.role==='admin'||user?.role==='office'||j.pm===user?.display_name||j.site_super===user?.display_name||(j.assigned_user_ids&&j.assigned_user_ids.includes(user?.id))}
+  function canEditJob(j){if(!user)return false;if(user.role==='admin'||user.role==='office')return true;if(j.pm===user.display_name||j.site_super===user.display_name)return true;if(j.assigned_user_ids&&j.assigned_user_ids.indexOf(user.id)>=0)return true;return false}
   const S={fsel:{padding:"5px 8px",borderRadius:5,border:"1px solid #2a3040",fontSize:12,color:"#d4d4d8",cursor:"pointer",background:"#1a1f2e"}};
 
   async function handleSaveEdit(data){await apiFetch(`/api/jobs/${editJob.id}`,{method:'PUT',body:JSON.stringify(data)});refreshJobs()}
