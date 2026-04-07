@@ -68,7 +68,8 @@ const ESTIMATOR_COLORS={
   Gladwell: {color:"#ffaa00",bg:"#2a2006",border:"#713f12"},
   Multiple: {color:"#94a3b8",bg:"#2a3040",border:"#3d4555"},
 };
-const RESULT_CFG={Win:{color:"#00ff88",bg:"#0a2615",border:"#14532d"},Loss:{color:"#ff3366",bg:"#2a1215",border:"#7f1d1d"},Pending:{color:"#ffaa00",bg:"#2a2006",border:"#713f12"},"No-Bid":{color:"#94a3b8",bg:"#2a3040",border:"#3d4555"}};
+const RESULT_CFG={Win:{color:"#00ff88",bg:"#0a2615",border:"#14532d"},Loss:{color:"#ff3366",bg:"#2a1215",border:"#7f1d1d"},Pending:{color:"#ffaa00",bg:"#2a2006",border:"#713f12"},"Bid Sent":{color:"#60a5fa",bg:"#0c1a3d",border:"#1e3a6f"},"No-Bid":{color:"#94a3b8",bg:"#2a3040",border:"#3d4555"}};
+const CHANEY_ALERT={color:"#ff0000",bg:"#2a0a0a",border:"#7f1d1d"};
 
 const MAT_STAGES={
   not_started:{label:"Not Started",color:"#94a3b8",bg:"#2a3040",short:"—",order:0},
@@ -10897,7 +10898,7 @@ function BidCalendarView({apiFetch,user,refData,setView,onOpenPortal}){
 
   function openEdit(bid){
     setSelected(bid);
-    setEditForm({result:bid.result||'Pending',estimator:bid.estimator||'',co_estimators:bid.co_estimators||'',division:bid.division||'',estimated_amount:bid.estimated_amount||'',board_notes:bid.board_notes||''});
+    setEditForm({result:bid.result||'Pending',estimator:bid.estimator||'',co_estimators:bid.co_estimators||'',division:bid.division||'',estimated_amount:bid.estimated_amount||'',board_notes:bid.board_notes||'',takeoff_complete:bid.takeoff_complete||0,chaney_input_needed:bid.chaney_input_needed||0});
     setBidMsgs([]);loadBidMsgs(bid.event_id);
   }
 
@@ -10966,13 +10967,13 @@ function BidCalendarView({apiFetch,user,refData,setView,onOpenPortal}){
   },[bids,bSearch,bFEstimator,bFScope,bFResult,hideNoBid]);
 
   const resultCounts=useMemo(()=>{
-    const c={Win:0,Loss:0,Pending:0,'No-Bid':0};
+    const c={Win:0,Loss:0,Pending:0,'Bid Sent':0,'No-Bid':0};
     bids.forEach(b=>{if(c[b.result]!==undefined)c[b.result]++;});
     return c;
   },[bids]);
 
   function bidColor(bid){
-    if(bid.estimator&&ESTIMATOR_COLORS[bid.estimator])return ESTIMATOR_COLORS[bid.estimator];
+    if(bid.takeoff_complete||bid.chaney_input_needed)return CHANEY_ALERT;
     return RESULT_CFG[bid.result]||RESULT_CFG.Pending;
   }
 
@@ -10993,8 +10994,8 @@ function BidCalendarView({apiFetch,user,refData,setView,onOpenPortal}){
     return(
       <div onClick={e=>{e.stopPropagation();onClick(bid);}}
         style={{fontSize:12,padding:"2px 5px",borderRadius:3,backgroundColor:rc.bg,color:rc.color,border:"1px solid "+rc.border,fontWeight:600,cursor:"pointer",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",marginBottom:1}}
-        title={bid.project_name+(bid.estimator?' — '+bid.estimator:'')}>
-        {due&&<span style={{opacity:0.7,marginRight:3}}>{due}</span>}{bid.project_name.length>18?bid.project_name.slice(0,16)+'…':bid.project_name}
+        title={bid.project_name+(bid.estimator?' — '+bid.estimator:'')+(bid.takeoff_complete?' [TAKEOFF COMPLETE]':'')+(bid.chaney_input_needed?' [CHANEY INPUT NEEDED]':'')}>
+        {due&&<span style={{opacity:0.7,marginRight:3}}>{due}</span>}{bid.project_name}
       </div>
     );
   }
@@ -11025,8 +11026,6 @@ function BidCalendarView({apiFetch,user,refData,setView,onOpenPortal}){
         <div style={{display:"flex",alignItems:"center",gap:10}}>
           {/* Result summary pills */}
           {Object.entries(RESULT_CFG).map(([k,v])=><div key={k} style={{display:"flex",alignItems:"center",gap:4}}><div style={{width:8,height:8,borderRadius:"50%",backgroundColor:v.color}}/><span style={{fontSize:12,color:"#94a3b8"}}>{k}</span><span style={{fontSize:13,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:v.color}}>{resultCounts[k]||0}</span></div>)}
-          <div style={{width:1,height:16,backgroundColor:"#2a3040"}}/>
-          {ESTIMATORS.map(e=>{const ec=ESTIMATOR_COLORS[e];const count=bids.filter(b=>b.estimator===e).length;if(!count)return null;return<div key={e} style={{display:"flex",alignItems:"center",gap:3}}><div style={{width:8,height:8,borderRadius:"50%",backgroundColor:ec.color}}/><span style={{fontSize:12,color:"#94a3b8"}}>{e}</span><span style={{fontSize:12,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:ec.color}}>{count}</span></div>;})}
 
           {!graphOk&&<span style={{fontSize:12,padding:"2px 8px",borderRadius:4,backgroundColor:"#2a2006",color:"#ffaa00",border:"1px solid #713f12",fontWeight:600}}>M365 Offline</span>}
           <button onClick={load} style={{padding:"4px 10px",borderRadius:5,border:"1px solid #3d4555",background:"#1a1f2e",fontSize:12,fontWeight:600,cursor:"pointer",color:"#d4d4d8"}}>↻ Refresh</button>
@@ -11069,8 +11068,7 @@ function BidCalendarView({apiFetch,user,refData,setView,onOpenPortal}){
               return(
                 <div key={i} style={{minHeight:90,padding:4,borderRight:i%7<6?"1px solid #2a3040":"none",borderBottom:"1px solid #2a3040",backgroundColor:isToday?"#0a1628":isCurrentMonth?"#1a1f2e":"#0f0f10",opacity:isCurrentMonth?1:0.35}}>
                   <div style={{fontSize:12,fontWeight:isToday?700:500,color:isToday?"#00d4ff":"#94a3b8",marginBottom:3}}>{date.getDate()}</div>
-                  {dayBids.slice(0,4).map(b=><BidChip key={b.event_id} bid={b} onClick={openEdit}/>)}
-                  {dayBids.length>4&&<div style={{fontSize:12,color:"#94a3b8",fontWeight:600}}>+{dayBids.length-4} more</div>}
+                  {dayBids.map(b=><BidChip key={b.event_id} bid={b} onClick={openEdit}/>)}
                 </div>
               );
             })}
@@ -11214,6 +11212,18 @@ function BidCalendarView({apiFetch,user,refData,setView,onOpenPortal}){
                 <div style={{fontSize:12,fontWeight:600,color:"#94a3b8",textTransform:"uppercase",marginBottom:4}}>Board Notes</div>
                 <textarea value={editForm.board_notes} onChange={e=>setEditForm({...editForm,board_notes:e.target.value})} style={{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #3d4555",fontSize:12,height:70,resize:"vertical"}}/>
               </div>
+              <div>
+                <div style={{fontSize:12,fontWeight:600,color:"#ff4444",textTransform:"uppercase",marginBottom:6}}>Chaney Alerts</div>
+                <label style={{display:"flex",alignItems:"center",gap:6,fontSize:12,marginBottom:6,cursor:"pointer",color:"#e2e8f0"}}>
+                  <input type="checkbox" checked={!!editForm.chaney_input_needed} onChange={function(e){setEditForm(Object.assign({},editForm,{chaney_input_needed:e.target.checked?1:0}))}}/>
+                  <span style={{color:"#ff4444",fontWeight:600}}>Input Needed from Chaney</span>
+                </label>
+                <label style={{display:"flex",alignItems:"center",gap:6,fontSize:12,cursor:"pointer",color:"#e2e8f0"}}>
+                  <input type="checkbox" checked={!!editForm.takeoff_complete} onChange={function(e){setEditForm(Object.assign({},editForm,{takeoff_complete:e.target.checked?1:0}))}}/>
+                  <span style={{color:"#ff4444",fontWeight:600}}>Takeoff Complete (Ready for Chaney)</span>
+                </label>
+              </div>
+            </div>
             </div>
 
             {/* ── BID COMMS THREAD ── */}

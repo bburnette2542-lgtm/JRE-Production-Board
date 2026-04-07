@@ -358,6 +358,8 @@ addCol('jobs','queued_date','TEXT');
 addCol('jobs','released_date','TEXT');
 // Phase 3A: Bids — co-estimator support
 addCol('bids','co_estimators','TEXT');          // comma-separated list of supporting estimators
+addCol('bids','takeoff_complete','INTEGER DEFAULT 0');    // 1 = takeoff done, Chaney needs to review
+addCol('bids','chaney_input_needed','INTEGER DEFAULT 0'); // 1 = Chaney's input required on this bid
 // Bids Comms — allow messages to be linked to bids (not just jobs)
 addCol('job_messages','bid_event_id','TEXT');   // M365 event ID for bid-linked messages
 
@@ -1319,8 +1321,8 @@ const stmts = {
   // ═══ BIDS ═══
   getBid: db.prepare('SELECT * FROM bids WHERE event_id = ?'),
   getAllBids: db.prepare('SELECT * FROM bids ORDER BY created_at DESC'),
-  upsertBid: db.prepare(`INSERT INTO bids (event_id, result, estimator, co_estimators, division, estimated_amount, board_notes, updated_at)
-    VALUES (@event_id, @result, @estimator, @co_estimators, @division, @estimated_amount, @board_notes, datetime('now'))
+  upsertBid: db.prepare(`INSERT INTO bids (event_id, result, estimator, co_estimators, division, estimated_amount, board_notes, takeoff_complete, chaney_input_needed, updated_at)
+    VALUES (@event_id, @result, @estimator, @co_estimators, @division, @estimated_amount, @board_notes, @takeoff_complete, @chaney_input_needed, datetime('now'))
     ON CONFLICT(event_id) DO UPDATE SET
       result = COALESCE(@result, result),
       estimator = COALESCE(@estimator, estimator),
@@ -1328,6 +1330,8 @@ const stmts = {
       division = COALESCE(@division, division),
       estimated_amount = COALESCE(@estimated_amount, estimated_amount),
       board_notes = COALESCE(@board_notes, board_notes),
+      takeoff_complete = COALESCE(@takeoff_complete, takeoff_complete),
+      chaney_input_needed = COALESCE(@chaney_input_needed, chaney_input_needed),
       updated_at = datetime('now')`),
   linkBidToJob: db.prepare(`UPDATE bids SET linked_job_id=?, updated_at=datetime('now') WHERE event_id=?`),
 
