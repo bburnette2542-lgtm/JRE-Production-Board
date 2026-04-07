@@ -181,6 +181,8 @@ router.get('/api/bids', requireAuth, async (req, res) => {
         board_notes:       local.board_notes || null,
         co_estimators:     local.co_estimators || null,
         linked_job_id:     local.linked_job_id || null,
+        takeoff_complete:  local.takeoff_complete || 0,
+        chaney_input_needed: local.chaney_input_needed || 0,
       };
     });
 
@@ -202,6 +204,8 @@ router.get('/api/bids', requireAuth, async (req, res) => {
           board_notes:      b.board_notes || null,
           co_estimators:    b.co_estimators || null,
           linked_job_id:    b.linked_job_id || null,
+          takeoff_complete: b.takeoff_complete || 0,
+          chaney_input_needed: b.chaney_input_needed || 0,
           _local_only: true,
         });
       });
