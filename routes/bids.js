@@ -320,8 +320,16 @@ router.post('/api/bids/:eventId/promote', requireAuth, async (req, res) => {
       // Look up default branch from Plexxis
       let branchCode = null;
       const branches = await plexxis.getBranches();
-      const brItems = Array.isArray(branches) ? branches : (branches?.items || []);
+      const brItems = Array.isArray(branches) ? branches : (branches && branches.items ? branches.items : []);
       if (brItems.length > 0) branchCode = brItems[0].name || brItems[0].code;
+
+      // Resolve PM display name → Plexxis internal username
+      let pmUsername = null;
+      try {
+        if (plexxis.resolveEmployeeUsername) {
+          pmUsername = await plexxis.resolveEmployeeUsername(pm);
+        }
+      } catch (_) {}
 
       await plexxis.plexxisPost('/jobs_upsert', {
         job_number:           plexxisJobNumber,
@@ -329,7 +337,7 @@ router.post('/api/bids/:eventId/promote', requireAuth, async (req, res) => {
         job_type:             'Commercial',
         branch_name:          branchCode || 'GENERAL',
         customer_code:        resolvedCustomerCode,
-        project_manager:      pm || null,
+        project_manager:      pmUsername || undefined,
         address1:             location || null,
         start_date:           start_date || null,
         est_completion_date:  end_date   || null,

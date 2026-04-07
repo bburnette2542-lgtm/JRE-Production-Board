@@ -147,7 +147,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
     }
   });
 
-  // ── Approve draft (admin/Brian) ──
+  // ── Approve draft (admin/Brian) → creates billing request ──
   router.post('/api/billing-drafts/:draftId/approve', requireAuth, (req, res) => {
     const draft = stmts.getBillingDraftById.get(parseInt(req.params.draftId));
     if (!draft) return res.status(404).json({ error: 'Draft not found' });
@@ -157,6 +157,27 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
         reviewed_by: req.user.id,
         review_notes: req.body.notes || null
       });
+
+      // Create a billing request so it appears in Billing tab → Billing Requests
+      const job = stmts.getJobById.get(draft.job_id);
+      if (job) {
+        const lines = stmts.getBillingDraftLines.all(draft.id);
+        const totalProposed = lines.reduce(function(s, l) { return s + (l.current_amount || 0); }, 0);
+        const linesSummary = lines.filter(function(l) { return l.current_amount > 0; }).map(function(l) {
+          return l.description + ': $' + Math.round(l.current_amount).toLocaleString() + ' (' + (l.current_pct || 0) + '%)';
+        }).join('; ');
+        stmts.insertBillingRequest.run({
+          job_id: draft.job_id,
+          job_number: job.job_number || null,
+          job_name: job.name,
+          requested_by: 'billing-draft',
+          via: 'billing-draft',
+          amount_type: 'dollar',
+          amount_value: totalProposed,
+          notes: 'Approved billing draft ' + draft.cycle_month + '/' + draft.cycle_year + ' — $' + Math.round(totalProposed).toLocaleString() + '. Lines: ' + linesSummary
+        });
+      }
+
       res.json(stmts.getBillingDraftById.get(draft.id));
     } catch (err) {
       res.status(500).json({ error: safeError(err) });
