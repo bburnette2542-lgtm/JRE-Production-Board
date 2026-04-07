@@ -295,6 +295,68 @@ db.exec(`
   );
 
   -- ═══════════════════════════════════════════
+  -- SCOPE PRODUCT CATALOG (for web-based scope forms)
+  -- ═══════════════════════════════════════════
+
+  CREATE TABLE IF NOT EXISTS scope_products (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    division TEXT NOT NULL,
+    description TEXT NOT NULL,
+    default_unit TEXT DEFAULT 'EA',
+    default_unit_cost REAL,
+    plexxis_item_code TEXT,
+    category TEXT,
+    sort_order INTEGER DEFAULT 0,
+    active INTEGER DEFAULT 1,
+    created_at TEXT DEFAULT (datetime('now')),
+    UNIQUE(division, description)
+  );
+
+  -- Seed scope products per division (INSERT OR IGNORE based on division+description uniqueness)
+  INSERT OR IGNORE INTO scope_products (division, description, default_unit, default_unit_cost, category, sort_order) VALUES
+    -- Siding & Trim
+    ('Siding & Trim', 'LP SmartSide Panel 4x8', 'SHT', 42.00, 'Panels', 1),
+    ('Siding & Trim', 'LP SmartSide Panel 4x9', 'SHT', 47.00, 'Panels', 2),
+    ('Siding & Trim', 'LP SmartSide Panel 4x10', 'SHT', 52.00, 'Panels', 3),
+    ('Siding & Trim', 'HardiePlank Lap Siding', 'SHT', 38.00, 'Panels', 4),
+    ('Siding & Trim', 'LP SmartSide Trim 1x4', 'LF', 1.85, 'Trim', 10),
+    ('Siding & Trim', 'LP SmartSide Trim 1x6', 'LF', 2.50, 'Trim', 11),
+    ('Siding & Trim', 'LP SmartSide Trim 1x8', 'LF', 3.25, 'Trim', 12),
+    ('Siding & Trim', 'LP SmartSide Trim 1x12', 'LF', 5.50, 'Trim', 13),
+    ('Siding & Trim', 'Azek PVC Trim Board', 'LF', 4.75, 'Trim', 14),
+    ('Siding & Trim', 'J-Channel', 'LF', 1.25, 'Accessories', 20),
+    ('Siding & Trim', 'Starter Strip', 'LF', 0.85, 'Accessories', 21),
+    ('Siding & Trim', 'House Wrap / WRB', 'RL', 165.00, 'Accessories', 22),
+    ('Siding & Trim', 'Fasteners (nails/screws)', 'BX', 45.00, 'Accessories', 23),
+    ('Siding & Trim', 'Caulk / Sealant', 'CS', 85.00, 'Accessories', 24),
+    ('Siding & Trim', 'Flashing - Z/L/J Channel', 'LF', 1.50, 'Accessories', 25),
+    -- Joint Sealants
+    ('Joint Sealants', 'Silicone Sealant', 'TB', 8.50, 'Sealants', 1),
+    ('Joint Sealants', 'Urethane Sealant', 'TB', 7.25, 'Sealants', 2),
+    ('Joint Sealants', 'Hybrid Sealant', 'TB', 9.00, 'Sealants', 3),
+    ('Joint Sealants', 'Backer Rod 1/2"', 'LF', 0.08, 'Accessories', 10),
+    ('Joint Sealants', 'Backer Rod 3/4"', 'LF', 0.10, 'Accessories', 11),
+    ('Joint Sealants', 'Backer Rod 1"', 'LF', 0.14, 'Accessories', 12),
+    ('Joint Sealants', 'Primer', 'QT', 22.00, 'Accessories', 13),
+    ('Joint Sealants', 'Bond Breaker Tape', 'RL', 15.00, 'Accessories', 14),
+    -- Air & Water Barrier
+    ('Air & Water Barrier', 'Fluid-Applied Air Barrier', 'GL', 85.00, 'Barrier', 1),
+    ('Air & Water Barrier', 'Sheet Membrane', 'RL', 225.00, 'Barrier', 2),
+    ('Air & Water Barrier', 'Primer / Adhesive', 'GL', 65.00, 'Barrier', 3),
+    ('Air & Water Barrier', 'Detail Membrane / Flashing', 'RL', 120.00, 'Barrier', 4),
+    ('Air & Water Barrier', 'Transition Strips', 'LF', 3.50, 'Accessories', 10),
+    ('Air & Water Barrier', 'Termination Bars', 'LF', 2.25, 'Accessories', 11),
+    ('Air & Water Barrier', 'Sealant / Mastic', 'TB', 8.00, 'Accessories', 12),
+    -- Waterproofing
+    ('Waterproofing', 'Sheet Waterproofing Membrane', 'RL', 285.00, 'Membrane', 1),
+    ('Waterproofing', 'Fluid-Applied Waterproofing', 'GL', 95.00, 'Membrane', 2),
+    ('Waterproofing', 'Drainage Board', 'SHT', 32.00, 'Accessories', 10),
+    ('Waterproofing', 'Primer', 'GL', 55.00, 'Accessories', 11),
+    ('Waterproofing', 'Detail Membrane / Flashing', 'RL', 130.00, 'Accessories', 12),
+    ('Waterproofing', 'Termination Bars', 'LF', 2.25, 'Accessories', 13),
+    ('Waterproofing', 'Protection Board', 'SHT', 28.00, 'Accessories', 14);
+
+  -- ═══════════════════════════════════════════
   -- BILLING SOV LINE DETAIL
   -- ═══════════════════════════════════════════
 
@@ -603,6 +665,7 @@ db.exec(`
     approved_at TEXT,
     pushed_to_plexxis INTEGER DEFAULT 0,
     plexxis_po_id TEXT,
+    closed_at TEXT,
     created_at TEXT DEFAULT (datetime('now')),
     updated_at TEXT DEFAULT (datetime('now'))
   );
@@ -1139,6 +1202,12 @@ db.exec(`
     approved_by       INTEGER REFERENCES users(id),
     approved_at       TEXT,
     pushed_at         TEXT,
+    source            TEXT DEFAULT 'manual',
+    email_id          INTEGER,
+    assigned_to_job   TEXT,
+    assigned_by       INTEGER,
+    assigned_at       TEXT,
+    cost_code         TEXT,
     created_at        TEXT DEFAULT (datetime('now')),
     updated_at        TEXT DEFAULT (datetime('now'))
   );
@@ -1383,6 +1452,13 @@ const stmts = {
   deleteWorksheetItems: db.prepare('DELETE FROM job_worksheet_items WHERE job_id = ?'),
   getWorksheetSummary: db.prepare(`SELECT cost_code, tab, expense_type, COUNT(*) as line_count, SUM(extended_cost) as total_cost, SUM(COALESCE(cost_with_tax, extended_cost)) as total_with_tax FROM job_worksheet_items WHERE job_id = ? GROUP BY cost_code, tab ORDER BY cost_code, tab`),
   getWorksheetOverview: db.prepare(`SELECT w.job_id, j.name as job_name, j.division, j.pm, j.status, j.job_number, b.event_id as bid_event_id, b.result as bid_result, COUNT(*) as line_count, SUM(w.extended_cost) as total_cost, MAX(w.created_at) as last_updated FROM job_worksheet_items w JOIN jobs j ON w.job_id=j.id LEFT JOIN bids b ON b.linked_job_id=j.id GROUP BY w.job_id ORDER BY MAX(w.created_at) DESC`),
+
+  // ═══ SCOPE PRODUCT CATALOG ═══
+  getScopeProducts: db.prepare('SELECT * FROM scope_products WHERE division = ? AND active = 1 ORDER BY sort_order, description'),
+  getAllScopeProducts: db.prepare('SELECT * FROM scope_products WHERE active = 1 ORDER BY division, sort_order, description'),
+  insertScopeProduct: db.prepare(`INSERT INTO scope_products (division, description, default_unit, default_unit_cost, plexxis_item_code, category, sort_order) VALUES (@division, @description, @default_unit, @default_unit_cost, @plexxis_item_code, @category, @sort_order)`),
+  updateScopeProduct: db.prepare(`UPDATE scope_products SET description=@description, default_unit=@default_unit, default_unit_cost=@default_unit_cost, plexxis_item_code=@plexxis_item_code, category=@category, sort_order=@sort_order, active=@active WHERE id=@id`),
+  deleteScopeProduct: db.prepare('UPDATE scope_products SET active = 0 WHERE id = ?'),
 
   // ═══ TEMP PURCHASE ORDERS (multi-PO per job) ═══
   getTempPO: db.prepare('SELECT * FROM temp_purchase_orders WHERE job_id = ? ORDER BY id LIMIT 1'),  // backward compat: returns first PO

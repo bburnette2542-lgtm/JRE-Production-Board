@@ -11,15 +11,48 @@
 // PMs can: start from a template and customize, or build from scratch.
 
 const DIVISION_COST_CODE_MAP = {
-  'Unit Masonry':        { base: '04.20', material: '04.20.02', equipment: '04.20.00', labor: '04.20.01', sub: '04.20.04' },
-  'EIFS/Stucco':         { base: '07.20', material: '07.20.02', equipment: '07.20.00', labor: '07.20.01', sub: '07.20.04', freight: '07.20.02', secondary: '09.24' },
-  'Siding & Trim':       { base: '07.46', material: '07.46.02', equipment: '07.46.00', labor: '07.46.01', sub: '07.46.04' },
-  'Stone':               { base: '04.72', material: '04.72.02', equipment: '04.72.00', labor: '04.72.01', sub: '04.72.04' },
-  'Air & Water Barrier': { base: '07.27', material: '07.27.02', equipment: '07.27.00', labor: '07.27.01', sub: '07.27.04' },
-  'Joint Sealants':      { base: '07.92', material: '07.92.02', equipment: '07.92.00', labor: '07.92.01', sub: '07.92.04' },
-  'Waterproofing':       { base: '07.10', material: '07.10.02', equipment: '07.10.00', labor: '07.10.01', sub: '07.10.04' },
-  'Coatings':            { base: '09.96', material: '09.96.02', equipment: '09.96.00', labor: '09.96.01', sub: '09.96.04' },
+  'Unit Masonry':         { base: '04.20', material: '04.20.02', equipment: '04.20.00', labor: '04.20.01', sub: '04.20.04' },
+  'EIFS/Stucco':          { base: '07.20', material: '07.20.02', equipment: '07.20.00', sub: '07.20.04', freight: '07.20.02', secondary: '09.24' },
+  'Stucco':               { base: '09.24', material: '09.24.02', equipment: '09.24.00', sub: '09.24.04' },
+  'Siding & Trim':        { base: '07.46', material: '07.46.02', equipment: '07.46.00', sub: '07.46.04' },
+  'Stone':                { base: '04.72', material: '04.72.02', equipment: '04.72.00', sub: '04.72.04' },
+  'Air & Water Barrier':  { base: '07.27', material: '07.27.02', equipment: '07.27.00', sub: '07.27.04' },
+  'Joint Sealants':       { base: '07.92', material: '07.92.02', equipment: '07.92.00', sub: '07.92.04' },
+  'Waterproofing':        { base: '07.10', material: '07.10.02', equipment: '07.10.00', sub: '07.10.04' },
+  'Coatings':             { base: '09.96', material: '09.96.02', equipment: '09.96.00', sub: '09.96.04' },
+  'Residential Repairs':  { base: '17.00', material: '17.00.02', equipment: '17.00.00', labor: '17.00.01', sub: '17.00.04' },
+  'Commercial Repairs':   { base: '18.00', material: '18.00.02', equipment: '18.00.00', labor: '18.00.01', sub: '18.00.04' },
 };
+
+// Only these divisions have JRE in-house labor (.01). All others are sub-only (.04).
+const DIVISIONS_WITH_JRE_LABOR = ['Unit Masonry', 'Residential Repairs', 'Commercial Repairs'];
+
+/**
+ * Check if a division supports JRE in-house labor (.01 cost codes).
+ * All other divisions only have subcontractor labor (.04).
+ */
+function hasJRELabor(division) {
+  if (!division) return false;
+  return DIVISIONS_WITH_JRE_LABOR.some(d =>
+    d.toLowerCase() === division.toLowerCase() ||
+    d.toLowerCase().includes(division.toLowerCase()) ||
+    division.toLowerCase().includes(d.toLowerCase())
+  );
+}
+
+/**
+ * Map expense type to the correct Plexxis tab.
+ * Equipment → 'Other Costs', Material → 'MAT', Labor → 'LAB', Sub-Contract → 'SUB'
+ */
+function toTab(expenseType) {
+  switch (expenseType) {
+    case 'Equipment':    return 'Other Costs';
+    case 'Material':     return 'MAT';
+    case 'Labor':        return 'LAB';
+    case 'Sub-Contract': return 'SUB';
+    default:             return 'MAT';
+  }
+}
 
 // Default cost split ratios (% of contract value)
 const DEFAULT_SPLITS = {
@@ -437,6 +470,89 @@ const TEMPLATES = {
     ],
   },
 
+  'Residential Repairs': {
+    name: 'Residential Repairs',
+    description: 'T&M and fixed-price residential repair work — supports JRE crew + subcontractor labor',
+    categories: [
+      {
+        name: 'Repair Materials',
+        items: [
+          { description: 'Patch Material', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Sealant / Caulk', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Flashing / Trim', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Misc Materials', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Freight',
+        items: [
+          { description: 'Freight / Delivery', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Equipment',
+        items: [
+          { description: 'Boom Lift Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+          { description: 'Consumables', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+        ],
+      },
+      {
+        name: 'JRE Labor',
+        items: [
+          { description: 'JRE Crew Labor', unit: 'HR', defaultQty: 0, defaultRate: 0, tab: 'LAB', expenseType: 'Labor' },
+        ],
+      },
+      {
+        name: 'Subcontract',
+        items: [
+          { description: 'Sub Labor', unit: 'HR', defaultQty: 0, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
+        ],
+      },
+    ],
+  },
+
+  'Commercial Repairs': {
+    name: 'Commercial Repairs',
+    description: 'T&M and fixed-price commercial repair work — supports JRE crew + subcontractor labor',
+    categories: [
+      {
+        name: 'Repair Materials',
+        items: [
+          { description: 'Patch Material', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Sealant / Caulk', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Flashing / Trim', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Misc Materials', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Freight',
+        items: [
+          { description: 'Freight / Delivery', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Equipment',
+        items: [
+          { description: 'Boom Lift Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+          { description: 'Scaffolding Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+          { description: 'Consumables', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+        ],
+      },
+      {
+        name: 'JRE Labor',
+        items: [
+          { description: 'JRE Crew Labor', unit: 'HR', defaultQty: 0, defaultRate: 0, tab: 'LAB', expenseType: 'Labor' },
+        ],
+      },
+      {
+        name: 'Subcontract',
+        items: [
+          { description: 'Sub Labor', unit: 'HR', defaultQty: 0, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
+        ],
+      },
+    ],
+  },
+
 };
 
 // ═══════════════════════════════════════════════════════════
@@ -510,6 +626,8 @@ function buildWorksheetFromTemplate(division, lineItems) {
       } else if (item.expenseType === 'Equipment') {
         costCode = codes.equipment;
       } else if (item.expenseType === 'Sub-Contract') {
+        costCode = codes.sub;
+      } else if (item.expenseType === 'Labor') {
         costCode = codes.labor;
       } else {
         costCode = codes.material;
@@ -552,6 +670,7 @@ function detectDivisionFromCostCodes(materialCode, equipmentCode) {
 module.exports = {
   TEMPLATES,
   DIVISION_COST_CODE_MAP,
+  DIVISIONS_WITH_JRE_LABOR,
   DEFAULT_SPLITS,
   EXPENSE_TYPE_MAP,
   getTemplate,
@@ -559,4 +678,6 @@ module.exports = {
   buildWorksheetFromTemplate,
   detectDivisionFromCostCodes,
   toExpenseTypeCode,
+  hasJRELabor,
+  toTab,
 };
