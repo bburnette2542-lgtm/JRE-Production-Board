@@ -417,11 +417,12 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
 
       // Fetch all data in parallel
       // Note: billings_to_date now derived from AR invoices (works for all job types incl. residential)
+      // Use date-bounded cost balances — only need data for the requested month range (+1 buffer)
       const [activeJobs, allContracts, allBVA, allCostBalances, arInvResult] = await Promise.all([
         plexxis.getActiveJobs(),
         plexxis.getAllContracts(),
         plexxis.getAllBudgetVsActual(),
-        plexxis.getAllCostBalances(),
+        (plexxis.getAllCostBalancesRecent ? plexxis.getAllCostBalancesRecent(monthCount + 1) : plexxis.getAllCostBalances()),
         plexxis.getARInvoices().catch(e => { console.warn('[BVC] getARInvoices failed:', e.message); return []; }),
       ]);
 
