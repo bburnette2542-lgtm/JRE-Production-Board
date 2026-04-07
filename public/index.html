@@ -1318,6 +1318,43 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
   const[builderSaving,setBuilderSaving]=useState(false);
   const[takeoff,setTakeoff]=useState({SF:0,LF:0,height:0,brick_type:'',openings:0,corners:0,substrate:'',finish:''});
   const[estimating,setEstimating]=useState(false);
+  // Scope form state
+  const[scopeDivision,setScopeDivision]=useState('');
+  const[scopeProducts,setScopeProducts]=useState([]);
+  const[scopeLines,setScopeLines]=useState([]);
+  const[scopeSubLines,setScopeSubLines]=useState([]);
+  const[scopeEquipLines,setScopeEquipLines]=useState([]);
+  const[scopeLaborLines,setScopeLaborLines]=useState([]);
+  const[scopeFreight,setScopeFreight]=useState({qty:1,unit:'LS',unitCost:0});
+  const[scopeMisc,setScopeMisc]=useState({qty:1,unit:'LS',unitCost:0});
+  const[scopeDivisions,setScopeDivisions]=useState([]);
+  const[scopeSaving,setScopeSaving]=useState(false);
+  async function loadScopeProducts(div){
+    try{
+      const d=await apiFetch('/api/pricing/divisions');
+      setScopeDivisions(d.divisions||[]);
+      if(div){
+        const p=await apiFetch('/api/scope-products?division='+encodeURIComponent(div));
+        setScopeProducts(p.products||[]);
+      }
+    }catch(e){console.error('Load scope products failed:',e);}
+  }
+  async function saveScopeForm(){
+    if(!scopeDivision)return;
+    setScopeSaving(true);
+    try{
+      const allLines=[];
+      scopeLines.forEach(l=>{if(l.description)allLines.push({...l,expenseType:'Material'});});
+      allLines.push({description:'Freight',qty:scopeFreight.qty||1,unit:scopeFreight.unit||'LS',unitCost:scopeFreight.unitCost||0,expenseType:'Material',category:'Freight'});
+      allLines.push({description:'Misc Expense',qty:scopeMisc.qty||1,unit:scopeMisc.unit||'LS',unitCost:scopeMisc.unitCost||0,expenseType:'Material',category:'Misc Expense'});
+      scopeSubLines.forEach(l=>{if(l.description)allLines.push({...l,expenseType:'Sub-Contract'});});
+      scopeEquipLines.forEach(l=>{if(l.description)allLines.push({...l,expenseType:'Equipment'});});
+      scopeLaborLines.forEach(l=>{if(l.description)allLines.push({...l,expenseType:'Labor'});});
+      const r=await apiFetch('/api/genesis/'+jobId+'/scope-save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({division:scopeDivision,lines:allLines,mode:'replace-scope'})});
+      if(r.ok){setWorksheetItems(r.items||[]);setWorksheetSummary(r.summary||[]);setBuilderMode(null);}
+    }catch(e){console.error('Scope save failed:',e);}
+    setScopeSaving(false);
+  }
 
   // When alwaysOpen, load data immediately on mount
   React.useEffect(()=>{if(alwaysOpen){loadChecklist();loadIntake();}},[]);
@@ -1738,6 +1775,166 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
           {tab==='pricing'&&(
             <div style={{padding:12}} onClick={e=>e.stopPropagation()}>
 
+              {/* ═══ BUILDER MODE: Scope Form (web-based) ═══ */}
+              {builderMode==='scope-form'&&(
+                <div>
+                  <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}>
+                    <div style={{fontSize:14,fontWeight:700,color:'#00d4ff'}}>Scope Form</div>
+                    <button onClick={()=>{setBuilderMode(null);setScopeDivision('');setScopeLines([]);setScopeSubLines([]);setScopeEquipLines([]);setScopeLaborLines([]);}} style={{padding:'2px 8px',borderRadius:4,border:'1px solid #d1d5db',background:'#1a1f2e',fontSize:12,cursor:'pointer',color:'#6b7280'}}>Cancel</button>
+                  </div>
+
+                  {/* Division selector */}
+                  {!scopeDivision&&(
+                    <div>
+                      <div style={{fontSize:12,fontWeight:700,color:'#94a3b8',marginBottom:6}}>Select Scope Division</div>
+                      <div style={{display:'flex',flexDirection:'column',gap:4}}>
+                        {scopeDivisions.map(d=>(
+                          <button key={d.name} onClick={async()=>{
+                            setScopeDivision(d.name);
+                            const p=await apiFetch('/api/scope-products?division='+encodeURIComponent(d.name));
+                            setScopeProducts(p.products||[]);
+                            setScopeLines([{description:'',qty:0,unit:'EA',unitCost:0}]);
+                            setScopeSubLines([{description:d.name+' Field Labor (Sub)',qty:0,unit:'SF',unitCost:0}]);
+                            setScopeEquipLines([{description:'Scaffolding',qty:1,unit:'LS',unitCost:0}]);
+                            if(d.hasJRELabor)setScopeLaborLines([{description:d.name+' Labor (JRE Crew)',qty:0,unit:'SF',unitCost:0}]);
+                            else setScopeLaborLines([]);
+                            setScopeFreight({qty:1,unit:'LS',unitCost:0});
+                            setScopeMisc({qty:1,unit:'LS',unitCost:0});
+                          }} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'8px 12px',borderRadius:6,border:'1px solid #2a3040',background:'#1a1f2e',cursor:'pointer',textAlign:'left'}}>
+                            <div>
+                              <div style={{fontSize:12,fontWeight:700,color:'#e5e7eb'}}>{d.name}</div>
+                              <div style={{fontSize:11,color:'#6b7280'}}>{d.costCodes.base}.xx {d.hasJRELabor?' — JRE + Sub labor':' — Sub only'}</div>
+                            </div>
+                            <span style={{fontSize:11,fontFamily:'monospace',color:'#00d4ff'}}>{d.costCodes.base}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Scope form sections */}
+                  {scopeDivision&&(
+                    <div>
+                      <div style={{fontSize:12,fontWeight:600,color:'#67e8f9',marginBottom:8,padding:'4px 8px',background:'#0a1628',borderRadius:4,display:'inline-block'}}>
+                        {scopeDivision} ({(scopeDivisions.find(d=>d.name===scopeDivision)||{}).costCodes?.base||''})
+                      </div>
+
+                      {/* MATERIALS section */}
+                      <div style={{marginBottom:10}}>
+                        <div style={{fontSize:11,fontWeight:700,color:'#94a3b8',marginBottom:4,textTransform:'uppercase',letterSpacing:'0.05em'}}>Materials</div>
+                        {scopeLines.map((line,i)=>(
+                          <div key={i} style={{display:'grid',gridTemplateColumns:'2fr 1fr 1fr 1fr 1fr auto',gap:4,marginBottom:3,alignItems:'center'}}>
+                            <select value={line.description} onChange={e=>{
+                              const prod=scopeProducts.find(p=>p.description===e.target.value);
+                              const nl=[...scopeLines];
+                              nl[i]={...nl[i],description:e.target.value,unit:prod?prod.default_unit:nl[i].unit,unitCost:prod&&prod.default_unit_cost?prod.default_unit_cost:nl[i].unitCost,plexxisItemCode:prod?prod.plexxis_item_code:null};
+                              setScopeLines(nl);
+                            }} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb'}}>
+                              <option value="">Select product...</option>
+                              {scopeProducts.map(p=>(<option key={p.id} value={p.description}>{p.description}</option>))}
+                              {line.description&&!scopeProducts.find(p=>p.description===line.description)&&<option value={line.description}>{line.description}</option>}
+                            </select>
+                            <input type="number" placeholder="Qty" value={line.qty||''} onChange={e=>{const nl=[...scopeLines];nl[i]={...nl[i],qty:Number(e.target.value)||0};setScopeLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}/>
+                            <input value={line.unit||''} onChange={e=>{const nl=[...scopeLines];nl[i]={...nl[i],unit:e.target.value};setScopeLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb'}} placeholder="Unit"/>
+                            <input type="number" step="0.01" placeholder="Unit $" value={line.unitCost||''} onChange={e=>{const nl=[...scopeLines];nl[i]={...nl[i],unitCost:Number(e.target.value)||0};setScopeLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}/>
+                            <div style={{fontSize:11,color:'#00ff88',textAlign:'right',fontFamily:'monospace'}}>${((line.qty||0)*(line.unitCost||0)).toLocaleString()}</div>
+                            <button onClick={()=>{const nl=[...scopeLines];nl.splice(i,1);setScopeLines(nl);}} style={{fontSize:10,padding:'2px 5px',border:'none',background:'none',color:'#ef4444',cursor:'pointer'}}>x</button>
+                          </div>
+                        ))}
+                        <button onClick={()=>setScopeLines([...scopeLines,{description:'',qty:0,unit:'EA',unitCost:0}])} style={{fontSize:11,padding:'2px 8px',border:'1px dashed #2a3040',borderRadius:3,background:'none',color:'#94a3b8',cursor:'pointer',marginTop:2}}>+ Add Material</button>
+
+                        {/* Freight & Misc (always present) */}
+                        <div style={{display:'grid',gridTemplateColumns:'2fr 1fr 1fr 1fr 1fr auto',gap:4,marginTop:6,alignItems:'center'}}>
+                          <div style={{fontSize:11,color:'#94a3b8',fontWeight:600}}>Freight</div>
+                          <input type="number" value={scopeFreight.qty||''} onChange={e=>setScopeFreight({...scopeFreight,qty:Number(e.target.value)||0})} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}/>
+                          <input value={scopeFreight.unit||'LS'} onChange={e=>setScopeFreight({...scopeFreight,unit:e.target.value})} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb'}}/>
+                          <input type="number" step="0.01" value={scopeFreight.unitCost||''} onChange={e=>setScopeFreight({...scopeFreight,unitCost:Number(e.target.value)||0})} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}/>
+                          <div style={{fontSize:11,color:'#00ff88',textAlign:'right',fontFamily:'monospace'}}>${((scopeFreight.qty||0)*(scopeFreight.unitCost||0)).toLocaleString()}</div>
+                          <div/>
+                        </div>
+                        <div style={{display:'grid',gridTemplateColumns:'2fr 1fr 1fr 1fr 1fr auto',gap:4,marginTop:2,alignItems:'center'}}>
+                          <div style={{fontSize:11,color:'#94a3b8',fontWeight:600}}>Misc Expense</div>
+                          <input type="number" value={scopeMisc.qty||''} onChange={e=>setScopeMisc({...scopeMisc,qty:Number(e.target.value)||0})} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}/>
+                          <input value={scopeMisc.unit||'LS'} onChange={e=>setScopeMisc({...scopeMisc,unit:e.target.value})} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb'}}/>
+                          <input type="number" step="0.01" value={scopeMisc.unitCost||''} onChange={e=>setScopeMisc({...scopeMisc,unitCost:Number(e.target.value)||0})} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}/>
+                          <div style={{fontSize:11,color:'#00ff88',textAlign:'right',fontFamily:'monospace'}}>${((scopeMisc.qty||0)*(scopeMisc.unitCost||0)).toLocaleString()}</div>
+                          <div/>
+                        </div>
+                      </div>
+
+                      {/* JRE LABOR section (only for masonry + repairs) */}
+                      {scopeLaborLines.length>0&&(
+                        <div style={{marginBottom:10}}>
+                          <div style={{fontSize:11,fontWeight:700,color:'#fbbf24',marginBottom:4,textTransform:'uppercase',letterSpacing:'0.05em'}}>JRE Labor (.01)</div>
+                          {scopeLaborLines.map((line,i)=>(
+                            <div key={i} style={{display:'grid',gridTemplateColumns:'2fr 1fr 1fr 1fr 1fr auto',gap:4,marginBottom:3,alignItems:'center'}}>
+                              <input value={line.description} onChange={e=>{const nl=[...scopeLaborLines];nl[i]={...nl[i],description:e.target.value};setScopeLaborLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb'}} placeholder="Labor description"/>
+                              <input type="number" placeholder="Qty" value={line.qty||''} onChange={e=>{const nl=[...scopeLaborLines];nl[i]={...nl[i],qty:Number(e.target.value)||0};setScopeLaborLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}/>
+                              <input value={line.unit||''} onChange={e=>{const nl=[...scopeLaborLines];nl[i]={...nl[i],unit:e.target.value};setScopeLaborLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb'}} placeholder="Unit"/>
+                              <input type="number" step="0.01" placeholder="Rate" value={line.unitCost||''} onChange={e=>{const nl=[...scopeLaborLines];nl[i]={...nl[i],unitCost:Number(e.target.value)||0};setScopeLaborLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}/>
+                              <div style={{fontSize:11,color:'#00ff88',textAlign:'right',fontFamily:'monospace'}}>${((line.qty||0)*(line.unitCost||0)).toLocaleString()}</div>
+                              <button onClick={()=>{const nl=[...scopeLaborLines];nl.splice(i,1);setScopeLaborLines(nl);}} style={{fontSize:10,padding:'2px 5px',border:'none',background:'none',color:'#ef4444',cursor:'pointer'}}>x</button>
+                            </div>
+                          ))}
+                          <button onClick={()=>setScopeLaborLines([...scopeLaborLines,{description:'',qty:0,unit:'HR',unitCost:0}])} style={{fontSize:11,padding:'2px 8px',border:'1px dashed #2a3040',borderRadius:3,background:'none',color:'#94a3b8',cursor:'pointer',marginTop:2}}>+ Add Labor Line</button>
+                        </div>
+                      )}
+
+                      {/* SUBCONTRACTOR LABOR section */}
+                      <div style={{marginBottom:10}}>
+                        <div style={{fontSize:11,fontWeight:700,color:'#a78bfa',marginBottom:4,textTransform:'uppercase',letterSpacing:'0.05em'}}>Subcontractor Labor (.04)</div>
+                        {scopeSubLines.map((line,i)=>(
+                          <div key={i} style={{display:'grid',gridTemplateColumns:'2fr 1fr 1fr 1fr 1fr auto',gap:4,marginBottom:3,alignItems:'center'}}>
+                            <input value={line.description} onChange={e=>{const nl=[...scopeSubLines];nl[i]={...nl[i],description:e.target.value};setScopeSubLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb'}} placeholder="Sub description"/>
+                            <input type="number" placeholder="Qty" value={line.qty||''} onChange={e=>{const nl=[...scopeSubLines];nl[i]={...nl[i],qty:Number(e.target.value)||0};setScopeSubLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}/>
+                            <input value={line.unit||''} onChange={e=>{const nl=[...scopeSubLines];nl[i]={...nl[i],unit:e.target.value};setScopeSubLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb'}} placeholder="Unit"/>
+                            <input type="number" step="0.01" placeholder="Rate" value={line.unitCost||''} onChange={e=>{const nl=[...scopeSubLines];nl[i]={...nl[i],unitCost:Number(e.target.value)||0};setScopeSubLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}/>
+                            <div style={{fontSize:11,color:'#00ff88',textAlign:'right',fontFamily:'monospace'}}>${((line.qty||0)*(line.unitCost||0)).toLocaleString()}</div>
+                            <button onClick={()=>{const nl=[...scopeSubLines];nl.splice(i,1);setScopeSubLines(nl);}} style={{fontSize:10,padding:'2px 5px',border:'none',background:'none',color:'#ef4444',cursor:'pointer'}}>x</button>
+                          </div>
+                        ))}
+                        <button onClick={()=>setScopeSubLines([...scopeSubLines,{description:'',qty:0,unit:'SF',unitCost:0}])} style={{fontSize:11,padding:'2px 8px',border:'1px dashed #2a3040',borderRadius:3,background:'none',color:'#94a3b8',cursor:'pointer',marginTop:2}}>+ Add Sub Line</button>
+                      </div>
+
+                      {/* EQUIPMENT section */}
+                      <div style={{marginBottom:10}}>
+                        <div style={{fontSize:11,fontWeight:700,color:'#fb923c',marginBottom:4,textTransform:'uppercase',letterSpacing:'0.05em'}}>Equipment (.00)</div>
+                        {scopeEquipLines.map((line,i)=>(
+                          <div key={i} style={{display:'grid',gridTemplateColumns:'2fr 1fr 1fr 1fr 1fr auto',gap:4,marginBottom:3,alignItems:'center'}}>
+                            <input value={line.description} onChange={e=>{const nl=[...scopeEquipLines];nl[i]={...nl[i],description:e.target.value};setScopeEquipLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb'}} placeholder="Equipment description"/>
+                            <input type="number" placeholder="Qty" value={line.qty||''} onChange={e=>{const nl=[...scopeEquipLines];nl[i]={...nl[i],qty:Number(e.target.value)||0};setScopeEquipLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}/>
+                            <input value={line.unit||''} onChange={e=>{const nl=[...scopeEquipLines];nl[i]={...nl[i],unit:e.target.value};setScopeEquipLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb'}} placeholder="Unit"/>
+                            <input type="number" step="0.01" placeholder="Rate" value={line.unitCost||''} onChange={e=>{const nl=[...scopeEquipLines];nl[i]={...nl[i],unitCost:Number(e.target.value)||0};setScopeEquipLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}/>
+                            <div style={{fontSize:11,color:'#00ff88',textAlign:'right',fontFamily:'monospace'}}>${((line.qty||0)*(line.unitCost||0)).toLocaleString()}</div>
+                            <button onClick={()=>{const nl=[...scopeEquipLines];nl.splice(i,1);setScopeEquipLines(nl);}} style={{fontSize:10,padding:'2px 5px',border:'none',background:'none',color:'#ef4444',cursor:'pointer'}}>x</button>
+                          </div>
+                        ))}
+                        <button onClick={()=>setScopeEquipLines([...scopeEquipLines,{description:'',qty:1,unit:'LS',unitCost:0}])} style={{fontSize:11,padding:'2px 8px',border:'1px dashed #2a3040',borderRadius:3,background:'none',color:'#94a3b8',cursor:'pointer',marginTop:2}}>+ Add Equipment</button>
+                      </div>
+
+                      {/* Scope Total + Save */}
+                      <div style={{borderTop:'1px solid #2a3040',paddingTop:8,display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+                        <div style={{fontSize:13,fontWeight:700,color:'#e5e7eb'}}>
+                          Scope Total: <span style={{color:'#00ff88',fontFamily:'monospace'}}>
+                            ${(
+                              scopeLines.reduce((s,l)=>s+(l.qty||0)*(l.unitCost||0),0)+
+                              (scopeFreight.qty||0)*(scopeFreight.unitCost||0)+
+                              (scopeMisc.qty||0)*(scopeMisc.unitCost||0)+
+                              scopeSubLines.reduce((s,l)=>s+(l.qty||0)*(l.unitCost||0),0)+
+                              scopeEquipLines.reduce((s,l)=>s+(l.qty||0)*(l.unitCost||0),0)+
+                              scopeLaborLines.reduce((s,l)=>s+(l.qty||0)*(l.unitCost||0),0)
+                            ).toLocaleString()}
+                          </span>
+                        </div>
+                        <button onClick={saveScopeForm} disabled={scopeSaving} style={{padding:'6px 16px',borderRadius:5,border:'none',background:scopeSaving?'#3d4555':'#00d4ff',color:'#0a1628',fontSize:12,fontWeight:700,cursor:scopeSaving?'default':'pointer'}}>
+                          {scopeSaving?'Saving...':'Save to Worksheet'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* ═══ BUILDER MODE: Estimate from Takeoff ═══ */}
               {builderMode==='estimate'&&(
                 <div>
@@ -1760,7 +1957,7 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
               )}
 
               {/* ═══ BUILDER MODE: Template or Scratch ═══ */}
-              {builderMode&&builderMode!=='estimate'&&(
+              {builderMode&&builderMode!=='estimate'&&builderMode!=='scope-form'&&(
                 <div>
                   <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}>
                     <div style={{fontSize:14,fontWeight:700,color:'#e5e7eb'}}>
@@ -1924,6 +2121,14 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                           </div>
                           <input id={'pricing-upload-'+jobId} type="file" accept=".xlsx,.xls" style={{display:'none'}} onChange={e=>{const f=e.target.files[0];if(f)uploadPricingFile(f);e.target.value='';}}/>
                         </div>
+                        {/* Scope Form (web-based) */}
+                        <button onClick={()=>{setBuilderMode('scope-form');loadScopeProducts();}} style={{display:'flex',alignItems:'center',gap:8,padding:'8px 12px',borderRadius:6,border:'1px solid #67e8f9',background:'#0a1628',cursor:'pointer',textAlign:'left'}}>
+                          <span style={{fontSize:16}}>&#128221;</span>
+                          <div>
+                            <div style={{fontSize:12,fontWeight:700,color:'#00d4ff'}}>Scope Form</div>
+                            <div style={{fontSize:12,color:'#22d3ee'}}>Web-based estimating — product dropdowns, auto cost codes</div>
+                          </div>
+                        </button>
                         {/* Build Estimate from takeoff */}
                         <button onClick={()=>{setBuilderMode('estimate');}} style={{display:'flex',alignItems:'center',gap:8,padding:'8px 12px',borderRadius:6,border:'1px solid #fbbf24',background:'#2a2006',cursor:'pointer',textAlign:'left'}}>
                           <span style={{fontSize:16}}>&#x1F4D0;</span>
@@ -1982,6 +2187,12 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                         </button>
                         <button onClick={()=>document.getElementById('pricing-upload-'+jobId).click()} style={{padding:'3px 10px',borderRadius:4,border:'1px solid #d1d5db',background:'#1a1f2e',fontSize:12,fontWeight:600,cursor:'pointer',color:'#6b7280'}}>
                           Replace Excel
+                        </button>
+                        <button onClick={async()=>{try{const resp=await fetch('/api/genesis/'+jobId+'/worksheet/export',{credentials:'include'});if(!resp.ok)throw new Error('Export failed');const blob=await resp.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=(resp.headers.get('content-disposition')||'').split('filename=')[1]?.replace(/"/g,'')||'worksheet.xlsx';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);}catch(e){alert('Export failed: '+e.message);}}} style={{padding:'3px 10px',borderRadius:4,border:'1px solid #67e8f9',background:'#0a1628',fontSize:12,fontWeight:600,cursor:'pointer',color:'#00d4ff'}}>
+                          Export .xlsx
+                        </button>
+                        <button onClick={()=>{setBuilderMode('scope-form');loadScopeProducts();}} style={{padding:'3px 10px',borderRadius:4,border:'1px solid #67e8f9',background:'#0a1628',fontSize:12,fontWeight:600,cursor:'pointer',color:'#22d3ee'}}>
+                          + Add Scope
                         </button>
                         <input id={'pricing-upload-'+jobId} type="file" accept=".xlsx,.xls" style={{display:'none'}} onChange={e=>{const f=e.target.files[0];if(f)uploadPricingFile(f);e.target.value='';}}/>
                       </div>

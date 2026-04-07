@@ -257,6 +257,127 @@ Job context: ${jobName}`;
     const items = [];
     let sort = 0;
 
+    // ══════════════════════════════════════════════════════════
+    // STANDARDIZED EXPORT PAGE — Fixed column layout (A:Line, B:Description,
+    // C:Expense Type, D:Cost Code, E:Qty, F:Unit, G:Unit Cost, H:Extended,
+    // I:Plexxis Item Code, J:Notes)
+    // If an "Export" sheet exists, use it exclusively — skip legacy parsing.
+    // ══════════════════════════════════════════════════════════
+    const exportSheet = wb.Sheets['Export'];
+    if (exportSheet) {
+      const rows = XLSX.utils.sheet_to_json(exportSheet, { header: 1, defval: null });
+      let projectInfo = {};
+      let detectedDivision = null;
+
+      // Read Project Info sheet if present (for GC metadata)
+      const piSheet = wb.Sheets['Project Info'];
+      if (piSheet) {
+        const piRows = XLSX.utils.sheet_to_json(piSheet, { header: 1, defval: null });
+        for (const row of piRows) {
+          if (!row) continue;
+          const lbl = String(row[1] || '').replace(':', '').trim();
+          const val = row[2];
+          if (lbl === 'Job Number')         projectInfo.job_number = val;
+          if (lbl === 'Project Name')       projectInfo.project_name = val;
+          if (lbl === 'General Contractor') projectInfo.gc_name = val;
+          if (lbl === 'Attn')              projectInfo.gc_contact_name = val;
+          if (lbl === 'Email')             projectInfo.gc_contact_email = val;
+          if (lbl === 'Address')           projectInfo.address = val;
+          if (lbl === 'City / State')      projectInfo.city_state = val;
+        }
+      }
+
+      // Valid expense types for validation
+      const VALID_EXPENSE_TYPES = { 'Material': 'MAT', 'Labor': 'LAB', 'Sub-Contract': 'SUB', 'Equipment': 'Other Costs' };
+
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        if (!row) continue;
+
+        // Skip header row (contains "Line", "Description", etc.)
+        const colA = String(row[0] || '').trim();
+        if (/^line$/i.test(colA) || /^#$/i.test(colA)) continue;
+        // Skip empty/total rows
+        if (!row[1] && !row[2]) continue;
+        if (/^(TOTAL|GRAND TOTAL|SUBTOTAL)$/i.test(String(row[1] || '').trim())) continue;
+
+        const lineNum      = row[0] != null ? Number(row[0]) : null;
+        const description  = row[1] ? String(row[1]).trim() : '';
+        const expenseType  = row[2] ? String(row[2]).trim() : '';
+        const costCode     = row[3] ? String(row[3]).trim() : '';
+        const qty          = row[4] != null ? Number(row[4]) : null;
+        const unit         = row[5] ? String(row[5]).trim() : null;
+        const unitCost     = row[6] != null ? Number(row[6]) : null;
+        const extended     = row[7] != null ? Number(row[7]) : null;
+        const plexxisCode  = row[8] ? String(row[8]).trim() : null;
+        const notes        = row[9] ? String(row[9]).trim() : null;
+
+        // Must have description and either extended cost or qty * unitCost
+        if (!description) continue;
+        const extCost = (extended != null && !isNaN(extended) && extended !== 0) ? extended
+          : ((qty || 0) * (unitCost || 0));
+        if (!extCost || extCost === 0) continue;
+
+        // Validate expense type — fall back to Material if unrecognized
+        const validExpense = VALID_EXPENSE_TYPES[expenseType] ? expenseType : 'Material';
+        const tab = VALID_EXPENSE_TYPES[validExpense];
+
+        // Detect division from first valid cost code
+        if (!detectedDivision && costCode) {
+          detectedDivision = pricingTemplates.detectDivisionFromCostCodes(costCode, null);
+        }
+
+        // Determine category from expense type
+        let category = validExpense === 'Material' ? 'Materials' :
+                       validExpense === 'Equipment' ? 'Equipment' :
+                       validExpense === 'Labor' ? 'Labor' : 'Sub-Labor';
+        if (/freight|delivery/i.test(description)) category = 'Freight';
+        if (/misc\s*expense/i.test(description)) category = 'Misc Expense';
+
+        items.push({
+          source: 'Export',
+          category,
+          description,
+          qty,
+          unit,
+          unit_cost: unitCost,
+          extended_cost: extCost,
+          cost_with_tax: extCost,
+          cost_code: costCode || '00.00.00',
+          tab,
+          expense_type: validExpense,
+          cost_uom: unit || null,
+          labor_hours: null,
+          plexxis_item_code: plexxisCode,
+          item_dimension: null,
+          subsection: null,
+          sort_order: sort++,
+          notes,
+        });
+      }
+
+      console.log(`[Export Parser] Found ${items.length} items from standardized Export sheet`);
+
+      // Extract cost codes from items for response
+      const matItem = items.find(i => i.expense_type === 'Material');
+      const eqpItem = items.find(i => i.expense_type === 'Equipment');
+      const costCodesExport = {
+        material:  matItem ? matItem.cost_code : '00.00.02',
+        equipment: eqpItem ? eqpItem.cost_code : '00.00.00',
+      };
+
+      return {
+        items,
+        cost_codes: costCodesExport,
+        project_info: projectInfo,
+        detected_division: detectedDivision || divisionHint || null,
+      };
+    }
+
+    // ══════════════════════════════════════════════════════════
+    // LEGACY PARSER — Material Calc / Equipment Calc / Pricing Summary sheets
+    // ══════════════════════════════════════════════════════════
+
     // ── Read cost codes from Quick Reference sheet (or derive from division) ──
     // If division is "Package Project", don't use it for cost code lookup — let QR sheet or auto-detection handle it
     const effectiveDivHint = (divisionHint && divisionHint !== 'Package Project') ? divisionHint : null;
@@ -1114,7 +1235,8 @@ Job context: ${jobName}`;
           let costCode = item.costCode;
           if (!costCode) {
             if (item.expenseType === 'Equipment') costCode = codes.equipment;
-            else if (item.expenseType === 'Sub-Contract') costCode = codes.labor;
+            else if (item.expenseType === 'Sub-Contract') costCode = codes.sub;
+            else if (item.expenseType === 'Labor') costCode = codes.labor;
             else costCode = codes.material;
           }
           return {
@@ -1222,7 +1344,8 @@ Job context: ${jobName}`;
       let code = costCode;
       if (!code) {
         if (expenseType === 'Equipment') code = codes.equipment;
-        else if (expenseType === 'Sub-Contract') code = codes.labor;
+        else if (expenseType === 'Sub-Contract') code = codes.sub;
+        else if (expenseType === 'Labor') code = codes.labor;
         else code = codes.material;
       }
 
@@ -1253,6 +1376,276 @@ Job context: ${jobName}`;
     } catch (err) {
       res.status(500).json({ error: safeError(err) });
     }
+  });
+
+  // ══════════════════════════════════════════════════════════════
+  // SCOPE PRODUCT CATALOG API
+  // ══════════════════════════════════════════════════════════════
+
+  // GET /api/scope-products — List all active products (optionally filtered by division)
+  router.get('/api/scope-products', requireAuth, (req, res) => {
+    try {
+      const { division } = req.query;
+      const products = division
+        ? stmts.getScopeProducts.all(division)
+        : stmts.getAllScopeProducts.all();
+      res.json({ products });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // POST /api/scope-products — Add a new scope product
+  router.post('/api/scope-products', requireAuth, (req, res) => {
+    const { division, description, default_unit, default_unit_cost, plexxis_item_code, category, sort_order } = req.body;
+    if (!division || !description) return res.status(400).json({ error: 'division and description required' });
+    try {
+      stmts.insertScopeProduct.run({
+        division, description,
+        default_unit: default_unit || 'EA',
+        default_unit_cost: default_unit_cost != null ? Number(default_unit_cost) : null,
+        plexxis_item_code: plexxis_item_code || null,
+        category: category || null,
+        sort_order: sort_order || 0,
+      });
+      const products = stmts.getScopeProducts.all(division);
+      res.json({ ok: true, products });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // PUT /api/scope-products/:id — Update a scope product
+  router.put('/api/scope-products/:id', requireAuth, (req, res) => {
+    const id = parseInt(req.params.id);
+    const { description, default_unit, default_unit_cost, plexxis_item_code, category, sort_order, active } = req.body;
+    try {
+      stmts.updateScopeProduct.run({
+        id, description, default_unit: default_unit || 'EA',
+        default_unit_cost: default_unit_cost != null ? Number(default_unit_cost) : null,
+        plexxis_item_code: plexxis_item_code || null,
+        category: category || null,
+        sort_order: sort_order || 0,
+        active: active != null ? (active ? 1 : 0) : 1,
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // DELETE /api/scope-products/:id — Soft-delete a scope product
+  router.delete('/api/scope-products/:id', requireAuth, (req, res) => {
+    const id = parseInt(req.params.id);
+    try {
+      stmts.deleteScopeProduct.run(id);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // ══════════════════════════════════════════════════════════════
+  // SCOPE FORM SAVE — Web-based scope form writes to worksheet
+  // ══════════════════════════════════════════════════════════════
+
+  // POST /api/genesis/:jobId/scope-save — Save web scope form lines to worksheet
+  // Designed for portal-native scopes (Siding, AWB, Sealants, Waterproofing, Repairs)
+  // Each scope is identified by division and writes lines with correct cost codes.
+  // For Package Projects, multiple scopes append to the same job's worksheet.
+  router.post('/api/genesis/:jobId/scope-save', requireAuth, (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    const job = stmts.getJobById.get(jobId);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+
+    const { division, lines, mode } = req.body;
+    // division: the scope division for cost code lookup (e.g. 'Siding & Trim')
+    // lines: [{description, qty, unit, unitCost, expenseType, plexxisItemCode, notes}]
+    // mode: 'replace' (clear all for this job) | 'replace-scope' (clear only this division) | 'append'
+    if (!division) return res.status(400).json({ error: 'division required' });
+    if (!lines || !Array.isArray(lines)) return res.status(400).json({ error: 'lines array required' });
+
+    try {
+      const codes = pricingTemplates.getCostCodes(division);
+      const supportsLabor = pricingTemplates.hasJRELabor(division);
+
+      if (mode === 'replace') {
+        stmts.deleteWorksheetItems.run(jobId);
+      } else if (mode === 'replace-scope') {
+        // Delete only lines matching this scope's cost code base
+        db.prepare('DELETE FROM job_worksheet_items WHERE job_id = ? AND cost_code LIKE ?')
+          .run(jobId, codes.base + '.%');
+      }
+
+      // Get current max sort_order for append
+      let sort = 0;
+      const existing = stmts.getWorksheetItems.all(jobId);
+      if (existing.length > 0) sort = Math.max(...existing.map(i => i.sort_order || 0)) + 1;
+
+      const wsItems = [];
+      for (const line of lines) {
+        const qty = Number(line.qty) || 0;
+        const unitCost = Number(line.unitCost) || 0;
+        const ext = line.extendedCost || (qty * unitCost);
+        if (!ext || ext === 0) continue;
+        if (!line.description) continue;
+
+        const expenseType = line.expenseType || 'Material';
+
+        // Validate: Labor only allowed for divisions with JRE labor
+        if (expenseType === 'Labor' && !supportsLabor) {
+          continue; // Skip invalid labor lines for sub-only divisions
+        }
+
+        let costCode;
+        if (line.costCode) {
+          costCode = line.costCode;
+        } else if (expenseType === 'Equipment') {
+          costCode = codes.equipment;
+        } else if (expenseType === 'Sub-Contract') {
+          costCode = codes.sub;
+        } else if (expenseType === 'Labor') {
+          costCode = codes.labor;
+        } else {
+          costCode = codes.material;
+        }
+
+        const tab = pricingTemplates.toTab(expenseType);
+
+        let category = line.category || 'General';
+        if (/freight|delivery/i.test(line.description)) category = 'Freight';
+        if (/misc\s*expense/i.test(line.description)) category = 'Misc Expense';
+
+        wsItems.push({
+          job_id: jobId,
+          source: 'Scope Form',
+          category,
+          description: line.description,
+          qty: qty || null,
+          unit: line.unit || null,
+          unit_cost: unitCost || null,
+          extended_cost: ext,
+          cost_with_tax: ext,
+          cost_code: costCode,
+          tab,
+          expense_type: expenseType,
+          cost_uom: line.unit || null,
+          labor_hours: line.laborHours != null ? Number(line.laborHours) : null,
+          plexxis_item_code: line.plexxisItemCode || null,
+          item_dimension: null,
+          subsection: null,
+          sort_order: sort++,
+        });
+      }
+
+      // Always add Freight + Misc Expense if not already present in lines
+      const hasFreight = wsItems.some(i => /freight|delivery/i.test(i.description));
+      const hasMisc = wsItems.some(i => /misc\s*expense/i.test(i.description));
+
+      if (!hasFreight) {
+        wsItems.push({
+          job_id: jobId, source: 'Scope Form', category: 'Freight',
+          description: 'Freight', qty: 1, unit: 'LS', unit_cost: 0,
+          extended_cost: 0, cost_with_tax: 0,
+          cost_code: codes.material, tab: 'MAT', expense_type: 'Material',
+          cost_uom: null, labor_hours: null, plexxis_item_code: null,
+          item_dimension: null, subsection: null, sort_order: sort++,
+        });
+      }
+      if (!hasMisc) {
+        wsItems.push({
+          job_id: jobId, source: 'Scope Form', category: 'Misc Expense',
+          description: 'Misc Expense', qty: 1, unit: 'LS', unit_cost: 0,
+          extended_cost: 0, cost_with_tax: 0,
+          cost_code: codes.material, tab: 'MAT', expense_type: 'Material',
+          cost_uom: null, labor_hours: null, plexxis_item_code: null,
+          item_dimension: null, subsection: null, sort_order: sort++,
+        });
+      }
+
+      const insertMany = db.transaction((rows) => {
+        for (const item of rows) stmts.insertWorksheetItem.run(item);
+      });
+      insertMany(wsItems);
+
+      const allItems = stmts.getWorksheetItems.all(jobId);
+      const summary = stmts.getWorksheetSummary.all(jobId);
+      res.json({ ok: true, item_count: allItems.length, items: allItems, summary, scope_lines: wsItems.length });
+    } catch (err) {
+      console.error('Scope save error:', err);
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // ══════════════════════════════════════════════════════════════
+  // WORKSHEET EXPORT — Download standardized worksheet as Excel
+  // ══════════════════════════════════════════════════════════════
+
+  // GET /api/genesis/:jobId/worksheet/export — Export worksheet as .xlsx in standard Export format
+  router.get('/api/genesis/:jobId/worksheet/export', requireAuth, (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    const job = stmts.getJobById.get(jobId);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+
+    try {
+      const items = stmts.getWorksheetItems.all(jobId);
+      if (items.length === 0) return res.status(404).json({ error: 'No worksheet items to export' });
+
+      // Build Export sheet with standardized columns
+      const exportData = [
+        ['Line', 'Description', 'Expense Type', 'Cost Code', 'Qty', 'Unit', 'Unit Cost', 'Extended Cost', 'Plexxis Item Code', 'Notes'],
+      ];
+      items.forEach((item, idx) => {
+        exportData.push([
+          idx + 1,
+          item.description || '',
+          item.expense_type || 'Material',
+          item.cost_code || '',
+          item.qty || '',
+          item.unit || '',
+          item.unit_cost || '',
+          item.extended_cost || 0,
+          item.plexxis_item_code || '',
+          item.notes || '',
+        ]);
+      });
+
+      // Add summary totals
+      exportData.push([]);
+      exportData.push(['', 'TOTAL', '', '', '', '', '', items.reduce((s, i) => s + (i.extended_cost || 0), 0), '', '']);
+
+      const exportWS = XLSX.utils.aoa_to_sheet(exportData);
+
+      // Set column widths
+      exportWS['!cols'] = [
+        { wch: 6 }, { wch: 35 }, { wch: 14 }, { wch: 12 },
+        { wch: 8 }, { wch: 8 }, { wch: 12 }, { wch: 14 },
+        { wch: 18 }, { wch: 20 },
+      ];
+
+      const exportWB = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(exportWB, exportWS, 'Export');
+
+      const buf = XLSX.write(exportWB, { type: 'buffer', bookType: 'xlsx' });
+      const safeName = (job.name || 'worksheet').replace(/[^a-zA-Z0-9_-]/g, '_');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeName}_worksheet.xlsx"`);
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.send(buf);
+    } catch (err) {
+      console.error('Worksheet export error:', err);
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // GET /api/pricing/divisions — List all divisions with labor rules
+  router.get('/api/pricing/divisions', requireAuth, (req, res) => {
+    const divisions = Object.entries(pricingTemplates.DIVISION_COST_CODE_MAP).map(([name, codes]) => ({
+      name,
+      costCodes: codes,
+      hasJRELabor: pricingTemplates.hasJRELabor(name),
+      hasTemplate: !!pricingTemplates.getTemplate(name),
+    }));
+    res.json({ divisions });
   });
 
   // GET /api/pricing/overview — All jobs with worksheet data (for standalone Pricing view)
