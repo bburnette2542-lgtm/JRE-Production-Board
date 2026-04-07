@@ -1,6 +1,17 @@
 // plexxis.js — Plexxis DataVerse API client for JRE Production Portal
 // All endpoint paths and field names verified against DataVerse API docs (03/2026)
 // Base URL: https://jre.plexxis.software/ords/db1/dataverse
+//
+// ORDS Query Operators (q parameter on GET endpoints):
+//   $eq, $ne, $lt, $lte, $gt, $gte — comparison
+//   $like — wildcard matching (use %PIPE%)
+//   $between — range: {"AMOUNT":{"$between":[100,500]}}
+//   $in, $nin — list: {"RECORD_TYPE":{"$in":["MAT","LAB"]}}
+//   $null — null check: {"CODE":{"$null":true}}
+//   $and, $or — logical: {"$and":[{...},{...}]}
+//   $orderby — sort: {"$orderby":{"REFERENCE_DATE":"asc"}}
+//   $date — REQUIRED wrapper for date values: {"$gte":{"$date":"2024-01-08T00:00:00Z"}}
+//   Docs: https://support.plexxis.com/hc/en-us/articles/DataVerse-ORDS
 
 const PLEXXIS_BASE = 'https://jre.plexxis.software/ords/db1/dataverse';
 
@@ -71,6 +82,20 @@ async function getToken() {
   _token = data.access_token;
   _tokenExpiry = Date.now() + ((data.expires_in || 3600) - 60) * 1000;
   return _token;
+}
+
+// ── ORDS Query Helpers ──
+// Date values in q parameter MUST be wrapped: {"$date":"2026-01-01T00:00:00Z"}
+// See: https://support.plexxis.com/hc/en-us/articles/DataVerse-ORDS
+function $date(isoStr) { return { $date: isoStr }; }
+function $dateRange(field, startISO, endISO) {
+  return { [field]: { $between: [$date(startISO), $date(endISO)] } };
+}
+function $monthsAgo(n) {
+  const d = new Date();
+  d.setMonth(d.getMonth() - n);
+  d.setDate(1); d.setHours(0, 0, 0, 0);
+  return d.toISOString();
 }
 
 // ── Generic paginated fetch ──
@@ -226,8 +251,27 @@ const getJobCostBalances = cached('cost-balances', async function (jobNumber) {
   return plexxisFetch('/job_cost_balances', { job_number: { $eq: jobNumber } });
 });
 
+// GET /job_cost_balances — date-bounded (last N months, server-side filtered)
+const getJobCostBalancesRecent = cached('cost-balances-recent', async function (jobNumber, months) {
+  const startDate = $monthsAgo(months || 6);
+  return plexxisFetch('/job_cost_balances', {
+    $and: [
+      { job_number: { $eq: jobNumber } },
+      { transaction_date: { $gte: $date(startDate) } }
+    ]
+  });
+});
+
 const getAllCostBalances = cached('all-cost-balances', async function () {
   return plexxisFetch('/job_cost_balances');
+});
+
+// GET /job_cost_balances — all jobs, date-bounded (for CEO dashboard)
+const getAllCostBalancesRecent = cached('all-cost-balances-recent', async function (months) {
+  const startDate = $monthsAgo(months || 6);
+  return plexxisFetch('/job_cost_balances', {
+    transaction_date: { $gte: $date(startDate) }
+  });
 });
 
 // GET /contracts
@@ -425,6 +469,15 @@ const getJobPMDocResponses = cached('job-pm-doc-responses', async function (jobN
 const getARInvoices = cached('ar-invoices', async function (jobNumber = null) {
   const params = jobNumber ? { main_job_number: { $eq: jobNumber } } : {};
   return plexxisFetch('/ar_invoices', params);
+});
+
+// GET /ar_invoices — date-bounded (last N months, for trend charts)
+const getARInvoicesRecent = cached('ar-invoices-recent', async function (jobNumber, months) {
+  const startDate = $monthsAgo(months || 6);
+  const filters = jobNumber
+    ? { $and: [{ main_job_number: { $eq: jobNumber } }, { invoice_date: { $gte: $date(startDate) } }] }
+    : { invoice_date: { $gte: $date(startDate) } };
+  return plexxisFetch('/ar_invoices', filters);
 });
 
 // Filtered: only open invoices (outstanding_amount > 0) for AR calculations
@@ -1784,7 +1837,7 @@ module.exports = {
   getJobBudgets, getAllBudgets, getJobBudgetDetails,
   getJobCostProjections, getAllCostProjections, getActiveCostProjections, getJobCostProjectionDetails,
   getJobBudgetTransactions, getAllJobBudgetTransactions,
-  getJobCostBalances, getAllCostBalances,
+  getJobCostBalances, getJobCostBalancesRecent, getAllCostBalances, getAllCostBalancesRecent,
   getJobContracts, getJobContractDetails, getAllContracts,
   getJobProgressBillings, getJobProgressBillingDetails, getAllProgressBillingDetails,
   getJobSubsections, getJobCodes,
@@ -1796,7 +1849,7 @@ module.exports = {
   getJobTaxSettings, getJobReferenceDocuments,
   getJobPMDocAttachments, getJobPMDocResponses,
   // Accounts Receivable
-  getARInvoices, getOpenARInvoices, getARInvoiceDetails,
+  getARInvoices, getARInvoicesRecent, getOpenARInvoices, getARInvoiceDetails,
   getARPayments, getARPaymentDetails,
   getCustomers, getCustomerAddresses, getARProgressBillings,
   // General Ledger / Accounting

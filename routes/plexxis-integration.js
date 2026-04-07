@@ -438,9 +438,10 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
     if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
     const jobNumber = req.params.jobNumber;
     try {
+      // Use date-bounded queries — only fetch last 7 months of data (6 months + buffer)
       const [arInvoices, costBalances, progressBillings] = await Promise.all([
-        plexxis.getARInvoices(jobNumber).catch(() => []),
-        plexxis.getJobCostBalances(jobNumber).catch(() => []),
+        plexxis.getARInvoicesRecent(jobNumber, 7).catch(() => []),
+        plexxis.getJobCostBalancesRecent(jobNumber, 7).catch(() => []),
         plexxis.getJobProgressBillings(jobNumber).catch(() => [])
       ]);
 
