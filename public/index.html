@@ -7447,6 +7447,73 @@ function BillingsTrendChart({job,apiFetch,d}){
 }
 
 // ═══════════════════════════════════════════
+// JOB FINANCIAL ADVISOR — AI Chat Widget
+// ═══════════════════════════════════════════
+function JobAdvisorChat({job,apiFetch,d}){
+  var _msgs=useState([]);var msgs=_msgs[0];var setMsgs=_msgs[1];
+  var _input=useState("");var input=_input[0];var setInput=_input[1];
+  var _loading=useState(false);var loading=_loading[0];var setLoading=_loading[1];
+  var _open=useState(false);var open=_open[0];var setOpen=_open[1];
+  var scrollRef=useRef(null);
+
+  useEffect(function(){if(scrollRef.current)scrollRef.current.scrollTop=scrollRef.current.scrollHeight},[msgs]);
+
+  var sendMessage=function(){
+    if(!input.trim()||loading||!job.job_number)return;
+    var userMsg={role:'user',content:input.trim()};
+    var newMsgs=msgs.concat([userMsg]);
+    setMsgs(newMsgs);
+    setInput("");
+    setLoading(true);
+    apiFetch('/api/plexxis/job-advisor/'+job.job_number,{method:'POST',body:JSON.stringify({message:userMsg.content,history:newMsgs})})
+      .then(function(r){setMsgs(newMsgs.concat([{role:'assistant',content:r.response}]))})
+      .catch(function(e){setMsgs(newMsgs.concat([{role:'assistant',content:'Error: '+e.message}]))})
+      .finally(function(){setLoading(false)});
+  };
+
+  var suggestions=['How is this job performing?','Am I overbilling or underbilling?','What should I bill this month?','Where is my margin risk?','Is my material spend on track?'];
+
+  if(!job.job_number)return null;
+
+  return React.createElement('div',{style:{background:'#1a1f2e',borderRadius:10,border:'1px solid #2a3040',marginTop:12,overflow:'hidden'}},
+    // Header
+    React.createElement('div',{onClick:function(){setOpen(!open)},style:{padding:'12px 20px',cursor:'pointer',display:'flex',justifyContent:'space-between',alignItems:'center'}},
+      React.createElement('div',{style:{display:'flex',alignItems:'center',gap:8}},
+        React.createElement('span',{style:{fontSize:16}},'*'),
+        React.createElement('span',{style:{fontSize:14,fontWeight:700,color:'#e8eaed'}},'Job Advisor'),
+        React.createElement('span',{style:{fontSize:11,color:'#94a3b8'}},'AI Financial Analysis')
+      ),
+      React.createElement('span',{style:{fontSize:14,color:'#64748b'}},open?'\u25B2':'\u25BC')
+    ),
+    // Chat body
+    open&&React.createElement('div',{style:{borderTop:'1px solid #2a3040'}},
+      // Messages
+      React.createElement('div',{ref:scrollRef,style:{maxHeight:300,overflowY:'auto',padding:'12px 20px'}},
+        msgs.length===0&&React.createElement('div',{style:{display:'flex',flexWrap:'wrap',gap:6,justifyContent:'center',padding:'8px 0'}},
+          suggestions.map(function(s){return React.createElement('button',{key:s,onClick:function(){setInput(s)},style:{padding:'6px 12px',borderRadius:16,border:'1px solid #3d4555',background:'#0f1420',color:'#94a3b8',fontSize:11,cursor:'pointer',whiteSpace:'nowrap'}},s)})
+        ),
+        msgs.map(function(m,i){
+          var isUser=m.role==='user';
+          return React.createElement('div',{key:i,style:{marginBottom:10,display:'flex',justifyContent:isUser?'flex-end':'flex-start'}},
+            React.createElement('div',{style:{maxWidth:'85%',padding:'10px 14px',borderRadius:10,background:isUser?'#0066ff':'#0f1420',border:isUser?'none':'1px solid #2a3040',borderBottomRightRadius:isUser?3:10,borderBottomLeftRadius:isUser?10:3}},
+              React.createElement('div',{style:{fontSize:13,color:'#e8eaed',lineHeight:1.6,whiteSpace:'pre-wrap'},dangerouslySetInnerHTML:{__html:m.content.replace(/\*\*(.*?)\*\*/g,'<strong style="color:#00d4ff">$1</strong>').replace(/\n/g,'<br/>')}})
+            )
+          );
+        }),
+        loading&&React.createElement('div',{style:{display:'flex',justifyContent:'flex-start',marginBottom:10}},
+          React.createElement('div',{style:{padding:'10px 14px',borderRadius:10,background:'#0f1420',border:'1px solid #2a3040',color:'#94a3b8',fontSize:13,fontStyle:'italic'}},'Analyzing job financials...')
+        )
+      ),
+      // Input
+      React.createElement('div',{style:{padding:'12px 20px',borderTop:'1px solid #2a3040',display:'flex',gap:8}},
+        React.createElement('input',{value:input,onChange:function(e){setInput(e.target.value)},onKeyDown:function(e){if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMessage()}},placeholder:'Ask about this job\'s financials...',style:{flex:1,padding:'8px 12px',borderRadius:6,border:'1px solid #3d4555',background:'#0f1420',color:'#e2e8f0',fontSize:13},disabled:loading}),
+        React.createElement('button',{onClick:sendMessage,disabled:loading||!input.trim(),style:{padding:'8px 16px',borderRadius:6,border:'none',background:input.trim()?'linear-gradient(135deg, #00d4ff, #2563eb)':'#3d4555',color:input.trim()?'white':'#64748b',fontSize:13,fontWeight:700,cursor:input.trim()?'pointer':'not-allowed'}},'Ask')
+      )
+    )
+  );
+}
+
+// ═══════════════════════════════════════════
 // BILLING DRAFT PANEL (P1 Sprint Item 5)
 // ═══════════════════════════════════════════
 function BillingDraftPanel({job,apiFetch,d,user}){
@@ -7773,6 +7840,8 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
         {job.job_number&&<JobMasterPanel job={job} apiFetch={apiFetch} d={d}/>}
         {/* Billings vs Cost Trend */}
         {job.job_number&&<BillingsTrendChart job={job} apiFetch={apiFetch} d={d}/>}
+        {/* Job Financial Advisor */}
+        {job.job_number&&<JobAdvisorChat job={job} apiFetch={apiFetch} d={d}/>}
         <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"2fr 1fr",gap:mob?12:20,marginTop:16}}>
         {/* Left Column */}
         <div style={{display:"flex",flexDirection:"column",gap:16}}>

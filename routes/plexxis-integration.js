@@ -898,5 +898,139 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
     }
   });
 
+  // ── Job Financial Advisor — AI chat with Job Master context ──
+  router.post('/api/plexxis/job-advisor/:jobNumber', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+
+    let Anthropic;
+    try { Anthropic = require('@anthropic-ai/sdk'); } catch (e) {
+      return res.status(503).json({ error: 'AI not configured' });
+    }
+    if (!process.env.ANTHROPIC_API_KEY) return res.status(503).json({ error: 'ANTHROPIC_API_KEY not set' });
+
+    const jobNumber = req.params.jobNumber;
+    const { message, history } = req.body;
+    if (!message || !message.trim()) return res.status(400).json({ error: 'Message required' });
+
+    try {
+      // Fetch Job Master data for context
+      let jobMasterData = null;
+      try {
+        const jobMasterResp = await new Promise((resolve, reject) => {
+          // Internal fetch of our own job-master endpoint data
+          const fetchJobMaster = async () => {
+            const boardJob = stmts.getJobByNumber ? stmts.getJobByNumber.get(jobNumber) : null;
+            const [projections, bva, billingDetails, contracts, arInvoices] = await Promise.all([
+              plexxis.getJobCostProjections(jobNumber).catch(() => []),
+              plexxis.getJobBudgetVsActual(jobNumber).catch(() => []),
+              plexxis.getJobProgressBillingDetails(jobNumber).catch(() => []),
+              plexxis.getJobContracts(jobNumber).catch(() => []),
+              plexxis.getARInvoices(jobNumber).catch(() => [])
+            ]);
+            const proj = projections[0] || {};
+            const contractCommitted = contracts.reduce((s, c) => s + (c.committed_amount || 0), 0);
+            const budgetRevised = bva.reduce((s, r) => s + (r.cost_budget_revised || r.cost_budget_original || 0), 0);
+            const budgetOriginal = bva.reduce((s, r) => s + (r.cost_budget_original || 0), 0);
+            const totalActualTotal = bva.reduce((s, r) => s + (r.cost_actual_total || 0), 0);
+            const totalCommitted = bva.reduce((s, r) => s + (r.cost_actual_committed || 0), 0);
+            const totalActualNet = totalActualTotal - totalCommitted;
+            const latestDetails = billingDetails.filter(b => b.pb_detail_id === b.latest_rev_pb_detail_id);
+            const grossBilled = latestDetails.reduce((s, b) => s + ((b.total_subcontract || 0) - (b.outstanding_amount || 0)), 0);
+            const retainage = latestDetails.reduce((s, b) => s + (b.hold_back_outstanding || 0), 0);
+            const totalARPaid = arInvoices.reduce((s, i) => s + (i.paid_amount || 0), 0);
+            const byET = {};
+            for (const r of bva) {
+              const et = r.expense_type || 'Other';
+              if (!byET[et]) byET[et] = { budget: 0, actual: 0, committed: 0 };
+              byET[et].budget += r.cost_budget_revised || r.cost_budget_original || 0;
+              byET[et].actual += (r.cost_actual_total || 0) - (r.cost_actual_committed || 0);
+              byET[et].committed += r.cost_actual_committed || 0;
+            }
+            return {
+              job_number: jobNumber,
+              job_name: boardJob ? boardJob.name : (proj.job_name || ''),
+              division: boardJob ? boardJob.division : '',
+              pm: boardJob ? boardJob.pm : '',
+              contract_value: contractCommitted || proj.original_contract || 0,
+              original_contract: proj.original_contract || 0,
+              approved_extras: proj.approved_change_orders || 0,
+              budget_original: budgetOriginal,
+              budget_revised: budgetRevised,
+              actual_cost_net: totalActualNet,
+              committed_cost: totalCommitted,
+              actual_cost_total: totalActualTotal,
+              gross_billed: grossBilled,
+              retainage_ar: retainage,
+              payments_received: totalARPaid,
+              pct_billed: contractCommitted > 0 ? Math.round((grossBilled / contractCommitted) * 100) : 0,
+              pct_complete_wip: budgetRevised > 0 ? Math.round((totalActualNet / budgetRevised) * 100) : 0,
+              gross_margin: contractCommitted - budgetRevised,
+              gross_margin_pct: contractCommitted > 0 ? Math.round(((contractCommitted - budgetRevised) / contractCommitted) * 100) : 0,
+              over_under_billings: grossBilled - (contractCommitted * (budgetRevised > 0 ? totalActualNet / budgetRevised : 0)),
+              by_expense_type: byET,
+              job_start: boardJob ? boardJob.start_date : null,
+              job_end: boardJob ? boardJob.end_date : null,
+              progress: boardJob ? boardJob.progress : 0
+            };
+          };
+          fetchJobMaster().then(resolve).catch(reject);
+        });
+        jobMasterData = jobMasterResp;
+      } catch (e) {
+        console.warn('[JOB-ADVISOR] Failed to load job master data:', e.message);
+      }
+
+      const systemPrompt = `You are a Job Financial Advisor for James River Exteriors (JRE), a specialty exterior subcontractor in Richmond, VA. You are embedded in the job portal and PMs ask you questions about their specific job.
+
+CURRENT JOB DATA:
+${jobMasterData ? JSON.stringify(jobMasterData, null, 2) : 'No data available — Plexxis may be offline.'}
+
+YOUR ROLE:
+1. Analyze this job's financial health — margin, billing pace, cost trends, buyout status
+2. Answer PM questions: "Am I overbilling?", "Where's my margin risk?", "What should I bill this month?", "Is my material spend tracking to budget?"
+3. Flag issues proactively: equipment over budget, billing ahead of earned revenue, underbought scopes, etc.
+4. Give specific billing recommendations based on % complete vs % billed
+5. Explain over/under billings in plain English
+
+CONSTRUCTION FINANCE CONTEXT:
+- Over/Under Billings = Gross Billed - (% Complete x Contract). Positive = overbilled (collected ahead of work), Negative = underbilled
+- % Complete (WIP) = Actual Cost (excl committed) / Revised Budget
+- Buyout % = (Actual + Committed) / Budget — shows procurement completeness
+- Gross Margin = Contract - Budget. Actual Margin = Billed - Posted Cost
+- Retainage = holdback on billings (typically 5-10%), released at project completion
+
+FORMATTING:
+- Use dollar amounts: $X.XM or $XXK
+- Be direct — PMs are experienced, don't over-explain basics
+- Use **bold** for key numbers and warnings
+- Keep responses concise (150-300 words unless more detail needed)
+- If asked about billing, give specific dollar recommendations`;
+
+      // Build messages with optional history
+      const claudeMessages = [];
+      if (history && Array.isArray(history)) {
+        for (const h of history.slice(-10)) { // last 10 messages for context
+          claudeMessages.push({ role: h.role, content: h.content });
+        }
+      }
+      claudeMessages.push({ role: 'user', content: message.trim() });
+
+      const client = new Anthropic();
+      const response = await client.messages.create({
+        model: 'claude-sonnet-4-6',
+        max_tokens: 1500,
+        system: systemPrompt,
+        messages: claudeMessages,
+      });
+
+      const aiText = response.content.map(b => b.text || '').join('');
+      res.json({ response: aiText, job_data: jobMasterData ? { contract: jobMasterData.contract_value, margin_pct: jobMasterData.gross_margin_pct, pct_billed: jobMasterData.pct_billed, pct_complete: jobMasterData.pct_complete_wip } : null });
+    } catch (err) {
+      console.error('[JOB-ADVISOR] Error:', err.message);
+      res.status(500).json({ error: 'AI advisor failed: ' + err.message });
+    }
+  });
+
   return router;
 };
