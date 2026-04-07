@@ -8080,7 +8080,7 @@ function ActionDashboard({jobs,onSelectJob,refData,apiFetch,user,refreshJobs,unr
   ];
 
   // Grade distribution
-  const allGradeable=jobs.filter(j=>j.status!=='archived');
+  const allGradeable=filtered.filter(j=>j.status!=='archived');
   const gradeDistro={};
   allGradeable.forEach(j=>{const{grade}=gradeJob(j);gradeDistro[grade]=(gradeDistro[grade]||0)+1});
   const gradeOrder=['A+','A','B+','B','C+','C','D','F'];
@@ -8109,8 +8109,8 @@ function ActionDashboard({jobs,onSelectJob,refData,apiFetch,user,refreshJobs,unr
           <div><div style={{fontSize:13,fontWeight:700,color:b.color}}>{b.icon} {b.label}</div><div style={{fontSize:12,color:"#94a3b8"}}>{b.subtitle}</div></div>
           <div style={{fontSize:26,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:b.color}}>{b.jobs.length}</div>
         </div>
-        <div style={{display:"flex",flexDirection:"column",gap:4,maxHeight:200,overflowY:"auto"}}>
-          {b.jobs.slice(0,6).map(j=>{const jd=DIVISIONS[j.division]||{color:"#94a3b8"};
+        <div style={{display:"flex",flexDirection:"column",gap:4,maxHeight:320,overflowY:"auto"}}>
+          {b.jobs.map(j=>{const jd=DIVISIONS[j.division]||{color:"#94a3b8"};
             // Build bucket-specific reason
             let reason='';
             if(b.key==='mob'){const d=diffDays(now,parseDate(j.start_date));reason=d<=0?'Starts today':d===1?'Starts tomorrow':`Starts in ${d} days`}
@@ -8121,7 +8121,6 @@ function ActionDashboard({jobs,onSelectJob,refData,apiFetch,user,refreshJobs,unr
             <div style={{display:'flex',alignItems:'center',gap:6,flex:1,minWidth:0}}><GradeBadge job={j} size="sm" showTooltip={false}/><div style={{minWidth:0}}><div style={{fontSize:12,fontWeight:600,color:"#e8eaed",whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{j.name}</div><div style={{fontSize:12,color:"#94a3b8"}}>{j.pm||"No PM"} · {j.location||""}</div>{reason&&<div style={{fontSize:12,color:b.color,fontWeight:600,marginTop:1,opacity:0.85}}>{reason}</div>}</div></div>
             <div style={{fontSize:12,fontWeight:700,padding:"2px 6px",borderRadius:3,backgroundColor:jd.bg||"#2a3040",color:jd.color,flexShrink:0}}>{j.division?.substring(0,4)}</div>
           </div>})}
-          {b.jobs.length>6&&<div style={{fontSize:12,color:b.color,fontWeight:600,textAlign:"center",padding:4}}>+{b.jobs.length-6} more</div>}
           {!b.jobs.length&&<div style={{fontSize:12,color:"#3d4555",textAlign:"center",padding:8,fontStyle:"italic"}}>All clear</div>}
         </div>
       </div>)}
@@ -10272,7 +10271,7 @@ function Dashboard(){
   const byCrew=useMemo(()=>{const g={};filtered.forEach(j=>{const k=j.crew||"Unassigned";(g[k]=g[k]||[]).push(j)});return g},[filtered]);
   const byDiv=useMemo(()=>{const g={};filtered.forEach(j=>(g[j.division]=g[j.division]||[]).push(j));return g},[filtered]);
 
-  function canEditJob(j){return user?.role==='admin'||user?.role==='office'||j.pm===user?.display_name}
+  function canEditJob(j){return user?.role==='admin'||user?.role==='office'||j.pm===user?.display_name||j.site_super===user?.display_name||(j.assigned_user_ids&&j.assigned_user_ids.includes(user?.id))}
   const S={fsel:{padding:"5px 8px",borderRadius:5,border:"1px solid #2a3040",fontSize:12,color:"#d4d4d8",cursor:"pointer",background:"#1a1f2e"}};
 
   async function handleSaveEdit(data){await apiFetch(`/api/jobs/${editJob.id}`,{method:'PUT',body:JSON.stringify(data)});refreshJobs()}
