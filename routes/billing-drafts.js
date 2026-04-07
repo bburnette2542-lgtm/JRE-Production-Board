@@ -106,7 +106,9 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       stmts.deleteBillingDraftLines.run(draftId);
       let totalProposed = 0;
       for (const l of lines) {
-        const currentAmt = l.current_amount || ((l.scheduled_value || 0) * (l.current_pct || 0) / 100);
+        // This Period $ = (Scheduled × %) - Previous Billed
+        const totalAtPct = (l.scheduled_value || 0) * (l.current_pct || 0) / 100;
+        const currentAmt = l.current_amount || Math.max(0, totalAtPct - (l.previous_billed || 0));
         const totalCompleted = (l.previous_billed || 0) + currentAmt + (l.stored_materials || 0);
         const balance = (l.scheduled_value || 0) - totalCompleted;
         stmts.insertBillingDraftLine.run({

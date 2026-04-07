@@ -7547,7 +7547,9 @@ function BillingDraftPanel({job,apiFetch,d,user}){
     var newLines=lines.slice();
     var l=Object.assign({},newLines[idx]);
     l.current_pct=Number(pct)||0;
-    l.current_amount=(l.scheduled_value||0)*(l.current_pct/100);
+    // This Period $ = (Scheduled × %) - Previous Billed
+    var totalAtPct=(l.scheduled_value||0)*(l.current_pct/100);
+    l.current_amount=Math.max(0,totalAtPct-(l.previous_billed||0));
     l.total_completed=(l.previous_billed||0)+l.current_amount+(l.stored_materials||0);
     l.balance_to_finish=(l.scheduled_value||0)-l.total_completed;
     newLines[idx]=l;
@@ -7688,6 +7690,7 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
   const mob=useIsMobile();
   const[tab,setTab]=useState(initialTab||"overview");
   const[genesisData,setGenesisData]=useState(null);
+  const[plexxisContract,setPlexxisContract]=useState(null);
   const[historyData,setHistoryData]=useState(null);
   const[changeOrders,setChangeOrders]=useState(null);
   const[docRequirements,setDocRequirements]=useState(null);
@@ -7704,6 +7707,7 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
   // Load genesis data
   useEffect(()=>{
     if(!genesisData){apiFetch('/api/genesis/'+job.id+'/intake').then(d=>setGenesisData(d||{})).catch(()=>setGenesisData({}));}
+    if(job.job_number&&!plexxisContract){apiFetch('/api/plexxis/job-financials/'+job.job_number).then(function(d){if(d)setPlexxisContract(d.original_contract||0)}).catch(function(){});}
   },[job.id]);
 
   // Load history
@@ -7841,8 +7845,8 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
         {job.job_number&&<JobMasterPanel job={job} apiFetch={apiFetch} d={d}/>}
         {/* Billings vs Cost Trend */}
         {job.job_number&&<BillingsTrendChart job={job} apiFetch={apiFetch} d={d}/>}
-        {/* Job Financial Advisor — temporarily disabled for debugging */}
-        {false&&job.job_number&&<JobAdvisorChat job={job} apiFetch={apiFetch} d={d}/>}
+        {/* Job Financial Advisor */}
+        {job.job_number&&<JobAdvisorChat job={job} apiFetch={apiFetch} d={d}/>}
         <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"2fr 1fr",gap:mob?12:20,marginTop:16}}>
         {/* Left Column */}
         <div style={{display:"flex",flexDirection:"column",gap:16}}>
@@ -7921,7 +7925,7 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
           {/* Quick Stats */}
           <div style={{background:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040",padding:20}}>
             <h3 style={{fontSize:13,fontWeight:700,color:"#e8eaed",marginBottom:14}}>Quick Stats</h3>
-            {(()=>{const cv=genesisData?.intake?.contract_value||job.contract_value;const ms=job.material_status;return[["Contract Value",cv?"$"+Number(cv).toLocaleString():"—"],["Material Status",ms?MAT_STAGES[ms]?.label||ms:"Not Started"],["Progress",(job.progress||0)+"%"],["Timeline",dur>0?elapsed+" of "+dur+" days ("+pct+"%)":"—"]].map(([l,v])=><div key={l} style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid #2a3040"}}><span style={{fontSize:12,color:"#94a3b8"}}>{l}</span><span style={{fontSize:12,fontWeight:600,color:"#e8eaed"}}>{v}</span></div>)})()}
+            {(()=>{const cv=genesisData?.intake?.contract_value||job.contract_value||plexxisContract;const ms=job.material_status;return[["Contract Value",cv?"$"+Number(cv).toLocaleString():"—"],["Material Status",ms?MAT_STAGES[ms]?.label||ms:"Not Started"],["Progress",(job.progress||0)+"%"],["Timeline",dur>0?elapsed+" of "+dur+" days ("+pct+"%)":"—"]].map(([l,v])=><div key={l} style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid #2a3040"}}><span style={{fontSize:12,color:"#94a3b8"}}>{l}</span><span style={{fontSize:12,fontWeight:600,color:"#e8eaed"}}>{v}</span></div>)})()}
           </div>
           {/* Contacts Preview */}
           <div style={{background:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040",padding:20}}>
