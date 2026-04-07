@@ -7840,8 +7840,8 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
         {job.job_number&&<JobMasterPanel job={job} apiFetch={apiFetch} d={d}/>}
         {/* Billings vs Cost Trend */}
         {job.job_number&&<BillingsTrendChart job={job} apiFetch={apiFetch} d={d}/>}
-        {/* Job Financial Advisor */}
-        {job.job_number&&<JobAdvisorChat job={job} apiFetch={apiFetch} d={d}/>}
+        {/* Job Financial Advisor — temporarily disabled for debugging */}
+        {false&&job.job_number&&<JobAdvisorChat job={job} apiFetch={apiFetch} d={d}/>}
         <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"2fr 1fr",gap:mob?12:20,marginTop:16}}>
         {/* Left Column */}
         <div style={{display:"flex",flexDirection:"column",gap:16}}>
