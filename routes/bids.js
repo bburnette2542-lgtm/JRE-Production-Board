@@ -271,6 +271,12 @@ router.post('/api/bids/:eventId/promote', requireAuth, async (req, res) => {
     return res.status(400).json({ error: 'project_name, division, pm, start_date, end_date required' });
   }
 
+  // Prevent duplicate promotes — check if this bid is already linked to a job
+  const existingBidRecord = stmts.getBid.get(eventId);
+  if (existingBidRecord && existingBidRecord.linked_job_id) {
+    return res.status(400).json({ error: 'This bid has already been promoted to job #' + existingBidRecord.linked_job_id + '. Check the board for duplicates.' });
+  }
+
   const plexxis = getPlexxis();
 
   const autoNotes = [
