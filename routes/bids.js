@@ -213,10 +213,17 @@ router.get('/api/bids', requireAuth, async (req, res) => {
   }
 });
 
-// PUT /api/bids/:eventId — Update local metadata for a bid (result, estimator, division, notes, amount)
+// PUT /api/bids/:eventId — Update local metadata for a bid (result, estimator, division, notes, amount, flags)
 router.put('/api/bids/:eventId', requireAuth, (req, res) => {
   const { eventId } = req.params;
-  const { result, estimator, co_estimators, division, estimated_amount, board_notes } = req.body;
+  const { result, estimator, co_estimators, division, estimated_amount, board_notes, takeoff_complete, chaney_input_needed } = req.body;
+
+  // Validate result
+  const VALID_RESULTS = ['Win','Loss','Pending','Bid Sent','No-Bid'];
+  if (result && !VALID_RESULTS.includes(result)) {
+    return res.status(400).json({ error: 'Invalid result value' });
+  }
+
   try {
     stmts.upsertBid.run({
       event_id: eventId,
@@ -226,7 +233,15 @@ router.put('/api/bids/:eventId', requireAuth, (req, res) => {
       division: division || null,
       estimated_amount: estimated_amount || null,
       board_notes: board_notes || null,
+      takeoff_complete: takeoff_complete != null ? (takeoff_complete ? 1 : 0) : null,
+      chaney_input_needed: chaney_input_needed != null ? (chaney_input_needed ? 1 : 0) : null,
     });
+
+    // Auto-clear Chaney flags when result is final (Win/Loss/No-Bid)
+    if (['Win','Loss','No-Bid'].includes(result)) {
+      db.prepare('UPDATE bids SET takeoff_complete=0, chaney_input_needed=0 WHERE event_id=?').run(eventId);
+    }
+
     res.json(stmts.getBid.get(eventId));
   } catch (err) {
     console.error('Bid update error:', err.message);
