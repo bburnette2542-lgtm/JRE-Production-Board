@@ -458,10 +458,10 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
       }
       const monthKeys = months.map(m => m.key);
 
-      // Try AR invoices first for billing data
+      // Try AR invoices first for billing data (field: main_job_number, full_sales)
       for (const inv of arInvoices) {
         if (!inv.invoice_date) continue;
-        const mk = (inv.invoice_date || '').slice(0, 7);
+        const mk = (inv.invoice_date || '').substring(0, 7);
         const idx = monthKeys.indexOf(mk);
         if (idx >= 0) months[idx].billed += inv.full_sales || inv.invoice_amount || 0;
       }
@@ -471,17 +471,18 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, IS
       if (!hasBillingData && progressBillings.length > 0) {
         for (const pb of progressBillings) {
           const dateStr = pb.thru_date || pb.invoice_date || '';
-          const mk = dateStr.slice(0, 7);
+          const mk = dateStr.substring(0, 7);
           const idx = monthKeys.indexOf(mk);
           if (idx >= 0) months[idx].billed += pb.invoice_amount || pb.total_amount || 0;
         }
       }
 
-      // Group cost balances by transaction_date
-      // Job Cost Balances fields: transaction_date, cost_posted, cost_committed, cost_total
+      // Group cost balances by transaction_date (matching CEO dashboard approach)
+      // Job Cost Balances fields: transaction_date, cost_posted, cost_total, is_burden
       for (const cb of costBalances) {
         if (!cb.transaction_date) continue;
-        const mk = (cb.transaction_date || '').slice(0, 7);
+        if (cb.is_burden) continue; // exclude burden costs like CEO dashboard
+        const mk = (cb.transaction_date || '').substring(0, 7);
         const idx = monthKeys.indexOf(mk);
         if (idx >= 0) months[idx].cost += cb.cost_posted || cb.cost_total || 0;
       }
