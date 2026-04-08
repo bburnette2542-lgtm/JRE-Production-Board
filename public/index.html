@@ -1985,13 +1985,14 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                     <table style={{width:'100%',borderCollapse:'collapse',fontSize:12}}>
                       <thead style={{position:'sticky',top:0,backgroundColor:'#2a3040',zIndex:1}}>
                         <tr>
-                          <th style={{padding:'6px 8px',textAlign:'left',fontWeight:700,color:'#94a3b8',width:'35%'}}>Description</th>
-                          <th style={{padding:'6px 8px',textAlign:'right',fontWeight:700,color:'#94a3b8',width:'12%'}}>Qty</th>
-                          <th style={{padding:'6px 8px',textAlign:'center',fontWeight:700,color:'#94a3b8',width:'10%'}}>Unit</th>
-                          <th style={{padding:'6px 8px',textAlign:'right',fontWeight:700,color:'#94a3b8',width:'15%'}}>Rate</th>
-                          <th style={{padding:'6px 8px',textAlign:'right',fontWeight:700,color:'#94a3b8',width:'15%'}}>Total</th>
+                          <th style={{padding:'6px 8px',textAlign:'left',fontWeight:700,color:'#94a3b8',width:'30%'}}>Description</th>
+                          <th style={{padding:'6px 8px',textAlign:'right',fontWeight:700,color:'#94a3b8',width:'10%'}}>Qty</th>
+                          <th style={{padding:'6px 8px',textAlign:'center',fontWeight:700,color:'#94a3b8',width:'8%'}}>Unit</th>
+                          <th style={{padding:'6px 8px',textAlign:'right',fontWeight:700,color:'#94a3b8',width:'12%'}}>Rate</th>
+                          <th style={{padding:'6px 8px',textAlign:'right',fontWeight:700,color:'#94a3b8',width:'13%'}}>Total</th>
+                          <th style={{padding:'6px 6px',textAlign:'center',fontWeight:700,color:'#94a3b8',width:'12%'}}>Code</th>
                           <th style={{padding:'6px 8px',textAlign:'center',fontWeight:700,color:'#94a3b8',width:'8%'}}>Type</th>
-                          <th style={{padding:'6px 4px',width:'5%'}}></th>
+                          <th style={{padding:'6px 4px',width:'4%'}}></th>
                         </tr>
                       </thead>
                       <tbody>
@@ -2001,18 +2002,19 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                           const catLabel=i===0||builderLines[i-1].category!==line.category;
                           return React.createElement(React.Fragment,{key:i},
                             catLabel&&React.createElement('tr',{style:{backgroundColor:'#1e1b4b'}},
-                              React.createElement('td',{colSpan:7,style:{padding:'5px 8px',fontSize:12,fontWeight:700,color:'#a5b4fc'}},line.category||'Custom')
+                              React.createElement('td',{colSpan:8,style:{padding:'5px 8px',fontSize:12,fontWeight:700,color:'#a5b4fc'}},line.category||'Custom')
                             ),
                             React.createElement('tr',{onClick:()=>setEditingLine(isEdit?null:i),style:{borderTop:'1px solid #2a3040',backgroundColor:isEdit?'#2a2006':i%2===0?'#1a1f2e':'#1e1e22',cursor:'pointer'}},
                               React.createElement('td',{style:{padding:'4px 8px'}},
                                 React.createElement('span',{style:{color:'#d1d5db'}},line.description||React.createElement('em',{style:{color:'#71717a'}},'(empty)'))
                               ),
-                              React.createElement('td',{style:{padding:'4px 8px',textAlign:'right',color:'#94a3b8'}},line.qty||'—'),
-                              React.createElement('td',{style:{padding:'4px 8px',textAlign:'center',color:'#94a3b8',fontSize:11}},line.unit||'—'),
-                              React.createElement('td',{style:{padding:'4px 8px',textAlign:'right',color:'#94a3b8'}},line.unitCost?'$'+Number(line.unitCost).toFixed(2):'—'),
+                              React.createElement('td',{style:{padding:'4px 8px',textAlign:'right',color:'#94a3b8'}},line.qty||'\u2014'),
+                              React.createElement('td',{style:{padding:'4px 8px',textAlign:'center',color:'#94a3b8',fontSize:11}},line.unit||'\u2014'),
+                              React.createElement('td',{style:{padding:'4px 8px',textAlign:'right',color:'#94a3b8'}},line.unitCost?'$'+Number(line.unitCost).toFixed(2):'\u2014'),
                               React.createElement('td',{style:{padding:'4px 8px',textAlign:'right',fontWeight:600,color:ext>0?'#e5e7eb':'#3d4555'}},
                                 '$'+ext.toLocaleString('en-US',{maximumFractionDigits:0})
                               ),
+                              React.createElement('td',{style:{padding:'4px 6px',textAlign:'center',fontFamily:'monospace',fontSize:11,color:'#00d4ff'}},line.costCode||'auto'),
                               React.createElement('td',{style:{padding:'4px 8px',textAlign:'center'}},
                                 React.createElement('span',{style:{fontSize:12,padding:'2px 6px',borderRadius:3,backgroundColor:line.expenseType==='Material'?'#0a1628':line.expenseType==='Equipment'?'#2a2006':line.expenseType==='Labor'?'#2a2006':'#0a2615',color:line.expenseType==='Material'?'#00d4ff':line.expenseType==='Equipment'?'#ffaa00':line.expenseType==='Labor'?'#fbbf24':'#00ff88'}},
                                   line.expenseType==='Material'?'MAT':line.expenseType==='Equipment'?'EQP':line.expenseType==='Labor'?'LAB':'SUB'
@@ -2023,7 +2025,7 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                               )
                             ),
                             isEdit&&React.createElement('tr',null,
-                              React.createElement('td',{colSpan:7,style:{padding:'0'}},
+                              React.createElement('td',{colSpan:8,style:{padding:'0'}},
                                 React.createElement('div',{style:{padding:'12px 16px',background:'#111827',borderBottom:'2px solid #00d4ff44'}},
                                   React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr 1fr 1fr',gap:8,marginBottom:10}},
                                     React.createElement('div',null,
