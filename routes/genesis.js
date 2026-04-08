@@ -287,8 +287,18 @@ Job context: ${jobName}`;
         }
       }
 
-      // Valid expense types for validation
-      const VALID_EXPENSE_TYPES = { 'Material': 'MAT', 'Labor': 'LAB', 'Sub-Contract': 'SUB', 'Equipment': 'Other Costs' };
+      // Expense type mapping: supports both full names AND single-char codes (M/L/S/E)
+      const EXPENSE_FULL = { 'Material': 'MAT', 'Labor': 'LAB', 'Sub-Contract': 'SUB', 'Equipment': 'Other Costs' };
+      const EXPENSE_SHORT = { 'M': { name: 'Material', tab: 'MAT' }, 'L': { name: 'Labor', tab: 'LAB' }, 'S': { name: 'Sub-Contract', tab: 'SUB' }, 'E': { name: 'Equipment', tab: 'Other Costs' } };
+
+      function resolveExpenseType(raw) {
+        if (!raw) return { name: 'Material', tab: 'MAT' };
+        const trimmed = raw.trim();
+        if (EXPENSE_FULL[trimmed]) return { name: trimmed, tab: EXPENSE_FULL[trimmed] };
+        const shortKey = trimmed.charAt(0).toUpperCase();
+        if (EXPENSE_SHORT[shortKey]) return EXPENSE_SHORT[shortKey];
+        return { name: 'Material', tab: 'MAT' };
+      }
 
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i];
@@ -301,16 +311,17 @@ Job context: ${jobName}`;
         if (!row[1] && !row[2]) continue;
         if (/^(TOTAL|GRAND TOTAL|SUBTOTAL)$/i.test(String(row[1] || '').trim())) continue;
 
-        const lineNum      = row[0] != null ? Number(row[0]) : null;
         const description  = row[1] ? String(row[1]).trim() : '';
-        const expenseType  = row[2] ? String(row[2]).trim() : '';
+        const expenseRaw   = row[2] ? String(row[2]).trim() : '';
         const costCode     = row[3] ? String(row[3]).trim() : '';
         const qty          = row[4] != null ? Number(row[4]) : null;
         const unit         = row[5] ? String(row[5]).trim() : null;
         const unitCost     = row[6] != null ? Number(row[6]) : null;
         const extended     = row[7] != null ? Number(row[7]) : null;
         const plexxisCode  = row[8] ? String(row[8]).trim() : null;
-        const notes        = row[9] ? String(row[9]).trim() : null;
+        const itemDimension = row[9] ? String(row[9]).trim() : null;
+        const costUom      = row[10] ? String(row[10]).trim() : null;
+        const notes        = row[11] ? String(row[11]).trim() : null;
 
         // Must have description and either extended cost or qty * unitCost
         if (!description) continue;
@@ -318,19 +329,61 @@ Job context: ${jobName}`;
           : ((qty || 0) * (unitCost || 0));
         if (!extCost || extCost === 0) continue;
 
-        // Validate expense type — fall back to Material if unrecognized
-        const validExpense = VALID_EXPENSE_TYPES[expenseType] ? expenseType : 'Material';
-        const tab = VALID_EXPENSE_TYPES[validExpense];
+        const expense = resolveExpenseType(expenseRaw);
 
         // Detect division from first valid cost code
         if (!detectedDivision && costCode) {
           detectedDivision = pricingTemplates.detectDivisionFromCostCodes(costCode, null);
         }
 
-        // Determine category from expense type
-        let category = validExpense === 'Material' ? 'Materials' :
-                       validExpense === 'Equipment' ? 'Equipment' :
-                       validExpense === 'Labor' ? 'Labor' : 'Sub-Labor';
+        // Resolve against material_catalog: try by plexxis code, then by name, then by alias
+        let resolvedCode = plexxisCode;
+        let resolvedDimension = itemDimension;
+        let resolvedCostUom = costUom || unit || null;
+        let resolvedCategory = null;
+
+        if (plexxisCode) {
+          try {
+            const catItem = stmts.getMaterialCatalogByCode.get(plexxisCode);
+            if (catItem) {
+              resolvedDimension = resolvedDimension || catItem.item_dimension;
+              resolvedCostUom = resolvedCostUom || catItem.cost_uom;
+              resolvedCategory = catItem.category;
+            }
+          } catch (_) {}
+        }
+
+        if (!resolvedCode && description) {
+          try {
+            // Try exact catalog match
+            const div = detectedDivision || divisionHint || '';
+            const catItem = stmts.getMaterialCatalogByName.get(description, div);
+            if (catItem) {
+              resolvedCode = catItem.plexxis_item_code;
+              resolvedDimension = resolvedDimension || catItem.item_dimension;
+              resolvedCostUom = resolvedCostUom || catItem.cost_uom;
+              resolvedCategory = catItem.category;
+            } else {
+              // Try alias lookup
+              const alias = stmts.getAliasByExact.get(description, div);
+              if (alias) {
+                resolvedCode = alias.plexxis_item_code;
+                const aliasItem = stmts.getMaterialCatalogByName.get(alias.canonical_name, alias.division || div);
+                if (aliasItem) {
+                  resolvedDimension = resolvedDimension || aliasItem.item_dimension;
+                  resolvedCostUom = resolvedCostUom || aliasItem.cost_uom;
+                  resolvedCategory = aliasItem.category;
+                }
+              }
+            }
+          } catch (_) {}
+        }
+
+        // Determine category from catalog or expense type
+        let category = resolvedCategory ||
+          (expense.name === 'Material' ? 'Materials' :
+           expense.name === 'Equipment' ? 'Equipment' :
+           expense.name === 'Labor' ? 'Labor' : 'Sub-Labor');
         if (/freight|delivery/i.test(description)) category = 'Freight';
         if (/misc\s*expense/i.test(description)) category = 'Misc Expense';
 
@@ -344,12 +397,12 @@ Job context: ${jobName}`;
           extended_cost: extCost,
           cost_with_tax: extCost,
           cost_code: costCode || '00.00.00',
-          tab,
-          expense_type: validExpense,
-          cost_uom: unit || null,
+          tab: expense.tab,
+          expense_type: expense.name,
+          cost_uom: resolvedCostUom,
           labor_hours: null,
-          plexxis_item_code: plexxisCode,
-          item_dimension: null,
+          plexxis_item_code: resolvedCode,
+          item_dimension: resolvedDimension,
           subsection: null,
           sort_order: sort++,
           notes,

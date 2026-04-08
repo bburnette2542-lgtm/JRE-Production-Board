@@ -1,0 +1,357 @@
+const express = require('express');
+const router = express.Router();
+const multer = require('multer');
+const XLSX = require('xlsx');
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
+
+module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, getPlexxis }) {
+
+  // ═══════════════════════════════════════════════════════════
+  // MATERIAL CATALOG — CRUD
+  // ═══════════════════════════════════════════════════════════
+
+  // GET /api/materials/catalog — all active items (optional ?division=EIFS&q=search)
+  router.get('/api/materials/catalog', requireAuth, (req, res) => {
+    try {
+      const { division, q } = req.query;
+      let items;
+      if (q) {
+        const like = '%' + q + '%';
+        items = stmts.searchMaterialCatalog.all(like, like, like, like);
+        if (division) items = items.filter(i => i.division === division);
+      } else if (division) {
+        items = stmts.getMaterialCatalogByDivision.all(division);
+      } else {
+        items = stmts.getMaterialCatalog.all();
+      }
+      // Group by division for easy consumption
+      const divisions = [...new Set(items.map(i => i.division))].sort();
+      res.json({ items, count: items.length, divisions });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // GET /api/materials/catalog/:id — single item
+  router.get('/api/materials/catalog/:id', requireAuth, (req, res) => {
+    try {
+      const item = stmts.getMaterialCatalogById.get(parseInt(req.params.id));
+      if (!item) return res.status(404).json({ error: 'Item not found' });
+      const aliases = stmts.getAliasesForCanonical.all(item.canonical_name);
+      res.json({ item, aliases });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // POST /api/materials/catalog — add new item
+  router.post('/api/materials/catalog', requireAuth, (req, res) => {
+    const { canonical_name, plexxis_item_code, expense_type, cost_code, uom, cost_uom,
+            division, category, item_dimension, aliases, notes, default_unit_cost, sort_order } = req.body;
+    if (!canonical_name || !division || !cost_code || !expense_type) {
+      return res.status(400).json({ error: 'canonical_name, division, cost_code, expense_type required' });
+    }
+    try {
+      stmts.insertMaterialCatalog.run({
+        canonical_name, plexxis_item_code: plexxis_item_code || null,
+        expense_type, cost_code, uom: uom || 'EA', cost_uom: cost_uom || null,
+        division, category: category || null, item_dimension: item_dimension || null,
+        aliases: aliases || null, active: 1, notes: notes || null,
+        default_unit_cost: default_unit_cost != null ? Number(default_unit_cost) : null,
+        sort_order: sort_order || 0, pushed_to_plexxis: 0,
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // PATCH /api/materials/catalog/:id — edit item
+  router.patch('/api/materials/catalog/:id', requireAuth, (req, res) => {
+    const id = parseInt(req.params.id);
+    try {
+      const existing = stmts.getMaterialCatalogById.get(id);
+      if (!existing) return res.status(404).json({ error: 'Item not found' });
+
+      const updated = {
+        id,
+        canonical_name: req.body.canonical_name !== undefined ? req.body.canonical_name : existing.canonical_name,
+        plexxis_item_code: req.body.plexxis_item_code !== undefined ? req.body.plexxis_item_code : existing.plexxis_item_code,
+        expense_type: req.body.expense_type !== undefined ? req.body.expense_type : existing.expense_type,
+        cost_code: req.body.cost_code !== undefined ? req.body.cost_code : existing.cost_code,
+        uom: req.body.uom !== undefined ? req.body.uom : existing.uom,
+        cost_uom: req.body.cost_uom !== undefined ? req.body.cost_uom : existing.cost_uom,
+        division: req.body.division !== undefined ? req.body.division : existing.division,
+        category: req.body.category !== undefined ? req.body.category : existing.category,
+        item_dimension: req.body.item_dimension !== undefined ? req.body.item_dimension : existing.item_dimension,
+        aliases: req.body.aliases !== undefined ? req.body.aliases : existing.aliases,
+        active: req.body.active !== undefined ? (req.body.active ? 1 : 0) : existing.active,
+        notes: req.body.notes !== undefined ? req.body.notes : existing.notes,
+        default_unit_cost: req.body.default_unit_cost !== undefined ? Number(req.body.default_unit_cost) : existing.default_unit_cost,
+        sort_order: req.body.sort_order !== undefined ? req.body.sort_order : existing.sort_order,
+        pushed_to_plexxis: req.body.pushed_to_plexxis !== undefined ? (req.body.pushed_to_plexxis ? 1 : 0) : existing.pushed_to_plexxis,
+      };
+      stmts.updateMaterialCatalog.run(updated);
+      res.json({ ok: true, item: stmts.getMaterialCatalogById.get(id) });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // DELETE /api/materials/catalog/:id — soft delete
+  router.delete('/api/materials/catalog/:id', requireAuth, (req, res) => {
+    try {
+      stmts.deleteMaterialCatalog.run(parseInt(req.params.id));
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════
+  // ALIAS SEARCH
+  // ═══════════════════════════════════════════════════════════
+
+  // GET /api/materials/aliases?q=rollershield — search aliases, return canonical match
+  router.get('/api/materials/aliases', requireAuth, (req, res) => {
+    const { q, division } = req.query;
+    if (!q) return res.status(400).json({ error: 'q parameter required' });
+    try {
+      const like = '%' + q + '%';
+      let results = stmts.searchMaterialAlias.all(like);
+      if (division) results = results.filter(r => r.division === division || !r.division);
+
+      // For each alias match, look up the canonical catalog item
+      const enriched = results.map(alias => {
+        const catalogItem = stmts.getMaterialCatalogByName.get(alias.canonical_name, alias.division);
+        return { ...alias, catalog_item: catalogItem || null };
+      });
+      res.json({ results: enriched, count: enriched.length });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // GET /api/materials/resolve?name=RS SM WRB&division=EIFS — resolve a name to canonical
+  router.get('/api/materials/resolve', requireAuth, (req, res) => {
+    const { name, division } = req.query;
+    if (!name) return res.status(400).json({ error: 'name parameter required' });
+    try {
+      // 1. Try exact match in catalog
+      if (division) {
+        const exact = stmts.getMaterialCatalogByName.get(name, division);
+        if (exact) return res.json({ match: 'exact', item: exact });
+      }
+
+      // 2. Try alias lookup
+      const alias = stmts.getAliasByExact.get(name, division || '');
+      if (alias) {
+        const catalogItem = stmts.getMaterialCatalogByName.get(alias.canonical_name, alias.division || division);
+        if (catalogItem) return res.json({ match: 'alias', item: catalogItem, alias: alias.alias });
+      }
+
+      // 3. Try fuzzy search in catalog
+      const like = '%' + name + '%';
+      const fuzzy = stmts.searchMaterialCatalog.all(like, like, like, like);
+      const divFiltered = division ? fuzzy.filter(i => i.division === division) : fuzzy;
+      if (divFiltered.length > 0) return res.json({ match: 'fuzzy', item: divFiltered[0], candidates: divFiltered.length });
+
+      res.json({ match: 'none', item: null });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════
+  // SEED FROM XLSX — Upload Material Mapping Framework
+  // ═══════════════════════════════════════════════════════════
+
+  // POST /api/materials/seed — parse uploaded xlsx, overwrite catalog
+  router.post('/api/materials/seed', requireAuth, upload.single('file'), (req, res) => {
+    try {
+      let buf;
+      if (req.file) {
+        buf = req.file.buffer;
+      } else if (req.body.file_data) {
+        buf = Buffer.from(req.body.file_data, 'base64');
+      } else {
+        return res.status(400).json({ error: 'File required (multipart or base64 file_data)' });
+      }
+
+      const wb = XLSX.read(buf, { type: 'buffer', cellDates: true });
+      let catalogCount = 0, aliasCount = 0;
+
+      // Parse MASTER MAP sheet
+      const masterSheet = wb.Sheets['MASTER MAP'] || wb.Sheets['Master Map'] || wb.Sheets['MasterMap'];
+      if (masterSheet) {
+        const rows = XLSX.utils.sheet_to_json(masterSheet, { header: 1, defval: null });
+        // Clear existing data
+        stmts.clearMaterialCatalog.run();
+
+        let sort = 0;
+        for (let i = 4; i < rows.length; i++) { // rows 5+ (0-indexed: 4+)
+          const row = rows[i];
+          if (!row || !row[0]) continue;
+          const name = String(row[0] || '').trim();
+          // Skip header/divider rows
+          if (!name || /^\s/.test(row[0]) || /^Division/i.test(name) || /^Canonical/i.test(name)) continue;
+
+          const expense = String(row[2] || 'M').trim().charAt(0).toUpperCase();
+          const costCode = String(row[3] || '').trim();
+          const division = String(row[6] || '').trim();
+          if (!costCode || !division) continue;
+
+          stmts.insertMaterialCatalog.run({
+            canonical_name: name,
+            plexxis_item_code: row[1] ? String(row[1]).trim() : null,
+            expense_type: expense,
+            cost_code: costCode,
+            uom: row[4] ? String(row[4]).trim() : 'EA',
+            cost_uom: row[5] ? String(row[5]).trim() : null,
+            division: division,
+            category: row[7] ? String(row[7]).trim() : null,
+            item_dimension: row[8] ? String(row[8]).trim() : null,
+            aliases: row[9] ? String(row[9]).trim() : null,
+            active: row[10] != null ? (row[10] ? 1 : 0) : 1,
+            notes: row[11] ? String(row[11]).trim() : null,
+            default_unit_cost: null,
+            sort_order: sort++,
+            pushed_to_plexxis: 0,
+          });
+          catalogCount++;
+        }
+      }
+
+      // Parse ALIAS LOOKUP sheet
+      const aliasSheet = wb.Sheets['ALIAS LOOKUP'] || wb.Sheets['Alias Lookup'] || wb.Sheets['AliasLookup'];
+      if (aliasSheet) {
+        const rows = XLSX.utils.sheet_to_json(aliasSheet, { header: 1, defval: null });
+        stmts.clearMaterialAliases.run();
+
+        for (let i = 3; i < rows.length; i++) { // rows 4+ (0-indexed: 3+)
+          const row = rows[i];
+          if (!row || !row[0]) continue;
+          const alias = String(row[0] || '').trim();
+          const canonical = String(row[1] || '').trim();
+          if (!alias || !canonical || /^\s/.test(row[0]) || /^Alias/i.test(alias)) continue;
+
+          stmts.insertMaterialAlias.run({
+            alias: alias,
+            canonical_name: canonical,
+            plexxis_item_code: row[2] ? String(row[2]).trim() : null,
+            division: row[3] ? String(row[3]).trim() : null,
+            cost_code: row[4] ? String(row[4]).trim() : null,
+          });
+          aliasCount++;
+        }
+      }
+
+      res.json({ ok: true, catalog_count: catalogCount, alias_count: aliasCount,
+        sheets_found: { master_map: !!masterSheet, alias_lookup: !!aliasSheet } });
+    } catch (err) {
+      console.error('Material seed error:', err);
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════
+  // PUSH TO PLEXXIS — Create items in Plexxis inventory
+  // ═══════════════════════════════════════════════════════════
+
+  // POST /api/materials/push-to-plexxis — push all active unpushed items
+  router.post('/api/materials/push-to-plexxis', requireAuth, async (req, res) => {
+    const plexxis = getPlexxis();
+    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+
+    const { item_ids } = req.body; // optional: specific IDs to push (otherwise all unpushed)
+    try {
+      let items;
+      if (item_ids && Array.isArray(item_ids) && item_ids.length > 0) {
+        items = item_ids.map(id => stmts.getMaterialCatalogById.get(id)).filter(Boolean);
+      } else {
+        items = stmts.getUnpushedMaterials.all();
+      }
+
+      if (items.length === 0) return res.json({ ok: true, pushed: 0, failed: 0, message: 'No items to push' });
+
+      let pushed = 0, failed = 0;
+      const errors = [];
+
+      for (const item of items) {
+        if (!item.plexxis_item_code) {
+          errors.push({ id: item.id, name: item.canonical_name, error: 'No Plexxis item code' });
+          failed++;
+          continue;
+        }
+
+        try {
+          // Create item in Plexxis
+          const itemResp = await plexxis.itemsUpsert({
+            data: [{
+              code: item.plexxis_item_code,
+              description: item.canonical_name,
+              type_code: 'MAT',
+              main_uom: item.uom || 'EA',
+              is_active: true,
+            }]
+          });
+
+          if (!plexxis.isUpsertSuccess(itemResp)) {
+            const errMsg = plexxis.extractUpsertError(itemResp);
+            // "already exists" is success
+            if (!/already\s*exist/i.test(errMsg)) {
+              errors.push({ id: item.id, name: item.canonical_name, error: errMsg });
+              failed++;
+              continue;
+            }
+          }
+
+          // Create dimension if we have one
+          if (item.item_dimension) {
+            try {
+              await plexxis.itemDimensionsUpsert({
+                data: [{
+                  item_code: item.plexxis_item_code,
+                  code: item.item_dimension,
+                  dimension: item.item_dimension,
+                  dimension_uom: item.uom || 'EA',
+                }]
+              });
+            } catch (dimErr) {
+              // Non-fatal — item was created, dimension failed
+              console.warn('[Materials] Dimension upsert warning for', item.plexxis_item_code, ':', dimErr.message);
+            }
+          }
+
+          stmts.markMaterialPushed.run(item.id);
+          pushed++;
+        } catch (pushErr) {
+          errors.push({ id: item.id, name: item.canonical_name, error: pushErr.message });
+          failed++;
+        }
+      }
+
+      res.json({ ok: true, pushed, failed, total: items.length, errors: errors.slice(0, 20) });
+    } catch (err) {
+      console.error('Material push error:', err);
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // GET /api/materials/stats — catalog statistics
+  router.get('/api/materials/stats', requireAuth, (req, res) => {
+    try {
+      const total = db.prepare('SELECT COUNT(*) as c FROM material_catalog WHERE active = 1').get().c;
+      const pushed = db.prepare('SELECT COUNT(*) as c FROM material_catalog WHERE active = 1 AND pushed_to_plexxis = 1').get().c;
+      const byDivision = db.prepare('SELECT division, COUNT(*) as count FROM material_catalog WHERE active = 1 GROUP BY division ORDER BY division').all();
+      const byType = db.prepare('SELECT expense_type, COUNT(*) as count FROM material_catalog WHERE active = 1 GROUP BY expense_type').all();
+      const aliasCount = db.prepare('SELECT COUNT(*) as c FROM material_aliases').get().c;
+      res.json({ total, pushed, unpushed: total - pushed, alias_count: aliasCount, by_division: byDivision, by_type: byType });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  return router;
+};

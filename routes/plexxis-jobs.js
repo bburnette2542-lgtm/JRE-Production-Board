@@ -100,7 +100,7 @@ module.exports = function({ db, stmts, safeError, requireAuth, getPlexxis, initG
       const brItems = Array.isArray(branches) ? branches : (branches?.items || []);
       if (brItems.length > 0) branchCode = brItems[0].name || brItems[0].code;
 
-      await plexxis.plexxisPost('/jobs_upsert', {
+      const jobResp = await plexxis.plexxisPost('/jobs_upsert', {
         job_number,
         job_name:             name,
         job_type:             job_type || 'Commercial',
@@ -113,6 +113,11 @@ module.exports = function({ db, stmts, safeError, requireAuth, getPlexxis, initG
         original_contract:    contract_value || 0,
         original_estimate:    contract_value || 0,
       });
+      if (!plexxis.isUpsertSuccess(jobResp)) {
+        throw new Error('Plexxis job creation failed: ' + plexxis.extractUpsertError(jobResp));
+      }
+      const verified = await plexxis.getJobByNumber(job_number);
+      if (!verified) throw new Error('Job ' + job_number + ' not found in Plexxis after upsert');
 
       // 3 ── Create budget header
       let budget_id = null;

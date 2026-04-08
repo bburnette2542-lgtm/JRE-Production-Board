@@ -357,6 +357,240 @@ db.exec(`
     ('Waterproofing', 'Protection Board', 'SHT', 28.00, 'Accessories', 14);
 
   -- ═══════════════════════════════════════════
+  -- MATERIAL CATALOG (canonical items from Material Mapping Framework)
+  -- ═══════════════════════════════════════════
+
+  CREATE TABLE IF NOT EXISTS material_catalog (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    canonical_name TEXT NOT NULL,
+    plexxis_item_code TEXT,
+    expense_type TEXT NOT NULL,
+    cost_code TEXT NOT NULL,
+    uom TEXT,
+    cost_uom TEXT,
+    division TEXT NOT NULL,
+    category TEXT,
+    item_dimension TEXT,
+    aliases TEXT,
+    active INTEGER DEFAULT 1,
+    notes TEXT,
+    default_unit_cost REAL,
+    sort_order INTEGER DEFAULT 0,
+    pushed_to_plexxis INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now')),
+    UNIQUE(canonical_name, division)
+  );
+
+  CREATE TABLE IF NOT EXISTS material_aliases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    alias TEXT NOT NULL,
+    canonical_name TEXT NOT NULL,
+    plexxis_item_code TEXT,
+    division TEXT,
+    cost_code TEXT,
+    UNIQUE(alias, division)
+  );
+
+  -- Seed material catalog with canonical items per division
+  -- EIFS division (07.20)
+  INSERT OR IGNORE INTO material_catalog (canonical_name, plexxis_item_code, expense_type, cost_code, uom, cost_uom, division, category, item_dimension, sort_order) VALUES
+    ('RS SM WRB (Rollershield)', 'EIFS-WRB-RS', 'M', '07.20.02', 'BKTS', '1 BKTS', 'EIFS', 'WRB', NULL, 1),
+    ('RS LG WRB (Rollershield)', 'EIFS-WRB-RS-LG', 'M', '07.20.02', 'BKTS', '1 BKTS', 'EIFS', 'WRB', NULL, 2),
+    ('Felt Paper WRB', 'EIFS-WRB-FELT', 'M', '07.20.02', 'RL', '1 RL', 'EIFS', 'WRB', NULL, 3),
+    ('Tyvek House Wrap', 'EIFS-WRB-TYVEK', 'M', '07.20.02', 'RL', '1 RL', 'EIFS', 'WRB', NULL, 4),
+    ('MBB Base Coat', 'EIFS-BC-MBB', 'M', '07.20.02', 'BAG', '1 BAG', 'EIFS', 'BASECOAT', NULL, 10),
+    ('MBB Plus Base Coat', 'EIFS-BC-MBBP', 'M', '07.20.02', 'BAG', '1 BAG', 'EIFS', 'BASECOAT', NULL, 11),
+    ('MBB Gold Base Coat', 'EIFS-BC-MBBG', 'M', '07.20.02', 'BAG', '1 BAG', 'EIFS', 'BASECOAT', NULL, 12),
+    ('Standard Mesh 38x150', 'EIFS-MESH-38', 'M', '07.20.02', 'RL', '1 RL', 'EIFS', 'MESH', NULL, 20),
+    ('Standard Mesh 48x150', 'EIFS-MESH-48', 'M', '07.20.02', 'RL', '1 RL', 'EIFS', 'MESH', NULL, 21),
+    ('Detail Mesh 9.5x150', 'EIFS-MESH-DET', 'M', '07.20.02', 'RL', '1 RL', 'EIFS', 'MESH', NULL, 22),
+    ('Hi-Impact Mesh', 'EIFS-MESH-HI', 'M', '07.20.02', 'RL', '1 RL', 'EIFS', 'MESH', NULL, 23),
+    ('EPS 1 in', 'EIFS-EPS-1', 'M', '07.20.02', 'SHT', '1 SF', 'EIFS', 'EPS', '1"', 30),
+    ('EPS 1.5 in', 'EIFS-EPS-15', 'M', '07.20.02', 'SHT', '1 SF', 'EIFS', 'EPS', '1.5"', 31),
+    ('EPS 2 in', 'EIFS-EPS-2', 'M', '07.20.02', 'SHT', '1 SF', 'EIFS', 'EPS', '2"', 32),
+    ('EPS 2.5 in', 'EIFS-EPS-25', 'M', '07.20.02', 'SHT', '1 SF', 'EIFS', 'EPS', '2.5"', 33),
+    ('EPS 3 in', 'EIFS-EPS-3', 'M', '07.20.02', 'SHT', '1 SF', 'EIFS', 'EPS', '3"', 34),
+    ('EPS 4 in', 'EIFS-EPS-4', 'M', '07.20.02', 'SHT', '1 SF', 'EIFS', 'EPS', '4"', 35),
+    ('Primer', 'EIFS-PRIMER', 'M', '07.20.02', 'GL', '1 GL', 'EIFS', 'FINISH', NULL, 40),
+    ('Finish Coat', 'EIFS-FINISH', 'M', '07.20.02', 'PAIL', '1 PAIL', 'EIFS', 'FINISH', NULL, 41),
+    ('EPS Adhesive', 'EIFS-ADH', 'M', '07.20.02', 'BAG', '1 BAG', 'EIFS', 'ADHESIVE', NULL, 45),
+    ('Drip Edge / Starter Track', 'EIFS-DRIP', 'M', '07.20.02', 'LF', '1 LF', 'EIFS', 'ACCESSORIES', NULL, 50),
+    ('Corner Bead', 'EIFS-CORNER', 'M', '07.20.02', 'LF', '1 LF', 'EIFS', 'ACCESSORIES', NULL, 51),
+    ('Expansion Joint', 'EIFS-EXP', 'M', '07.20.02', 'LF', '1 LF', 'EIFS', 'ACCESSORIES', NULL, 52),
+    ('Sealant / Caulk', 'EIFS-CAULK', 'M', '07.20.02', 'TB', '1 TB', 'EIFS', 'ACCESSORIES', NULL, 53),
+    ('Fasteners / Washers', 'EIFS-FAST', 'M', '07.20.02', 'BX', '1 BX', 'EIFS', 'ACCESSORIES', NULL, 54),
+    ('Delivery / Freight', 'EIFS-FREIGHT', 'M', '07.20.02', 'LS', '1 LS', 'EIFS', 'FREIGHT', NULL, 90),
+    ('Misc Expense', 'EIFS-MISC', 'M', '07.20.02', 'LS', '1 LS', 'EIFS', 'MISC', NULL, 91),
+    ('EIFS Field Labor (Sub)', 'EIFS-SUB-LABOR', 'S', '07.20.04', 'SF', '1 SF', 'EIFS', 'SUB LABOR', NULL, 100),
+    ('EIFS Caulking Sub', 'EIFS-SUB-CAULK', 'S', '07.20.04', 'LF', '1 LF', 'EIFS', 'SUB LABOR', NULL, 101),
+    ('EIFS DEFS Labor (Sub)', 'EIFS-SUB-DEFS', 'S', '07.20.04', 'SF', '1 SF', 'EIFS', 'SUB LABOR', NULL, 102),
+    ('Scaffolding', 'EIFS-SCAFFOLD', 'E', '07.20.00', 'LF', '1 LF', 'EIFS', 'EQUIPMENT', 'MONTH', 110),
+    ('Boom Lift', 'EIFS-BOOM', 'E', '07.20.00', 'MO', '1 MO', 'EIFS', 'EQUIPMENT', 'MONTH', 111),
+    ('Consumables', 'EIFS-CONSUM', 'E', '07.20.00', 'LS', '1 LS', 'EIFS', 'EQUIPMENT', NULL, 112);
+
+  -- MASONRY division (04.20)
+  INSERT OR IGNORE INTO material_catalog (canonical_name, plexxis_item_code, expense_type, cost_code, uom, cost_uom, division, category, item_dimension, sort_order) VALUES
+    ('Modular Brick', 'MAS-BRICK-MOD', 'M', '04.20.02', 'M', '1 M', 'MASONRY', 'BRICK', NULL, 1),
+    ('Queen Brick', 'MAS-BRICK-QN', 'M', '04.20.02', 'M', '1 M', 'MASONRY', 'BRICK', NULL, 2),
+    ('Utility Brick', 'MAS-BRICK-UTIL', 'M', '04.20.02', 'M', '1 M', 'MASONRY', 'BRICK', NULL, 3),
+    ('King Brick', 'MAS-BRICK-KING', 'M', '04.20.02', 'M', '1 M', 'MASONRY', 'BRICK', NULL, 4),
+    ('CMU 8x8x16', 'MAS-CMU-8', 'M', '04.20.02', 'EA', '1 EA', 'MASONRY', 'CMU', NULL, 10),
+    ('CMU 12x8x16', 'MAS-CMU-12', 'M', '04.20.02', 'EA', '1 EA', 'MASONRY', 'CMU', NULL, 11),
+    ('Split Face Block', 'MAS-SPLIT', 'M', '04.20.02', 'EA', '1 EA', 'MASONRY', 'CMU', NULL, 12),
+    ('Type S Mortar', 'MAS-MORTAR-S', 'M', '04.20.02', 'BAG', '1 BAG', 'MASONRY', 'MORTAR', NULL, 20),
+    ('Type N Mortar', 'MAS-MORTAR-N', 'M', '04.20.02', 'BAG', '1 BAG', 'MASONRY', 'MORTAR', NULL, 21),
+    ('Grout', 'MAS-GROUT', 'M', '04.20.02', 'BAG', '1 BAG', 'MASONRY', 'MORTAR', NULL, 22),
+    ('Sand', 'MAS-SAND', 'M', '04.20.02', 'TON', '1 TON', 'MASONRY', 'MORTAR', NULL, 23),
+    ('Rebar #4', 'MAS-REBAR-4', 'M', '04.20.02', 'LF', '1 LF', 'MASONRY', 'REINFORCEMENT', NULL, 30),
+    ('Rebar #5', 'MAS-REBAR-5', 'M', '04.20.02', 'LF', '1 LF', 'MASONRY', 'REINFORCEMENT', NULL, 31),
+    ('Wire Ties', 'MAS-TIES', 'M', '04.20.02', 'BX', '1 BX', 'MASONRY', 'REINFORCEMENT', NULL, 32),
+    ('Horiz Joint Reinforcement', 'MAS-LADDER', 'M', '04.20.02', 'LF', '1 LF', 'MASONRY', 'REINFORCEMENT', NULL, 33),
+    ('Masonry Anchors', 'MAS-ANCHOR', 'M', '04.20.02', 'EA', '1 EA', 'MASONRY', 'REINFORCEMENT', NULL, 34),
+    ('Flashing', 'MAS-FLASH', 'M', '04.20.02', 'LF', '1 LF', 'MASONRY', 'ACCESSORIES', NULL, 40),
+    ('Lintels', 'MAS-LINTEL', 'M', '04.20.02', 'LF', '1 LF', 'MASONRY', 'ACCESSORIES', NULL, 41),
+    ('Wall Ties', 'MAS-WALL-TIE', 'M', '04.20.02', 'EA', '1 EA', 'MASONRY', 'ACCESSORIES', NULL, 42),
+    ('Weep Holes / Vents', 'MAS-WEEP', 'M', '04.20.02', 'EA', '1 EA', 'MASONRY', 'ACCESSORIES', NULL, 43),
+    ('Delivery / Freight', 'MAS-FREIGHT', 'M', '04.20.02', 'LS', '1 LS', 'MASONRY', 'FREIGHT', NULL, 90),
+    ('Misc Expense', 'MAS-MISC', 'M', '04.20.02', 'LS', '1 LS', 'MASONRY', 'MISC', NULL, 91),
+    ('Brick Labor (JRE Crew)', 'MAS-LAB-JRE', 'L', '04.20.01', 'SF', '1 SF', 'MASONRY', 'JRE LABOR', NULL, 100),
+    ('Block Labor (JRE Crew)', 'MAS-LAB-JRE-BLK', 'L', '04.20.01', 'SF', '1 SF', 'MASONRY', 'JRE LABOR', NULL, 101),
+    ('MMA Sub Labor', 'MAS-SUB-MMA', 'S', '04.20.04', 'SF', '1 SF', 'MASONRY', 'SUB LABOR', NULL, 105),
+    ('Masonry Sub Labor', 'MAS-SUB-GEN', 'S', '04.20.04', 'SF', '1 SF', 'MASONRY', 'SUB LABOR', NULL, 106),
+    ('Scaffolding', 'MAS-SCAFFOLD', 'E', '04.20.00', 'LF', '1 LF', 'MASONRY', 'EQUIPMENT', 'MONTH', 110),
+    ('Forklift', 'MAS-FORKLIFT', 'E', '04.20.00', 'MO', '1 MO', 'MASONRY', 'EQUIPMENT', 'MONTH', 111),
+    ('Mortar Mixer', 'MAS-MIXER', 'E', '04.20.00', 'MO', '1 MO', 'MASONRY', 'EQUIPMENT', 'MONTH', 112),
+    ('Consumables', 'MAS-CONSUM', 'E', '04.20.00', 'LS', '1 LS', 'MASONRY', 'EQUIPMENT', NULL, 113);
+
+  -- STONE division (04.72)
+  INSERT OR IGNORE INTO material_catalog (canonical_name, plexxis_item_code, expense_type, cost_code, uom, cost_uom, division, category, item_dimension, sort_order) VALUES
+    ('Natural Stone Veneer', 'STN-NAT', 'M', '04.72.02', 'SF', '1 SF', 'STONE', 'STONE', NULL, 1),
+    ('Manufactured Stone', 'STN-MFG', 'M', '04.72.02', 'SF', '1 SF', 'STONE', 'STONE', NULL, 2),
+    ('Stone Corners', 'STN-CORNER', 'M', '04.72.02', 'LF', '1 LF', 'STONE', 'STONE', NULL, 3),
+    ('Stone Sills / Caps', 'STN-SILL', 'M', '04.72.02', 'LF', '1 LF', 'STONE', 'STONE', NULL, 4),
+    ('Thin-Set Mortar', 'STN-THINSET', 'M', '04.72.02', 'BAG', '1 BAG', 'STONE', 'MORTAR', NULL, 10),
+    ('Type S Mortar', 'STN-MORTAR-S', 'M', '04.72.02', 'BAG', '1 BAG', 'STONE', 'MORTAR', NULL, 11),
+    ('Grout', 'STN-GROUT', 'M', '04.72.02', 'BAG', '1 BAG', 'STONE', 'MORTAR', NULL, 12),
+    ('Metal Lath', 'STN-LATH', 'M', '04.72.02', 'SF', '1 SF', 'STONE', 'SUBSTRATE', NULL, 20),
+    ('WRB / Weather Barrier', 'STN-WRB', 'M', '04.72.02', 'SF', '1 SF', 'STONE', 'SUBSTRATE', NULL, 21),
+    ('Weep Screed', 'STN-WEEP', 'M', '04.72.02', 'LF', '1 LF', 'STONE', 'SUBSTRATE', NULL, 22),
+    ('Stone Sealer', 'STN-SEALER', 'M', '04.72.02', 'GL', '1 GL', 'STONE', 'ACCESSORIES', NULL, 30),
+    ('Delivery / Freight', 'STN-FREIGHT', 'M', '04.72.02', 'LS', '1 LS', 'STONE', 'FREIGHT', NULL, 90),
+    ('Misc Expense', 'STN-MISC', 'M', '04.72.02', 'LS', '1 LS', 'STONE', 'MISC', NULL, 91),
+    ('Stone Install (Sub)', 'STN-SUB', 'S', '04.72.04', 'SF', '1 SF', 'STONE', 'SUB LABOR', NULL, 100),
+    ('Scaffolding', 'STN-SCAFFOLD', 'E', '04.72.00', 'LF', '1 LF', 'STONE', 'EQUIPMENT', 'MONTH', 110),
+    ('Wet Saw', 'STN-SAW', 'E', '04.72.00', 'MO', '1 MO', 'STONE', 'EQUIPMENT', 'MONTH', 111),
+    ('Consumables', 'STN-CONSUM', 'E', '04.72.00', 'LS', '1 LS', 'STONE', 'EQUIPMENT', NULL, 112);
+
+  -- SIDING division (07.46)
+  INSERT OR IGNORE INTO material_catalog (canonical_name, plexxis_item_code, expense_type, cost_code, uom, cost_uom, division, category, item_dimension, sort_order) VALUES
+    ('LP SmartSide Panel 4x8', 'SID-LP-48', 'M', '07.46.02', 'SHT', '1 SHT', 'SIDING', 'PANELS', NULL, 1),
+    ('LP SmartSide Panel 4x9', 'SID-LP-49', 'M', '07.46.02', 'SHT', '1 SHT', 'SIDING', 'PANELS', NULL, 2),
+    ('LP SmartSide Panel 4x10', 'SID-LP-410', 'M', '07.46.02', 'SHT', '1 SHT', 'SIDING', 'PANELS', NULL, 3),
+    ('HardiePlank Lap Siding', 'SID-HARDIE', 'M', '07.46.02', 'SHT', '1 SHT', 'SIDING', 'PANELS', NULL, 4),
+    ('LP SmartSide Trim 1x4', 'SID-TRIM-14', 'M', '07.46.02', 'LF', '1 LF', 'SIDING', 'TRIM', NULL, 10),
+    ('LP SmartSide Trim 1x6', 'SID-TRIM-16', 'M', '07.46.02', 'LF', '1 LF', 'SIDING', 'TRIM', NULL, 11),
+    ('LP SmartSide Trim 1x8', 'SID-TRIM-18', 'M', '07.46.02', 'LF', '1 LF', 'SIDING', 'TRIM', NULL, 12),
+    ('LP SmartSide Trim 1x12', 'SID-TRIM-112', 'M', '07.46.02', 'LF', '1 LF', 'SIDING', 'TRIM', NULL, 13),
+    ('Azek PVC Trim', 'SID-AZEK', 'M', '07.46.02', 'LF', '1 LF', 'SIDING', 'TRIM', NULL, 14),
+    ('J-Channel', 'SID-JCHAN', 'M', '07.46.02', 'LF', '1 LF', 'SIDING', 'ACCESSORIES', NULL, 20),
+    ('Starter Strip', 'SID-STARTER', 'M', '07.46.02', 'LF', '1 LF', 'SIDING', 'ACCESSORIES', NULL, 21),
+    ('House Wrap / WRB', 'SID-WRAP', 'M', '07.46.02', 'RL', '1 RL', 'SIDING', 'ACCESSORIES', NULL, 22),
+    ('Fasteners (nails/screws)', 'SID-FAST', 'M', '07.46.02', 'BX', '1 BX', 'SIDING', 'ACCESSORIES', NULL, 23),
+    ('Caulk / Sealant', 'SID-CAULK', 'M', '07.46.02', 'CS', '1 CS', 'SIDING', 'ACCESSORIES', NULL, 24),
+    ('Flashing', 'SID-FLASH', 'M', '07.46.02', 'LF', '1 LF', 'SIDING', 'ACCESSORIES', NULL, 25),
+    ('Delivery / Freight', 'SID-FREIGHT', 'M', '07.46.02', 'LS', '1 LS', 'SIDING', 'FREIGHT', NULL, 90),
+    ('Misc Expense', 'SID-MISC', 'M', '07.46.02', 'LS', '1 LS', 'SIDING', 'MISC', NULL, 91),
+    ('Siding Install (Sub)', 'SID-SUB', 'S', '07.46.04', 'SF', '1 SF', 'SIDING', 'SUB LABOR', NULL, 100),
+    ('Scaffolding', 'SID-SCAFFOLD', 'E', '07.46.00', 'MO', '1 MO', 'SIDING', 'EQUIPMENT', 'MONTH', 110),
+    ('Boom Lift', 'SID-BOOM', 'E', '07.46.00', 'MO', '1 MO', 'SIDING', 'EQUIPMENT', 'MONTH', 111),
+    ('Consumables', 'SID-CONSUM', 'E', '07.46.00', 'LS', '1 LS', 'SIDING', 'EQUIPMENT', NULL, 112);
+
+  -- SEALANT division (07.92)
+  INSERT OR IGNORE INTO material_catalog (canonical_name, plexxis_item_code, expense_type, cost_code, uom, cost_uom, division, category, item_dimension, sort_order) VALUES
+    ('Silicone Sealant', 'SEAL-SIL', 'M', '07.92.02', 'TB', '1 TB', 'SEALANT', 'SEALANTS', NULL, 1),
+    ('Urethane Sealant', 'SEAL-URE', 'M', '07.92.02', 'TB', '1 TB', 'SEALANT', 'SEALANTS', NULL, 2),
+    ('Hybrid Sealant', 'SEAL-HYB', 'M', '07.92.02', 'TB', '1 TB', 'SEALANT', 'SEALANTS', NULL, 3),
+    ('Fire-Rated Sealant', 'SEAL-FIRE', 'M', '07.92.02', 'TB', '1 TB', 'SEALANT', 'SEALANTS', NULL, 4),
+    ('Traffic-Grade Sealant', 'SEAL-TRAF', 'M', '07.92.02', 'TB', '1 TB', 'SEALANT', 'SEALANTS', NULL, 5),
+    ('Backer Rod 1/2 in', 'SEAL-BR-050', 'M', '07.92.02', 'LF', '1 LF', 'SEALANT', 'ACCESSORIES', '0.5"', 10),
+    ('Backer Rod 3/4 in', 'SEAL-BR-075', 'M', '07.92.02', 'LF', '1 LF', 'SEALANT', 'ACCESSORIES', '0.75"', 11),
+    ('Backer Rod 1 in', 'SEAL-BR-100', 'M', '07.92.02', 'LF', '1 LF', 'SEALANT', 'ACCESSORIES', '1"', 12),
+    ('Primer', 'SEAL-PRIMER', 'M', '07.92.02', 'QT', '1 QT', 'SEALANT', 'ACCESSORIES', NULL, 13),
+    ('Bond Breaker Tape', 'SEAL-TAPE', 'M', '07.92.02', 'RL', '1 RL', 'SEALANT', 'ACCESSORIES', NULL, 14),
+    ('Delivery / Freight', 'SEAL-FREIGHT', 'M', '07.92.02', 'LS', '1 LS', 'SEALANT', 'FREIGHT', NULL, 90),
+    ('Misc Expense', 'SEAL-MISC', 'M', '07.92.02', 'LS', '1 LS', 'SEALANT', 'MISC', NULL, 91),
+    ('Sealant Install (Sub)', 'SEAL-SUB', 'S', '07.92.04', 'LF', '1 LF', 'SEALANT', 'SUB LABOR', NULL, 100),
+    ('Boom Lift', 'SEAL-BOOM', 'E', '07.92.00', 'MO', '1 MO', 'SEALANT', 'EQUIPMENT', 'MONTH', 110),
+    ('Swing Stage', 'SEAL-SWING', 'E', '07.92.00', 'MO', '1 MO', 'SEALANT', 'EQUIPMENT', 'MONTH', 111),
+    ('Consumables', 'SEAL-CONSUM', 'E', '07.92.00', 'LS', '1 LS', 'SEALANT', 'EQUIPMENT', NULL, 112);
+
+  -- WRB / Air & Water Barrier division (07.27)
+  INSERT OR IGNORE INTO material_catalog (canonical_name, plexxis_item_code, expense_type, cost_code, uom, cost_uom, division, category, item_dimension, sort_order) VALUES
+    ('Fluid-Applied Air Barrier', 'WRB-FLUID', 'M', '07.27.02', 'GL', '1 GL', 'WRB', 'BARRIER', NULL, 1),
+    ('Sheet Membrane', 'WRB-SHEET', 'M', '07.27.02', 'RL', '1 RL', 'WRB', 'BARRIER', NULL, 2),
+    ('Primer / Adhesive', 'WRB-PRIMER', 'M', '07.27.02', 'GL', '1 GL', 'WRB', 'BARRIER', NULL, 3),
+    ('Detail Membrane', 'WRB-DETAIL', 'M', '07.27.02', 'RL', '1 RL', 'WRB', 'BARRIER', NULL, 4),
+    ('Transition Strips', 'WRB-TRANS', 'M', '07.27.02', 'LF', '1 LF', 'WRB', 'ACCESSORIES', NULL, 10),
+    ('Termination Bars', 'WRB-TERM', 'M', '07.27.02', 'LF', '1 LF', 'WRB', 'ACCESSORIES', NULL, 11),
+    ('Sealant / Mastic', 'WRB-SEAL', 'M', '07.27.02', 'TB', '1 TB', 'WRB', 'ACCESSORIES', NULL, 12),
+    ('Fasteners', 'WRB-FAST', 'M', '07.27.02', 'BX', '1 BX', 'WRB', 'ACCESSORIES', NULL, 13),
+    ('Delivery / Freight', 'WRB-FREIGHT', 'M', '07.27.02', 'LS', '1 LS', 'WRB', 'FREIGHT', NULL, 90),
+    ('Misc Expense', 'WRB-MISC', 'M', '07.27.02', 'LS', '1 LS', 'WRB', 'MISC', NULL, 91),
+    ('AWB Install (Sub)', 'WRB-SUB', 'S', '07.27.04', 'SF', '1 SF', 'WRB', 'SUB LABOR', NULL, 100),
+    ('Sprayer / Pump', 'WRB-SPRAY', 'E', '07.27.00', 'MO', '1 MO', 'WRB', 'EQUIPMENT', 'MONTH', 110),
+    ('Boom Lift', 'WRB-BOOM', 'E', '07.27.00', 'MO', '1 MO', 'WRB', 'EQUIPMENT', 'MONTH', 111),
+    ('Consumables', 'WRB-CONSUM', 'E', '07.27.00', 'LS', '1 LS', 'WRB', 'EQUIPMENT', NULL, 112);
+
+  -- STUCCO division (09.24)
+  INSERT OR IGNORE INTO material_catalog (canonical_name, plexxis_item_code, expense_type, cost_code, uom, cost_uom, division, category, item_dimension, sort_order) VALUES
+    ('Portland Cement', 'STUC-CEMENT', 'M', '09.24.02', 'BAG', '1 BAG', 'STUCCO', 'BASE', NULL, 1),
+    ('Sand / Aggregate', 'STUC-SAND', 'M', '09.24.02', 'TON', '1 TON', 'STUCCO', 'BASE', NULL, 2),
+    ('Metal Lath 2.5 lb', 'STUC-LATH-25', 'M', '09.24.02', 'SHT', '1 SHT', 'STUCCO', 'LATH', NULL, 10),
+    ('Metal Lath 3.4 lb', 'STUC-LATH-34', 'M', '09.24.02', 'SHT', '1 SHT', 'STUCCO', 'LATH', NULL, 11),
+    ('Self-Furring Lath', 'STUC-LATH-SF', 'M', '09.24.02', 'SHT', '1 SHT', 'STUCCO', 'LATH', NULL, 12),
+    ('Control Joints', 'STUC-CTRL', 'M', '09.24.02', 'LF', '1 LF', 'STUCCO', 'ACCESSORIES', NULL, 20),
+    ('Weep Screed', 'STUC-WEEP', 'M', '09.24.02', 'LF', '1 LF', 'STUCCO', 'ACCESSORIES', NULL, 21),
+    ('Corner Bead', 'STUC-CORNER', 'M', '09.24.02', 'LF', '1 LF', 'STUCCO', 'ACCESSORIES', NULL, 22),
+    ('Expansion Joints', 'STUC-EXP', 'M', '09.24.02', 'LF', '1 LF', 'STUCCO', 'ACCESSORIES', NULL, 23),
+    ('Acrylic Finish', 'STUC-FINISH', 'M', '09.24.02', 'PAIL', '1 PAIL', 'STUCCO', 'FINISH', NULL, 30),
+    ('Primer / Sealer', 'STUC-PRIMER', 'M', '09.24.02', 'GL', '1 GL', 'STUCCO', 'FINISH', NULL, 31),
+    ('Delivery / Freight', 'STUC-FREIGHT', 'M', '09.24.02', 'LS', '1 LS', 'STUCCO', 'FREIGHT', NULL, 90),
+    ('Misc Expense', 'STUC-MISC', 'M', '09.24.02', 'LS', '1 LS', 'STUCCO', 'MISC', NULL, 91),
+    ('Stucco Install (Sub)', 'STUC-SUB', 'S', '09.24.04', 'SF', '1 SF', 'STUCCO', 'SUB LABOR', NULL, 100),
+    ('Scaffolding', 'STUC-SCAFFOLD', 'E', '09.24.00', 'LF', '1 LF', 'STUCCO', 'EQUIPMENT', 'MONTH', 110),
+    ('Mixer', 'STUC-MIXER', 'E', '09.24.00', 'MO', '1 MO', 'STUCCO', 'EQUIPMENT', 'MONTH', 111),
+    ('Boom Lift', 'STUC-BOOM', 'E', '09.24.00', 'MO', '1 MO', 'STUCCO', 'EQUIPMENT', 'MONTH', 112),
+    ('Consumables', 'STUC-CONSUM', 'E', '09.24.00', 'LS', '1 LS', 'STUCCO', 'EQUIPMENT', NULL, 113);
+
+  -- Seed common aliases
+  INSERT OR IGNORE INTO material_aliases (alias, canonical_name, plexxis_item_code, division, cost_code) VALUES
+    ('RS SM WRB', 'RS SM WRB (Rollershield)', 'EIFS-WRB-RS', 'EIFS', '07.20.02'),
+    ('Rollershield Small', 'RS SM WRB (Rollershield)', 'EIFS-WRB-RS', 'EIFS', '07.20.02'),
+    ('RS LG WRB', 'RS LG WRB (Rollershield)', 'EIFS-WRB-RS-LG', 'EIFS', '07.20.02'),
+    ('Rollershield Large', 'RS LG WRB (Rollershield)', 'EIFS-WRB-RS-LG', 'EIFS', '07.20.02'),
+    ('Felt Paper', 'Felt Paper WRB', 'EIFS-WRB-FELT', 'EIFS', '07.20.02'),
+    ('30# Felt', 'Felt Paper WRB', 'EIFS-WRB-FELT', 'EIFS', '07.20.02'),
+    ('MBB', 'MBB Base Coat', 'EIFS-BC-MBB', 'EIFS', '07.20.02'),
+    ('Masterwall Base', 'MBB Base Coat', 'EIFS-BC-MBB', 'EIFS', '07.20.02'),
+    ('Parex Base Coat', 'MBB Base Coat', 'EIFS-BC-MBB', 'EIFS', '07.20.02'),
+    ('Std Mesh', 'Standard Mesh 48x150', 'EIFS-MESH-48', 'EIFS', '07.20.02'),
+    ('Standard Mesh', 'Standard Mesh 48x150', 'EIFS-MESH-48', 'EIFS', '07.20.02'),
+    ('4x150 Mesh', 'Standard Mesh 48x150', 'EIFS-MESH-48', 'EIFS', '07.20.02'),
+    ('Detail Mesh', 'Detail Mesh 9.5x150', 'EIFS-MESH-DET', 'EIFS', '07.20.02'),
+    ('EPS Board', 'EPS 2 in', 'EIFS-EPS-2', 'EIFS', '07.20.02'),
+    ('EPS Insulation', 'EPS 2 in', 'EIFS-EPS-2', 'EIFS', '07.20.02'),
+    ('Mod Brick', 'Modular Brick', 'MAS-BRICK-MOD', 'MASONRY', '04.20.02'),
+    ('Modular', 'Modular Brick', 'MAS-BRICK-MOD', 'MASONRY', '04.20.02'),
+    ('Queen', 'Queen Brick', 'MAS-BRICK-QN', 'MASONRY', '04.20.02'),
+    ('Mortar', 'Type S Mortar', 'MAS-MORTAR-S', 'MASONRY', '04.20.02'),
+    ('Mortar Mix', 'Type S Mortar', 'MAS-MORTAR-S', 'MASONRY', '04.20.02'),
+    ('LP 4x8', 'LP SmartSide Panel 4x8', 'SID-LP-48', 'SIDING', '07.46.02'),
+    ('SmartSide 4x8', 'LP SmartSide Panel 4x8', 'SID-LP-48', 'SIDING', '07.46.02'),
+    ('Hardie', 'HardiePlank Lap Siding', 'SID-HARDIE', 'SIDING', '07.46.02'),
+    ('HardiePlank', 'HardiePlank Lap Siding', 'SID-HARDIE', 'SIDING', '07.46.02');
+
+  -- ═══════════════════════════════════════════
   -- BILLING SOV LINE DETAIL
   -- ═══════════════════════════════════════════
 
@@ -1452,6 +1686,29 @@ const stmts = {
   deleteWorksheetItems: db.prepare('DELETE FROM job_worksheet_items WHERE job_id = ?'),
   getWorksheetSummary: db.prepare(`SELECT cost_code, tab, expense_type, COUNT(*) as line_count, SUM(extended_cost) as total_cost, SUM(COALESCE(cost_with_tax, extended_cost)) as total_with_tax FROM job_worksheet_items WHERE job_id = ? GROUP BY cost_code, tab ORDER BY cost_code, tab`),
   getWorksheetOverview: db.prepare(`SELECT w.job_id, j.name as job_name, j.division, j.pm, j.status, j.job_number, b.event_id as bid_event_id, b.result as bid_result, COUNT(*) as line_count, SUM(w.extended_cost) as total_cost, MAX(w.created_at) as last_updated FROM job_worksheet_items w JOIN jobs j ON w.job_id=j.id LEFT JOIN bids b ON b.linked_job_id=j.id GROUP BY w.job_id ORDER BY MAX(w.created_at) DESC`),
+
+  // ═══ MATERIAL CATALOG ═══
+  getMaterialCatalog: db.prepare('SELECT * FROM material_catalog WHERE active = 1 ORDER BY division, sort_order, canonical_name'),
+  getMaterialCatalogByDivision: db.prepare('SELECT * FROM material_catalog WHERE division = ? AND active = 1 ORDER BY sort_order, canonical_name'),
+  getMaterialCatalogById: db.prepare('SELECT * FROM material_catalog WHERE id = ?'),
+  getMaterialCatalogByCode: db.prepare('SELECT * FROM material_catalog WHERE plexxis_item_code = ? AND active = 1'),
+  getMaterialCatalogByName: db.prepare('SELECT * FROM material_catalog WHERE canonical_name = ? AND division = ? AND active = 1'),
+  searchMaterialCatalog: db.prepare('SELECT * FROM material_catalog WHERE active = 1 AND (canonical_name LIKE ? OR plexxis_item_code LIKE ? OR category LIKE ? OR aliases LIKE ?) ORDER BY division, sort_order LIMIT 50'),
+  insertMaterialCatalog: db.prepare(`INSERT OR REPLACE INTO material_catalog (canonical_name, plexxis_item_code, expense_type, cost_code, uom, cost_uom, division, category, item_dimension, aliases, active, notes, default_unit_cost, sort_order, pushed_to_plexxis, updated_at)
+    VALUES (@canonical_name, @plexxis_item_code, @expense_type, @cost_code, @uom, @cost_uom, @division, @category, @item_dimension, @aliases, @active, @notes, @default_unit_cost, @sort_order, @pushed_to_plexxis, datetime('now'))`),
+  updateMaterialCatalog: db.prepare(`UPDATE material_catalog SET canonical_name=@canonical_name, plexxis_item_code=@plexxis_item_code, expense_type=@expense_type, cost_code=@cost_code, uom=@uom, cost_uom=@cost_uom, division=@division, category=@category, item_dimension=@item_dimension, aliases=@aliases, active=@active, notes=@notes, default_unit_cost=@default_unit_cost, sort_order=@sort_order, pushed_to_plexxis=@pushed_to_plexxis, updated_at=datetime('now') WHERE id=@id`),
+  deleteMaterialCatalog: db.prepare('UPDATE material_catalog SET active = 0, updated_at = datetime(\'now\') WHERE id = ?'),
+  getUnpushedMaterials: db.prepare('SELECT * FROM material_catalog WHERE active = 1 AND pushed_to_plexxis = 0 ORDER BY division, sort_order'),
+  markMaterialPushed: db.prepare('UPDATE material_catalog SET pushed_to_plexxis = 1, updated_at = datetime(\'now\') WHERE id = ?'),
+  clearMaterialCatalog: db.prepare('DELETE FROM material_catalog'),
+
+  // ═══ MATERIAL ALIASES ═══
+  getMaterialAliases: db.prepare('SELECT * FROM material_aliases ORDER BY division, alias'),
+  searchMaterialAlias: db.prepare('SELECT * FROM material_aliases WHERE alias LIKE ? ORDER BY division LIMIT 20'),
+  getAliasByExact: db.prepare('SELECT * FROM material_aliases WHERE LOWER(alias) = LOWER(?) AND (division = ? OR division IS NULL) LIMIT 1'),
+  getAliasesForCanonical: db.prepare('SELECT * FROM material_aliases WHERE canonical_name = ? ORDER BY alias'),
+  insertMaterialAlias: db.prepare('INSERT OR REPLACE INTO material_aliases (alias, canonical_name, plexxis_item_code, division, cost_code) VALUES (@alias, @canonical_name, @plexxis_item_code, @division, @cost_code)'),
+  clearMaterialAliases: db.prepare('DELETE FROM material_aliases'),
 
   // ═══ SCOPE PRODUCT CATALOG ═══
   getScopeProducts: db.prepare('SELECT * FROM scope_products WHERE division = ? AND active = 1 ORDER BY sort_order, description'),
