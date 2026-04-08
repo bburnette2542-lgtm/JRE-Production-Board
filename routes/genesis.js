@@ -939,21 +939,39 @@ Job context: ${jobName}`;
           let resolvedCustomerId = customerId;
           if (!resolvedCustomerId) {
             const gcName = intake?.gc_name || customerCode || job.name;
-            const custCode = (customerCode || gcName.substring(0, 8)).toUpperCase().replace(/[^A-Z0-9]/g, '');
+            const custCode = (customerCode || gcName.substring(0, 20)).toUpperCase().replace(/[^A-Z0-9]/g, '');
             console.log('[Genesis] Customer not found, auto-creating:', gcName, '(code:', custCode, ')');
             try {
-              await plexxis.customersUpsert({ data: [{ code: custCode, name: gcName }] });
-              resolvedCustomerId = await plexxis.resolveCustomerId(custCode);
-              if (resolvedCustomerId) console.log('[Genesis] Customer auto-created, customer_id:', resolvedCustomerId);
+              const custResp = await plexxis.customersUpsert({ data: [{ code: custCode, name: gcName }] });
+              console.log('[Genesis] customersUpsert response:', JSON.stringify(custResp));
+              // Try to extract customer_id directly from upsert response
+              resolvedCustomerId = custResp?.customer_id || custResp?.id
+                || custResp?.results?.[0]?.customer_id || custResp?.results?.[0]?.id
+                || custResp?.items?.[0]?.customer_id || custResp?.items?.[0]?.id
+                || null;
+              // If not in response, try resolving by code
+              if (!resolvedCustomerId) {
+                resolvedCustomerId = await plexxis.resolveCustomerId(custCode);
+              }
+              // Last resort: try resolving by the original customer code used in job creation
+              if (!resolvedCustomerId && customerCode && customerCode !== custCode) {
+                resolvedCustomerId = await plexxis.resolveCustomerId(customerCode);
+              }
+              if (resolvedCustomerId) console.log('[Genesis] Customer resolved, customer_id:', resolvedCustomerId);
             } catch (createErr) { console.warn('[Genesis] Auto-create customer failed:', createErr.message); }
-            if (!resolvedCustomerId) throw new Error(`Cannot create contract: no customer match for GC "${gcName}"`);
+            if (!resolvedCustomerId) {
+              // Non-fatal: skip contract creation, budget will still be created
+              console.warn('[Genesis] Could not resolve customer_id for "' + gcName + '" — skipping contract creation');
+              contractId = null;
+            }
           }
 
-          const contractResp = await plexxis.contractUpsert({ data: [{
-            job_id: plexxisJobId, customer_id: resolvedCustomerId,
-            contract_name: `${jobNumber} - ${job.name}`,
-            contract_type: 'FIXED_PRICE', contract_amount: contractValue, status: 'ACTIVE',
-          }] });
+          if (resolvedCustomerId) {
+            const contractResp = await plexxis.contractUpsert({ data: [{
+              job_id: plexxisJobId, customer_id: resolvedCustomerId,
+              contract_name: `${jobNumber} - ${job.name}`,
+              contract_type: 'FIXED_PRICE', contract_amount: contractValue, status: 'ACTIVE',
+            }] });
           if (!plexxis.isUpsertSuccess(contractResp)) {
             throw new Error('contract_upsert failed: ' + plexxis.extractUpsertError(contractResp));
           }
@@ -976,8 +994,10 @@ Job context: ${jobName}`;
 
           // Activate contract — non-fatal (contract exists and is attached)
           try { await plexxis.contractChangeStatus({ contract_id: contractId, status: 'ACTIVE' }); console.log('[Genesis] Contract activated'); } catch (e) { console.warn('[Genesis] Activate failed (non-fatal):', e.message); }
+          } // end if (resolvedCustomerId)
         } catch (contractErr) {
-          throw new Error('Contract creation failed: ' + contractErr.message);
+          // Contract creation is non-fatal — budget push can proceed without contract
+          console.warn('[Genesis] Contract creation failed (non-fatal):', contractErr.message);
         }
       } else {
         console.log('[Genesis] Reusing existing contract_id:', contractId);
