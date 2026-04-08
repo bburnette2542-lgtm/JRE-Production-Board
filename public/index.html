@@ -12096,7 +12096,22 @@ function FieldTicketForm({job,apiFetch,user,initial,onDone,onBack}){
 
 function App(){return<AuthProvider><AuthSwitch/></AuthProvider>}
 function AuthSwitch(){const{user}=useAuth();if(!user)return<LoginPage/>;if(user.role==='field')return<FieldPortal/>;return<Dashboard/>}
-ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+class ErrorBoundary extends React.Component{
+  constructor(props){super(props);this.state={hasError:false,error:null};}
+  static getDerivedStateFromError(error){return{hasError:true,error};}
+  componentDidCatch(error,info){console.error('React ErrorBoundary caught:',error,info);}
+  render(){
+    if(this.state.hasError){
+      return React.createElement('div',{style:{padding:40,color:'#ff3366',background:'#0F172A',minHeight:'100vh',fontFamily:'monospace'}},
+        React.createElement('h1',{style:{color:'#ff3366',marginBottom:16}},'Portal Error'),
+        React.createElement('pre',{style:{whiteSpace:'pre-wrap',fontSize:14,color:'#fca5a5'}},String(this.state.error)),
+        React.createElement('button',{onClick:function(){window.location.reload()},style:{marginTop:20,padding:'10px 20px',background:'#00d4ff',color:'#0F172A',border:'none',borderRadius:6,fontSize:14,fontWeight:700,cursor:'pointer'}},'Reload')
+      );
+    }
+    return this.props.children;
+  }
+}
+ReactDOM.createRoot(document.getElementById('root')).render(<ErrorBoundary><App/></ErrorBoundary>);
 </script>
 </body>
 </html>
