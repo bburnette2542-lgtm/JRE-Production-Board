@@ -15,6 +15,8 @@ const DIVISION_COST_CODE_MAP = {
   'EIFS/Stucco':          { base: '07.20', material: '07.20.02', equipment: '07.20.00', sub: '07.20.04', freight: '07.20.02', secondary: '09.24' },
   'Stucco':               { base: '09.24', material: '09.24.02', equipment: '09.24.00', sub: '09.24.04' },
   'Siding & Trim':        { base: '07.46', material: '07.46.02', equipment: '07.46.00', sub: '07.46.04' },
+  'Knightwall':           { base: '07.46', material: '07.46.02', equipment: '07.46.00', sub: '07.46.04' },
+  'Panels':               { base: '07.46', material: '07.46.02', equipment: '07.46.00', sub: '07.46.04' },
   'Stone':                { base: '04.72', material: '04.72.02', equipment: '04.72.00', sub: '04.72.04' },
   'Air & Water Barrier':  { base: '07.27', material: '07.27.02', equipment: '07.27.00', sub: '07.27.04' },
   'Joint Sealants':       { base: '07.92', material: '07.92.02', equipment: '07.92.00', sub: '07.92.04' },
@@ -548,6 +550,98 @@ const TEMPLATES = {
         name: 'Subcontract',
         items: [
           { description: 'Sub Labor', unit: 'HR', defaultQty: 0, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
+        ],
+      },
+    ],
+  },
+
+  'Knightwall': {
+    name: 'Knightwall',
+    description: 'Knightwall CI panel systems — HCI/CI girts, rails, coatings',
+    categories: [
+      {
+        name: 'CI System',
+        items: [
+          { description: 'HCI-150 Horizontal Girt', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'CI-150 Vertical Girt', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: '.75" HCI Horizontal Girt', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'CI-75 Vertical Girt', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Vertical Panel Rail', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Vertical Reveal Rail', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Ankit HCR Coating', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Accessories',
+        items: [
+          { description: 'Outside Corner FC1', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Outside Corner FC2', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Shop Drawings', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Crate', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Freight',
+        items: [
+          { description: 'Freight / Delivery', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Equipment',
+        items: [
+          { description: 'Scaffolding Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+          { description: 'Aerial Man Lift', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+        ],
+      },
+      {
+        name: 'Subcontract',
+        items: [
+          { description: 'Knightwall Install (Sub)', unit: 'SF', defaultQty: 0, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
+        ],
+      },
+    ],
+  },
+
+  'Panels': {
+    name: 'Panels',
+    description: 'Architectural wall panels — Decoro, Tectiva, FC, AWP, CeraClad, FRP',
+    categories: [
+      {
+        name: 'Panel Systems',
+        items: [
+          { description: 'Decoro Job Package', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Tectiva Panel #1', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Tectiva Panel #2', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'Tectiva Panel #3', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'FC1 Arch Wall Panel', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'FC2 Arch Wall Panel', unit: 'EA', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'CeraClad Job Package', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+          { description: 'FRP Cornice', unit: 'LF', defaultQty: 0, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Accessories',
+        items: [
+          { description: 'Shop Drawings', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Freight',
+        items: [
+          { description: 'Freight / Delivery', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'MAT', expenseType: 'Material' },
+        ],
+      },
+      {
+        name: 'Equipment',
+        items: [
+          { description: 'Scaffolding Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+          { description: 'Aerial Man Lift', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+        ],
+      },
+      {
+        name: 'Subcontract',
+        items: [
+          { description: 'Panel Install (Sub)', unit: 'SF', defaultQty: 0, defaultRate: 0, tab: 'SUB', expenseType: 'Sub-Contract' },
         ],
       },
     ],

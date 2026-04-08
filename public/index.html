@@ -1330,7 +1330,7 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
   const[scopeDivisions,setScopeDivisions]=useState([]);
   const[scopeSaving,setScopeSaving]=useState(false);
   // Map division display names to catalog division codes
-  const CATALOG_DIV_MAP={'EIFS/Stucco':'EIFS','Unit Masonry':'MASONRY','Stone':'STONE','Siding & Trim':'SIDING','Joint Sealants':'SEALANT','Air & Water Barrier':'WRB','Stucco':'STUCCO','Waterproofing':'WATERPROOFING','Residential Repairs':'REPAIRS','Commercial Repairs':'REPAIRS'};
+  const CATALOG_DIV_MAP={'EIFS/Stucco':'EIFS','Unit Masonry':'MASONRY','Stone':'STONE','Siding & Trim':'SIDING','Joint Sealants':'SEALANT','Air & Water Barrier':'WRB','Stucco':'STUCCO','Waterproofing':'WATERPROOFING','Residential Repairs':'REPAIRS','Commercial Repairs':'REPAIRS','Knightwall':'KNIGHTWALL','Panels':'PANELS'};
   async function loadScopeProducts(div){
     try{
       const d=await apiFetch('/api/pricing/divisions');
