@@ -2003,39 +2003,74 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                             catLabel&&React.createElement('tr',{style:{backgroundColor:'#1e1b4b'}},
                               React.createElement('td',{colSpan:7,style:{padding:'5px 8px',fontSize:12,fontWeight:700,color:'#a5b4fc'}},line.category||'Custom')
                             ),
-                            React.createElement('tr',{style:{borderTop:'1px solid #2a3040',backgroundColor:isEdit?'#2a2006':i%2===0?'#1a1f2e':'#1e1e22'}},
+                            React.createElement('tr',{onClick:()=>setEditingLine(isEdit?null:i),style:{borderTop:'1px solid #2a3040',backgroundColor:isEdit?'#2a2006':i%2===0?'#1a1f2e':'#1e1e22',cursor:'pointer'}},
                               React.createElement('td',{style:{padding:'4px 8px'}},
-                                isEdit?React.createElement('input',{value:line.description,onChange:e=>updateBuilderLine(i,'description',e.target.value),style:{width:'100%',fontSize:12,padding:'3px 6px',border:'1px solid #3d4555',borderRadius:3,background:'#0F172A',color:'#e5e7eb'}}):
-                                React.createElement('span',{onClick:()=>setEditingLine(i),style:{cursor:'pointer',color:'#d1d5db'}},line.description||React.createElement('em',{style:{color:'#71717a'}},'click to edit'))
+                                React.createElement('span',{style:{color:'#d1d5db'}},line.description||React.createElement('em',{style:{color:'#71717a'}},'(empty)'))
                               ),
-                              React.createElement('td',{style:{padding:'4px 8px',textAlign:'right'}},
-                                React.createElement('input',{type:'number',value:line.qty||'',onChange:e=>updateBuilderLine(i,'qty',Number(e.target.value)||0),style:{width:55,fontSize:12,padding:'3px 6px',border:'1px solid #3d4555',borderRadius:3,textAlign:'right',background:'#0F172A',color:'#e5e7eb'},placeholder:'0'})
-                              ),
-                              React.createElement('td',{style:{padding:'4px 8px',textAlign:'center'}},
-                                isEdit?React.createElement('select',{value:line.unit,onChange:e=>updateBuilderLine(i,'unit',e.target.value),style:{fontSize:12,padding:'2px 4px',border:'1px solid #3d4555',borderRadius:3,background:'#0F172A',color:'#e5e7eb'}},
-                                  ['EA','SQFT','LF','LS','MO','BAG','GAL','TON','CY','PAIL','RL','QT'].map(u=>React.createElement('option',{key:u,value:u},u))
-                                ):React.createElement('span',{style:{color:'#94a3b8',fontSize:11}},line.unit)
-                              ),
-                              React.createElement('td',{style:{padding:'4px 8px',textAlign:'right'}},
-                                React.createElement('input',{type:'number',value:line.unitCost||'',onChange:e=>updateBuilderLine(i,'unitCost',Number(e.target.value)||0),style:{width:70,fontSize:12,padding:'3px 6px',border:'1px solid #3d4555',borderRadius:3,textAlign:'right',background:'#0F172A',color:'#e5e7eb'},placeholder:'0.00',step:'0.01'})
-                              ),
+                              React.createElement('td',{style:{padding:'4px 8px',textAlign:'right',color:'#94a3b8'}},line.qty||'—'),
+                              React.createElement('td',{style:{padding:'4px 8px',textAlign:'center',color:'#94a3b8',fontSize:11}},line.unit||'—'),
+                              React.createElement('td',{style:{padding:'4px 8px',textAlign:'right',color:'#94a3b8'}},line.unitCost?'$'+Number(line.unitCost).toFixed(2):'—'),
                               React.createElement('td',{style:{padding:'4px 8px',textAlign:'right',fontWeight:600,color:ext>0?'#e5e7eb':'#3d4555'}},
                                 '$'+ext.toLocaleString('en-US',{maximumFractionDigits:0})
                               ),
                               React.createElement('td',{style:{padding:'4px 8px',textAlign:'center'}},
-                                isEdit?React.createElement('select',{value:line.expenseType,onChange:e=>{
-                                  const v=e.target.value;
-                                  const tabMap={'Material':'MAT','Equipment':'Other Costs','Sub-Contract':'SUB','Labor':'LAB'};
-                                  updateBuilderLine(i,'expenseType',v);
-                                  updateBuilderLine(i,'tab',tabMap[v]||'MAT');
-                                },style:{fontSize:12,padding:'2px 4px',border:'1px solid #3d4555',borderRadius:3,background:'#0F172A',color:'#e5e7eb'}},
-                                  ['Material','Equipment','Sub-Contract'].map(t=>React.createElement('option',{key:t,value:t},t))
-                                ):React.createElement('span',{style:{fontSize:12,padding:'2px 6px',borderRadius:3,backgroundColor:line.expenseType==='Material'?'#0a1628':line.expenseType==='Equipment'?'#2a2006':'#0a2615',color:line.expenseType==='Material'?'#00d4ff':line.expenseType==='Equipment'?'#ffaa00':'#00ff88'}},
-                                  line.expenseType==='Material'?'MAT':line.expenseType==='Equipment'?'EQP':'SUB'
+                                React.createElement('span',{style:{fontSize:12,padding:'2px 6px',borderRadius:3,backgroundColor:line.expenseType==='Material'?'#0a1628':line.expenseType==='Equipment'?'#2a2006':line.expenseType==='Labor'?'#2a2006':'#0a2615',color:line.expenseType==='Material'?'#00d4ff':line.expenseType==='Equipment'?'#ffaa00':line.expenseType==='Labor'?'#fbbf24':'#00ff88'}},
+                                  line.expenseType==='Material'?'MAT':line.expenseType==='Equipment'?'EQP':line.expenseType==='Labor'?'LAB':'SUB'
                                 )
                               ),
-                              React.createElement('td',{style:{padding:'4px 4px',textAlign:'center'}},
-                                React.createElement('button',{onClick:()=>removeBuilderLine(i),style:{background:'none',border:'none',cursor:'pointer',color:'#ff3366',fontSize:13,padding:0},title:'Remove'},'×')
+                              React.createElement('td',{style:{padding:'4px 4px',textAlign:'center'},onClick:e=>e.stopPropagation()},
+                                React.createElement('button',{onClick:()=>removeBuilderLine(i),style:{background:'none',border:'none',cursor:'pointer',color:'#ff3366',fontSize:13,padding:0},title:'Remove'},'x')
+                              )
+                            ),
+                            isEdit&&React.createElement('tr',null,
+                              React.createElement('td',{colSpan:7,style:{padding:'0'}},
+                                React.createElement('div',{style:{padding:'12px 16px',background:'#111827',borderBottom:'2px solid #00d4ff44'}},
+                                  React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr 1fr 1fr',gap:8,marginBottom:10}},
+                                    React.createElement('div',null,
+                                      React.createElement('label',{style:{fontSize:11,color:'#94a3b8',display:'block',marginBottom:2}},'Description'),
+                                      React.createElement('input',{value:line.description||'',onChange:e=>updateBuilderLine(i,'description',e.target.value),style:{width:'100%',fontSize:12,padding:'5px 8px',border:'1px solid #3d4555',borderRadius:4,background:'#0F172A',color:'#e5e7eb'}})
+                                    ),
+                                    React.createElement('div',null,
+                                      React.createElement('label',{style:{fontSize:11,color:'#94a3b8',display:'block',marginBottom:2}},'Quantity'),
+                                      React.createElement('input',{type:'number',value:line.qty||'',onChange:e=>updateBuilderLine(i,'qty',Number(e.target.value)||0),style:{width:'100%',fontSize:12,padding:'5px 8px',border:'1px solid #3d4555',borderRadius:4,background:'#0F172A',color:'#e5e7eb'},placeholder:'0'})
+                                    ),
+                                    React.createElement('div',null,
+                                      React.createElement('label',{style:{fontSize:11,color:'#94a3b8',display:'block',marginBottom:2}},'Unit'),
+                                      React.createElement('select',{value:line.unit||'EA',onChange:e=>updateBuilderLine(i,'unit',e.target.value),style:{width:'100%',fontSize:12,padding:'5px 8px',border:'1px solid #3d4555',borderRadius:4,background:'#0F172A',color:'#e5e7eb'}},
+                                        ['EA','SF','LF','LS','MO','BAG','GAL','TON','CY','PAIL','ROLL','QT','BOX','SHT','HR','M','BKTS','TB','CS','BX','RL','MONTH','WEEK','DAY'].map(u=>React.createElement('option',{key:u,value:u},u))
+                                      )
+                                    ),
+                                    React.createElement('div',null,
+                                      React.createElement('label',{style:{fontSize:11,color:'#94a3b8',display:'block',marginBottom:2}},'Unit Cost'),
+                                      React.createElement('input',{type:'number',step:'0.01',value:line.unitCost||'',onChange:e=>updateBuilderLine(i,'unitCost',Number(e.target.value)||0),style:{width:'100%',fontSize:12,padding:'5px 8px',border:'1px solid #3d4555',borderRadius:4,background:'#0F172A',color:'#e5e7eb'},placeholder:'0.00'})
+                                    )
+                                  ),
+                                  React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr 1fr 1fr',gap:8}},
+                                    React.createElement('div',null,
+                                      React.createElement('label',{style:{fontSize:11,color:'#94a3b8',display:'block',marginBottom:2}},'Expense Type'),
+                                      React.createElement('select',{value:line.expenseType||'Material',onChange:e=>{
+                                        var v=e.target.value;
+                                        var tabMap={'Material':'MAT','Equipment':'Other Costs','Sub-Contract':'SUB','Labor':'LAB'};
+                                        updateBuilderLine(i,'expenseType',v);
+                                        updateBuilderLine(i,'tab',tabMap[v]||'MAT');
+                                      },style:{width:'100%',fontSize:12,padding:'5px 8px',border:'1px solid #3d4555',borderRadius:4,background:'#0F172A',color:'#e5e7eb'}},
+                                        ['Material','Equipment','Sub-Contract','Labor'].map(t=>React.createElement('option',{key:t,value:t},t))
+                                      )
+                                    ),
+                                    React.createElement('div',null,
+                                      React.createElement('label',{style:{fontSize:11,color:'#94a3b8',display:'block',marginBottom:2}},'Cost Code'),
+                                      React.createElement('input',{value:line.costCode||'',onChange:e=>updateBuilderLine(i,'costCode',e.target.value),style:{width:'100%',fontSize:12,padding:'5px 8px',border:'1px solid #3d4555',borderRadius:4,background:'#0F172A',color:'#e5e7eb',fontFamily:'monospace'},placeholder:'auto'})
+                                    ),
+                                    React.createElement('div',null,
+                                      React.createElement('label',{style:{fontSize:11,color:'#94a3b8',display:'block',marginBottom:2}},'Plexxis Item Code'),
+                                      React.createElement('input',{value:line.plexxisItemCode||'',onChange:e=>updateBuilderLine(i,'plexxisItemCode',e.target.value),style:{width:'100%',fontSize:12,padding:'5px 8px',border:'1px solid #3d4555',borderRadius:4,background:'#0F172A',color:'#67e8f9',fontFamily:'monospace'},placeholder:'—'})
+                                    ),
+                                    React.createElement('div',null,
+                                      React.createElement('label',{style:{fontSize:11,color:'#94a3b8',display:'block',marginBottom:2}},'Extended'),
+                                      React.createElement('div',{style:{fontSize:16,fontWeight:700,color:'#00ff88',padding:'5px 0',fontFamily:'monospace'}},'$'+ext.toLocaleString())
+                                    )
+                                  )
+                                )
                               )
                             )
                           );
@@ -2202,7 +2237,7 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                         <button onClick={()=>document.getElementById('pricing-upload-'+jobId).click()} style={{padding:'3px 10px',borderRadius:4,border:'1px solid #d1d5db',background:'#1a1f2e',fontSize:12,fontWeight:600,cursor:'pointer',color:'#6b7280'}}>
                           Replace Excel
                         </button>
-                        <button onClick={async()=>{try{const resp=await fetch('/api/genesis/'+jobId+'/worksheet/export',{credentials:'include'});if(!resp.ok)throw new Error('Export failed');const blob=await resp.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=(resp.headers.get('content-disposition')||'').split('filename=')[1]?.replace(/"/g,'')||'worksheet.xlsx';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);}catch(e){alert('Export failed: '+e.message);}}} style={{padding:'3px 10px',borderRadius:4,border:'1px solid #67e8f9',background:'#0a1628',fontSize:12,fontWeight:600,cursor:'pointer',color:'#00d4ff'}}>
+                        <button onClick={async()=>{try{const resp=await fetch('/api/genesis/'+jobId+'/worksheet/export',{headers:{Authorization:'Bearer '+(localStorage.getItem('jre_token')||'')}});if(!resp.ok)throw new Error('Export failed');const blob=await resp.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=(resp.headers.get('content-disposition')||'').split('filename=')[1]?.replace(/"/g,'')||'worksheet.xlsx';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);}catch(e){alert('Export failed: '+e.message);}}} style={{padding:'3px 10px',borderRadius:4,border:'1px solid #67e8f9',background:'#0a1628',fontSize:12,fontWeight:600,cursor:'pointer',color:'#00d4ff'}}>
                           Export .xlsx
                         </button>
                         <button onClick={()=>{setBuilderMode('scope-form');loadScopeProducts();}} style={{padding:'3px 10px',borderRadius:4,border:'1px solid #67e8f9',background:'#0a1628',fontSize:12,fontWeight:600,cursor:'pointer',color:'#22d3ee'}}>
