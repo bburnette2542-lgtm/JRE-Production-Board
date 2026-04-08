@@ -14,7 +14,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
 
   // ── Formula-based grade (server-side fallback when AI unavailable) ──
   function formulaGrade(job) {
-    if (!job || job.status === 'archived') return { score: 0, grade: '—', factors: [], summary: '' };
+    if (!job || job.status === 'archived' || job.status === 'completing') return { score: 0, grade: '—', factors: [], summary: '' };
     const now = new Date();
     const parseD = s => s ? new Date(s) : null;
     const diffD = (a, b) => a && b ? Math.round((b - a) / 86400000) : 0;

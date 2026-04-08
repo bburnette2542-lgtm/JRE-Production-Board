@@ -160,7 +160,7 @@ function getMatStageIndex(ms,path){
   const idx=flow.indexOf(ms||'not_started');return{idx:Math.max(idx,0),total:flow.length-1};
 }
 function gradeJob(job,forceRecalc){
-  if(!job||job.status==='archived')return{score:0,grade:'—',factors:[],summary:''};
+  if(!job||job.status==='archived'||job.status==='completing')return{score:0,grade:'—',factors:[],summary:''};
   // Use cached AI grade if available (unless forcing recalc)
   if(!forceRecalc&&job.grade_score!==null&&job.grade_score!==undefined&&job.grade_letter){
     const g=job.grade_letter;const cfg=GRADE_CFG[g]||GRADE_CFG['C'];
@@ -8310,7 +8310,7 @@ function ActionDashboard({jobs,onSelectJob,refData,apiFetch,user,refreshJobs,unr
   ];
 
   // Grade distribution
-  const allGradeable=jobs.filter(j=>j.status!=='archived'&&j.status!=='demobilized');
+  const allGradeable=jobs.filter(j=>j.status!=='archived'&&j.status!=='demobilized'&&j.status!=='completing');
   const gradeDistro={};
   allGradeable.forEach(j=>{const{grade}=gradeJob(j);gradeDistro[grade]=(gradeDistro[grade]||0)+1});
   const gradeOrder=['A+','A','B+','B','C+','C','D','F'];
