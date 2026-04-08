@@ -1565,7 +1565,8 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
   async function runPricingEngine(){
     setEstimating(true);
     try{
-      const div=job.division||'siding';
+      const jobData=intakeData&&intakeData.job?intakeData.job:null;
+      const div=jobData?jobData.division||'siding':'siding';
       const r=await apiFetch('/api/pricing/calculate',{method:'POST',body:JSON.stringify({division:div,job_id:jobId,takeoff})});
       if(r.lines&&r.lines.length>0){
         const saveR=await apiFetch('/api/genesis/'+jobId+'/builder-save',{method:'POST',body:JSON.stringify({lines:r.lines.map(l=>({description:l.description,qty:l.quantity,unit:l.uom||'EA',unitCost:l.unit_cost,tab:l.tab||'MAT',expenseType:l.expense_type||'Material',category:l.tab||'General',costCode:l.cost_code||'',plexxisItemCode:l.plexxis_item_code||''})),mode:'replace'})});
@@ -1953,7 +1954,7 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
               {builderMode==='estimate'&&(
                 <div>
                   <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}>
-                    <div style={{fontSize:12,fontWeight:700,color:'#ffaa00'}}>Build Estimate — {job.division||'Unknown Division'}</div>
+                    <div style={{fontSize:12,fontWeight:700,color:'#ffaa00'}}>Build Estimate</div>
                     <button onClick={()=>{setBuilderMode(null);setTakeoff({SF:0,LF:0,height:0,brick_type:'',openings:0,corners:0,substrate:'',finish:''});}} style={{padding:'2px 8px',borderRadius:4,border:'1px solid #d1d5db',background:'#1a1f2e',fontSize:12,cursor:'pointer',color:'#6b7280'}}>Cancel</button>
                   </div>
                   <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:6,marginBottom:10}}>
