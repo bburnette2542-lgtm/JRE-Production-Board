@@ -1551,7 +1551,8 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
     try{
       const payload=builderLines.filter(l=>l.description&&((l.qty||0)*(l.unitCost||0))>0);
       if(payload.length===0){alert('No lines with qty × rate > $0');setBuilderSaving(false);return;}
-      const r=await apiFetch('/api/genesis/'+jobId+'/builder-save',{method:'POST',body:JSON.stringify({lines:payload,mode:'replace'})});
+      const templateDiv=selectedTemplate?selectedTemplate.template.name:null;
+      const r=await apiFetch('/api/genesis/'+jobId+'/builder-save',{method:'POST',body:JSON.stringify({lines:payload,mode:'replace',division:templateDiv})});
       setWorksheetItems(r.items||[]);
       setWorksheetSummary(r.summary||[]);
       setBuilderMode(null);
@@ -1805,8 +1806,7 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                         {scopeDivisions.map(d=>(
                           <button key={d.name} onClick={async()=>{
                             setScopeDivision(d.name);
-                            const p=await apiFetch('/api/scope-products?division='+encodeURIComponent(d.name));
-                            setScopeProducts(p.products||[]);
+                            await loadScopeProducts(d.name);
                             setScopeLines([{description:'',qty:0,unit:'EA',unitCost:0}]);
                             setScopeSubLines([{description:d.name+' Field Labor (Sub)',qty:0,unit:'SF',unitCost:0}]);
                             setScopeEquipLines([{description:'Scaffolding',qty:1,unit:'LS',unitCost:0}]);
