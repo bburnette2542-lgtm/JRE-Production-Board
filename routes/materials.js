@@ -260,11 +260,11 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
   // ═══════════════════════════════════════════════════════════
 
   // POST /api/materials/push-to-plexxis — push all active unpushed items
+  // Body: { item_ids?: number[], dry_run?: boolean }
+  // dry_run=true returns what WOULD be pushed without actually calling Plexxis
   router.post('/api/materials/push-to-plexxis', requireAuth, async (req, res) => {
-    const plexxis = getPlexxis();
-    if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+    const { item_ids, dry_run } = req.body;
 
-    const { item_ids } = req.body; // optional: specific IDs to push (otherwise all unpushed)
     try {
       let items;
       if (item_ids && Array.isArray(item_ids) && item_ids.length > 0) {
@@ -274,6 +274,31 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
       }
 
       if (items.length === 0) return res.json({ ok: true, pushed: 0, failed: 0, message: 'No items to push' });
+
+      // Dry run: show what would be pushed without calling Plexxis
+      if (dry_run) {
+        const preview = items.map(item => ({
+          id: item.id,
+          canonical_name: item.canonical_name,
+          plexxis_item_code: item.plexxis_item_code,
+          expense_type: item.expense_type,
+          cost_code: item.cost_code,
+          uom: item.uom,
+          item_dimension: item.item_dimension,
+          division: item.division,
+          has_code: !!item.plexxis_item_code,
+        }));
+        const withCode = preview.filter(p => p.has_code);
+        const withoutCode = preview.filter(p => !p.has_code);
+        return res.json({
+          ok: true, dry_run: true, total: items.length,
+          ready_to_push: withCode.length, missing_code: withoutCode.length,
+          items: preview,
+        });
+      }
+
+      const plexxis = getPlexxis();
+      if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
 
       let pushed = 0, failed = 0;
       const errors = [];
