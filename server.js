@@ -99,6 +99,7 @@ app.use(require('./routes/billing')(deps));
 app.use(require('./routes/plexxis-jobs')({ ...deps, initGenesisSteps: _initGenesisSteps }));
 app.use(require('./routes/bids')({ ...deps, initGenesisSteps: _initGenesisSteps }));
 app.use(require('./routes/genesis')({ ...deps, initGenesisSteps: _initGenesisSteps }));
+app.use(require('./routes/materials')(deps));
 app.use(require('./routes/tm-tickets')(deps));
 app.use(require('./routes/submittals')(deps));
 app.use(require('./routes/temp-po')(deps));

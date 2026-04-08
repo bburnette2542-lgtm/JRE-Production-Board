@@ -1329,11 +1329,25 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
   const[scopeMisc,setScopeMisc]=useState({qty:1,unit:'LS',unitCost:0});
   const[scopeDivisions,setScopeDivisions]=useState([]);
   const[scopeSaving,setScopeSaving]=useState(false);
+  // Map division display names to catalog division codes
+  const CATALOG_DIV_MAP={'EIFS/Stucco':'EIFS','Unit Masonry':'MASONRY','Stone':'STONE','Siding & Trim':'SIDING','Joint Sealants':'SEALANT','Air & Water Barrier':'WRB','Stucco':'STUCCO','Waterproofing':'WATERPROOFING','Residential Repairs':'REPAIRS','Commercial Repairs':'REPAIRS'};
   async function loadScopeProducts(div){
     try{
       const d=await apiFetch('/api/pricing/divisions');
       setScopeDivisions(d.divisions||[]);
       if(div){
+        // Try material_catalog first, fall back to scope_products
+        const catDiv=CATALOG_DIV_MAP[div]||div;
+        try{
+          const mc=await apiFetch('/api/materials/catalog?division='+encodeURIComponent(catDiv));
+          if(mc.items&&mc.items.length>0){
+            // Convert catalog items to scope product format, filter to materials only
+            const matItems=mc.items.filter(function(i){return i.expense_type==='M'});
+            setScopeProducts(matItems.map(function(i){return{id:i.id,description:i.canonical_name,default_unit:i.uom,default_unit_cost:i.default_unit_cost,plexxis_item_code:i.plexxis_item_code,category:i.category,cost_uom:i.cost_uom,item_dimension:i.item_dimension}}));
+            return;
+          }
+        }catch(e){}
+        // Fallback to scope_products
         const p=await apiFetch('/api/scope-products?division='+encodeURIComponent(div));
         setScopeProducts(p.products||[]);
       }
@@ -1344,7 +1358,7 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
     setScopeSaving(true);
     try{
       const allLines=[];
-      scopeLines.forEach(l=>{if(l.description)allLines.push({...l,expenseType:'Material'});});
+      scopeLines.forEach(function(l){if(l.description)allLines.push({description:l.description,qty:l.qty,unit:l.unit,unitCost:l.unitCost,expenseType:'Material',plexxisItemCode:l.plexxisItemCode||null,category:l.category||null});});
       allLines.push({description:'Freight',qty:scopeFreight.qty||1,unit:scopeFreight.unit||'LS',unitCost:scopeFreight.unitCost||0,expenseType:'Material',category:'Freight'});
       allLines.push({description:'Misc Expense',qty:scopeMisc.qty||1,unit:scopeMisc.unit||'LS',unitCost:scopeMisc.unitCost||0,expenseType:'Material',category:'Misc Expense'});
       scopeSubLines.forEach(l=>{if(l.description)allLines.push({...l,expenseType:'Sub-Contract'});});
@@ -1827,11 +1841,11 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                             <select value={line.description} onChange={e=>{
                               const prod=scopeProducts.find(p=>p.description===e.target.value);
                               const nl=[...scopeLines];
-                              nl[i]={...nl[i],description:e.target.value,unit:prod?prod.default_unit:nl[i].unit,unitCost:prod&&prod.default_unit_cost?prod.default_unit_cost:nl[i].unitCost,plexxisItemCode:prod?prod.plexxis_item_code:null};
+                              nl[i]={...nl[i],description:e.target.value,unit:prod?prod.default_unit:nl[i].unit,unitCost:prod&&prod.default_unit_cost?prod.default_unit_cost:nl[i].unitCost,plexxisItemCode:prod?prod.plexxis_item_code:null,category:prod?prod.category:null};
                               setScopeLines(nl);
                             }} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb'}}>
                               <option value="">Select product...</option>
-                              {scopeProducts.map(p=>(<option key={p.id} value={p.description}>{p.description}</option>))}
+                              {(function(){var cats=[...new Set(scopeProducts.map(function(p){return p.category||'Other'}))];return cats.map(function(cat){return React.createElement('optgroup',{key:cat,label:cat},scopeProducts.filter(function(p){return(p.category||'Other')===cat}).map(function(p){return React.createElement('option',{key:p.id,value:p.description},p.description)}))})})()}
                               {line.description&&!scopeProducts.find(p=>p.description===line.description)&&<option value={line.description}>{line.description}</option>}
                             </select>
                             <input type="number" placeholder="Qty" value={line.qty||''} onChange={e=>{const nl=[...scopeLines];nl[i]={...nl[i],qty:Number(e.target.value)||0};setScopeLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}/>
@@ -10212,6 +10226,228 @@ function CEODashboard({apiFetch,user}){
   );
 }
 
+// ═══════════════════════════════════════════
+// MATERIAL CATALOG ADMIN VIEW
+// ═══════════════════════════════════════════
+function MaterialCatalogView({apiFetch,user}){
+  const[items,setItems]=useState([]);
+  const[stats,setStats]=useState(null);
+  const[search,setSearch]=useState('');
+  const[divFilter,setDivFilter]=useState('All');
+  const[divisions,setDivisions]=useState([]);
+  const[loading,setLoading]=useState(true);
+  const[editItem,setEditItem]=useState(null);
+  const[addMode,setAddMode]=useState(false);
+  const[pushing,setPushing]=useState(false);
+  const[pushResult,setPushResult]=useState(null);
+  const[seedFile,setSeedFile]=useState(null);
+  const[seeding,setSeeding]=useState(false);
+  const[newItem,setNewItem]=useState({canonical_name:'',plexxis_item_code:'',expense_type:'M',cost_code:'',uom:'EA',cost_uom:'',division:'',category:'',item_dimension:'',notes:''});
+
+  useEffect(function(){loadCatalog();},[]);
+
+  async function loadCatalog(){
+    setLoading(true);
+    try{
+      const q=search?'&q='+encodeURIComponent(search):'';
+      const d=divFilter!=='All'?'division='+encodeURIComponent(divFilter):'';
+      const r=await apiFetch('/api/materials/catalog?'+d+q);
+      setItems(r.items||[]);
+      setDivisions(r.divisions||[]);
+      const s=await apiFetch('/api/materials/stats');
+      setStats(s);
+    }catch(e){console.error('Load catalog failed:',e);}
+    setLoading(false);
+  }
+
+  async function saveEdit(){
+    if(!editItem)return;
+    try{
+      await apiFetch('/api/materials/catalog/'+editItem.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(editItem)});
+      setEditItem(null);
+      loadCatalog();
+    }catch(e){alert('Save failed: '+e.message);}
+  }
+
+  async function addItem(){
+    if(!newItem.canonical_name||!newItem.division||!newItem.cost_code)return alert('Name, division, cost code required');
+    try{
+      await apiFetch('/api/materials/catalog',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(newItem)});
+      setAddMode(false);
+      setNewItem({canonical_name:'',plexxis_item_code:'',expense_type:'M',cost_code:'',uom:'EA',cost_uom:'',division:'',category:'',item_dimension:'',notes:''});
+      loadCatalog();
+    }catch(e){alert('Add failed: '+e.message);}
+  }
+
+  async function deleteItem(id){
+    if(!confirm('Deactivate this item?'))return;
+    try{
+      await apiFetch('/api/materials/catalog/'+id,{method:'DELETE'});
+      loadCatalog();
+    }catch(e){alert('Delete failed: '+e.message);}
+  }
+
+  async function pushToPlexxis(itemIds){
+    setPushing(true);setPushResult(null);
+    try{
+      const r=await apiFetch('/api/materials/push-to-plexxis',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({item_ids:itemIds||null})});
+      setPushResult(r);
+      loadCatalog();
+    }catch(e){setPushResult({error:e.message});}
+    setPushing(false);
+  }
+
+  async function seedFromFile(){
+    if(!seedFile)return;
+    setSeeding(true);
+    try{
+      const reader=new FileReader();
+      reader.onload=async function(ev){
+        try{
+          const base64=ev.target.result.split(',')[1];
+          const r=await apiFetch('/api/materials/seed',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file_data:base64})});
+          alert('Seed complete: '+r.catalog_count+' items, '+r.alias_count+' aliases');
+          loadCatalog();
+        }catch(e){alert('Seed failed: '+e.message);}
+        setSeeding(false);
+      };
+      reader.readAsDataURL(seedFile);
+    }catch(e){alert('Seed error: '+e.message);setSeeding(false);}
+  }
+
+  const typeColor={M:'#00d4ff',L:'#fbbf24',S:'#a78bfa',E:'#fb923c'};
+  const typeLabel={M:'MAT',L:'LAB',S:'SUB',E:'EQUIP'};
+  const filtered=items;
+  const S={inp:{fontSize:12,padding:'4px 8px',border:'1px solid #2a3040',borderRadius:4,background:'#111827',color:'#e5e7eb',width:'100%'}};
+
+  return React.createElement('div',{style:{padding:'16px 24px',maxWidth:1400,margin:'0 auto'}},
+    // Header
+    React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:16}},
+      React.createElement('div',null,
+        React.createElement('h2',{style:{fontSize:20,fontWeight:700,color:'#00d4ff',margin:0,fontFamily:"'Space Grotesk',sans-serif"}},'Material Catalog'),
+        stats&&React.createElement('div',{style:{fontSize:12,color:'#94a3b8',marginTop:4}},stats.total+' items | '+stats.pushed+' in Plexxis | '+(stats.alias_count||0)+' aliases')
+      ),
+      React.createElement('div',{style:{display:'flex',gap:6,alignItems:'center'}},
+        React.createElement('button',{onClick:function(){setAddMode(!addMode)},style:{padding:'5px 12px',borderRadius:5,border:'1px solid #00d4ff',background:addMode?'#00d4ff':'#0a1628',color:addMode?'#0a1628':'#00d4ff',fontSize:12,fontWeight:600,cursor:'pointer'}},addMode?'Cancel':'+ Add Item'),
+        user&&user.role==='admin'&&React.createElement('button',{onClick:function(){pushToPlexxis()},disabled:pushing,style:{padding:'5px 12px',borderRadius:5,border:'1px solid #a78bfa',background:'#1a1f2e',color:'#a78bfa',fontSize:12,fontWeight:600,cursor:'pointer'}},pushing?'Pushing...':'Push All to Plexxis'),
+        user&&user.role==='admin'&&React.createElement('label',{style:{padding:'5px 12px',borderRadius:5,border:'1px solid #3d4555',background:'#1a1f2e',color:'#94a3b8',fontSize:12,fontWeight:600,cursor:'pointer'}},
+          seeding?'Seeding...':'Seed from xlsx',
+          React.createElement('input',{type:'file',accept:'.xlsx,.xls',style:{display:'none'},onChange:function(e){var f=e.target.files[0];if(f){setSeedFile(f);setTimeout(function(){seedFromFile()},100);}e.target.value='';}})
+        )
+      )
+    ),
+
+    // Push result banner
+    pushResult&&React.createElement('div',{style:{padding:'8px 12px',marginBottom:10,borderRadius:6,border:'1px solid '+(pushResult.error?'#ef4444':'#22c55e'),background:pushResult.error?'#450a0a':'#052e16',fontSize:12,color:pushResult.error?'#fca5a5':'#86efac'}},
+      pushResult.error?'Push failed: '+pushResult.error:
+        'Pushed: '+pushResult.pushed+' | Failed: '+pushResult.failed+' | Total: '+pushResult.total
+    ),
+
+    // Add item form
+    addMode&&React.createElement('div',{style:{padding:12,marginBottom:12,border:'1px solid #2a3040',borderRadius:8,background:'#1a1f2e'}},
+      React.createElement('div',{style:{fontSize:13,fontWeight:700,color:'#00d4ff',marginBottom:8}},'Add New Catalog Item'),
+      React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr 1fr 1fr',gap:6}},
+        React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'Canonical Name *'),React.createElement('input',{style:S.inp,value:newItem.canonical_name,onChange:function(e){setNewItem(Object.assign({},newItem,{canonical_name:e.target.value}))}})),
+        React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'Division *'),React.createElement('input',{style:S.inp,value:newItem.division,onChange:function(e){setNewItem(Object.assign({},newItem,{division:e.target.value}))},placeholder:'EIFS, MASONRY, SIDING...'})),
+        React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'Cost Code *'),React.createElement('input',{style:S.inp,value:newItem.cost_code,onChange:function(e){setNewItem(Object.assign({},newItem,{cost_code:e.target.value}))},placeholder:'07.20.02'})),
+        React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'Expense Type'),React.createElement('select',{style:S.inp,value:newItem.expense_type,onChange:function(e){setNewItem(Object.assign({},newItem,{expense_type:e.target.value}))}},React.createElement('option',{value:'M'},'M - Material'),React.createElement('option',{value:'L'},'L - Labor'),React.createElement('option',{value:'S'},'S - Sub'),React.createElement('option',{value:'E'},'E - Equipment'))),
+        React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'Plexxis Code'),React.createElement('input',{style:S.inp,value:newItem.plexxis_item_code,onChange:function(e){setNewItem(Object.assign({},newItem,{plexxis_item_code:e.target.value}))}})),
+        React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'UOM'),React.createElement('input',{style:S.inp,value:newItem.uom,onChange:function(e){setNewItem(Object.assign({},newItem,{uom:e.target.value}))},placeholder:'EA, SF, LF, BAG...'})),
+        React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'Category'),React.createElement('input',{style:S.inp,value:newItem.category,onChange:function(e){setNewItem(Object.assign({},newItem,{category:e.target.value}))}})),
+        React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'Dimension'),React.createElement('input',{style:S.inp,value:newItem.item_dimension,onChange:function(e){setNewItem(Object.assign({},newItem,{item_dimension:e.target.value}))}}))
+      ),
+      React.createElement('div',{style:{marginTop:8,display:'flex',justifyContent:'flex-end'}},
+        React.createElement('button',{onClick:addItem,style:{padding:'5px 16px',borderRadius:5,border:'none',background:'#00d4ff',color:'#0a1628',fontSize:12,fontWeight:700,cursor:'pointer'}},'Add Item')
+      )
+    ),
+
+    // Filters
+    React.createElement('div',{style:{display:'flex',gap:8,marginBottom:12,alignItems:'center',flexWrap:'wrap'}},
+      React.createElement('input',{value:search,onChange:function(e){setSearch(e.target.value)},onKeyDown:function(e){if(e.key==='Enter')loadCatalog()},placeholder:'Search items...',style:{padding:'5px 10px',borderRadius:6,border:'1px solid #2a3040',fontSize:12,width:200,background:'#111827',color:'#e5e7eb'}}),
+      React.createElement('button',{onClick:loadCatalog,style:{padding:'5px 10px',borderRadius:5,border:'1px solid #2a3040',background:'#1a1f2e',color:'#94a3b8',fontSize:12,cursor:'pointer'}},'Search'),
+      React.createElement('select',{value:divFilter,onChange:function(e){setDivFilter(e.target.value);setTimeout(loadCatalog,50)},style:{padding:'5px 8px',borderRadius:5,border:'1px solid #2a3040',fontSize:12,background:'#111827',color:'#e5e7eb'}},
+        React.createElement('option',{value:'All'},'All Divisions'),
+        (divisions.length>0?divisions:['EIFS','MASONRY','STONE','SIDING','SEALANT','WRB','STUCCO']).map(function(d){return React.createElement('option',{key:d,value:d},d)})
+      ),
+      // Stats pills
+      stats&&React.createElement('div',{style:{display:'flex',gap:4,marginLeft:'auto'}},
+        (stats.by_type||[]).map(function(t){return React.createElement('span',{key:t.expense_type,style:{fontSize:11,padding:'2px 8px',borderRadius:10,background:(typeColor[t.expense_type]||'#666')+'22',color:typeColor[t.expense_type]||'#666',fontWeight:600}},(typeLabel[t.expense_type]||t.expense_type)+': '+t.count)})
+      )
+    ),
+
+    // Table
+    loading?React.createElement('div',{style:{textAlign:'center',padding:20,color:'#94a3b8',fontSize:13}},'Loading catalog...'):
+    React.createElement('div',{style:{maxHeight:'calc(100vh - 280px)',overflowY:'auto',border:'1px solid #2a3040',borderRadius:8}},
+      React.createElement('table',{style:{width:'100%',borderCollapse:'collapse',fontSize:12}},
+        React.createElement('thead',{style:{position:'sticky',top:0,zIndex:1}},
+          React.createElement('tr',{style:{backgroundColor:'#2a3040'}},
+            React.createElement('th',{style:{padding:'6px 8px',textAlign:'left',fontWeight:700,color:'#94a3b8'}},'Canonical Name'),
+            React.createElement('th',{style:{padding:'6px 8px',textAlign:'left',fontWeight:700,color:'#94a3b8',width:100}},'Plexxis Code'),
+            React.createElement('th',{style:{padding:'6px 4px',textAlign:'center',fontWeight:700,color:'#94a3b8',width:40}},'Type'),
+            React.createElement('th',{style:{padding:'6px 8px',textAlign:'left',fontWeight:700,color:'#94a3b8',width:80}},'Cost Code'),
+            React.createElement('th',{style:{padding:'6px 8px',textAlign:'left',fontWeight:700,color:'#94a3b8',width:50}},'UOM'),
+            React.createElement('th',{style:{padding:'6px 8px',textAlign:'left',fontWeight:700,color:'#94a3b8',width:80}},'Category'),
+            React.createElement('th',{style:{padding:'6px 8px',textAlign:'left',fontWeight:700,color:'#94a3b8',width:70}},'Division'),
+            React.createElement('th',{style:{padding:'6px 4px',textAlign:'center',fontWeight:700,color:'#94a3b8',width:30}},'Px'),
+            React.createElement('th',{style:{padding:'6px 4px',textAlign:'center',fontWeight:700,color:'#94a3b8',width:60}},'')
+          )
+        ),
+        React.createElement('tbody',null,
+          filtered.map(function(item,idx){
+            var isEdit=editItem&&editItem.id===item.id;
+            return React.createElement('tr',{key:item.id,style:{borderTop:'1px solid #2a3040',backgroundColor:isEdit?'#2a2006':idx%2===0?'#1a1f2e':'#1e1e22'}},
+              React.createElement('td',{style:{padding:'4px 8px',color:'#e5e7eb'}},
+                isEdit?React.createElement('input',{style:Object.assign({},S.inp,{width:'100%'}),value:editItem.canonical_name,onChange:function(e){setEditItem(Object.assign({},editItem,{canonical_name:e.target.value}))}}):
+                React.createElement('span',{style:{cursor:'pointer'},onClick:function(){setEditItem(Object.assign({},item))}},item.canonical_name)
+              ),
+              React.createElement('td',{style:{padding:'4px 8px',fontFamily:'monospace',color:'#67e8f9',fontSize:11}},
+                isEdit?React.createElement('input',{style:Object.assign({},S.inp,{width:'100%'}),value:editItem.plexxis_item_code||'',onChange:function(e){setEditItem(Object.assign({},editItem,{plexxis_item_code:e.target.value}))}}):
+                item.plexxis_item_code||'-'
+              ),
+              React.createElement('td',{style:{padding:'4px 4px',textAlign:'center'}},
+                React.createElement('span',{style:{fontSize:11,padding:'1px 6px',borderRadius:3,backgroundColor:(typeColor[item.expense_type]||'#666')+'22',color:typeColor[item.expense_type]||'#666',fontWeight:600}},typeLabel[item.expense_type]||item.expense_type)
+              ),
+              React.createElement('td',{style:{padding:'4px 8px',fontFamily:'monospace',color:'#00d4ff',fontSize:11}},
+                isEdit?React.createElement('input',{style:Object.assign({},S.inp,{width:'100%'}),value:editItem.cost_code,onChange:function(e){setEditItem(Object.assign({},editItem,{cost_code:e.target.value}))}}):
+                item.cost_code
+              ),
+              React.createElement('td',{style:{padding:'4px 8px',color:'#94a3b8'}},
+                isEdit?React.createElement('input',{style:Object.assign({},S.inp,{width:'100%'}),value:editItem.uom||'',onChange:function(e){setEditItem(Object.assign({},editItem,{uom:e.target.value}))}}):
+                item.uom||'-'
+              ),
+              React.createElement('td',{style:{padding:'4px 8px',color:'#94a3b8',fontSize:11}},
+                isEdit?React.createElement('input',{style:Object.assign({},S.inp,{width:'100%'}),value:editItem.category||'',onChange:function(e){setEditItem(Object.assign({},editItem,{category:e.target.value}))}}):
+                item.category||'-'
+              ),
+              React.createElement('td',{style:{padding:'4px 8px',color:'#67e8f9',fontSize:11}},item.division),
+              React.createElement('td',{style:{padding:'4px 4px',textAlign:'center'}},
+                item.pushed_to_plexxis?React.createElement('span',{style:{color:'#22c55e',fontSize:13}},'$'):
+                React.createElement('span',{style:{color:'#3d4555',fontSize:13}},'-')
+              ),
+              React.createElement('td',{style:{padding:'4px 4px',textAlign:'center'}},
+                isEdit?React.createElement('div',{style:{display:'flex',gap:2}},
+                  React.createElement('button',{onClick:saveEdit,style:{fontSize:10,padding:'2px 6px',border:'none',borderRadius:3,background:'#22c55e',color:'white',cursor:'pointer'}},'Save'),
+                  React.createElement('button',{onClick:function(){setEditItem(null)},style:{fontSize:10,padding:'2px 6px',border:'none',borderRadius:3,background:'#3d4555',color:'#94a3b8',cursor:'pointer'}},'X')
+                ):
+                React.createElement('div',{style:{display:'flex',gap:2}},
+                  !item.pushed_to_plexxis&&item.plexxis_item_code&&React.createElement('button',{onClick:function(){pushToPlexxis([item.id])},style:{fontSize:10,padding:'2px 5px',border:'none',borderRadius:3,background:'#a78bfa22',color:'#a78bfa',cursor:'pointer'},title:'Push to Plexxis'},'Px'),
+                  React.createElement('button',{onClick:function(){deleteItem(item.id)},style:{fontSize:10,padding:'2px 5px',border:'none',background:'none',color:'#ef4444',cursor:'pointer'},title:'Deactivate'},'x')
+                )
+              )
+            );
+          })
+        )
+      )
+    ),
+
+    // Footer count
+    React.createElement('div',{style:{marginTop:8,fontSize:12,color:'#94a3b8'}},
+      filtered.length+' items shown'+(divFilter!=='All'?' ('+divFilter+')':'')
+    )
+  );
+}
+
+// ═══════════════════════════════════════════
 // MAIN DASHBOARD
 // ═══════════════════════════════════════════
 function ArchiveView({jobs,apiFetch,onRestore}){
@@ -10511,6 +10747,7 @@ function Dashboard(){
     ...(user&&user.role==='admin'?[["ceo","CEO Portal"]]:[]),
     ["bids","Bids"],["board","Status Board"],["billing","Billing"],
     ["logistics","Sky Logistics"],["locker","JRE Locker Room"],
+    ...(user&&(user.role==='admin'||user.role==='office')?[["catalog","Material Catalog"]]:[]),
     ...(user&&(user.role==='admin'||user.role==='office')?[["users","Users"]]:[]),
     ...(user&&user.role==='admin'?[["archive","Archive"]]:[]),
   ];
@@ -10606,6 +10843,7 @@ function Dashboard(){
       {view==="pricing"&&<PricingView apiFetch={apiFetch} user={user}/>}
       {view==="bids"&&<BidCalendarView apiFetch={apiFetch} user={user} refData={refData} setView={setView} onOpenPortal={(job)=>{setPortalJob(job);setPortalInitialTab("setup");setView("dashboard");}}/>}
       {view==="users"&&user&&(user.role==='admin'||user.role==='office')&&<UserManagementView apiFetch={apiFetch} user={user}/>}
+      {view==="catalog"&&user&&(user.role==='admin'||user.role==='office')&&<MaterialCatalogView apiFetch={apiFetch} user={user}/>}
       {view==="archive"&&user&&user.role==='admin'&&<ArchiveView jobs={jobs} apiFetch={apiFetch} onRestore={refreshJobs}/>}
       {view==="ceo"&&user&&user.role==='admin'&&<CEODashboard apiFetch={apiFetch} user={user}/>}
       {/* Financials consolidated into CEO Portal */}
