@@ -1261,11 +1261,21 @@ Job context: ${jobName}`;
     const job = stmts.getJobById.get(jobId);
     if (!job) return res.status(404).json({ error: 'Job not found' });
 
-    const { lines, mode } = req.body; // lines: [{description, qty, unit, unitCost, tab, expenseType, costCode, category}], mode: 'replace'|'append'
+    const { lines, mode, division: requestDivision } = req.body; // lines: [{description, qty, unit, unitCost, tab, expenseType, costCode, category}], mode: 'replace'|'append', division: optional override
     if (!lines || !Array.isArray(lines)) return res.status(400).json({ error: 'lines array required' });
 
     try {
-      const division = job.division || 'Siding & Trim';
+      // Use division from: 1) request body, 2) job.division, 3) detect from first line with cost code, 4) fallback
+      let division = requestDivision || job.division;
+      if (!division || division === 'Package Project') {
+        // Try to detect from the first line that has a cost code
+        const firstWithCode = lines.find(l => l.costCode && /^\d{2}\.\d{2}/.test(l.costCode));
+        if (firstWithCode) {
+          division = pricingTemplates.detectDivisionFromCostCodes(firstWithCode.costCode, null) || 'Siding & Trim';
+        } else {
+          division = division || 'Siding & Trim';
+        }
+      }
       const codes = pricingTemplates.getCostCodes(division);
 
       // Build worksheet items
