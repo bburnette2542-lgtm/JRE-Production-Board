@@ -1294,20 +1294,21 @@ Job context: ${jobName}`;
       };
 
       function getCodesForLine(item) {
-        // If this line already has a valid cost code, use it
-        if (item.costCode && /^\d{2}\.\d{2}\.\d{2}$/.test(item.costCode)) {
-          return pricingTemplates.getCostCodes(
-            pricingTemplates.detectDivisionFromCostCodes(item.costCode, null) || baseDivision
-          );
-        }
-        // For Package Projects, detect division from description prefix
-        if (isPackage && item.description) {
+        // For Package Projects, ALWAYS detect division from description prefix
+        // (existing cost codes may be wrong — e.g. 07.46 on masonry lines)
+        if (item.description) {
           var desc = item.description.toUpperCase();
           for (var prefix in DESC_DIVISION_MAP) {
-            if (desc.startsWith(prefix + ' ') || desc.startsWith(prefix + ' ')) {
+            if (desc.startsWith(prefix + ' ') || desc.startsWith(prefix + '\t') || desc.startsWith(prefix + '-') || desc === prefix) {
               return pricingTemplates.getCostCodes(DESC_DIVISION_MAP[prefix]);
             }
           }
+        }
+        // Non-package: use existing valid cost code to determine division
+        if (!isPackage && item.costCode && /^\d{2}\.\d{2}\.\d{2}$/.test(item.costCode)) {
+          return pricingTemplates.getCostCodes(
+            pricingTemplates.detectDivisionFromCostCodes(item.costCode, null) || baseDivision
+          );
         }
         return pricingTemplates.getCostCodes(baseDivision);
       }
@@ -1329,24 +1330,13 @@ Job context: ${jobName}`;
         })
         .map(item => {
           const ext = item.extendedCost || (Number(item.qty) || 0) * (Number(item.unitCost) || 0);
-          const codes = getCodesForLine(item);
-          let costCode = item.costCode;
-          // Only use existing cost code if it's valid AND matches the detected division
-          // For Package Projects with wrong codes (07.46 on masonry), override
-          if (!costCode || (isPackage && costCode && !/^\d{2}\.\d{2}\.\d{2}$/.test(costCode))) {
-            if (item.expenseType === 'Equipment') costCode = codes.equipment;
-            else if (item.expenseType === 'Sub-Contract') costCode = codes.sub;
-            else if (item.expenseType === 'Labor') costCode = codes.labor;
-            else costCode = codes.material;
-          } else if (isPackage && costCode) {
-            // For Package Projects, always re-derive cost code from description to fix mismatches
-            var correctCodes = getCodesForLine(item);
-            var suffix = costCode.split('.').pop();
-            if (suffix === '02') costCode = correctCodes.material;
-            else if (suffix === '04') costCode = correctCodes.sub;
-            else if (suffix === '01') costCode = correctCodes.labor || correctCodes.sub;
-            else if (suffix === '00') costCode = correctCodes.equipment;
-          }
+          var lineCodes = getCodesForLine(item);
+          var costCode;
+          // Always assign cost code from detected division + expense type
+          if (item.expenseType === 'Equipment') costCode = lineCodes.equipment;
+          else if (item.expenseType === 'Sub-Contract') costCode = lineCodes.sub;
+          else if (item.expenseType === 'Labor') costCode = lineCodes.labor || lineCodes.sub;
+          else costCode = lineCodes.material;
           return {
             job_id: jobId,
             source: 'Builder',
