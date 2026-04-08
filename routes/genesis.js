@@ -1441,6 +1441,44 @@ Job context: ${jobName}`;
     }
   });
 
+  // POST /api/genesis/:jobId/worksheet/recode — Bulk recode cost codes (e.g. 07.46→04.20)
+  router.post('/api/genesis/:jobId/worksheet/recode', requireAuth, (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    const { from_base, to_division } = req.body;
+    if (!from_base || !to_division) return res.status(400).json({ error: 'from_base and to_division required' });
+
+    try {
+      const codes = pricingTemplates.getCostCodes(to_division);
+      if (!codes) return res.status(400).json({ error: 'Unknown division: ' + to_division });
+
+      const items = stmts.getWorksheetItems.all(jobId);
+      let updated = 0;
+      const updateStmt = db.prepare('UPDATE job_worksheet_items SET cost_code=?, tab=? WHERE id=? AND job_id=?');
+
+      const recode = db.transaction(function() {
+        for (const item of items) {
+          if (!item.cost_code || !item.cost_code.startsWith(from_base)) continue;
+          const suffix = item.cost_code.substring(from_base.length);
+          const newCode = codes.base + suffix;
+          var tab = item.tab;
+          if (suffix === '.02') tab = 'MAT';
+          else if (suffix === '.04') tab = 'SUB';
+          else if (suffix === '.01') tab = 'LAB';
+          else if (suffix === '.00') tab = 'Other Costs';
+          updateStmt.run(newCode, tab, item.id, jobId);
+          updated++;
+        }
+      });
+      recode();
+
+      const allItems = stmts.getWorksheetItems.all(jobId);
+      const summary = stmts.getWorksheetSummary.all(jobId);
+      res.json({ ok: true, updated, items: allItems, summary });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
   // ══════════════════════════════════════════════════════════════
   // SCOPE PRODUCT CATALOG API
   // ══════════════════════════════════════════════════════════════

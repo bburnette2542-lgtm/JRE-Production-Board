@@ -2025,7 +2025,7 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                               React.createElement('td',{style:{padding:'4px 8px',textAlign:'center'}},
                                 isEdit?React.createElement('select',{value:line.expenseType,onChange:e=>{
                                   const v=e.target.value;
-                                  const tabMap={'Material':'MAT','Equipment':'EQP','Sub-Contract':'SUB'};
+                                  const tabMap={'Material':'MAT','Equipment':'Other Costs','Sub-Contract':'SUB','Labor':'LAB'};
                                   updateBuilderLine(i,'expenseType',v);
                                   updateBuilderLine(i,'tab',tabMap[v]||'MAT');
                                 },style:{fontSize:12,padding:'2px 4px',border:'1px solid #3d4555',borderRadius:3,background:'#0F172A',color:'#e5e7eb'}},
@@ -2176,7 +2176,7 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                           {worksheetSummary.map((row,i)=>(
                             <tr key={i} style={{borderTop:'1px solid #f3f4f6'}}>
                               <td style={{padding:'4px 6px',fontFamily:'monospace',color:'#00d4ff'}}>{row.cost_code}</td>
-                              <td style={{padding:'4px 6px',color:'#94a3b8'}}>{row.tab}</td>
+                              <td style={{padding:'4px 6px',color:'#94a3b8'}}>{row.tab==='Other Costs'?'EQP':row.tab}</td>
                               <td style={{padding:'4px 6px',textAlign:'right',color:'#6b7280'}}>{row.line_count}</td>
                               <td style={{padding:'4px 6px',textAlign:'right',fontWeight:600,color:'#111827'}}>${(row.total_cost||0).toLocaleString('en-US',{maximumFractionDigits:0})}</td>
                             </tr>
@@ -11223,7 +11223,7 @@ function PricingView({apiFetch,user}){
                       <tbody>
                         {worksheetSummary.map((row,i)=><tr key={i} style={{borderTop:'1px solid #2a3040'}}>
                           <td style={{padding:'4px 6px',fontFamily:'monospace',color:'#00d4ff'}}>{row.cost_code}</td>
-                          <td style={{padding:'4px 6px',color:'#94a3b8'}}>{row.tab}</td>
+                          <td style={{padding:'4px 6px',color:'#94a3b8'}}>{row.tab==='Other Costs'?'EQP':row.tab}</td>
                           <td style={{padding:'4px 6px',textAlign:'right',color:'#6b7280'}}>{row.line_count}</td>
                           <td style={{padding:'4px 6px',textAlign:'right',fontWeight:600,color:'#e5e7eb'}}>${(row.total_cost||0).toLocaleString('en-US',{maximumFractionDigits:0})}</td>
                         </tr>)}

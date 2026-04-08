@@ -111,9 +111,9 @@ const TEMPLATES = {
       {
         name: 'Equipment',
         items: [
-          { description: 'Scaffolding Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
-          { description: 'Boom Lift Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
-          { description: 'Consumables (blades, bits)', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Scaffolding Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+          { description: 'Boom Lift Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+          { description: 'Consumables (blades, bits)', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
         ],
       },
       {
@@ -167,10 +167,10 @@ const TEMPLATES = {
       {
         name: 'Equipment',
         items: [
-          { description: 'Scaffolding Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
-          { description: 'Boom Lift Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
-          { description: 'Mixer Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
-          { description: 'Consumables', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Scaffolding Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+          { description: 'Boom Lift Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+          { description: 'Mixer Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+          { description: 'Consumables', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
         ],
       },
       {
@@ -231,10 +231,10 @@ const TEMPLATES = {
       {
         name: 'Equipment',
         items: [
-          { description: 'Scaffolding Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
-          { description: 'Forklift Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
-          { description: 'Mortar Mixer', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
-          { description: 'Consumables', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Scaffolding Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+          { description: 'Forklift Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+          { description: 'Mortar Mixer', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+          { description: 'Consumables', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
         ],
       },
       {
@@ -285,9 +285,9 @@ const TEMPLATES = {
       {
         name: 'Equipment',
         items: [
-          { description: 'Scaffolding Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
-          { description: 'Saw / Wet Saw Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
-          { description: 'Consumables', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Scaffolding Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+          { description: 'Saw / Wet Saw Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+          { description: 'Consumables', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
         ],
       },
       {
@@ -330,9 +330,9 @@ const TEMPLATES = {
       {
         name: 'Equipment',
         items: [
-          { description: 'Sprayer / Pump Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
-          { description: 'Boom Lift Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
-          { description: 'Consumables', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Sprayer / Pump Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+          { description: 'Boom Lift Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+          { description: 'Consumables', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
         ],
       },
       {
@@ -368,9 +368,9 @@ const TEMPLATES = {
       {
         name: 'Equipment',
         items: [
-          { description: 'Boom Lift Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
-          { description: 'Swing Stage Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
-          { description: 'Consumables (guns, tips)', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Boom Lift Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+          { description: 'Swing Stage Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+          { description: 'Consumables (guns, tips)', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
         ],
       },
       {
@@ -413,8 +413,8 @@ const TEMPLATES = {
       {
         name: 'Equipment',
         items: [
-          { description: 'Sprayer / Pump Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
-          { description: 'Consumables', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Sprayer / Pump Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+          { description: 'Consumables', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
         ],
       },
       {
@@ -457,10 +457,10 @@ const TEMPLATES = {
       {
         name: 'Equipment',
         items: [
-          { description: 'Boom Lift Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
-          { description: 'Swing Stage Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
-          { description: 'Sprayer / Pump Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
-          { description: 'Consumables', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'EQP', expenseType: 'Equipment' },
+          { description: 'Boom Lift Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+          { description: 'Swing Stage Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+          { description: 'Sprayer / Pump Rental', unit: 'MO', defaultQty: 0, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
+          { description: 'Consumables', unit: 'LS', defaultQty: 1, defaultRate: 0, tab: 'Other Costs', expenseType: 'Equipment' },
         ],
       },
       {
