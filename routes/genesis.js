@@ -1261,22 +1261,56 @@ Job context: ${jobName}`;
     const job = stmts.getJobById.get(jobId);
     if (!job) return res.status(404).json({ error: 'Job not found' });
 
-    const { lines, mode, division: requestDivision } = req.body; // lines: [{description, qty, unit, unitCost, tab, expenseType, costCode, category}], mode: 'replace'|'append', division: optional override
+    const { lines, mode, division: requestDivision } = req.body;
     if (!lines || !Array.isArray(lines)) return res.status(400).json({ error: 'lines array required' });
 
     try {
-      // Use division from: 1) request body, 2) job.division, 3) detect from first line with cost code, 4) fallback
-      let division = requestDivision || job.division;
-      if (!division || division === 'Package Project') {
+      // Determine the base division for cost code assignment
+      let baseDivision = requestDivision || job.division;
+      const isPackage = !baseDivision || baseDivision === 'Package Project';
+
+      if (isPackage && !requestDivision) {
         // Try to detect from the first line that has a cost code
         const firstWithCode = lines.find(l => l.costCode && /^\d{2}\.\d{2}/.test(l.costCode));
         if (firstWithCode) {
-          division = pricingTemplates.detectDivisionFromCostCodes(firstWithCode.costCode, null) || 'Siding & Trim';
+          baseDivision = pricingTemplates.detectDivisionFromCostCodes(firstWithCode.costCode, null) || 'Siding & Trim';
         } else {
-          division = division || 'Siding & Trim';
+          baseDivision = 'Siding & Trim';
         }
       }
-      const codes = pricingTemplates.getCostCodes(division);
+
+      // Description prefix → division mapping for Package Projects
+      const DESC_DIVISION_MAP = {
+        'MASONRY': 'Unit Masonry',
+        'MF STONE': 'Stone',
+        'SV STONE': 'Stone',
+        'STONE': 'Stone',
+        'EIFS': 'EIFS/Stucco',
+        'STUCCO': 'Stucco',
+        'SIDING': 'Siding & Trim',
+        'SEALANT': 'Joint Sealants',
+        'KNIGHTWALL': 'Knightwall',
+        'PANELS': 'Panels',
+      };
+
+      function getCodesForLine(item) {
+        // If this line already has a valid cost code, use it
+        if (item.costCode && /^\d{2}\.\d{2}\.\d{2}$/.test(item.costCode)) {
+          return pricingTemplates.getCostCodes(
+            pricingTemplates.detectDivisionFromCostCodes(item.costCode, null) || baseDivision
+          );
+        }
+        // For Package Projects, detect division from description prefix
+        if (isPackage && item.description) {
+          var desc = item.description.toUpperCase();
+          for (var prefix in DESC_DIVISION_MAP) {
+            if (desc.startsWith(prefix + ' ') || desc.startsWith(prefix + ' ')) {
+              return pricingTemplates.getCostCodes(DESC_DIVISION_MAP[prefix]);
+            }
+          }
+        }
+        return pricingTemplates.getCostCodes(baseDivision);
+      }
 
       // Build worksheet items
       let sort = 0;
@@ -1295,12 +1329,23 @@ Job context: ${jobName}`;
         })
         .map(item => {
           const ext = item.extendedCost || (Number(item.qty) || 0) * (Number(item.unitCost) || 0);
+          const codes = getCodesForLine(item);
           let costCode = item.costCode;
-          if (!costCode) {
+          // Only use existing cost code if it's valid AND matches the detected division
+          // For Package Projects with wrong codes (07.46 on masonry), override
+          if (!costCode || (isPackage && costCode && !/^\d{2}\.\d{2}\.\d{2}$/.test(costCode))) {
             if (item.expenseType === 'Equipment') costCode = codes.equipment;
             else if (item.expenseType === 'Sub-Contract') costCode = codes.sub;
             else if (item.expenseType === 'Labor') costCode = codes.labor;
             else costCode = codes.material;
+          } else if (isPackage && costCode) {
+            // For Package Projects, always re-derive cost code from description to fix mismatches
+            var correctCodes = getCodesForLine(item);
+            var suffix = costCode.split('.').pop();
+            if (suffix === '02') costCode = correctCodes.material;
+            else if (suffix === '04') costCode = correctCodes.sub;
+            else if (suffix === '01') costCode = correctCodes.labor || correctCodes.sub;
+            else if (suffix === '00') costCode = correctCodes.equipment;
           }
           return {
             job_id: jobId,
@@ -1313,7 +1358,7 @@ Job context: ${jobName}`;
             extended_cost: ext,
             cost_with_tax: item.costWithTax || ext,
             cost_code: costCode,
-            tab: item.tab || 'MAT',
+            tab: pricingTemplates.toTab(item.expenseType || 'Material'),
             expense_type: item.expenseType || 'Material',
             cost_uom: item.costUom || item.unit || null,
             labor_hours: item.laborHours != null ? Number(item.laborHours) : null,
