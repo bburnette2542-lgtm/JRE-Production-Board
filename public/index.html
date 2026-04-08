@@ -1830,7 +1830,7 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                   {scopeDivision&&(
                     <div>
                       <div style={{fontSize:12,fontWeight:600,color:'#67e8f9',marginBottom:8,padding:'4px 8px',background:'#0a1628',borderRadius:4,display:'inline-block'}}>
-                        {scopeDivision} ({(scopeDivisions.find(d=>d.name===scopeDivision)||{}).costCodes?.base||''})
+                        {scopeDivision} ({(function(){var m=scopeDivisions.find(function(d){return d.name===scopeDivision});return m&&m.costCodes?m.costCodes.base:'';})()})
                       </div>
 
                       {/* MATERIALS section */}
@@ -2239,7 +2239,7 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                         <button onClick={()=>document.getElementById('pricing-upload-'+jobId).click()} style={{padding:'3px 10px',borderRadius:4,border:'1px solid #d1d5db',background:'#1a1f2e',fontSize:12,fontWeight:600,cursor:'pointer',color:'#6b7280'}}>
                           Replace Excel
                         </button>
-                        <button onClick={async()=>{try{const resp=await fetch('/api/genesis/'+jobId+'/worksheet/export',{headers:{Authorization:'Bearer '+(localStorage.getItem('jre_token')||'')}});if(!resp.ok)throw new Error('Export failed');const blob=await resp.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=(resp.headers.get('content-disposition')||'').split('filename=')[1]?.replace(/"/g,'')||'worksheet.xlsx';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);}catch(e){alert('Export failed: '+e.message);}}} style={{padding:'3px 10px',borderRadius:4,border:'1px solid #67e8f9',background:'#0a1628',fontSize:12,fontWeight:600,cursor:'pointer',color:'#00d4ff'}}>
+                        <button onClick={async()=>{try{const resp=await fetch('/api/genesis/'+jobId+'/worksheet/export',{headers:{Authorization:'Bearer '+(localStorage.getItem('jre_token')||'')}});if(!resp.ok)throw new Error('Export failed');const blob=await resp.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');var cd=resp.headers.get('content-disposition')||'';var fn=cd.split('filename=')[1];a.href=url;a.download=fn?fn.replace(/"/g,''):'worksheet.xlsx';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);}catch(e){alert('Export failed: '+e.message);}}} style={{padding:'3px 10px',borderRadius:4,border:'1px solid #67e8f9',background:'#0a1628',fontSize:12,fontWeight:600,cursor:'pointer',color:'#00d4ff'}}>
                           Export .xlsx
                         </button>
                         <button onClick={()=>{setBuilderMode('scope-form');loadScopeProducts();}} style={{padding:'3px 10px',borderRadius:4,border:'1px solid #67e8f9',background:'#0a1628',fontSize:12,fontWeight:600,cursor:'pointer',color:'#22d3ee'}}>
