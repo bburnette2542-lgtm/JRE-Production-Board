@@ -1290,6 +1290,152 @@ db.exec(`
     updated_at        TEXT DEFAULT (datetime('now'))
   );
 
+  -- ═══════════════════════════════════════════
+  -- P3: PO RECEIPTS (Material Receiving)
+  -- ═══════════════════════════════════════════
+  CREATE TABLE IF NOT EXISTS po_receipts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    temp_po_id INTEGER,
+    plexxis_po_id TEXT,
+    plexxis_receipt_id TEXT,
+    received_date TEXT NOT NULL,
+    received_by TEXT,
+    storage_location TEXT,
+    notes TEXT,
+    status TEXT DEFAULT 'received',
+    pushed_to_plexxis INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS po_receipt_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    receipt_id INTEGER NOT NULL,
+    temp_po_item_id INTEGER,
+    plexxis_po_detail_id TEXT,
+    description TEXT,
+    ordered_qty REAL,
+    received_qty REAL NOT NULL,
+    unit TEXT,
+    notes TEXT,
+    FOREIGN KEY (receipt_id) REFERENCES po_receipts(id)
+  );
+
+  -- ═══════════════════════════════════════════
+  -- P3: MATERIAL SIGNOUTS (Inventory Leaves Sky)
+  -- ═══════════════════════════════════════════
+  CREATE TABLE IF NOT EXISTS material_signouts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL,
+    signout_date TEXT NOT NULL,
+    signed_out_by TEXT,
+    storage_location TEXT,
+    destination TEXT,
+    delivery_method TEXT,
+    plexxis_signout_id TEXT,
+    status TEXT DEFAULT 'draft',
+    pushed_to_plexxis INTEGER DEFAULT 0,
+    notes TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS material_signout_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    signout_id INTEGER NOT NULL,
+    material_catalog_id INTEGER,
+    description TEXT,
+    qty REAL NOT NULL,
+    unit TEXT,
+    cost_code TEXT,
+    plexxis_item_code TEXT,
+    notes TEXT,
+    FOREIGN KEY (signout_id) REFERENCES material_signouts(id)
+  );
+
+  -- ═══════════════════════════════════════════
+  -- P3: MATERIAL PHOTOS (Field Portal Capture)
+  -- ═══════════════════════════════════════════
+  CREATE TABLE IF NOT EXISTS material_photos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL,
+    description TEXT,
+    material_catalog_id INTEGER,
+    po_receipt_id INTEGER,
+    signout_id INTEGER,
+    file_data TEXT,
+    file_name TEXT,
+    mime_type TEXT DEFAULT 'image/jpeg',
+    storage_location TEXT,
+    captured_by TEXT,
+    captured_at TEXT DEFAULT (datetime('now')),
+    notes TEXT
+  );
+
+  -- ═══════════════════════════════════════════
+  -- P3: PUNCH LIST / CLOSEOUT TRACKING
+  -- ═══════════════════════════════════════════
+  CREATE TABLE IF NOT EXISTS punch_list_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL,
+    description TEXT NOT NULL,
+    location TEXT,
+    reported_by TEXT,
+    assigned_to TEXT,
+    priority TEXT DEFAULT 'normal',
+    status TEXT DEFAULT 'open',
+    due_date TEXT,
+    completed_date TEXT,
+    completed_by TEXT,
+    photos TEXT,
+    notes TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS closeout_tracking (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL UNIQUE,
+    punch_list_submitted_at TEXT,
+    punch_list_completed_at TEXT,
+    final_inspection_date TEXT,
+    final_inspection_passed INTEGER DEFAULT 0,
+    final_lien_waiver_status TEXT DEFAULT 'not_started',
+    retainage_amount REAL,
+    retainage_release_date TEXT,
+    retainage_invoice_sent INTEGER DEFAULT 0,
+    warranty_start_date TEXT,
+    warranty_end_date TEXT,
+    substantial_completion_date TEXT,
+    final_completion_date TEXT,
+    as_built_submitted INTEGER DEFAULT 0,
+    close_out_docs_submitted INTEGER DEFAULT 0,
+    notes TEXT,
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+
+  -- ═══════════════════════════════════════════
+  -- P3: LOT INTAKE AUTOMATION
+  -- ═══════════════════════════════════════════
+  CREATE TABLE IF NOT EXISTS lot_intake_queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    builder_name TEXT,
+    neighborhood TEXT,
+    lot_number TEXT,
+    address TEXT,
+    scope TEXT,
+    po_amount REAL,
+    start_date TEXT,
+    po_file_name TEXT,
+    po_file_data TEXT,
+    parsed_data TEXT,
+    suggested_job_number TEXT,
+    parent_job_id INTEGER,
+    status TEXT DEFAULT 'pending',
+    created_job_id INTEGER,
+    confirmed_by TEXT,
+    confirmed_at TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+
   -- Stone Pipeline — Neighborhood Master
   CREATE TABLE IF NOT EXISTS stone_neighborhoods (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1892,6 +2038,70 @@ const stmts = {
   getVendorInvoiceCounts: db.prepare("SELECT status, COUNT(*) as count FROM vendor_invoices GROUP BY status"),
   getVendorInvoicesByJob: db.prepare("SELECT * FROM vendor_invoices WHERE assigned_to_job = ? ORDER BY created_at DESC"),
   assignVendorInvoice: db.prepare("UPDATE vendor_invoices SET assigned_to_job=@job_number, job_number=@job_number, assigned_by=@assigned_by, assigned_at=datetime('now'), status='assigned', updated_at=datetime('now') WHERE id=@id"),
+
+  // ═══ P3: PO RECEIPTS ═══
+  insertPOReceipt: db.prepare(`INSERT INTO po_receipts (temp_po_id, plexxis_po_id, received_date, received_by, storage_location, notes, status) VALUES (@temp_po_id, @plexxis_po_id, @received_date, @received_by, @storage_location, @notes, @status)`),
+  getPOReceiptById: db.prepare('SELECT * FROM po_receipts WHERE id = ?'),
+  getPOReceiptsByPO: db.prepare('SELECT * FROM po_receipts WHERE temp_po_id = ? ORDER BY received_date DESC'),
+  getPOReceiptsByJob: db.prepare(`SELECT pr.* FROM po_receipts pr JOIN temp_purchase_orders tpo ON pr.temp_po_id = tpo.id WHERE tpo.job_id = ? ORDER BY pr.received_date DESC`),
+  updatePOReceiptStatus: db.prepare(`UPDATE po_receipts SET status=?, pushed_to_plexxis=CASE WHEN ?='posted' THEN 1 ELSE pushed_to_plexxis END WHERE id=?`),
+  updatePOReceiptPlexxis: db.prepare(`UPDATE po_receipts SET plexxis_receipt_id=?, pushed_to_plexxis=1 WHERE id=?`),
+  insertPOReceiptItem: db.prepare(`INSERT INTO po_receipt_items (receipt_id, temp_po_item_id, plexxis_po_detail_id, description, ordered_qty, received_qty, unit, notes) VALUES (@receipt_id, @temp_po_item_id, @plexxis_po_detail_id, @description, @ordered_qty, @received_qty, @unit, @notes)`),
+  getPOReceiptItems: db.prepare('SELECT * FROM po_receipt_items WHERE receipt_id = ? ORDER BY id'),
+  getReceivedQtyByPOItem: db.prepare('SELECT temp_po_item_id, SUM(received_qty) as total_received FROM po_receipt_items WHERE receipt_id IN (SELECT id FROM po_receipts WHERE temp_po_id = ?) GROUP BY temp_po_item_id'),
+
+  // ═══ P3: MATERIAL SIGNOUTS ═══
+  insertSignout: db.prepare(`INSERT INTO material_signouts (job_id, signout_date, signed_out_by, storage_location, destination, delivery_method, notes, status) VALUES (@job_id, @signout_date, @signed_out_by, @storage_location, @destination, @delivery_method, @notes, @status)`),
+  getSignoutById: db.prepare('SELECT * FROM material_signouts WHERE id = ?'),
+  getSignoutsByJob: db.prepare('SELECT * FROM material_signouts WHERE job_id = ? ORDER BY signout_date DESC'),
+  updateSignoutStatus: db.prepare(`UPDATE material_signouts SET status=? WHERE id=?`),
+  updateSignoutPlexxis: db.prepare(`UPDATE material_signouts SET plexxis_signout_id=?, pushed_to_plexxis=1 WHERE id=?`),
+  insertSignoutItem: db.prepare(`INSERT INTO material_signout_items (signout_id, material_catalog_id, description, qty, unit, cost_code, plexxis_item_code, notes) VALUES (@signout_id, @material_catalog_id, @description, @qty, @unit, @cost_code, @plexxis_item_code, @notes)`),
+  getSignoutItems: db.prepare('SELECT * FROM material_signout_items WHERE signout_id = ? ORDER BY id'),
+
+  // ═══ P3: MATERIAL PHOTOS ═══
+  insertMaterialPhoto: db.prepare(`INSERT INTO material_photos (job_id, description, material_catalog_id, po_receipt_id, signout_id, file_data, file_name, mime_type, storage_location, captured_by, notes) VALUES (@job_id, @description, @material_catalog_id, @po_receipt_id, @signout_id, @file_data, @file_name, @mime_type, @storage_location, @captured_by, @notes)`),
+  getMaterialPhotoById: db.prepare('SELECT * FROM material_photos WHERE id = ?'),
+  getMaterialPhotosByJob: db.prepare('SELECT id, job_id, description, material_catalog_id, po_receipt_id, signout_id, file_name, mime_type, storage_location, captured_by, captured_at, notes FROM material_photos WHERE job_id = ? ORDER BY captured_at DESC'),
+  deleteMaterialPhoto: db.prepare('DELETE FROM material_photos WHERE id = ?'),
+  getMaterialPhotoCountByJob: db.prepare('SELECT COUNT(*) as count FROM material_photos WHERE job_id = ?'),
+
+  // ═══ P3: PUNCH LIST / CLOSEOUT ═══
+  insertPunchItem: db.prepare(`INSERT INTO punch_list_items (job_id, description, location, reported_by, assigned_to, priority, status, due_date, notes) VALUES (@job_id, @description, @location, @reported_by, @assigned_to, @priority, @status, @due_date, @notes)`),
+  getPunchItemsByJob: db.prepare('SELECT * FROM punch_list_items WHERE job_id = ? ORDER BY CASE priority WHEN \'critical\' THEN 0 WHEN \'high\' THEN 1 WHEN \'normal\' THEN 2 WHEN \'low\' THEN 3 END, created_at DESC'),
+  getPunchItemById: db.prepare('SELECT * FROM punch_list_items WHERE id = ?'),
+  updatePunchItem: db.prepare(`UPDATE punch_list_items SET description=@description, location=@location, assigned_to=@assigned_to, priority=@priority, status=@status, due_date=@due_date, completed_date=@completed_date, completed_by=@completed_by, photos=@photos, notes=@notes, updated_at=datetime('now') WHERE id=@id`),
+  deletePunchItem: db.prepare('DELETE FROM punch_list_items WHERE id = ?'),
+  getOpenPunchCountByJob: db.prepare("SELECT COUNT(*) as count FROM punch_list_items WHERE job_id = ? AND status NOT IN ('complete','disputed')"),
+
+  getCloseout: db.prepare('SELECT * FROM closeout_tracking WHERE job_id = ?'),
+  upsertCloseout: db.prepare(`INSERT INTO closeout_tracking (job_id, punch_list_submitted_at, punch_list_completed_at, final_inspection_date, final_inspection_passed, final_lien_waiver_status, retainage_amount, retainage_release_date, retainage_invoice_sent, warranty_start_date, warranty_end_date, substantial_completion_date, final_completion_date, as_built_submitted, close_out_docs_submitted, notes, updated_at)
+    VALUES (@job_id, @punch_list_submitted_at, @punch_list_completed_at, @final_inspection_date, @final_inspection_passed, @final_lien_waiver_status, @retainage_amount, @retainage_release_date, @retainage_invoice_sent, @warranty_start_date, @warranty_end_date, @substantial_completion_date, @final_completion_date, @as_built_submitted, @close_out_docs_submitted, @notes, datetime('now'))
+    ON CONFLICT(job_id) DO UPDATE SET
+      punch_list_submitted_at=@punch_list_submitted_at, punch_list_completed_at=@punch_list_completed_at,
+      final_inspection_date=@final_inspection_date, final_inspection_passed=@final_inspection_passed,
+      final_lien_waiver_status=@final_lien_waiver_status, retainage_amount=@retainage_amount,
+      retainage_release_date=@retainage_release_date, retainage_invoice_sent=@retainage_invoice_sent,
+      warranty_start_date=@warranty_start_date, warranty_end_date=@warranty_end_date,
+      substantial_completion_date=@substantial_completion_date, final_completion_date=@final_completion_date,
+      as_built_submitted=@as_built_submitted, close_out_docs_submitted=@close_out_docs_submitted,
+      notes=@notes, updated_at=datetime('now')`),
+  getCloseoutSummary: db.prepare(`SELECT j.id as job_id, j.name, j.job_number, j.division, j.pm, j.progress, j.status,
+    ct.final_lien_waiver_status, ct.retainage_amount, ct.retainage_release_date, ct.retainage_invoice_sent,
+    ct.substantial_completion_date, ct.final_completion_date,
+    (SELECT COUNT(*) FROM punch_list_items pi WHERE pi.job_id = j.id AND pi.status NOT IN ('complete','disputed')) as open_punch_count,
+    (SELECT COUNT(*) FROM punch_list_items pi WHERE pi.job_id = j.id) as total_punch_count
+    FROM jobs j LEFT JOIN closeout_tracking ct ON j.id = ct.job_id
+    WHERE j.parent_id IS NULL AND j.status IN ('active','demobilized') AND (j.progress >= 85 OR ct.id IS NOT NULL)
+    ORDER BY j.progress DESC, j.name`),
+
+  // ═══ P3: LOT INTAKE ═══
+  insertLotIntake: db.prepare(`INSERT INTO lot_intake_queue (builder_name, neighborhood, lot_number, address, scope, po_amount, start_date, po_file_name, po_file_data, parsed_data, suggested_job_number, parent_job_id, status) VALUES (@builder_name, @neighborhood, @lot_number, @address, @scope, @po_amount, @start_date, @po_file_name, @po_file_data, @parsed_data, @suggested_job_number, @parent_job_id, @status)`),
+  getLotIntakeById: db.prepare('SELECT * FROM lot_intake_queue WHERE id = ?'),
+  getPendingLotIntakes: db.prepare("SELECT * FROM lot_intake_queue WHERE status = 'pending' ORDER BY created_at DESC"),
+  getAllLotIntakes: db.prepare('SELECT * FROM lot_intake_queue ORDER BY created_at DESC LIMIT 100'),
+  updateLotIntakeConfirmed: db.prepare(`UPDATE lot_intake_queue SET status='confirmed', created_job_id=@created_job_id, confirmed_by=@confirmed_by, confirmed_at=datetime('now') WHERE id=@id`),
+  updateLotIntakeStatus: db.prepare(`UPDATE lot_intake_queue SET status=? WHERE id=?`),
 
   // Billing Drafts (P1 Item 5)
   createBillingDraft: db.prepare("INSERT INTO billing_drafts (job_id, job_number, cycle_month, cycle_year, status, notes, submitted_by) VALUES (@job_id, @job_number, @cycle_month, @cycle_year, @status, @notes, @submitted_by)"),

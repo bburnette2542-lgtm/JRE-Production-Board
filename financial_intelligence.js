@@ -551,7 +551,7 @@ async function buildReport(plexxis, options) {
       pmMap[pm].worstJobNet = j.net_position;
     }
   }
-  var pmSummary = Object.values(pmMap).sort(function (a, b) { return a.netPosition - b.netPosition; });
+  var pmSummary = Object.values(pmMap).filter(function (p) { return p.pm !== 'Unassigned'; }).sort(function (a, b) { return a.netPosition - b.netPosition; });
 
   // ── Monthly Revenue Breakdown from GL (real P&L data for 2026+) ──
   var monthlyRevBreakdown = [];

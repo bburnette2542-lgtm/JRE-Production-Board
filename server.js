@@ -126,6 +126,13 @@ app.use(require('./routes/pl-report')(deps));
 app.use(require('./routes/ap-invoices')(deps));
 app.use(require('./routes/billing-drafts')(deps));
 
+// ── P3 SPRINT: OPERATIONS + FIELD ──
+app.use(require('./routes/material-photos')(deps));
+app.use(require('./routes/po-receipts')({ ...deps, getPlexxis }));
+app.use(require('./routes/material-signouts')({ ...deps, getPlexxis }));
+app.use(require('./routes/closeout')(deps));
+app.use(require('./routes/lot-intake')({ ...deps, getPlexxis, initGenesisSteps: _initGenesisSteps }));
+
 // ── FINANCIAL INTELLIGENCE — 15-min cache ──
 const _fiCache = {};
 const FI_CACHE_TTL = 15 * 60 * 1000;

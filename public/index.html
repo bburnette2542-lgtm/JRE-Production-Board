@@ -2716,7 +2716,7 @@ function StonePipelineSidebar({apiFetch,onClose}){
 // FEATURE 1B: Stone Tracker View
 // ══════════════════════════════════════════════
 function StoneTrackerView({apiFetch,onOpenPipeline}){
-  const[data,setData]=useState(null);const[loading,setLoading]=useState(true);const[error,setError]=useState(null);const[expanded,setExpanded]=useState(null);
+  const[data,setData]=useState(null);const[loading,setLoading]=useState(true);const[error,setError]=useState(null);const[expanded,setExpanded]=useState(null);const[showLotIntake,setShowLotIntake]=useState(false);
   useEffect(()=>{loadData()},[]);
   async function loadData(){setLoading(true);setError(null);try{const d=await apiFetch('/api/plexxis/stone-summary');setData(d)}catch(e){setError(e.message)}setLoading(false)}
   async function refresh(){await apiFetch('/api/plexxis/refresh',{method:'POST'});loadData()}
@@ -2731,6 +2731,7 @@ function StoneTrackerView({apiFetch,onOpenPipeline}){
       <span style={{fontSize:12,fontWeight:600,padding:"3px 8px",borderRadius:5,backgroundColor:"#2a3040",color:"#8a8a8a"}}>{data.active_neighborhoods} of {data.total_neighborhoods} neighborhoods with unbilled lots</span>
       <div style={{flex:1}}/>
       {onOpenPipeline&&<button onClick={onOpenPipeline} style={{padding:"6px 12px",borderRadius:6,border:"1px solid #9945ff33",background:"#9945ff08",fontSize:12,fontWeight:700,cursor:"pointer",color:"#9945ff"}}>◆ Stone Pipeline</button>}
+      <button onClick={function(){setShowLotIntake(!showLotIntake)}} style={{padding:"6px 12px",borderRadius:6,border:"1px solid #ffaa0044",background:"#ffaa0008",fontSize:12,fontWeight:700,cursor:"pointer",color:"#ffaa00"}}>{showLotIntake?"Hide Lot Intake":"+ Upload Builder PO"}</button>
       <button onClick={refresh} style={{padding:"6px 12px",borderRadius:6,border:"1px solid #3d4555",background:"#1a1f2e",fontSize:12,fontWeight:600,cursor:"pointer",color:"#d4d4d8"}}>↻ Refresh</button>
     </div>
 
@@ -2749,6 +2750,9 @@ function StoneTrackerView({apiFetch,onOpenPipeline}){
         <div style={{fontSize:28,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>{data.active_neighborhoods}</div>
       </div>
     </div>
+
+    {/* Lot Intake Panel (P3) */}
+    {showLotIntake&&React.createElement('div',{style:{marginBottom:20}},React.createElement(LotIntakePanel,{apiFetch:apiFetch,user:null}))}
 
     {/* Neighborhood cards */}
     {data.neighborhoods.length===0?<div style={{padding:40,textAlign:"center",color:"#00ff88",fontSize:14,fontWeight:600}}>All lots billed across all neighborhoods</div>:
@@ -6567,6 +6571,8 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
   const[vendors,setVendors]=useState([]);
   const[expandedPO,setExpandedPO]=useState(null);
   const[matFilter,setMatFilter]=useState('');
+  const[showReceive,setShowReceive]=useState(null);
+  const[showSignout,setShowSignout]=useState(false);
 
   // Load Plexxis vendors once
   useEffect(()=>{
@@ -6636,7 +6642,7 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
     </datalist>
     {/* Sub-tabs */}
     <div style={{display:"flex",gap:0}}>
-      {[{id:"materials",label:"Material Lines"+(totalCount?" ("+specifiedCount+"/"+totalCount+")":"")},{id:"pos",label:"Purchase Orders"+(poCount?" ("+poCount+")":"")},{id:"buyout",label:"Budget Buyout"},{id:"qtytrack",label:"Qty Tracking"}].map(t=><button key={t.id} onClick={()=>setMatSubTab(t.id)} style={{padding:"8px 16px",fontSize:12,fontWeight:matSubTab===t.id?700:500,color:matSubTab===t.id?d.color:"#94a3b8",borderBottom:matSubTab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>)}
+      {[{id:"materials",label:"Material Lines"+(totalCount?" ("+specifiedCount+"/"+totalCount+")":"")},{id:"pos",label:"Purchase Orders"+(poCount?" ("+poCount+")":"")},{id:"signout",label:"Sign Out"},{id:"buyout",label:"Budget Buyout"},{id:"qtytrack",label:"Qty Tracking"}].map(t=><button key={t.id} onClick={()=>setMatSubTab(t.id)} style={{padding:"8px 16px",fontSize:12,fontWeight:matSubTab===t.id?700:500,color:matSubTab===t.id?d.color:"#94a3b8",borderBottom:matSubTab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>)}
     </div>
 
     {/* ── UNIFIED MATERIAL LINES ── */}
@@ -6750,14 +6756,21 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
             {po.status==='submitted'&&<button onClick={()=>handlePOStatus(po.id,'approved')} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #00ff88, #00d4ff)",color:"#0f0f10",fontSize:12,fontWeight:700,cursor:"pointer"}}>Approve — Push to Plexxis</button>}
             {po.status==='submitted'&&<button onClick={()=>handlePOStatus(po.id,'draft')} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #7f1d1d",background:"transparent",color:"#ff3366",fontSize:12,fontWeight:700,cursor:"pointer"}}>Rejected — Revise</button>}
             {po.status==='approved'&&<div style={{padding:"6px 14px",borderRadius:6,background:"#0a2615",border:"1px solid #166534",color:"#00ff88",fontSize:12,fontWeight:600}}>Approved — Pushed to Plexxis</div>}
+            {(po.status==='approved'||po.status==='ordered')&&<button onClick={function(e){e.stopPropagation();setShowReceive(showReceive===po.id?null:po.id)}} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #00d4ff",background:"transparent",color:"#00d4ff",fontSize:12,fontWeight:700,cursor:"pointer"}}>Receive Material</button>}
             <div style={{marginLeft:"auto",display:"flex",gap:6}}>
               <button onClick={async()=>{try{const token=localStorage.jre_token;const resp=await fetch('/api/temp-po/'+job.id+'/'+po.id+'/pdf',{headers:{'Authorization':'Bearer '+token}});if(!resp.ok){alert('PDF generation failed');return}const blob=await resp.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='PO-'+(job.job_number||'DRAFT')+'-'+po.id+'.pdf';a.click();URL.revokeObjectURL(url)}catch(e){alert(e.message)}}} style={{padding:"4px 10px",fontSize:12,borderRadius:3,background:"#2a3040",color:"#94a3b8",border:"1px solid #3d4555",cursor:"pointer"}}>Download PDF</button>
               <button onClick={()=>{const to=prompt('Vendor email address:');if(!to)return;apiFetch('/api/temp-po/'+job.id+'/'+po.id+'/email',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to,subject:'Purchase Order — '+job.name})}).then(r=>{if(r.success)alert('PO emailed to '+to);else if(r.pdf_base64){alert('Email not configured. Downloading PDF instead.');const a=document.createElement('a');a.href='data:application/pdf;base64,'+r.pdf_base64;a.download=r.filename;a.click()}else alert(r.error||'Failed')}).catch(e=>alert(e.message))}} style={{padding:"4px 10px",fontSize:12,borderRadius:3,background:"#0a1628",color:"#00d4ff",border:"1px solid #1e3a5f",cursor:"pointer"}}>Email to Vendor</button>
             </div>
           </div>}
+          {showReceive===po.id&&React.createElement(POReceiptPanel,{poId:po.id,poItems:po.items||[],jobId:job.id,apiFetch:apiFetch,onDone:function(){setShowReceive(null);loadData()}})}
         </div>;
       })}
     </div>}
+
+    {/* ── SIGNOUT SUB-TAB ── */}
+    {matSubTab==="signout"&&React.createElement('div',{style:{display:'flex',flexDirection:'column',gap:16}},
+      React.createElement(SignoutPanel,{jobId:job.id,jobLocation:job.location,apiFetch:apiFetch,onDone:function(){loadData();setMatSubTab("pos")}})
+    )}
 
     {/* ── BUDGET BUYOUT SUB-TAB (P1 Item 4) ── */}
     {matSubTab==="buyout"&&<BudgetBuyoutPanel job={job} apiFetch={apiFetch} d={d} vendors={vendors} onPOCreated={function(){loadData();setMatSubTab("pos")}}/>}
@@ -8270,6 +8283,7 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
     {id:"logistics",label:"Logistics",icon:"▶"},
     {id:"comms",label:"Comms",icon:"◈"},
     {id:"financials",label:"Financials",icon:"$"},
+    {id:"closeout",label:"Closeout",icon:"✓"},
     {id:"admin",label:"Project Admin",icon:"☰"},
     {id:"history",label:"History",icon:"↻"},
   ];
@@ -8452,6 +8466,8 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
           {docs.map((dc,i)=><div key={i} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"10px 14px",borderRadius:8,border:"1px solid #2a3040"}}><div><span style={{fontSize:13,fontWeight:600,color:"#e8eaed"}}>{dc.label}</span>{dc.notes&&<span style={{fontSize:12,color:"#94a3b8",marginLeft:8}}>{dc.notes}</span>}</div><span style={{fontSize:12,fontWeight:700,padding:"3px 10px",borderRadius:4,backgroundColor:dc.status==='complete'?"#0a2615":"#2a2006",color:dc.status==='complete'?"#00ff88":"#ffaa00"}}>{(dc.status||'pending').toUpperCase()}</span></div>)}
         </div>:<div style={{padding:24,textAlign:"center",color:"#94a3b8",fontSize:12}}>No Genesis data available for this job</div>}
       </div>}
+
+      {tab==="closeout"&&React.createElement(CloseoutTab,{job:job,apiFetch:apiFetch,user:user})}
 
       {tab==="admin"&&<div>
         {React.createElement(DocumentVaultPanel,{jobId:job.id,apiFetch:apiFetch})}
@@ -12081,6 +12097,435 @@ function BidCalendarView({apiFetch,user,refData,setView,onOpenPortal}){
 }
 
 // ══════════════════════════════════════════════════════════════
+// P3: PO RECEIPT PANEL — Receive material against a PO
+// ══════════════════════════════════════════════════════════════
+
+function POReceiptPanel({poId,poItems,jobId,apiFetch,onDone}){
+  var _s=useState(false),saving=_s[0],setSaving=_s[1];
+  var _loc=useState('Sky Building Supply'),loc=_loc[0],setLoc=_loc[1];
+  var _notes=useState(''),notes=_notes[0],setNotes=_notes[1];
+  var _items=useState(poItems.map(function(it){return{temp_po_item_id:it.id,description:it.description,ordered_qty:it.qty||0,received_qty:0,unit:it.unit||'EA'}})),items=_items[0],setItems=_items[1];
+
+  function setItemQty(idx,val){
+    var next=items.slice();
+    next[idx]=Object.assign({},next[idx],{received_qty:parseFloat(val)||0});
+    setItems(next);
+  }
+
+  function receiveAll(){setItems(items.map(function(it){return Object.assign({},it,{received_qty:it.ordered_qty})}));}
+
+  function handleSubmit(){
+    var filled=items.filter(function(it){return it.received_qty>0});
+    if(filled.length===0){alert('Enter received quantities');return;}
+    setSaving(true);
+    apiFetch('/api/jobs/'+jobId+'/po-receipts',{method:'POST',body:JSON.stringify({
+      temp_po_id:poId,received_date:new Date().toISOString().split('T')[0],
+      storage_location:loc,notes:notes||null,items:filled
+    })}).then(function(){setSaving(false);if(onDone)onDone()}).catch(function(e){alert('Error: '+e.message);setSaving(false)});
+  }
+
+  return React.createElement('div',{style:{background:'#0a1628',borderRadius:8,border:'1px solid #2a3040',padding:16,marginTop:12}},
+    React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12}},
+      React.createElement('div',{style:{fontSize:14,fontWeight:700,color:'#00d4ff'}},'Receive Material'),
+      React.createElement('button',{onClick:receiveAll,style:{fontSize:11,padding:'4px 10px',borderRadius:4,border:'1px solid #00ff88',background:'transparent',color:'#00ff88',cursor:'pointer',fontWeight:600}},'Receive All')
+    ),
+    React.createElement('select',{value:loc,onChange:function(e){setLoc(e.target.value)},style:{width:'100%',padding:'6px 8px',borderRadius:4,border:'1px solid #2a3040',background:'#1a1f2e',color:'#e8eaed',fontSize:12,marginBottom:8}},
+      React.createElement('option',{value:'Sky Building Supply'},'Sky Building Supply'),
+      React.createElement('option',{value:'JRE Yard'},'JRE Yard'),
+      React.createElement('option',{value:'Job Site'},'Job Site')
+    ),
+    React.createElement('table',{style:{width:'100%',borderCollapse:'collapse',fontSize:12,marginBottom:8}},
+      React.createElement('thead',null,React.createElement('tr',null,
+        React.createElement('th',{style:{textAlign:'left',color:'#94a3b8',padding:'4px 6px',borderBottom:'1px solid #2a3040'}},'Item'),
+        React.createElement('th',{style:{textAlign:'right',color:'#94a3b8',padding:'4px 6px',borderBottom:'1px solid #2a3040',width:60}},'Ordered'),
+        React.createElement('th',{style:{textAlign:'right',color:'#94a3b8',padding:'4px 6px',borderBottom:'1px solid #2a3040',width:80}},'Received')
+      )),
+      React.createElement('tbody',null,items.map(function(it,i){return React.createElement('tr',{key:i},
+        React.createElement('td',{style:{color:'#e8eaed',padding:'6px'}},it.description),
+        React.createElement('td',{style:{color:'#94a3b8',padding:'6px',textAlign:'right'}},it.ordered_qty+' '+it.unit),
+        React.createElement('td',{style:{padding:'4px 6px'}},React.createElement('input',{type:'number',value:it.received_qty||'',onChange:function(e){setItemQty(i,e.target.value)},step:'any',min:0,style:{width:'100%',padding:'4px 6px',borderRadius:4,border:'1px solid #2a3040',background:'#1a1f2e',color:'#00ff88',fontSize:12,textAlign:'right'}}))
+      )}))
+    ),
+    React.createElement('input',{type:'text',placeholder:'Notes (optional)',value:notes,onChange:function(e){setNotes(e.target.value)},style:{width:'100%',padding:'6px 8px',borderRadius:4,border:'1px solid #2a3040',background:'#1a1f2e',color:'#e8eaed',fontSize:12,marginBottom:8,boxSizing:'border-box'}}),
+    React.createElement('button',{onClick:handleSubmit,disabled:saving,style:{width:'100%',padding:'10px',borderRadius:6,border:'none',background:saving?'#4a5568':'#00d4ff',color:saving?'#94a3b8':'#0F172A',fontWeight:700,fontSize:13,cursor:saving?'wait':'pointer'}},saving?'Saving...':'Record Receipt')
+  );
+}
+
+// ══════════════════════════════════════════════════════════════
+// P3: MATERIAL SIGNOUT PANEL — Sign out material from Sky
+// ══════════════════════════════════════════════════════════════
+
+function SignoutPanel({jobId,jobLocation,apiFetch,onDone}){
+  var _s=useState(false),saving=_s[0],setSaving=_s[1];
+  var _loc=useState('Sky Building Supply'),loc=_loc[0],setLoc=_loc[1];
+  var _dest=useState(jobLocation||''),dest=_dest[0],setDest=_dest[1];
+  var _meth=useState('JRE truck'),meth=_meth[0],setMeth=_meth[1];
+  var _notes=useState(''),notes=_notes[0],setNotes=_notes[1];
+  var _items=useState([{description:'',qty:0,unit:'EA',cost_code:''}]),items=_items[0],setItems=_items[1];
+
+  function updateItem(idx,field,val){
+    var next=items.slice();
+    next[idx]=Object.assign({},next[idx]);
+    next[idx][field]=val;
+    setItems(next);
+  }
+  function addItem(){setItems(items.concat([{description:'',qty:0,unit:'EA',cost_code:''}]));}
+  function removeItem(idx){if(items.length>1)setItems(items.filter(function(_,i){return i!==idx}));}
+
+  function handleSubmit(){
+    var filled=items.filter(function(it){return it.description&&it.qty>0});
+    if(filled.length===0){alert('Add at least one item with description and quantity');return;}
+    setSaving(true);
+    apiFetch('/api/jobs/'+jobId+'/signouts',{method:'POST',body:JSON.stringify({
+      signout_date:new Date().toISOString().split('T')[0],
+      storage_location:loc,destination:dest,delivery_method:meth,notes:notes||null,items:filled
+    })}).then(function(){setSaving(false);if(onDone)onDone()}).catch(function(e){alert('Error: '+e.message);setSaving(false)});
+  }
+
+  return React.createElement('div',{style:{background:'#0a1628',borderRadius:8,border:'1px solid #2a3040',padding:16,marginTop:12}},
+    React.createElement('div',{style:{fontSize:14,fontWeight:700,color:'#ffaa00',marginBottom:12}},'Sign Out Material'),
+    React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:10}},
+      React.createElement('div',null,
+        React.createElement('div',{style:{fontSize:11,color:'#94a3b8',marginBottom:2}},'From'),
+        React.createElement('select',{value:loc,onChange:function(e){setLoc(e.target.value)},style:{width:'100%',padding:'6px',borderRadius:4,border:'1px solid #2a3040',background:'#1a1f2e',color:'#e8eaed',fontSize:12}},
+          React.createElement('option',{value:'Sky Building Supply'},'Sky Building Supply'),
+          React.createElement('option',{value:'JRE Yard'},'JRE Yard')
+        )
+      ),
+      React.createElement('div',null,
+        React.createElement('div',{style:{fontSize:11,color:'#94a3b8',marginBottom:2}},'Delivery Method'),
+        React.createElement('select',{value:meth,onChange:function(e){setMeth(e.target.value)},style:{width:'100%',padding:'6px',borderRadius:4,border:'1px solid #2a3040',background:'#1a1f2e',color:'#e8eaed',fontSize:12}},
+          React.createElement('option',{value:'JRE truck'},'JRE Truck'),
+          React.createElement('option',{value:'Moffett'},'Moffett'),
+          React.createElement('option',{value:'vendor direct'},'Vendor Direct'),
+          React.createElement('option',{value:'pickup'},'Pickup')
+        )
+      )
+    ),
+    React.createElement('input',{type:'text',placeholder:'Destination (job site address)',value:dest,onChange:function(e){setDest(e.target.value)},style:{width:'100%',padding:'6px 8px',borderRadius:4,border:'1px solid #2a3040',background:'#1a1f2e',color:'#e8eaed',fontSize:12,marginBottom:8,boxSizing:'border-box'}}),
+    items.map(function(it,i){return React.createElement('div',{key:i,style:{display:'grid',gridTemplateColumns:'1fr 60px 50px 24px',gap:6,marginBottom:6}},
+      React.createElement('input',{type:'text',placeholder:'Material description',value:it.description,onChange:function(e){updateItem(i,'description',e.target.value)},style:{padding:'6px',borderRadius:4,border:'1px solid #2a3040',background:'#1a1f2e',color:'#e8eaed',fontSize:12}}),
+      React.createElement('input',{type:'number',placeholder:'Qty',value:it.qty||'',onChange:function(e){updateItem(i,'qty',parseFloat(e.target.value)||0)},style:{padding:'6px',borderRadius:4,border:'1px solid #2a3040',background:'#1a1f2e',color:'#e8eaed',fontSize:12,textAlign:'right'}}),
+      React.createElement('input',{type:'text',placeholder:'Unit',value:it.unit,onChange:function(e){updateItem(i,'unit',e.target.value)},style:{padding:'6px',borderRadius:4,border:'1px solid #2a3040',background:'#1a1f2e',color:'#e8eaed',fontSize:12}}),
+      React.createElement('button',{onClick:function(){removeItem(i)},style:{background:'none',border:'none',color:'#ff3366',cursor:'pointer',fontSize:14,padding:0}},'x')
+    )}),
+    React.createElement('button',{onClick:addItem,style:{fontSize:11,color:'#00d4ff',background:'none',border:'none',cursor:'pointer',padding:'4px 0',marginBottom:8}},'+ Add Item'),
+    React.createElement('input',{type:'text',placeholder:'Notes (optional)',value:notes,onChange:function(e){setNotes(e.target.value)},style:{width:'100%',padding:'6px 8px',borderRadius:4,border:'1px solid #2a3040',background:'#1a1f2e',color:'#e8eaed',fontSize:12,marginBottom:8,boxSizing:'border-box'}}),
+    React.createElement('button',{onClick:handleSubmit,disabled:saving,style:{width:'100%',padding:'10px',borderRadius:6,border:'none',background:saving?'#4a5568':'#ffaa00',color:'#0F172A',fontWeight:700,fontSize:13,cursor:saving?'wait':'pointer'}},saving?'Saving...':'Sign Out Material')
+  );
+}
+
+// ══════════════════════════════════════════════════════════════
+// P3: CLOSEOUT TAB — Punch List + Closeout Checklist
+// ══════════════════════════════════════════════════════════════
+
+function CloseoutTab({job,apiFetch,user}){
+  var _sl=useState('punch'),subTab=_sl[0],setSubTab=_sl[1];
+  var _punch=useState(null),punch=_punch[0],setPunch=_punch[1];
+  var _co=useState(null),closeout=_co[0],setCloseout=_co[1];
+  var _show=useState(false),showAdd=_show[0],setShowAdd=_show[1];
+  var _form=useState({description:'',location:'',assigned_to:'',priority:'normal',due_date:''}),form=_form[0],setForm=_form[1];
+  var _saving=useState(false),saving=_saving[0],setSaving=_saving[1];
+
+  function loadPunch(){apiFetch('/api/jobs/'+job.id+'/punch-list').then(function(p){setPunch(p||[])}).catch(function(){setPunch([])});}
+  function loadCloseout(){apiFetch('/api/jobs/'+job.id+'/closeout').then(function(c){setCloseout(c||{})}).catch(function(){setCloseout({})});}
+  useEffect(function(){loadPunch();loadCloseout()},[job.id]);
+
+  function addPunch(){
+    if(!form.description)return;
+    setSaving(true);
+    apiFetch('/api/jobs/'+job.id+'/punch-list',{method:'POST',body:JSON.stringify(form)}).then(function(){
+      setSaving(false);setShowAdd(false);setForm({description:'',location:'',assigned_to:'',priority:'normal',due_date:''});loadPunch();
+    }).catch(function(e){alert(e.message);setSaving(false)});
+  }
+
+  function updateStatus(id,status){
+    apiFetch('/api/jobs/'+job.id+'/punch-list/'+id,{method:'PATCH',body:JSON.stringify({status:status})}).then(function(){loadPunch()}).catch(function(e){alert(e.message)});
+  }
+
+  function deletePunch(id){
+    if(!confirm('Delete this punch item?'))return;
+    apiFetch('/api/jobs/'+job.id+'/punch-list/'+id,{method:'DELETE'}).then(function(){loadPunch()}).catch(function(e){alert(e.message)});
+  }
+
+  function updateCloseoutField(field,value){
+    var body={};body[field]=value;
+    apiFetch('/api/jobs/'+job.id+'/closeout',{method:'PATCH',body:JSON.stringify(body)}).then(function(){loadCloseout()}).catch(function(e){alert(e.message)});
+  }
+
+  var CARD={background:'#1a1f2e',borderRadius:10,border:'1px solid #2a3040',padding:20};
+  var priColors={critical:{bg:'#ff336618',color:'#ff3366'},high:{bg:'#ff880018',color:'#ff8800'},normal:{bg:'#00d4ff18',color:'#00d4ff'},low:{bg:'#94a3b818',color:'#94a3b8'}};
+  var statColors={open:{bg:'#ff336618',color:'#ff3366'},in_progress:{bg:'#ffaa0018',color:'#ffaa00'},complete:{bg:'#00ff8818',color:'#00ff88'},disputed:{bg:'#ff880018',color:'#ff8800'}};
+  var openCount=punch?punch.filter(function(p){return p.status!=='complete'&&p.status!=='disputed'}).length:0;
+
+  return React.createElement('div',null,
+    // Sub-tab nav
+    React.createElement('div',{style:{display:'flex',gap:8,marginBottom:16}},
+      ['punch','checklist'].map(function(t){return React.createElement('button',{key:t,onClick:function(){setSubTab(t)},style:{padding:'8px 16px',borderRadius:6,border:subTab===t?'1px solid #00d4ff':'1px solid #2a3040',background:subTab===t?'#00d4ff12':'transparent',color:subTab===t?'#00d4ff':'#71717a',fontSize:12,fontWeight:600,cursor:'pointer'}},
+        t==='punch'?'Punch List'+(punch?' ('+openCount+' open)':''):'Closeout Checklist'
+      )})
+    ),
+
+    // PUNCH LIST
+    subTab==='punch'?React.createElement('div',{style:CARD},
+      React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:16}},
+        React.createElement('h3',{style:{fontSize:15,fontWeight:700,color:'#e8eaed',margin:0}},'Punch List'),
+        React.createElement('button',{onClick:function(){setShowAdd(!showAdd)},style:{fontSize:12,padding:'6px 14px',borderRadius:6,border:'1px solid #00d4ff',background:'transparent',color:'#00d4ff',cursor:'pointer',fontWeight:600}},showAdd?'Cancel':'+ Add Item')
+      ),
+      // Add form
+      showAdd?React.createElement('div',{style:{background:'#0a1628',borderRadius:8,padding:14,marginBottom:14,border:'1px solid #2a3040'}},
+        React.createElement('input',{type:'text',placeholder:'Description *',value:form.description,onChange:function(e){setForm(Object.assign({},form,{description:e.target.value}))},style:{width:'100%',padding:'8px',borderRadius:4,border:'1px solid #2a3040',background:'#1a1f2e',color:'#e8eaed',fontSize:13,marginBottom:8,boxSizing:'border-box'}}),
+        React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:8}},
+          React.createElement('input',{type:'text',placeholder:'Location on site',value:form.location,onChange:function(e){setForm(Object.assign({},form,{location:e.target.value}))},style:{padding:'6px',borderRadius:4,border:'1px solid #2a3040',background:'#1a1f2e',color:'#e8eaed',fontSize:12}}),
+          React.createElement('input',{type:'text',placeholder:'Assign to (PM/Super)',value:form.assigned_to,onChange:function(e){setForm(Object.assign({},form,{assigned_to:e.target.value}))},style:{padding:'6px',borderRadius:4,border:'1px solid #2a3040',background:'#1a1f2e',color:'#e8eaed',fontSize:12}})
+        ),
+        React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:10}},
+          React.createElement('select',{value:form.priority,onChange:function(e){setForm(Object.assign({},form,{priority:e.target.value}))},style:{padding:'6px',borderRadius:4,border:'1px solid #2a3040',background:'#1a1f2e',color:'#e8eaed',fontSize:12}},
+            React.createElement('option',{value:'low'},'Low'),React.createElement('option',{value:'normal'},'Normal'),React.createElement('option',{value:'high'},'High'),React.createElement('option',{value:'critical'},'Critical')
+          ),
+          React.createElement('input',{type:'date',value:form.due_date,onChange:function(e){setForm(Object.assign({},form,{due_date:e.target.value}))},style:{padding:'6px',borderRadius:4,border:'1px solid #2a3040',background:'#1a1f2e',color:'#e8eaed',fontSize:12}})
+        ),
+        React.createElement('button',{onClick:addPunch,disabled:saving,style:{padding:'8px 20px',borderRadius:6,border:'none',background:'#00d4ff',color:'#0F172A',fontWeight:700,fontSize:12,cursor:'pointer'}},saving?'Adding...':'Add Punch Item')
+      ):null,
+      // Punch items list
+      !punch?React.createElement('div',{style:{color:'#94a3b8',fontSize:12}},'Loading...'):
+      punch.length===0?React.createElement('div',{style:{textAlign:'center',padding:32,color:'#94a3b8',fontSize:13}},'No punch list items. Job is clean!'):
+      punch.map(function(p){var pc=priColors[p.priority]||priColors.normal;var sc=statColors[p.status]||statColors.open;
+        return React.createElement('div',{key:p.id,style:{display:'flex',alignItems:'flex-start',gap:10,padding:'10px 0',borderBottom:'1px solid #2a3040'}},
+          React.createElement('div',{style:{flex:1}},
+            React.createElement('div',{style:{display:'flex',gap:6,alignItems:'center',marginBottom:4}},
+              React.createElement('span',{style:{fontSize:11,fontWeight:700,padding:'2px 6px',borderRadius:3,background:pc.bg,color:pc.color,textTransform:'uppercase'}},p.priority),
+              React.createElement('span',{style:{fontSize:11,fontWeight:700,padding:'2px 6px',borderRadius:3,background:sc.bg,color:sc.color,textTransform:'uppercase'}},p.status.replace('_',' ')),
+              p.location?React.createElement('span',{style:{fontSize:11,color:'#94a3b8'}},'@ '+p.location):null
+            ),
+            React.createElement('div',{style:{fontSize:13,color:'#e8eaed',fontWeight:600}},p.description),
+            React.createElement('div',{style:{fontSize:11,color:'#94a3b8',marginTop:2}},
+              (p.assigned_to?'Assigned: '+p.assigned_to:'Unassigned'),
+              p.due_date?' | Due: '+p.due_date:'',
+              p.completed_date?' | Completed: '+p.completed_date.split('T')[0]:''
+            )
+          ),
+          React.createElement('div',{style:{display:'flex',gap:4,flexShrink:0}},
+            p.status!=='complete'?React.createElement('button',{onClick:function(){updateStatus(p.id,'complete')},style:{fontSize:11,padding:'4px 8px',borderRadius:4,border:'1px solid #00ff88',background:'transparent',color:'#00ff88',cursor:'pointer'}},'Done'):null,
+            p.status==='open'?React.createElement('button',{onClick:function(){updateStatus(p.id,'in_progress')},style:{fontSize:11,padding:'4px 8px',borderRadius:4,border:'1px solid #ffaa00',background:'transparent',color:'#ffaa00',cursor:'pointer'}},'WIP'):null,
+            React.createElement('button',{onClick:function(){deletePunch(p.id)},style:{fontSize:11,padding:'4px 8px',borderRadius:4,border:'1px solid #ff3366',background:'transparent',color:'#ff3366',cursor:'pointer'}},'x')
+          )
+        )
+      })
+    ):
+
+    // CLOSEOUT CHECKLIST
+    React.createElement('div',{style:CARD},
+      React.createElement('h3',{style:{fontSize:15,fontWeight:700,color:'#e8eaed',marginBottom:16}},'Closeout Checklist'),
+      !closeout?React.createElement('div',{style:{color:'#94a3b8',fontSize:12}},'Loading...'):
+      React.createElement('div',{style:{display:'flex',flexDirection:'column',gap:10}},
+        [
+          {key:'punch_list_submitted_at',label:'Punch List Submitted',type:'date'},
+          {key:'punch_list_completed_at',label:'Punch List Completed',type:'date'},
+          {key:'final_inspection_date',label:'Final Inspection Date',type:'date'},
+          {key:'final_inspection_passed',label:'Final Inspection Passed',type:'toggle'},
+          {key:'final_lien_waiver_status',label:'Final Lien Waiver',type:'select',options:['not_started','requested','received','submitted']},
+          {key:'substantial_completion_date',label:'Substantial Completion',type:'date'},
+          {key:'retainage_amount',label:'Retainage Amount ($)',type:'number'},
+          {key:'retainage_release_date',label:'Retainage Release Date',type:'date'},
+          {key:'retainage_invoice_sent',label:'Retainage Invoice Sent',type:'toggle'},
+          {key:'warranty_start_date',label:'Warranty Start',type:'date'},
+          {key:'warranty_end_date',label:'Warranty End',type:'date'},
+          {key:'as_built_submitted',label:'As-Builts Submitted',type:'toggle'},
+          {key:'close_out_docs_submitted',label:'Close-Out Docs Submitted',type:'toggle'},
+          {key:'final_completion_date',label:'Final Completion Date',type:'date'},
+        ].map(function(f){
+          var co=closeout.closeout||{};
+          var val=co[f.key];
+          var done=f.type==='toggle'?val===1:f.type==='date'?!!val:f.type==='select'?val==='submitted'||val==='received':false;
+          return React.createElement('div',{key:f.key,style:{display:'flex',alignItems:'center',gap:12,padding:'8px 12px',borderRadius:6,border:'1px solid #2a3040',background:done?'#00ff8808':'transparent'}},
+            React.createElement('div',{style:{width:20,height:20,borderRadius:4,border:done?'2px solid #00ff88':'2px solid #4a5568',background:done?'#00ff8820':'transparent',display:'flex',alignItems:'center',justifyContent:'center',fontSize:12,color:'#00ff88',flexShrink:0}},done?'✓':''),
+            React.createElement('div',{style:{flex:1,fontSize:13,color:'#e8eaed',fontWeight:500}},f.label),
+            f.type==='date'?React.createElement('input',{type:'date',value:val||'',onChange:function(e){updateCloseoutField(f.key,e.target.value||null)},style:{padding:'4px 6px',borderRadius:4,border:'1px solid #2a3040',background:'#1a1f2e',color:'#e8eaed',fontSize:12}}):
+            f.type==='toggle'?React.createElement('button',{onClick:function(){updateCloseoutField(f.key,val?0:1)},style:{fontSize:11,padding:'4px 10px',borderRadius:4,border:val?'1px solid #00ff88':'1px solid #4a5568',background:val?'#00ff8820':'transparent',color:val?'#00ff88':'#94a3b8',cursor:'pointer',fontWeight:600}},val?'Yes':'No'):
+            f.type==='select'?React.createElement('select',{value:val||'not_started',onChange:function(e){updateCloseoutField(f.key,e.target.value)},style:{padding:'4px 6px',borderRadius:4,border:'1px solid #2a3040',background:'#1a1f2e',color:'#e8eaed',fontSize:12}},
+              f.options.map(function(o){return React.createElement('option',{key:o,value:o},o.replace(/_/g,' '))})
+            ):
+            f.type==='number'?React.createElement('input',{type:'number',value:val||'',onChange:function(e){updateCloseoutField(f.key,parseFloat(e.target.value)||null)},placeholder:'$0',style:{width:100,padding:'4px 6px',borderRadius:4,border:'1px solid #2a3040',background:'#1a1f2e',color:'#e8eaed',fontSize:12,textAlign:'right'}}):null
+          )
+        })
+      )
+    )
+  );
+}
+
+// ══════════════════════════════════════════════════════════════
+// P3: LOT INTAKE PANEL — Upload builder POs and create jobs
+// ══════════════════════════════════════════════════════════════
+
+function LotIntakePanel({apiFetch,user}){
+  var _q=useState([]),queue=_q[0],setQueue=_q[1];
+  var _l=useState(true),loading=_l[0],setLoading=_l[1];
+  var _u=useState(false),uploading=_u[0],setUploading=_u[1];
+  var _p=useState(null),parsed=_p[0],setParsed=_p[1];
+  var _builder=useState(''),builder=_builder[0],setBuilder=_builder[1];
+  var _nbh=useState(''),nbh=_nbh[0],setNbh=_nbh[1];
+
+  function loadQueue(){apiFetch('/api/lot-intake/queue').then(function(q){setQueue(q||[]);setLoading(false)}).catch(function(){setLoading(false)});}
+  useEffect(function(){loadQueue()},[]);
+
+  function handleUpload(e){
+    var file=e.target.files&&e.target.files[0];
+    if(!file)return;
+    setUploading(true);
+    var reader=new FileReader();
+    reader.onload=function(ev){
+      var base64=ev.target.result.split(',')[1];
+      apiFetch('/api/lot-intake/parse',{method:'POST',body:JSON.stringify({
+        file_data:base64,file_name:file.name,builder_name:builder||undefined,neighborhood:nbh||undefined
+      })}).then(function(r){setParsed(r);setUploading(false);loadQueue()}).catch(function(err){alert('Parse error: '+err.message);setUploading(false)});
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function confirmIntake(intake){
+    var jobNum=prompt('Confirm job number:',intake.suggested_job_number||'');
+    if(!jobNum)return;
+    apiFetch('/api/lot-intake/confirm',{method:'POST',body:JSON.stringify({
+      intake_id:intake.id,job_number:jobNum,
+      name:(intake.neighborhood||'Lot')+' - Lot '+(intake.lot_number||'?'),
+      division:'Stone',pm:'weaver'
+    })}).then(function(r){
+      if(r.success)alert('Job created: '+r.job.name+' ('+r.job.job_number+')');
+      loadQueue();
+    }).catch(function(e){alert('Error: '+e.message)});
+  }
+
+  function skipIntake(id){
+    apiFetch('/api/lot-intake/'+id+'/skip',{method:'PATCH'}).then(function(){loadQueue()}).catch(function(e){alert(e.message)});
+  }
+
+  var CARD={background:'#1a1f2e',borderRadius:10,border:'1px solid #2a3040',padding:20};
+
+  return React.createElement('div',null,
+    React.createElement('div',{style:CARD},
+      React.createElement('h3',{style:{fontSize:15,fontWeight:700,color:'#e8eaed',marginBottom:12}},'Upload Builder PO'),
+      React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:10}},
+        React.createElement('input',{type:'text',placeholder:'Builder name (optional)',value:builder,onChange:function(e){setBuilder(e.target.value)},style:{padding:'6px 8px',borderRadius:4,border:'1px solid #2a3040',background:'#0a1628',color:'#e8eaed',fontSize:12}}),
+        React.createElement('input',{type:'text',placeholder:'Neighborhood (optional)',value:nbh,onChange:function(e){setNbh(e.target.value)},style:{padding:'6px 8px',borderRadius:4,border:'1px solid #2a3040',background:'#0a1628',color:'#e8eaed',fontSize:12}})
+      ),
+      React.createElement('label',{style:{display:'block',width:'100%',padding:'12px',borderRadius:6,border:'2px dashed #2a3040',background:'transparent',color:uploading?'#94a3b8':'#00d4ff',fontWeight:700,fontSize:13,cursor:uploading?'wait':'pointer',textAlign:'center'}},
+        uploading?'Parsing PO...':'Drop or Select Builder PO (PDF)',
+        React.createElement('input',{type:'file',accept:'.pdf,.jpg,.jpeg,.png',onChange:handleUpload,disabled:uploading,style:{display:'none'}})
+      ),
+      parsed?React.createElement('div',{style:{background:'#0a1628',borderRadius:8,padding:14,marginTop:12,border:'1px solid #00d4ff33'}},
+        React.createElement('div',{style:{fontSize:13,fontWeight:700,color:'#00d4ff',marginBottom:8}},'Parsed Result'),
+        React.createElement('pre',{style:{fontSize:11,color:'#e8eaed',whiteSpace:'pre-wrap',margin:0}},JSON.stringify(parsed.parsed,null,2)),
+        parsed.parent_job?React.createElement('div',{style:{fontSize:12,color:'#00ff88',marginTop:6}},'Parent: '+parsed.parent_job.name+' ('+parsed.parent_job.job_number+')'):null,
+        parsed.suggested_job_number?React.createElement('div',{style:{fontSize:12,color:'#ffaa00',marginTop:4}},'Suggested #: '+parsed.suggested_job_number):null
+      ):null
+    ),
+    // Pending queue
+    queue.length>0?React.createElement('div',{style:Object.assign({},CARD,{marginTop:16})},
+      React.createElement('h3',{style:{fontSize:14,fontWeight:700,color:'#e8eaed',marginBottom:12}},'Pending Confirmation ('+queue.length+')'),
+      queue.map(function(q){return React.createElement('div',{key:q.id,style:{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'10px 0',borderBottom:'1px solid #2a3040'}},
+        React.createElement('div',null,
+          React.createElement('div',{style:{fontSize:13,fontWeight:600,color:'#e8eaed'}},(q.builder_name||'Unknown Builder')+' - Lot '+(q.lot_number||'?')),
+          React.createElement('div',{style:{fontSize:11,color:'#94a3b8'}},
+            (q.neighborhood||'')+(q.address?' | '+q.address:'')+(q.po_amount?' | $'+Number(q.po_amount).toLocaleString():'')
+          ),
+          q.suggested_job_number?React.createElement('div',{style:{fontSize:11,color:'#ffaa00'}},'Suggested: '+q.suggested_job_number):null
+        ),
+        React.createElement('div',{style:{display:'flex',gap:6}},
+          React.createElement('button',{onClick:function(){confirmIntake(q)},style:{fontSize:11,padding:'6px 12px',borderRadius:4,border:'1px solid #00ff88',background:'transparent',color:'#00ff88',cursor:'pointer',fontWeight:600}},'Confirm'),
+          React.createElement('button',{onClick:function(){skipIntake(q.id)},style:{fontSize:11,padding:'6px 12px',borderRadius:4,border:'1px solid #94a3b8',background:'transparent',color:'#94a3b8',cursor:'pointer'}},'Skip')
+        )
+      )})
+    ):null
+  );
+}
+
+// ══════════════════════════════════════════════════════════════
+// FIELD MATERIAL PHOTOS — Mobile photo capture for stored materials
+// ══════════════════════════════════════════════════════════════
+
+function FieldMaterialPhotos({job,apiFetch,user,onBack}){
+  var _s=useState([]),photos=_s[0],setPhotos=_s[1];
+  var _l=useState(true),loading=_l[0],setLoading=_l[1];
+  var _u=useState(false),uploading=_u[0],setUploading=_u[1];
+  var _d=useState(''),desc=_d[0],setDesc=_d[1];
+  var _loc=useState(''),loc=_loc[0],setLoc=_loc[1];
+  var _v=useState(null),viewPhoto=_v[0],setViewPhoto=_v[1];
+
+  function load(){
+    setLoading(true);
+    apiFetch('/api/jobs/'+job.id+'/material-photos').then(function(p){setPhotos(p||[]);setLoading(false)}).catch(function(){setLoading(false)});
+  }
+  useEffect(function(){load()},[job.id]);
+
+  function handleCapture(e){
+    var file=e.target.files&&e.target.files[0];
+    if(!file)return;
+    setUploading(true);
+    var reader=new FileReader();
+    reader.onload=function(ev){
+      var base64=ev.target.result.split(',')[1];
+      apiFetch('/api/jobs/'+job.id+'/material-photos',{method:'POST',body:JSON.stringify({
+        file_data:base64,file_name:file.name,mime_type:file.type||'image/jpeg',
+        description:desc||'Material photo',storage_location:loc||null
+      })}).then(function(){setDesc('');setLoc('');load();setUploading(false)}).catch(function(err){alert('Upload failed: '+err.message);setUploading(false)});
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function handleDelete(id){
+    if(!confirm('Delete this photo?'))return;
+    apiFetch('/api/material-photos/'+id,{method:'DELETE'}).then(function(){load()}).catch(function(err){alert(err.message)});
+  }
+
+  var hdr={background:'linear-gradient(135deg,#1e40af,#2563eb)',padding:'14px 16px',color:'white'};
+  var fmtDate=function(d){return d?new Date(d).toLocaleDateString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):''};
+
+  return React.createElement('div',{style:{minHeight:'100vh',background:'#f9fafb'}},
+    React.createElement('div',{style:hdr},
+      React.createElement('button',{onClick:onBack,style:{fontSize:12,padding:'3px 10px',borderRadius:5,border:'1px solid rgba(255,255,255,0.3)',background:'rgba(255,255,255,0.1)',color:'white',cursor:'pointer',marginBottom:8}},'← Back'),
+      React.createElement('div',{style:{fontWeight:700,fontSize:17}},job.name),
+      React.createElement('div',{style:{fontSize:12,opacity:0.8,marginTop:2}},'Material Photos — '+photos.length+' captured')
+    ),
+    React.createElement('div',{style:{padding:16}},
+      // Capture form
+      React.createElement('div',{style:{background:'white',borderRadius:10,border:'1px solid #e5e7eb',padding:16,marginBottom:16}},
+        React.createElement('div',{style:{fontSize:14,fontWeight:700,color:'#1f2937',marginBottom:10}},'Capture Material Photo'),
+        React.createElement('input',{type:'text',placeholder:'Description (e.g. "20 pallets LP SmartSide")',value:desc,onChange:function(e){setDesc(e.target.value)},style:{width:'100%',padding:'8px 10px',borderRadius:6,border:'1px solid #d1d5db',fontSize:13,marginBottom:8,boxSizing:'border-box'}}),
+        React.createElement('input',{type:'text',placeholder:'Location (e.g. "Sky Yard Zone A")',value:loc,onChange:function(e){setLoc(e.target.value)},style:{width:'100%',padding:'8px 10px',borderRadius:6,border:'1px solid #d1d5db',fontSize:13,marginBottom:10,boxSizing:'border-box'}}),
+        React.createElement('label',{style:{display:'block',width:'100%',padding:'12px',borderRadius:8,border:'none',background:uploading?'#9ca3af':'#2563eb',color:'white',fontWeight:700,fontSize:14,cursor:uploading?'wait':'pointer',textAlign:'center'}},
+          uploading?'Uploading...':'Take Photo / Choose from Gallery',
+          React.createElement('input',{type:'file',accept:'image/*',capture:'environment',onChange:handleCapture,disabled:uploading,style:{display:'none'}})
+        )
+      ),
+      // Photo grid
+      loading?React.createElement('div',{style:{textAlign:'center',padding:24,color:'#9ca3af',fontSize:13}},'Loading photos...'):
+      photos.length===0?React.createElement('div',{style:{textAlign:'center',padding:32,color:'#9ca3af'}},
+        React.createElement('div',{style:{fontSize:24,marginBottom:6}},'📷'),
+        React.createElement('div',{style:{fontSize:13}},'No photos yet — capture your first one above')
+      ):
+      React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10}},
+        photos.map(function(p){return React.createElement('div',{key:p.id,style:{background:'white',borderRadius:8,border:'1px solid #e5e7eb',overflow:'hidden'}},
+          React.createElement('div',{onClick:function(){setViewPhoto(p)},style:{width:'100%',height:120,background:'#f3f4f6',display:'flex',alignItems:'center',justifyContent:'center',cursor:'pointer'}},
+            React.createElement('img',{src:'/api/material-photos/'+p.id+'/image',style:{width:'100%',height:'100%',objectFit:'cover'},loading:'lazy'})
+          ),
+          React.createElement('div',{style:{padding:'8px 10px'}},
+            React.createElement('div',{style:{fontSize:12,fontWeight:600,color:'#1f2937',lineHeight:1.3}},p.description||'Material photo'),
+            React.createElement('div',{style:{fontSize:11,color:'#9ca3af',marginTop:2}},fmtDate(p.captured_at)),
+            p.storage_location?React.createElement('div',{style:{fontSize:11,color:'#6b7280'}},'📍 '+p.storage_location):null,
+            React.createElement('button',{onClick:function(){handleDelete(p.id)},style:{fontSize:11,color:'#ff3366',background:'none',border:'none',cursor:'pointer',padding:'4px 0',marginTop:4}},'Delete')
+          )
+        )})
+      )
+    ),
+    // Full-screen photo view
+    viewPhoto?React.createElement('div',{onClick:function(){setViewPhoto(null)},style:{position:'fixed',top:0,left:0,right:0,bottom:0,background:'rgba(0,0,0,0.9)',zIndex:9999,display:'flex',alignItems:'center',justifyContent:'center',padding:16}},
+      React.createElement('img',{src:'/api/material-photos/'+viewPhoto.id+'/image',style:{maxWidth:'100%',maxHeight:'90vh',borderRadius:8}})
+    ):null
+  );
+}
+
+// ══════════════════════════════════════════════════════════════
 // FIELD PORTAL — Mobile T&M ticket entry for Chris / site supers
 // Role: 'field' — sees only T&M jobs where they're site_super
 // ══════════════════════════════════════════════════════════════
@@ -12090,8 +12535,9 @@ function FieldPortal(){
   const[jobs,setJobs]=useState([]);
   const[loading,setLoading]=useState(true);
   const[selectedJob,setSelectedJob]=useState(null);
-  const[view,setView]=useState('jobs'); // 'jobs' | 'tickets' | 'add' | 'edit'
+  const[view,setView]=useState('jobs'); // 'jobs' | 'tickets' | 'add' | 'edit' | 'photos'
   const[editTicket,setEditTicket]=useState(null);
+  const[fieldMode,setFieldMode]=useState('tickets'); // 'tickets' | 'photos'
 
   useEffect(()=>{
     apiFetch('/api/tm/field-jobs')
@@ -12112,6 +12558,13 @@ function FieldPortal(){
     />;
   }
 
+  if(selectedJob&&view==='photos'){
+    return<FieldMaterialPhotos
+      job={selectedJob} apiFetch={apiFetch} user={user}
+      onBack={()=>{setSelectedJob(null);setView('jobs')}}
+    />;
+  }
+
   if(selectedJob&&view==='tickets'){
     return<FieldJobView
       job={selectedJob} apiFetch={apiFetch} user={user}
@@ -12125,21 +12578,26 @@ function FieldPortal(){
     <div style={hdr}>
       <div>
         <div style={{fontSize:12,fontWeight:600,letterSpacing:'0.12em',opacity:0.7,textTransform:'uppercase'}}>James River Exteriors</div>
-        <div style={{fontSize:18,fontWeight:700}}>Field Tickets</div>
+        <div style={{fontSize:18,fontWeight:700}}>Field Portal</div>
       </div>
       <div style={{display:'flex',alignItems:'center',gap:8}}>
         <span style={{fontSize:12,opacity:0.8}}>{user.display_name}</span>
         <button onClick={logout} style={{fontSize:12,padding:'4px 10px',borderRadius:5,border:'1px solid rgba(255,255,255,0.3)',background:'rgba(255,255,255,0.1)',color:'white',cursor:'pointer'}}>Sign Out</button>
       </div>
     </div>
+    {/* Mode toggle */}
+    <div style={{display:'flex',gap:0,borderBottom:'2px solid #e5e7eb',background:'white'}}>
+      <button onClick={()=>setFieldMode('tickets')} style={{flex:1,padding:'10px',fontSize:13,fontWeight:fieldMode==='tickets'?700:500,color:fieldMode==='tickets'?'#d97706':'#6b7280',borderBottom:fieldMode==='tickets'?'2px solid #d97706':'2px solid transparent',background:'none',border:'none',borderBottomStyle:'solid',cursor:'pointer'}}>Field Tickets</button>
+      <button onClick={()=>setFieldMode('photos')} style={{flex:1,padding:'10px',fontSize:13,fontWeight:fieldMode==='photos'?700:500,color:fieldMode==='photos'?'#2563eb':'#6b7280',borderBottom:fieldMode==='photos'?'2px solid #2563eb':'2px solid transparent',background:'none',border:'none',borderBottomStyle:'solid',cursor:'pointer'}}>Material Photos</button>
+    </div>
     <div style={{padding:16}}>
-      <div style={{fontSize:12,color:'#6b7280',marginBottom:12,fontStyle:'italic'}}>Tap a job to view tickets or add a new one</div>
+      <div style={{fontSize:12,color:'#6b7280',marginBottom:12,fontStyle:'italic'}}>{fieldMode==='tickets'?'Tap a job to view tickets or add a new one':'Tap a job to capture material photos'}</div>
       {jobs.length===0&&<div style={{textAlign:'center',padding:48,color:'#9ca3af'}}>
         <div style={{fontSize:32,marginBottom:8}}>🏗️</div>
-        <div style={{fontSize:14,fontWeight:600}}>No T&M jobs assigned</div>
+        <div style={{fontSize:14,fontWeight:600}}>No jobs assigned</div>
         <div style={{fontSize:12,marginTop:4}}>Ask your PM to set you as Site Super on the job</div>
       </div>}
-      {jobs.map(j=><div key={j.id} onClick={()=>{setSelectedJob(j);setView('tickets')}} style={{background:'#1a1f2e',borderRadius:10,border:'1px solid #fde68a',borderLeft:'4px solid #d97706',padding:'14px 16px',marginBottom:10,cursor:'pointer',boxShadow:'0 1px 4px rgba(0,0,0,0.07)'}}>
+      {jobs.map(j=><div key={j.id} onClick={()=>{setSelectedJob(j);setView(fieldMode==='photos'?'photos':'tickets')}} style={{background:'#1a1f2e',borderRadius:10,border:'1px solid #fde68a',borderLeft:fieldMode==='photos'?'4px solid #2563eb':'4px solid #d97706',padding:'14px 16px',marginBottom:10,cursor:'pointer',boxShadow:'0 1px 4px rgba(0,0,0,0.07)'}}>
         <div style={{fontWeight:700,fontSize:16,color:'#1f2937',marginBottom:4}}>{j.name}</div>
         <div style={{fontSize:12,color:'#6b7280',display:'flex',gap:12,flexWrap:'wrap'}}>
           {j.job_number&&<span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:'#ffaa00'}}>{j.job_number}</span>}
