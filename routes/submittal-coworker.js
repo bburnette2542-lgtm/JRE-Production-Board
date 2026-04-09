@@ -131,9 +131,9 @@ module.exports = function ({ db, stmts, safeError, requireAuth }) {
     const docsNeeded = docTypes.map(t => docTypeLabels[t] || t).join('\n- ');
 
     const response = await client.messages.create({
-      model: 'claude-sonnet-4-20250514',
+      model: 'claude-sonnet-4-6',
       max_tokens: 4096,
-      tools: [{ type: 'web_search_20250305' }],
+      tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 5 }],
       messages: [{
         role: 'user',
         content: `You are a construction submittal document researcher for James River Exteriors.
@@ -166,27 +166,46 @@ If you cannot find a document, include it with url: null and description explain
       }],
     });
 
-    // Extract text content from response
+    // Extract text content from response (skip tool_use and server_tool_use blocks)
     let responseText = '';
     for (const block of response.content) {
       if (block.type === 'text') responseText += block.text;
     }
+    console.log('[Coworker] Response text length:', responseText.length, 'Stop reason:', response.stop_reason);
 
-    // Try to parse JSON from response
+    // Try to parse JSON from response — multiple strategies
     let urlsFound = [];
     try {
+      // Strategy 1: find JSON array in response
       const jsonMatch = responseText.match(/\[[\s\S]*\]/);
-      if (jsonMatch) urlsFound = JSON.parse(jsonMatch[0]);
+      if (jsonMatch) {
+        urlsFound = JSON.parse(jsonMatch[0]);
+      }
     } catch (e) {
-      console.warn('[Coworker] Could not parse JSON from response');
+      console.warn('[Coworker] JSON array parse failed, trying line-by-line URL extraction');
     }
+
+    // Strategy 2: if no JSON found, extract URLs directly from text
+    if (urlsFound.length === 0) {
+      const urlRegex = /https?:\/\/[^\s"'<>)\]]+/g;
+      const urls = responseText.match(urlRegex) || [];
+      // Filter to likely document URLs
+      const docUrls = urls.filter(function(u) {
+        return /\.pdf|spec|data.sheet|technical|install|warranty|icc|certification/i.test(u);
+      });
+      urlsFound = docUrls.map(function(u) {
+        return { doc_type: 'product_data', title: 'Document', url: u, is_direct_pdf: /\.pdf/i.test(u), description: 'Auto-extracted from search results' };
+      });
+    }
+
+    console.log('[Coworker] URLs found:', urlsFound.length);
 
     stmts.updateCoworkerTask.run({
       id: taskId,
       status: urlsFound.length > 0 ? 'found' : 'failed',
       urls_found: JSON.stringify(urlsFound),
       ai_response: responseText.substring(0, 5000),
-      error: urlsFound.length === 0 ? 'No documents found' : null,
+      error: urlsFound.length === 0 ? 'No documents found — AI searched but could not locate downloadable PDFs' : null,
       completed_at: new Date().toISOString(),
     });
   }
