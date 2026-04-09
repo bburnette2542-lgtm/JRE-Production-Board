@@ -8408,13 +8408,8 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
             <h3 style={{fontSize:13,fontWeight:700,color:"#e8eaed",marginBottom:14}}>Quick Stats</h3>
             {(()=>{const cv=genesisData?.intake?.contract_value||job.contract_value||plexxisContract;const ms=job.material_status;return[["Contract Value",cv?"$"+Number(cv).toLocaleString():"—"],["Material Status",ms?MAT_STAGES[ms]?.label||ms:"Not Started"],["Progress",(job.progress||0)+"%"],["Timeline",dur>0?elapsed+" of "+dur+" days ("+pct+"%)":"—"]].map(([l,v])=><div key={l} style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid #2a3040"}}><span style={{fontSize:12,color:"#94a3b8"}}>{l}</span><span style={{fontSize:12,fontWeight:600,color:"#e8eaed"}}>{v}</span></div>)})()}
           </div>
-          {/* Contacts Preview */}
-          <div style={{background:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040",padding:20}}>
-            <h3 style={{fontSize:13,fontWeight:700,color:"#e8eaed",marginBottom:14}}>Contacts</h3>
-            {contacts.gc_company?<div style={{display:"flex",flexDirection:"column",gap:6}}>
-              {[["GC",contacts.gc_company],["GC Contact",contacts.gc_contact_name],["GC Phone",contacts.gc_phone],["GC Email",contacts.gc_email],["Architect",contacts.architect_firm]].filter(([,v])=>v).map(([l,v])=><div key={l} style={{display:"flex",justifyContent:"space-between",fontSize:12}}><span style={{color:"#94a3b8"}}>{l}</span><span style={{fontWeight:600,color:"#e8eaed"}}>{v}</span></div>)}
-            </div>:<div style={{fontSize:12,color:"#94a3b8",fontStyle:"italic"}}>No contact data loaded</div>}
-          </div>
+          {/* Contacts Panel (live from API) */}
+          {React.createElement(ContactsPanel,{jobId:job.id,apiFetch:apiFetch})}
         </div>
         {/* Genesis Section — full interactive panel */}
         <div style={{marginTop:16}}>
@@ -8459,7 +8454,8 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
       </div>}
 
       {tab==="admin"&&<div>
-        {!job.job_number?<div style={{background:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040",padding:40,textAlign:"center",color:"#94a3b8",fontSize:12}}>No Plexxis job number linked — connect a job to view files and PM docs</div>:
+        {React.createElement(DocumentVaultPanel,{jobId:job.id,apiFetch:apiFetch})}
+        {!job.job_number?<div style={{background:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040",padding:40,textAlign:"center",color:"#94a3b8",fontSize:12,marginTop:16}}>No Plexxis job number linked — connect a job to view files and PM docs</div>:
         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:16}}>
           {/* Files (Reference Documents) */}
           <div style={{background:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040",padding:20}}>
@@ -10485,6 +10481,102 @@ function CEODashboard({apiFetch,user}){
 // ═══════════════════════════════════════════
 // MATERIAL CATALOG ADMIN VIEW
 // ═══════════════════════════════════════════
+// ═══════════════════════════════════════════
+// CONTACTS PANEL — Per-job contact directory
+// ═══════════════════════════════════════════
+function ContactsPanel({jobId,apiFetch}){
+  var _c=useState([]),contacts=_c[0],setContacts=_c[1];
+  var _a=useState(false),adding=_a[0],setAdding=_a[1];
+  var _f=useState({role:'gc_pm',name:'',phone:'',email:'',company:''}),form=_f[0],setForm=_f[1];
+  var ROLES={gc_pm:'GC PM',architect:'Architect',owner:'Owner',site_super:'Site Super',insurance:'Insurance',other:'Other'};
+  useEffect(function(){apiFetch('/api/jobs/'+jobId+'/contacts').then(function(r){setContacts(r.contacts||[])}).catch(function(){})},[jobId]);
+
+  function addContact(){
+    if(!form.name&&!form.email)return;
+    apiFetch('/api/jobs/'+jobId+'/contacts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(form)}).then(function(r){setContacts(r.contacts||[]);setAdding(false);setForm({role:'other',name:'',phone:'',email:'',company:''})}).catch(function(e){alert(e.message)});
+  }
+  function deleteContact(id){apiFetch('/api/jobs/'+jobId+'/contacts/'+id,{method:'DELETE'}).then(function(){setContacts(contacts.filter(function(c){return c.id!==id}))})}
+
+  return React.createElement('div',{style:{background:'#1a1f2e',borderRadius:10,border:'1px solid #2a3040',padding:20}},
+    React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:14}},
+      React.createElement('h3',{style:{fontSize:13,fontWeight:700,color:'#e8eaed',margin:0}},'Contacts'),
+      React.createElement('button',{onClick:function(){setAdding(!adding)},style:{fontSize:11,padding:'2px 8px',borderRadius:4,border:'1px solid #2a3040',background:'none',color:'#94a3b8',cursor:'pointer'}},adding?'Cancel':'+')
+    ),
+    contacts.length===0&&!adding&&React.createElement('div',{style:{fontSize:12,color:'#94a3b8',fontStyle:'italic'}},'Loading contacts...'),
+    contacts.map(function(c){
+      return React.createElement('div',{key:c.id,style:{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'6px 0',borderBottom:'1px solid #2a304044',fontSize:12}},
+        React.createElement('div',null,
+          React.createElement('div',{style:{fontWeight:600,color:'#e8eaed'}},c.name||'--'),
+          React.createElement('div',{style:{color:'#94a3b8',fontSize:11}},ROLES[c.role]||c.role,c.company?' - '+c.company:'')
+        ),
+        React.createElement('div',{style:{textAlign:'right'}},
+          c.phone&&React.createElement('div',{style:{color:'#94a3b8',fontSize:11}},c.phone),
+          c.email&&React.createElement('div',{style:{color:'#00d4ff',fontSize:11}},c.email),
+          React.createElement('button',{onClick:function(){deleteContact(c.id)},style:{fontSize:10,color:'#71717a',background:'none',border:'none',cursor:'pointer',padding:0}},'x')
+        )
+      );
+    }),
+    adding&&React.createElement('div',{style:{marginTop:8,display:'grid',gridTemplateColumns:'1fr 1fr',gap:4}},
+      React.createElement('select',{value:form.role,onChange:function(e){setForm(Object.assign({},form,{role:e.target.value}))},style:{fontSize:11,padding:'4px 6px',background:'#111827',border:'1px solid #2a3040',borderRadius:3,color:'#e5e7eb'}},Object.entries(ROLES).map(function(e){return React.createElement('option',{key:e[0],value:e[0]},e[1])})),
+      React.createElement('input',{value:form.name,onChange:function(e){setForm(Object.assign({},form,{name:e.target.value}))},placeholder:'Name',style:{fontSize:11,padding:'4px 6px',background:'#111827',border:'1px solid #2a3040',borderRadius:3,color:'#e5e7eb'}}),
+      React.createElement('input',{value:form.phone,onChange:function(e){setForm(Object.assign({},form,{phone:e.target.value}))},placeholder:'Phone',style:{fontSize:11,padding:'4px 6px',background:'#111827',border:'1px solid #2a3040',borderRadius:3,color:'#e5e7eb'}}),
+      React.createElement('input',{value:form.email,onChange:function(e){setForm(Object.assign({},form,{email:e.target.value}))},placeholder:'Email',style:{fontSize:11,padding:'4px 6px',background:'#111827',border:'1px solid #2a3040',borderRadius:3,color:'#e5e7eb'}}),
+      React.createElement('input',{value:form.company,onChange:function(e){setForm(Object.assign({},form,{company:e.target.value}))},placeholder:'Company',style:{fontSize:11,padding:'4px 6px',background:'#111827',border:'1px solid #2a3040',borderRadius:3,color:'#e5e7eb',gridColumn:'span 2'}}),
+      React.createElement('button',{onClick:addContact,style:{fontSize:11,padding:'4px 8px',background:'#00d4ff',color:'#0a1628',border:'none',borderRadius:3,cursor:'pointer',fontWeight:600,gridColumn:'span 2'}},'Add Contact')
+    )
+  );
+}
+
+// ═══════════════════════════════════════════
+// DOCUMENT VAULT — Per-job document storage
+// ═══════════════════════════════════════════
+function DocumentVaultPanel({jobId,apiFetch}){
+  var _d=useState([]),docs=_d[0],setDocs=_d[1];
+  var _u=useState(false),uploading=_u[0],setUploading=_u[1];
+  var DOC_TYPES=['contract','subcontract','submittal','coi','pay_app','insurance','photo','other'];
+  useEffect(function(){apiFetch('/api/jobs/'+jobId+'/documents').then(function(r){setDocs(r.documents||[])}).catch(function(){})},[jobId]);
+
+  function uploadFile(file,docType){
+    setUploading(true);
+    var reader=new FileReader();
+    reader.onload=function(ev){
+      var base64=ev.target.result.split(',')[1];
+      apiFetch('/api/jobs/'+jobId+'/documents/upload',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file_data:base64,file_name:file.name,doc_type:docType||'other'})}).then(function(r){setDocs(r.documents||[]);setUploading(false)}).catch(function(e){alert('Upload failed: '+e.message);setUploading(false)});
+    };
+    reader.readAsDataURL(file);
+  }
+  function downloadDoc(docId,fileName){
+    fetch('/api/jobs/'+jobId+'/documents/'+docId+'/download',{headers:{Authorization:'Bearer '+(localStorage.getItem('jre_token')||'')}}).then(function(r){if(!r.ok)throw new Error('Download failed');return r.blob()}).then(function(blob){var url=URL.createObjectURL(blob);var a=document.createElement('a');a.href=url;a.download=fileName||'document';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url)}).catch(function(e){alert(e.message)});
+  }
+  function deleteDoc(docId){if(!confirm('Delete this document?'))return;apiFetch('/api/jobs/'+jobId+'/documents/'+docId,{method:'DELETE'}).then(function(){setDocs(docs.filter(function(d){return d.id!==docId}))})}
+  function fmtSize(b){return b>1048576?(b/1048576).toFixed(1)+' MB':b>1024?(b/1024).toFixed(0)+' KB':b+' B'}
+
+  return React.createElement('div',{style:{background:'#1a1f2e',borderRadius:10,border:'1px solid #2a3040',padding:20}},
+    React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:14}},
+      React.createElement('h3',{style:{fontSize:13,fontWeight:700,color:'#e8eaed',margin:0}},'Documents'),
+      React.createElement('label',{style:{fontSize:11,padding:'3px 10px',borderRadius:4,border:'1px solid #00d4ff44',background:'#0a1628',color:'#00d4ff',cursor:'pointer',fontWeight:600}},
+        uploading?'Uploading...':'+ Upload',
+        React.createElement('input',{type:'file',accept:'.pdf,.jpg,.jpeg,.png,.xlsx,.docx',style:{display:'none'},onChange:function(e){var f=e.target.files[0];if(f)uploadFile(f);e.target.value=''}})
+      )
+    ),
+    docs.length===0&&React.createElement('div',{style:{fontSize:12,color:'#94a3b8',fontStyle:'italic'}},'No documents uploaded yet.'),
+    docs.map(function(doc){
+      var typeColors={contract:'#00d4ff',subcontract:'#a78bfa',submittal:'#ffaa00',coi:'#00ff88',pay_app:'#fb923c',insurance:'#38bdf8',photo:'#fbbf24',other:'#94a3b8'};
+      return React.createElement('div',{key:doc.id,style:{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'6px 0',borderBottom:'1px solid #2a304044',fontSize:12}},
+        React.createElement('div',{style:{display:'flex',alignItems:'center',gap:8}},
+          React.createElement('span',{style:{fontSize:10,padding:'1px 5px',borderRadius:3,background:(typeColors[doc.doc_type]||'#94a3b8')+'22',color:typeColors[doc.doc_type]||'#94a3b8',fontWeight:600,textTransform:'uppercase'}},doc.doc_type||'other'),
+          React.createElement('span',{style:{color:'#e8eaed',fontSize:12}},doc.file_name)
+        ),
+        React.createElement('div',{style:{display:'flex',alignItems:'center',gap:6}},
+          React.createElement('span',{style:{color:'#6b7280',fontSize:10}},fmtSize(doc.file_size||0)),
+          React.createElement('button',{onClick:function(){downloadDoc(doc.id,doc.file_name)},style:{fontSize:10,padding:'2px 6px',borderRadius:3,background:'#0a162844',color:'#00d4ff',border:'1px solid #00d4ff44',cursor:'pointer'}},'DL'),
+          React.createElement('button',{onClick:function(){deleteDoc(doc.id)},style:{fontSize:10,color:'#71717a',background:'none',border:'none',cursor:'pointer'}},'x')
+        )
+      );
+    })
+  );
+}
+
 function MaterialCatalogView({apiFetch,user}){
   const[items,setItems]=useState([]);
   const[stats,setStats]=useState(null);
