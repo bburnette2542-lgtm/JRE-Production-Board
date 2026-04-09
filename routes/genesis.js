@@ -1737,6 +1737,86 @@ Job context: ${jobName}`;
   // WORKSHEET EXPORT — Download standardized worksheet as Excel
   // ══════════════════════════════════════════════════════════════
 
+  // ══════════════════════════════════════════════════════════════
+  // QUANTITY TRACKING — Budgeted vs Ordered vs Remaining
+  // ══════════════════════════════════════════════════════════════
+
+  // GET /api/jobs/:jobId/quantity-tracking — Aggregate budgeted (worksheet) vs ordered (POs)
+  router.get('/api/jobs/:jobId/quantity-tracking', requireAuth, (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    try {
+      // 1. Get budgeted quantities from worksheet (material lines only)
+      const wsItems = db.prepare(
+        "SELECT id, description, cost_code, qty, unit, unit_cost, extended_cost, plexxis_item_code FROM job_worksheet_items WHERE job_id = ? AND expense_type = 'Material' ORDER BY sort_order, id"
+      ).all(jobId);
+
+      // 2. Get ordered quantities from PO items (join with PO header for vendor/status)
+      const poItems = db.prepare(
+        "SELECT tpi.*, tpo.vendor_name, tpo.status as po_status, tpo.id as po_id FROM temp_po_items tpi JOIN temp_purchase_orders tpo ON tpi.temp_po_id = tpo.id WHERE tpo.job_id = ? AND tpo.status != 'cancelled'"
+      ).all(jobId);
+
+      // 3. Build tracking map: group by worksheet item
+      const tracking = [];
+      for (const ws of wsItems) {
+        // Find PO items linked to this worksheet item
+        const linkedPOs = poItems.filter(function(pi) {
+          // Primary: direct link via worksheet_item_id
+          if (pi.worksheet_item_id === ws.id) return true;
+          // Fallback: match by cost_code + fuzzy description
+          if (pi.cost_code === ws.cost_code) {
+            var wsDesc = (ws.description || '').toLowerCase();
+            var poDesc = (pi.description || '').toLowerCase();
+            // Check if descriptions share significant words
+            var wsWords = wsDesc.split(/[\s\-–,]+/).filter(function(w) { return w.length > 3; });
+            return wsWords.some(function(w) { return poDesc.indexOf(w) >= 0; });
+          }
+          return false;
+        });
+
+        var orderedQty = linkedPOs.reduce(function(sum, pi) { return sum + (pi.qty || 0); }, 0);
+        var orderedCost = linkedPOs.reduce(function(sum, pi) { return sum + (pi.extended_cost || 0); }, 0);
+        var budgetedQty = ws.qty || 0;
+        var remainingQty = budgetedQty - orderedQty;
+
+        tracking.push({
+          worksheet_item_id: ws.id,
+          description: ws.description,
+          cost_code: ws.cost_code,
+          unit: ws.unit,
+          plexxis_item_code: ws.plexxis_item_code,
+          budgeted_qty: budgetedQty,
+          budgeted_cost: ws.extended_cost || 0,
+          ordered_qty: orderedQty,
+          ordered_cost: orderedCost,
+          remaining_qty: remainingQty,
+          pct_bought_out: budgetedQty > 0 ? Math.round(orderedQty / budgetedQty * 100) : 0,
+          po_refs: linkedPOs.map(function(pi) {
+            return { po_id: pi.po_id, vendor: pi.vendor_name, qty: pi.qty, status: pi.po_status, description: pi.description };
+          }),
+        });
+      }
+
+      // Summary
+      var totalBudgeted = tracking.reduce(function(s, t) { return s + t.budgeted_cost; }, 0);
+      var totalOrdered = tracking.reduce(function(s, t) { return s + t.ordered_cost; }, 0);
+      var fullyBoughtOut = tracking.filter(function(t) { return t.pct_bought_out >= 100; }).length;
+
+      res.json({
+        items: tracking,
+        summary: {
+          total_items: tracking.length,
+          total_budgeted: totalBudgeted,
+          total_ordered: totalOrdered,
+          total_remaining: totalBudgeted - totalOrdered,
+          fully_bought_out: fullyBoughtOut,
+          pct_bought_out: totalBudgeted > 0 ? Math.round(totalOrdered / totalBudgeted * 100) : 0,
+        },
+      });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
   // GET /api/genesis/:jobId/worksheet/export — Export worksheet as .xlsx in standard Export format
   router.get('/api/genesis/:jobId/worksheet/export', requireAuth, (req, res) => {
     const jobId = parseInt(req.params.jobId);

@@ -6477,6 +6477,85 @@ function ProductSpecsPanel({job,apiFetch,d}){
   );
 }
 
+function QuantityTrackingPanel({job,apiFetch,d}){
+  var _d=useState(null),data=_d[0],setData=_d[1];
+  var _l=useState(true),loading=_l[0],setLoading=_l[1];
+  var _exp=useState(null),expanded=_exp[0],setExpanded=_exp[1];
+
+  useEffect(function(){
+    setLoading(true);
+    apiFetch('/api/jobs/'+job.id+'/quantity-tracking').then(function(r){setData(r);setLoading(false)}).catch(function(){setLoading(false)});
+  },[job.id]);
+
+  if(loading)return React.createElement('div',{style:{padding:30,textAlign:'center',color:'#94a3b8',fontSize:12}},'Loading quantity tracking...');
+  if(!data||!data.items||data.items.length===0)return React.createElement('div',{style:{padding:30,textAlign:'center',color:'#8b8b94',fontSize:12}},'No material items in worksheet. Add items via the Pricing tab first.');
+
+  var s=data.summary;
+  function pctColor(pct){return pct>=100?'#00ff88':pct>=50?'#ffaa00':'#ff3366'}
+
+  return React.createElement('div',{style:{padding:16}},
+    // Summary cards
+    React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr 1fr 1fr',gap:8,marginBottom:16}},
+      [['Items',s.total_items,'#94a3b8'],['Budgeted','$'+Math.round(s.total_budgeted).toLocaleString(),'#ffaa00'],['Ordered','$'+Math.round(s.total_ordered).toLocaleString(),'#00d4ff'],['Bought Out',s.pct_bought_out+'%',pctColor(s.pct_bought_out)]].map(function(arr){
+        return React.createElement('div',{key:arr[0],style:{padding:10,borderRadius:6,background:'#0f0f10',border:'1px solid #2a3040',textAlign:'center'}},
+          React.createElement('div',{style:{fontSize:11,fontWeight:600,color:'#94a3b8',textTransform:'uppercase',marginBottom:4}},arr[0]),
+          React.createElement('div',{style:{fontSize:16,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:arr[2]}},arr[1])
+        );
+      })
+    ),
+    // Table
+    React.createElement('table',{style:{width:'100%',borderCollapse:'collapse',fontSize:12}},
+      React.createElement('thead',null,
+        React.createElement('tr',{style:{borderBottom:'1px solid #2a3040'}},
+          React.createElement('th',{style:{padding:'6px 8px',textAlign:'left',color:'#94a3b8',fontWeight:600}},'Description'),
+          React.createElement('th',{style:{padding:'6px 8px',textAlign:'left',color:'#94a3b8',fontWeight:600,width:60}},'Unit'),
+          React.createElement('th',{style:{padding:'6px 8px',textAlign:'right',color:'#94a3b8',fontWeight:600,width:80}},'Budgeted'),
+          React.createElement('th',{style:{padding:'6px 8px',textAlign:'right',color:'#94a3b8',fontWeight:600,width:80}},'Ordered'),
+          React.createElement('th',{style:{padding:'6px 8px',textAlign:'right',color:'#94a3b8',fontWeight:600,width:80}},'Remaining'),
+          React.createElement('th',{style:{padding:'6px 8px',textAlign:'center',color:'#94a3b8',fontWeight:600,width:70}},'% Out')
+        )
+      ),
+      React.createElement('tbody',null,
+        data.items.map(function(item,i){
+          var isExpanded=expanded===i;
+          var pct=item.pct_bought_out;
+          return React.createElement(React.Fragment,{key:i},
+            React.createElement('tr',{onClick:function(){setExpanded(isExpanded?null:i)},style:{borderBottom:'1px solid #2a304044',cursor:item.po_refs.length>0?'pointer':'default',background:isExpanded?'#2a200622':'transparent'}},
+              React.createElement('td',{style:{padding:'5px 8px',color:'#e5e7eb'}},item.description),
+              React.createElement('td',{style:{padding:'5px 8px',color:'#94a3b8',fontSize:11}},item.unit||'--'),
+              React.createElement('td',{style:{padding:'5px 8px',textAlign:'right',fontFamily:"'IBM Plex Mono',monospace",color:'#ffaa00'}},item.budgeted_qty||'--'),
+              React.createElement('td',{style:{padding:'5px 8px',textAlign:'right',fontFamily:"'IBM Plex Mono',monospace",color:'#00d4ff'}},item.ordered_qty||'--'),
+              React.createElement('td',{style:{padding:'5px 8px',textAlign:'right',fontFamily:"'IBM Plex Mono',monospace",color:item.remaining_qty>0?'#e5e7eb':'#00ff88',fontWeight:item.remaining_qty<=0?700:400}},item.remaining_qty),
+              React.createElement('td',{style:{padding:'5px 8px',textAlign:'center'}},
+                React.createElement('div',{style:{display:'flex',alignItems:'center',gap:4,justifyContent:'center'}},
+                  React.createElement('div',{style:{width:30,height:4,borderRadius:2,background:'#2a3040',overflow:'hidden'}},
+                    React.createElement('div',{style:{width:Math.min(pct,100)+'%',height:'100%',background:pctColor(pct),borderRadius:2}})
+                  ),
+                  React.createElement('span',{style:{fontSize:11,color:pctColor(pct),fontWeight:600}},pct+'%')
+                )
+              )
+            ),
+            // Expanded PO breakdown
+            isExpanded&&item.po_refs.length>0&&React.createElement('tr',null,
+              React.createElement('td',{colSpan:6,style:{padding:'4px 20px 8px',background:'#111827'}},
+                React.createElement('div',{style:{fontSize:11,fontWeight:600,color:'#94a3b8',marginBottom:4}},'PO Breakdown'),
+                item.po_refs.map(function(po,pi){
+                  return React.createElement('div',{key:pi,style:{display:'flex',justifyContent:'space-between',padding:'2px 0',fontSize:11}},
+                    React.createElement('span',{style:{color:'#e5e7eb'}},po.vendor||'Unknown vendor'),
+                    React.createElement('span',{style:{color:'#94a3b8'}},po.description),
+                    React.createElement('span',{style:{color:'#00d4ff',fontFamily:"'IBM Plex Mono',monospace"}},po.qty+' '+(item.unit||'')),
+                    React.createElement('span',{style:{padding:'1px 6px',borderRadius:3,fontSize:10,background:po.status==='ordered'||po.status==='approved'?'#0a2615':'#2a2006',color:po.status==='ordered'||po.status==='approved'?'#00ff88':'#ffaa00'}},po.status)
+                  );
+                })
+              )
+            )
+          );
+        })
+      )
+    )
+  );
+}
+
 function MaterialsTab({job,apiFetch,fmtD,d}){
   const[specs,setSpecs]=useState([]);
   const[stats,setStats]=useState({});
@@ -6557,7 +6636,7 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
     </datalist>
     {/* Sub-tabs */}
     <div style={{display:"flex",gap:0}}>
-      {[{id:"materials",label:"Material Lines"+(totalCount?" ("+specifiedCount+"/"+totalCount+")":"")},{id:"pos",label:"Purchase Orders"+(poCount?" ("+poCount+")":"")},{id:"buyout",label:"Budget Buyout"}].map(t=><button key={t.id} onClick={()=>setMatSubTab(t.id)} style={{padding:"8px 16px",fontSize:12,fontWeight:matSubTab===t.id?700:500,color:matSubTab===t.id?d.color:"#94a3b8",borderBottom:matSubTab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>)}
+      {[{id:"materials",label:"Material Lines"+(totalCount?" ("+specifiedCount+"/"+totalCount+")":"")},{id:"pos",label:"Purchase Orders"+(poCount?" ("+poCount+")":"")},{id:"buyout",label:"Budget Buyout"},{id:"qtytrack",label:"Qty Tracking"}].map(t=><button key={t.id} onClick={()=>setMatSubTab(t.id)} style={{padding:"8px 16px",fontSize:12,fontWeight:matSubTab===t.id?700:500,color:matSubTab===t.id?d.color:"#94a3b8",borderBottom:matSubTab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>)}
     </div>
 
     {/* ── UNIFIED MATERIAL LINES ── */}
@@ -6682,6 +6761,9 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
 
     {/* ── BUDGET BUYOUT SUB-TAB (P1 Item 4) ── */}
     {matSubTab==="buyout"&&<BudgetBuyoutPanel job={job} apiFetch={apiFetch} d={d} vendors={vendors} onPOCreated={function(){loadData();setMatSubTab("pos")}}/>}
+
+    {/* ── QUANTITY TRACKING SUB-TAB ── */}
+    {matSubTab==="qtytrack"&&React.createElement(QuantityTrackingPanel,{job:job,apiFetch:apiFetch,d:d})}
   </div>;
 }
 
