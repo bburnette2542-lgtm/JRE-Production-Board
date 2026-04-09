@@ -610,6 +610,8 @@ db.exec(`
 addCol('tm_ticket_labor', 'labor_type', "TEXT DEFAULT 'jre'");   // 'jre' (17.00.01) | 'sub' (17.00.04)
 addCol('tm_tickets', 'work_description', 'TEXT');                  // explicit work description (separate from notes)
 addCol('vendor_profiles', 'plexxis_vendor_code', 'TEXT');          // maps local vendor name to Plexxis vendor code
+addCol('change_orders', 'submitted_to_gc_at', 'TEXT');            // when CO was submitted to GC
+addCol('change_orders', 'gc_response_at', 'TEXT');                // when GC approved/rejected
 addCol('vendor_invoices', 'source', "TEXT DEFAULT 'manual'");      // 'manual' | 'email'
 addCol('vendor_invoices', 'email_id', 'INTEGER');                  // links to inbound_emails.id for traceability
 addCol('vendor_invoices', 'assigned_to_job', 'TEXT');              // JRE job number assigned by office

@@ -5409,131 +5409,158 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
 // CHANGE ORDERS TAB — Dual-sided CO management + Plexxis push
 // ═══════════════════════════════════════════
 function ChangeOrdersTab({job,apiFetch,d}){
-  const[cos,setCos]=useState([]);
-  const[totals,setTotals]=useState({});
-  const[loading,setLoading]=useState(true);
-  const[showForm,setShowForm]=useState(false);
-  const[form,setForm]=useState({description:'',budget_amount:0,charge_amount:0});
-  const[editId,setEditId]=useState(null);
-  const[saving,setSaving]=useState(false);
-  const[pushing,setPushing]=useState(null);
+  var CO_STATUS_CFG={identified:{color:'#94a3b8',bg:'#2a3040',label:'Identified',next:'priced',nextLabel:'Price It'},priced:{color:'#ffaa00',bg:'#2a2006',label:'Priced',next:'submitted',nextLabel:'Submit to GC'},submitted:{color:'#00d4ff',bg:'#0a1628',label:'Submitted',next:'approved',nextLabel:'Mark Approved'},approved:{color:'#00ff88',bg:'#0a2615',label:'Approved',next:'pushed',nextLabel:'Push to Plexxis'},pushed:{color:'#a78bfa',bg:'#1e1b4b',label:'Pushed'},rejected:{color:'#ff3366',bg:'#2a1215',label:'Rejected',next:'priced',nextLabel:'Re-Price'},draft:{color:'#ffaa00',bg:'#2a2006',label:'Draft',next:'identified',nextLabel:'Identify'},'void':{color:'#3d4555',bg:'#1a1f2e',label:'Void'}};
+  var PIPELINE_STAGES=['identified','priced','submitted','approved','pushed'];
 
-  const load=()=>{setLoading(true);apiFetch('/api/change-orders/'+job.id).then(data=>{setCos(data.change_orders||[]);setTotals(data.totals||{});setLoading(false)}).catch(()=>setLoading(false))};
+  var _s=useState([]),cos=_s[0],setCos=_s[1];
+  var _t=useState({}),totals=_t[0],setTotals=_t[1];
+  var _l=useState(true),loading=_l[0],setLoading=_l[1];
+  var _sf=useState(false),showForm=_sf[0],setShowForm=_sf[1];
+  var _f=useState({description:'',budget_amount:0,charge_amount:0,status:'identified'}),form=_f[0],setForm=_f[1];
+  var _e=useState(null),editId=_e[0],setEditId=_e[1];
+  var _sv=useState(false),saving=_sv[0],setSaving=_sv[1];
+  var _p=useState(null),pushing=_p[0],setPushing=_p[1];
+  var _flt=useState('all'),statusFilter=_flt[0],setStatusFilter=_flt[1];
+
+  function load(){setLoading(true);apiFetch('/api/change-orders/'+job.id).then(function(data){setCos(data.change_orders||[]);setTotals(data.totals||{});setLoading(false)}).catch(function(){setLoading(false)})}
   useEffect(load,[job.id]);
 
-  const fmtCur=(v)=>v!=null?'$'+Number(v).toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}):'—';
+  function fmtCur(v){return v!=null?'$'+Number(v).toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}):'--'}
+  function markup(b,c){return b>0?((c-b)/b*100).toFixed(1)+'%':'--'}
 
-  const handleCreate=()=>{
+  function handleCreate(){
     if(!form.description)return alert('Description required');
     setSaving(true);
-    apiFetch('/api/change-orders/'+job.id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(form)}).then(()=>{
-      setShowForm(false);setForm({description:'',budget_amount:0,charge_amount:0});load();setSaving(false);
-    }).catch(e=>{alert(e.message);setSaving(false)});
-  };
-
-  const handleEdit=(co)=>{setEditId(co.id);setForm({description:co.description,budget_amount:co.budget_amount||0,charge_amount:co.charge_amount||0})};
-
-  const handleSaveEdit=()=>{
+    apiFetch('/api/change-orders/'+job.id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(form)}).then(function(){
+      setShowForm(false);setForm({description:'',budget_amount:0,charge_amount:0,status:'identified'});load();setSaving(false);
+    }).catch(function(e){alert(e.message);setSaving(false)});
+  }
+  function handleEdit(co){setEditId(co.id);setForm({description:co.description,budget_amount:co.budget_amount||0,charge_amount:co.charge_amount||0})}
+  function handleSaveEdit(){
     setSaving(true);
-    apiFetch('/api/change-orders/'+job.id+'/'+editId,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(form)}).then(()=>{
+    apiFetch('/api/change-orders/'+job.id+'/'+editId,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(form)}).then(function(){
       setEditId(null);load();setSaving(false);
-    }).catch(e=>{alert(e.message);setSaving(false)});
-  };
+    }).catch(function(e){alert(e.message);setSaving(false)});
+  }
+  function handleTransition(coId,newStatus){
+    if(newStatus==='pushed'){
+      if(!confirm('Push this CO to Plexxis? This will create a contract extra.'))return;
+      setPushing(coId);
+      apiFetch('/api/change-orders/'+job.id+'/'+coId+'/push',{method:'POST'}).then(function(result){
+        if(result.ok)alert('CO pushed to Plexxis'+(result.contract_id?' (Contract ID: '+result.contract_id+')':''));
+        load();setPushing(null);
+      }).catch(function(e){alert(e.message);setPushing(null)});
+      return;
+    }
+    apiFetch('/api/change-orders/'+job.id+'/'+coId,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:newStatus})}).then(function(){load()}).catch(function(e){alert(e.message)});
+  }
+  function handleDelete(coId){if(!confirm('Delete this change order?'))return;apiFetch('/api/change-orders/'+job.id+'/'+coId,{method:'DELETE'}).then(function(){load()})}
 
-  const handleDelete=(coId)=>{if(!confirm('Delete this change order draft?'))return;apiFetch('/api/change-orders/'+job.id+'/'+coId,{method:'DELETE'}).then(()=>load())};
+  var inputStyle={padding:'6px 10px',fontSize:12,background:'#2a3040',border:'1px solid #3d4555',borderRadius:4,color:'#e8eaed',width:'100%',boxSizing:'border-box'};
+  var filtered=statusFilter==='all'?cos:cos.filter(function(co){return co.status===statusFilter});
 
-  const handlePush=(coId)=>{
-    if(!confirm('Push this CO to Plexxis? This will create a contract extra.'))return;
-    setPushing(coId);
-    apiFetch('/api/change-orders/'+job.id+'/'+coId+'/push',{method:'POST'}).then(result=>{
-      if(result.ok)alert('CO pushed to Plexxis (Contract ID: '+result.contract_id+')');
-      else alert(result.error||'Push failed');
-      load();setPushing(null);
-    }).catch(e=>{alert(e.message);setPushing(null)});
-  };
+  return React.createElement('div',{style:{display:"flex",flexDirection:"column",gap:16}},
+    React.createElement('div',{style:{background:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040",padding:24}},
+      // Header
+      React.createElement('div',{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}},
+        React.createElement('div',null,
+          React.createElement('h3',{style:{fontSize:15,fontWeight:700,color:"#e8eaed",margin:0}},'Change Orders'),
+          React.createElement('div',{style:{fontSize:12,color:"#94a3b8",marginTop:4}},'Pipeline: Identified \u2192 Priced \u2192 Submitted \u2192 Approved \u2192 Pushed')
+        ),
+        React.createElement('button',{onClick:function(){setShowForm(!showForm)},style:{padding:"6px 14px",borderRadius:6,background:d.color,color:"#000",fontSize:12,fontWeight:700,border:"none",cursor:"pointer"}},showForm?"Cancel":"+ New CO")
+      ),
 
-  const markup=(b,c)=>b>0?((c-b)/b*100).toFixed(1)+'%':'—';
-  const inputStyle={padding:'6px 10px',fontSize:12,background:'#2a3040',border:'1px solid #3d4555',borderRadius:4,color:'#e8eaed',width:'100%',boxSizing:'border-box'};
+      // Summary bar
+      totals.count>0&&React.createElement('div',{style:{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:8,marginBottom:12}},
+        [["Count",totals.count,"#94a3b8"],["Total Budget",totals.budget,"#ffaa00"],["Total Charge",totals.charge,d.color],["Avg Markup",totals.markup_pct!=null?totals.markup_pct.toFixed(1)+"%":"--","#00ff88"]].map(function(arr){return React.createElement('div',{key:arr[0],style:{padding:10,borderRadius:6,background:"#0f0f10",border:"1px solid #2a3040",textAlign:"center"}},
+          React.createElement('div',{style:{fontSize:11,fontWeight:600,color:"#94a3b8",textTransform:"uppercase",marginBottom:4}},arr[0]),
+          React.createElement('div',{style:{fontSize:16,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:arr[2]}},typeof arr[1]==='number'&&arr[0]!=='Count'?fmtCur(arr[1]):arr[1])
+        )})
+      ),
 
-  return<div style={{display:"flex",flexDirection:"column",gap:16}}>
-    <div style={{background:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040",padding:24}}>
-      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
-        <div>
-          <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",margin:0}}>Change Orders</h3>
-          <div style={{fontSize:12,color:"#94a3b8",marginTop:4}}>Dual-sided: Budget (JRE cost) + Charge (client pays). Push to Plexxis as contract extras.</div>
-        </div>
-        <button onClick={()=>setShowForm(!showForm)} style={{padding:"6px 14px",borderRadius:6,background:d.color,color:"#000",fontSize:12,fontWeight:700,border:"none",cursor:"pointer"}}>{showForm?"Cancel":"+ New CO"}</button>
-      </div>
+      // Status filter pills
+      React.createElement('div',{style:{display:'flex',gap:4,flexWrap:'wrap',marginBottom:12}},
+        [['all','All']].concat(PIPELINE_STAGES.map(function(s){return[s,CO_STATUS_CFG[s].label]})).concat([['rejected','Rejected'],['void','Void']]).map(function(arr){
+          var active=statusFilter===arr[0];
+          var cfg=CO_STATUS_CFG[arr[0]]||{color:'#94a3b8'};
+          var count=arr[0]==='all'?cos.length:cos.filter(function(c){return c.status===arr[0]}).length;
+          return React.createElement('button',{key:arr[0],onClick:function(){setStatusFilter(arr[0])},style:{padding:'3px 10px',borderRadius:12,border:active?'1px solid '+(cfg.color||'#94a3b8'):'1px solid #2a3040',background:active?(cfg.bg||'#2a3040'):'transparent',color:active?(cfg.color||'#94a3b8'):'#6b7280',fontSize:11,fontWeight:600,cursor:'pointer'}},arr[1]+(count>0?' ('+count+')':''));
+        })
+      ),
 
-      {/* Summary bar */}
-      {totals.count>0&&<div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:8,marginBottom:16}}>
-        {[["Count",totals.count,"#94a3b8"],["Total Budget",totals.budget,"#ffaa00"],["Total Charge",totals.charge,d.color],["Avg Markup",totals.markup_pct!=null?totals.markup_pct.toFixed(1)+"%":"—","#00ff88"]].map(([l,v,c])=><div key={l} style={{padding:10,borderRadius:6,background:"#0f0f10",border:"1px solid #2a3040",textAlign:"center"}}>
-          <div style={{fontSize:12,fontWeight:600,color:"#94a3b8",textTransform:"uppercase",marginBottom:4}}>{l}</div>
-          <div style={{fontSize:16,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:c}}>{typeof v==='number'&&l!=='Count'?fmtCur(v):v}</div>
-        </div>)}
-      </div>}
+      // New CO form
+      showForm&&React.createElement('div',{style:{background:"#0f0f10",border:"1px solid #2a3040",borderRadius:8,padding:16,marginBottom:16}},
+        React.createElement('div',{style:{fontSize:13,fontWeight:700,color:"#e8eaed",marginBottom:12}},'New Change Order'),
+        React.createElement('div',{style:{display:"grid",gridTemplateColumns:"2fr 1fr 1fr",gap:8,marginBottom:8}},
+          React.createElement('div',null,React.createElement('div',{style:{fontSize:12,color:"#94a3b8"}},'Description *'),React.createElement('input',{value:form.description,onChange:function(e){setForm(Object.assign({},form,{description:e.target.value}))},placeholder:'e.g. Additional EIFS scope',style:inputStyle})),
+          React.createElement('div',null,React.createElement('div',{style:{fontSize:12,color:"#94a3b8"}},'Budget (JRE Cost)'),React.createElement('input',{type:'number',value:form.budget_amount,onChange:function(e){setForm(Object.assign({},form,{budget_amount:parseFloat(e.target.value)||0}))},style:Object.assign({},inputStyle,{textAlign:"right",fontFamily:"'IBM Plex Mono',monospace"})})),
+          React.createElement('div',null,React.createElement('div',{style:{fontSize:12,color:"#94a3b8"}},'Charge (Client)'),React.createElement('input',{type:'number',value:form.charge_amount,onChange:function(e){setForm(Object.assign({},form,{charge_amount:parseFloat(e.target.value)||0}))},style:Object.assign({},inputStyle,{textAlign:"right",fontFamily:"'IBM Plex Mono',monospace"})}))
+        ),
+        React.createElement('button',{onClick:handleCreate,disabled:saving||!form.description,style:{padding:"6px 14px",borderRadius:4,background:d.color,color:"#000",fontSize:12,fontWeight:700,border:"none",cursor:"pointer"}},saving?"Creating...":"Create CO")
+      ),
 
-      {/* New CO form */}
-      {showForm&&<div style={{background:"#0f0f10",border:"1px solid #2a3040",borderRadius:8,padding:16,marginBottom:16}}>
-        <div style={{fontSize:13,fontWeight:700,color:"#e8eaed",marginBottom:12}}>New Change Order</div>
-        <div style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr",gap:8,marginBottom:8}}>
-          <div><div style={{fontSize:12,color:"#94a3b8"}}>Description *</div><input value={form.description} onChange={e=>setForm({...form,description:e.target.value})} placeholder="e.g. Additional EIFS scope — north elevation" style={inputStyle}/></div>
-          <div><div style={{fontSize:12,color:"#94a3b8"}}>Budget (JRE Cost)</div><input type="number" value={form.budget_amount} onChange={e=>setForm({...form,budget_amount:parseFloat(e.target.value)||0})} style={{...inputStyle,textAlign:"right",fontFamily:"'IBM Plex Mono',monospace"}}/></div>
-          <div><div style={{fontSize:12,color:"#94a3b8"}}>Charge (Client Pays)</div><input type="number" value={form.charge_amount} onChange={e=>setForm({...form,charge_amount:parseFloat(e.target.value)||0})} style={{...inputStyle,textAlign:"right",fontFamily:"'IBM Plex Mono',monospace"}}/></div>
-        </div>
-        {form.budget_amount>0&&<div style={{fontSize:12,color:"#94a3b8",marginBottom:8}}>Markup: <span style={{fontWeight:600,color:form.charge_amount>form.budget_amount?"#00ff88":"#ff3366"}}>{markup(form.budget_amount,form.charge_amount)}</span></div>}
-        <button onClick={handleCreate} disabled={saving||!form.description} style={{padding:"6px 14px",borderRadius:4,background:d.color,color:"#000",fontSize:12,fontWeight:700,border:"none",cursor:"pointer"}}>{saving?"Creating...":"Create CO"}</button>
-      </div>}
-
-      {/* CO list */}
-      {loading?<div style={{padding:30,textAlign:"center",color:"#94a3b8",fontSize:12}}>Loading...</div>:
-      cos.length===0?<div style={{padding:30,textAlign:"center",color:"#8b8b94",fontSize:12}}>No change orders yet.</div>:
-      <div style={{display:"flex",flexDirection:"column",gap:8}}>
-        {cos.map(co=>{
-          const isDraft=co.status==='draft';
-          const isPushed=co.status==='pushed';
-          const isEditing=editId===co.id;
-          const statusColor=isPushed?"#00ff88":isDraft?"#ffaa00":"#71717a";
-          const statusBg=isPushed?"#0a2615":isDraft?"#2a2006":"#2a3040";
+      // CO list
+      loading?React.createElement('div',{style:{padding:30,textAlign:"center",color:"#94a3b8",fontSize:12}},'Loading...'):
+      filtered.length===0?React.createElement('div',{style:{padding:30,textAlign:"center",color:"#8b8b94",fontSize:12}},statusFilter==='all'?'No change orders yet.':'No '+statusFilter+' COs.'):
+      React.createElement('div',{style:{display:"flex",flexDirection:"column",gap:8}},
+        filtered.map(function(co){
+          var cfg=CO_STATUS_CFG[co.status]||CO_STATUS_CFG.draft;
+          var isEditing=editId===co.id;
+          var isLocal=co.source==='local';
+          var stageIdx=PIPELINE_STAGES.indexOf(co.status);
 
           if(isEditing){
-            return<div key={co.id} style={{padding:16,borderRadius:8,border:"1px solid #7c3aed",background:"#1a0a2e22"}}>
-              <div style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr",gap:8,marginBottom:8}}>
-                <div><div style={{fontSize:12,color:"#94a3b8"}}>Description</div><input value={form.description} onChange={e=>setForm({...form,description:e.target.value})} style={inputStyle}/></div>
-                <div><div style={{fontSize:12,color:"#94a3b8"}}>Budget</div><input type="number" value={form.budget_amount} onChange={e=>setForm({...form,budget_amount:parseFloat(e.target.value)||0})} style={{...inputStyle,textAlign:"right"}}/></div>
-                <div><div style={{fontSize:12,color:"#94a3b8"}}>Charge</div><input type="number" value={form.charge_amount} onChange={e=>setForm({...form,charge_amount:parseFloat(e.target.value)||0})} style={{...inputStyle,textAlign:"right"}}/></div>
-              </div>
-              <div style={{display:"flex",gap:6}}>
-                <button onClick={handleSaveEdit} disabled={saving} style={{padding:"4px 10px",fontSize:12,background:"#0a2615",color:"#00ff88",border:"1px solid #166534",borderRadius:4,cursor:"pointer"}}>Save</button>
-                <button onClick={()=>setEditId(null)} style={{padding:"4px 10px",fontSize:12,background:"transparent",color:"#94a3b8",border:"1px solid #3d4555",borderRadius:4,cursor:"pointer"}}>Cancel</button>
-              </div>
-            </div>;
+            return React.createElement('div',{key:co.id,style:{padding:16,borderRadius:8,border:"1px solid #7c3aed",background:"#1a0a2e22"}},
+              React.createElement('div',{style:{display:"grid",gridTemplateColumns:"2fr 1fr 1fr",gap:8,marginBottom:8}},
+                React.createElement('div',null,React.createElement('div',{style:{fontSize:12,color:"#94a3b8"}},'Description'),React.createElement('input',{value:form.description,onChange:function(e){setForm(Object.assign({},form,{description:e.target.value}))},style:inputStyle})),
+                React.createElement('div',null,React.createElement('div',{style:{fontSize:12,color:"#94a3b8"}},'Budget'),React.createElement('input',{type:'number',value:form.budget_amount,onChange:function(e){setForm(Object.assign({},form,{budget_amount:parseFloat(e.target.value)||0}))},style:Object.assign({},inputStyle,{textAlign:"right"})})),
+                React.createElement('div',null,React.createElement('div',{style:{fontSize:12,color:"#94a3b8"}},'Charge'),React.createElement('input',{type:'number',value:form.charge_amount,onChange:function(e){setForm(Object.assign({},form,{charge_amount:parseFloat(e.target.value)||0}))},style:Object.assign({},inputStyle,{textAlign:"right"})}))
+              ),
+              React.createElement('div',{style:{display:"flex",gap:6}},
+                React.createElement('button',{onClick:handleSaveEdit,disabled:saving,style:{padding:"4px 10px",fontSize:12,background:"#0a2615",color:"#00ff88",border:"1px solid #166534",borderRadius:4,cursor:"pointer"}},'Save'),
+                React.createElement('button',{onClick:function(){setEditId(null)},style:{padding:"4px 10px",fontSize:12,background:"transparent",color:"#94a3b8",border:"1px solid #3d4555",borderRadius:4,cursor:"pointer"}},'Cancel')
+              )
+            );
           }
 
-          return<div key={co.id||co.plexxis_contract_id} style={{padding:16,borderRadius:8,border:"1px solid #2a3040",background:"#0f0f10"}}>
-            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
-              <div style={{display:"flex",alignItems:"center",gap:8}}>
-                {co.co_number&&<span style={{fontSize:12,fontWeight:700,color:"#94a3b8"}}>CO #{co.co_number}</span>}
-                <span style={{fontSize:13,fontWeight:600,color:"#e8eaed"}}>{co.description}</span>
-              </div>
-              <span style={{fontSize:12,fontWeight:700,padding:"3px 8px",borderRadius:4,background:statusBg,color:statusColor,textTransform:"uppercase"}}>{co.status}</span>
-            </div>
-            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:12,marginBottom:8}}>
-              <div><div style={{fontSize:12,color:"#94a3b8",textTransform:"uppercase"}}>Budget (JRE Cost)</div><div style={{fontSize:14,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#ffaa00"}}>{fmtCur(co.budget_amount)}</div></div>
-              <div><div style={{fontSize:12,color:"#94a3b8",textTransform:"uppercase"}}>Charge (Client)</div><div style={{fontSize:14,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:d.color}}>{fmtCur(co.charge_amount)}</div></div>
-              <div><div style={{fontSize:12,color:"#94a3b8",textTransform:"uppercase"}}>Markup</div><div style={{fontSize:14,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:(co.charge_amount||0)>(co.budget_amount||0)?"#00ff88":"#ff3366"}}>{markup(co.budget_amount,co.charge_amount)}</div></div>
-            </div>
-            {isDraft&&<div style={{display:"flex",gap:6}}>
-              <button onClick={()=>handleEdit(co)} style={{padding:"4px 10px",fontSize:12,background:"transparent",color:"#94a3b8",border:"1px solid #3d4555",borderRadius:4,cursor:"pointer"}}>Edit</button>
-              <button onClick={()=>handlePush(co.id)} disabled={pushing===co.id} style={{padding:"4px 10px",fontSize:12,background:"#0a1628",color:"#00d4ff",border:"1px solid #1e3a5f",borderRadius:4,cursor:"pointer"}}>{pushing===co.id?"Pushing...":"Push to Plexxis"}</button>
-              <button onClick={()=>handleDelete(co.id)} style={{padding:"4px 10px",fontSize:12,background:"transparent",color:"#94a3b8",border:"1px solid #3d4555",borderRadius:4,cursor:"pointer"}}>Delete</button>
-            </div>}
-            {isPushed&&co.plexxis_contract_id&&<div style={{fontSize:12,color:"#8b8b94",marginTop:4}}>Plexxis Contract ID: {co.plexxis_contract_id}</div>}
-          </div>;
-        })}
-      </div>}
-    </div>
-  </div>;
+          return React.createElement('div',{key:co.id||co.plexxis_contract_id,style:{padding:16,borderRadius:8,border:"1px solid #2a3040",background:"#0f0f10"}},
+            // Pipeline progress bar
+            stageIdx>=0&&React.createElement('div',{style:{display:'flex',gap:2,marginBottom:10}},
+              PIPELINE_STAGES.map(function(stage,si){
+                var sCfg=CO_STATUS_CFG[stage];
+                var isActive=stage===co.status;
+                var isPast=si<stageIdx;
+                return React.createElement('div',{key:stage,style:{flex:1,height:4,borderRadius:2,background:isPast?sCfg.color:isActive?sCfg.color:'#2a3040',opacity:isPast?0.5:1}});
+              })
+            ),
+            // Header: CO number + description + status badge
+            React.createElement('div',{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}},
+              React.createElement('div',{style:{display:"flex",alignItems:"center",gap:8}},
+                co.co_number&&React.createElement('span',{style:{fontSize:12,fontWeight:700,color:"#94a3b8"}},'CO #'+co.co_number),
+                React.createElement('span',{style:{fontSize:13,fontWeight:600,color:"#e8eaed"}},co.description)
+              ),
+              React.createElement('span',{style:{fontSize:11,fontWeight:700,padding:"3px 8px",borderRadius:4,background:cfg.bg,color:cfg.color,textTransform:"uppercase"}},cfg.label)
+            ),
+            // Amounts row
+            React.createElement('div',{style:{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:12,marginBottom:8}},
+              React.createElement('div',null,React.createElement('div',{style:{fontSize:11,color:"#94a3b8",textTransform:"uppercase"}},'Budget (JRE)'),React.createElement('div',{style:{fontSize:14,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#ffaa00"}},fmtCur(co.budget_amount))),
+              React.createElement('div',null,React.createElement('div',{style:{fontSize:11,color:"#94a3b8",textTransform:"uppercase"}},'Charge (Client)'),React.createElement('div',{style:{fontSize:14,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:d.color}},fmtCur(co.charge_amount))),
+              React.createElement('div',null,React.createElement('div',{style:{fontSize:11,color:"#94a3b8",textTransform:"uppercase"}},'Markup'),React.createElement('div',{style:{fontSize:14,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:(co.charge_amount||0)>(co.budget_amount||0)?"#00ff88":"#ff3366"}},markup(co.budget_amount,co.charge_amount)))
+            ),
+            // Action buttons
+            isLocal&&co.status!=='pushed'&&co.status!=='void'&&React.createElement('div',{style:{display:"flex",gap:6,flexWrap:'wrap'}},
+              cfg.next&&React.createElement('button',{onClick:function(){handleTransition(co.id,cfg.next)},disabled:pushing===co.id,style:{padding:"4px 12px",fontSize:12,background:CO_STATUS_CFG[cfg.next]?CO_STATUS_CFG[cfg.next].bg:'#0a1628',color:CO_STATUS_CFG[cfg.next]?CO_STATUS_CFG[cfg.next].color:'#00d4ff',border:"1px solid "+(CO_STATUS_CFG[cfg.next]?CO_STATUS_CFG[cfg.next].color:'#1e3a5f')+"44",borderRadius:4,cursor:"pointer",fontWeight:600}},pushing===co.id?'Pushing...':cfg.nextLabel),
+              co.status!=='pushed'&&React.createElement('button',{onClick:function(){handleEdit(co)},style:{padding:"4px 10px",fontSize:12,background:"transparent",color:"#94a3b8",border:"1px solid #3d4555",borderRadius:4,cursor:"pointer"}},'Edit'),
+              co.status==='submitted'&&React.createElement('button',{onClick:function(){handleTransition(co.id,'rejected')},style:{padding:"4px 10px",fontSize:12,background:"#2a1215",color:"#ff3366",border:"1px solid #ff336644",borderRadius:4,cursor:"pointer"}},'Rejected'),
+              React.createElement('button',{onClick:function(){handleTransition(co.id,'void')},style:{padding:"4px 10px",fontSize:12,background:"transparent",color:"#3d4555",border:"1px solid #3d4555",borderRadius:4,cursor:"pointer"}},'Void'),
+              React.createElement('button',{onClick:function(){handleDelete(co.id)},style:{padding:"4px 10px",fontSize:12,background:"transparent",color:"#71717a",border:"none",cursor:"pointer"}},'Delete')
+            ),
+            co.status==='pushed'&&co.plexxis_contract_id&&React.createElement('div',{style:{fontSize:11,color:"#8b8b94",marginTop:4}},'Plexxis Contract ID: '+co.plexxis_contract_id)
+          );
+        })
+      )
+    )
+  );
 }
 
 // ═══════════════════════════════════════════

@@ -4,10 +4,23 @@ const router = express.Router();
 module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
 
   // ═══════════════════════════════════════════════════════════
-  // CHANGE ORDERS — Dual-sided (budget + charge) CO management
+  // CHANGE ORDERS — Pipeline: identified → priced → submitted → approved → pushed
   // ═══════════════════════════════════════════════════════════
 
-  // GET /api/change-orders/:jobId — List all COs (local drafts + Plexxis)
+  const CO_STATUSES = ['identified', 'priced', 'submitted', 'approved', 'pushed', 'rejected', 'void'];
+  const EDITABLE_STATUSES = ['identified', 'priced', 'submitted', 'approved', 'draft']; // can edit fields
+  const VALID_TRANSITIONS = {
+    'draft':      ['identified', 'priced', 'approved', 'void'],
+    'identified': ['priced', 'void'],
+    'priced':     ['submitted', 'approved', 'void'], // can skip submit if internal
+    'submitted':  ['approved', 'rejected', 'void'],
+    'approved':   ['pushed', 'void'],
+    'rejected':   ['priced', 'void'], // can re-price after rejection
+    'pushed':     [], // terminal
+    'void':       [], // terminal
+  };
+
+  // GET /api/change-orders/:jobId — List all COs (local + Plexxis)
   router.get('/api/change-orders/:jobId', requireAuth, async (req, res) => {
     try {
       const jobId = parseInt(req.params.jobId);
@@ -45,10 +58,10 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
         }
       }
 
-      // Merge: local drafts (not pushed) + Plexxis COs
+      // Merge: local COs (not pushed) + Plexxis COs
       // Exclude local COs that have been pushed (they'll appear in Plexxis list)
-      const drafts = localCOs.filter(co => co.status === 'draft');
-      const all = [...drafts.map(co => ({ ...co, source: 'local' })), ...plexxisCOs];
+      const local = localCOs.filter(co => co.status !== 'pushed');
+      const all = [...local.map(co => ({ ...co, source: 'local' })), ...plexxisCOs];
 
       // Totals
       const totalBudget = all.reduce((s, co) => s + (co.budget_amount || 0), 0);
@@ -59,17 +72,18 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
     } catch (e) { res.status(500).json({ error: safeError(e) }); }
   });
 
-  // POST /api/change-orders/:jobId — Create new CO draft
+  // POST /api/change-orders/:jobId — Create new CO (defaults to 'identified')
   router.post('/api/change-orders/:jobId', requireAuth, (req, res) => {
     try {
       const jobId = parseInt(req.params.jobId);
-      const { description, budget_amount, charge_amount, detail_lines } = req.body;
+      const { description, budget_amount, charge_amount, detail_lines, status } = req.body;
       if (!description) return res.status(400).json({ error: 'Description required' });
 
       const budget = budget_amount || 0;
       const charge = charge_amount || 0;
       const markup = budget > 0 ? Math.round(((charge - budget) / budget) * 10000) / 100 : 0;
       const nextNum = stmts.getNextCONumber.get(jobId);
+      const initialStatus = (status && CO_STATUSES.includes(status)) ? status : 'identified';
 
       const result = stmts.insertCO.run({
         job_id: jobId,
@@ -79,7 +93,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
         charge_amount: charge,
         markup_pct: markup,
         detail_lines: detail_lines ? JSON.stringify(detail_lines) : null,
-        status: 'draft',
+        status: initialStatus,
         created_by: req.user.display_name,
       });
 
@@ -87,14 +101,28 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
     } catch (e) { res.status(500).json({ error: safeError(e) }); }
   });
 
-  // PATCH /api/change-orders/:jobId/:coId — Edit CO draft
+  // PATCH /api/change-orders/:jobId/:coId — Edit CO or transition status
   router.patch('/api/change-orders/:jobId/:coId', requireAuth, (req, res) => {
     try {
       const co = stmts.getCO.get(parseInt(req.params.coId));
       if (!co) return res.status(404).json({ error: 'CO not found' });
-      if (co.status !== 'draft') return res.status(400).json({ error: 'Can only edit draft COs' });
 
       const b = req.body;
+      const newStatus = b.status || co.status;
+
+      // Validate status transition
+      if (b.status && b.status !== co.status) {
+        const allowed = VALID_TRANSITIONS[co.status] || [];
+        if (!allowed.includes(b.status)) {
+          return res.status(400).json({ error: 'Cannot transition from ' + co.status + ' to ' + b.status + '. Allowed: ' + allowed.join(', ') });
+        }
+      }
+
+      // Only allow field edits on editable statuses
+      if (!EDITABLE_STATUSES.includes(co.status) && !b.status) {
+        return res.status(400).json({ error: 'CO in ' + co.status + ' status cannot be edited' });
+      }
+
       const budget = b.budget_amount !== undefined ? b.budget_amount : co.budget_amount;
       const charge = b.charge_amount !== undefined ? b.charge_amount : co.charge_amount;
       const markup = budget > 0 ? Math.round(((charge - budget) / budget) * 10000) / 100 : 0;
@@ -106,21 +134,29 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
         charge_amount: charge,
         markup_pct: markup,
         detail_lines: b.detail_lines ? JSON.stringify(b.detail_lines) : co.detail_lines,
-        status: b.status || co.status,
-        approved_by: b.status === 'approved' ? req.user.display_name : co.approved_by,
-        approved_at: b.status === 'approved' ? new Date().toISOString() : co.approved_at,
+        status: newStatus,
+        approved_by: newStatus === 'approved' ? req.user.display_name : co.approved_by,
+        approved_at: newStatus === 'approved' ? new Date().toISOString() : co.approved_at,
       });
+
+      // Set submitted/response timestamps
+      if (newStatus === 'submitted' && co.status !== 'submitted') {
+        db.prepare('UPDATE change_orders SET submitted_to_gc_at = datetime(\'now\') WHERE id = ?').run(co.id);
+      }
+      if ((newStatus === 'approved' || newStatus === 'rejected') && co.status === 'submitted') {
+        db.prepare('UPDATE change_orders SET gc_response_at = datetime(\'now\') WHERE id = ?').run(co.id);
+      }
 
       res.json(stmts.getCO.get(co.id));
     } catch (e) { res.status(500).json({ error: safeError(e) }); }
   });
 
-  // DELETE /api/change-orders/:jobId/:coId — Delete draft CO
+  // DELETE /api/change-orders/:jobId/:coId — Delete CO (not pushed)
   router.delete('/api/change-orders/:jobId/:coId', requireAuth, (req, res) => {
     try {
       const co = stmts.getCO.get(parseInt(req.params.coId));
       if (!co) return res.status(404).json({ error: 'CO not found' });
-      if (co.status !== 'draft') return res.status(400).json({ error: 'Can only delete draft COs' });
+      if (co.status === 'pushed') return res.status(400).json({ error: 'Cannot delete pushed COs' });
       stmts.deleteCO.run(co.id);
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: safeError(e) }); }
@@ -132,6 +168,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       const jobId = parseInt(req.params.jobId);
       const co = stmts.getCO.get(parseInt(req.params.coId));
       if (!co) return res.status(404).json({ error: 'CO not found' });
+      if (co.status !== 'approved') return res.status(400).json({ error: 'Can only push approved COs (current: ' + co.status + ')' });
 
       const plexxis = getPlexxis();
       if (!plexxis) return res.status(400).json({ error: 'Plexxis integration not configured' });
