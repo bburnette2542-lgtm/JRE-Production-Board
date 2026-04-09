@@ -8445,9 +8445,14 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
         </div>}
         <FinancialsTab job={job} apiFetch={apiFetch} fmtD={fmtD} d={d} user={user}/>
         {job.job_number&&<BillingDraftPanel job={job} apiFetch={apiFetch} d={d} user={user}/>}
+        {React.createElement(POReceiptPanel,{job:job,apiFetch:apiFetch})}
       </div>}
 
-      {tab==="materials"&&<MaterialsTab job={job} apiFetch={apiFetch} fmtD={fmtD} d={d}/>}
+      {tab==="materials"&&<div>
+        <MaterialsTab job={job} apiFetch={apiFetch} fmtD={fmtD} d={d}/>
+        {React.createElement(MaterialSignoutPanel,{job:job,apiFetch:apiFetch})}
+        {React.createElement(MaterialPhotoGallery,{job:job,apiFetch:apiFetch})}
+      </div>}
 
       {/* ── CHANGE ORDERS TAB ── */}
       {tab==="changeorders"&&<ChangeOrdersTab job={job} apiFetch={apiFetch} d={d}/>}
@@ -12437,6 +12442,354 @@ function LotIntakePanel({apiFetch,user}){
         )
       )})
     ):null
+  );
+}
+
+// ══════════════════════════════════════════════════════════════
+// P3: CLOSEOUT TAB — Punch list + closeout tracking
+// ══════════════════════════════════════════════════════════════
+
+function CloseoutTab({job,apiFetch,user}){
+  var _p=useState([]),punchItems=_p[0],setPunchItems=_p[1];
+  var _c=useState(null),closeout=_c[0],setCloseout=_c[1];
+  var _l=useState(true),loading=_l[0],setLoading=_l[1];
+  var _s=useState('punch'),subTab=_s[0],setSubTab=_s[1];
+  var _sh=useState(false),showAdd=_sh[0],setShowAdd=_sh[1];
+  var _f=useState({description:'',location:'',assigned_to:'',priority:'normal',due_date:''}),form=_f[0],setForm=_f[1];
+  var _sv=useState(false),saving=_sv[0],setSaving=_sv[1];
+
+  function load(){
+    setLoading(true);
+    Promise.all([
+      apiFetch('/api/jobs/'+job.id+'/punch-list'),
+      apiFetch('/api/jobs/'+job.id+'/closeout')
+    ]).then(function(r){setPunchItems(r[0]||[]);setCloseout(r[1]||{});setLoading(false)}).catch(function(){setLoading(false)});
+  }
+  useEffect(function(){load()},[job.id]);
+
+  function addPunch(){
+    if(!form.description)return;
+    setSaving(true);
+    apiFetch('/api/jobs/'+job.id+'/punch-list',{method:'POST',body:JSON.stringify(form)})
+      .then(function(){setForm({description:'',location:'',assigned_to:'',priority:'normal',due_date:''});setShowAdd(false);load();setSaving(false)})
+      .catch(function(e){alert(e.message);setSaving(false)});
+  }
+
+  function updatePunch(id,updates){
+    apiFetch('/api/jobs/'+job.id+'/punch-list/'+id,{method:'PATCH',body:JSON.stringify(updates)}).then(function(){load()}).catch(function(e){alert(e.message)});
+  }
+
+  function updateCloseout(updates){
+    apiFetch('/api/jobs/'+job.id+'/closeout',{method:'PATCH',body:JSON.stringify(updates)}).then(function(r){setCloseout(r||{})}).catch(function(e){alert(e.message)});
+  }
+
+  var openCount=punchItems.filter(function(p){return p.status!=='complete'&&p.status!=='disputed'}).length;
+  var totalCount=punchItems.length;
+  var prioColors={critical:'#ff3366',high:'#ffaa00',normal:'#00d4ff',low:'#94a3b8'};
+  var statusColors={open:'#ffaa00',in_progress:'#00d4ff',complete:'#00ff88',disputed:'#ff3366'};
+
+  if(loading)return React.createElement('div',{style:{padding:40,textAlign:'center',color:'#94a3b8',fontSize:12}},'Loading closeout data...');
+
+  var co=closeout.closeout||{};
+
+  return React.createElement('div',null,
+    // Sub-tab bar
+    React.createElement('div',{style:{display:'flex',gap:0,marginBottom:16,borderBottom:'1px solid #2a3040'}},
+      ['punch','closeout'].map(function(t){return React.createElement('button',{key:t,onClick:function(){setSubTab(t)},style:{padding:'8px 18px',fontSize:12,fontWeight:subTab===t?700:500,color:subTab===t?'#00d4ff':'#5a6a7a',borderBottom:subTab===t?'2px solid #00d4ff':'2px solid transparent',background:'none',border:'none',borderBottomStyle:'solid',cursor:'pointer',textTransform:'capitalize'}},t==='punch'?'Punch List ('+openCount+')':'Closeout Checklist')})
+    ),
+
+    subTab==='punch'?React.createElement('div',null,
+      // Header
+      React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:16}},
+        React.createElement('div',null,
+          React.createElement('h3',{style:{fontSize:15,fontWeight:700,color:'#e8eaed',margin:0}},'Punch List'),
+          React.createElement('div',{style:{fontSize:12,color:'#94a3b8',marginTop:2}},openCount+' open of '+totalCount+' total')
+        ),
+        React.createElement('button',{onClick:function(){setShowAdd(!showAdd)},style:{padding:'6px 14px',borderRadius:6,border:'1px solid #00d4ff',background:'transparent',color:'#00d4ff',fontSize:12,fontWeight:600,cursor:'pointer'}},showAdd?'Cancel':'+ Add Item')
+      ),
+
+      // Add form
+      showAdd?React.createElement('div',{style:{background:'#1a1f2e',borderRadius:10,border:'1px solid #2a3040',padding:16,marginBottom:16}},
+        React.createElement('input',{placeholder:'Description *',value:form.description,onChange:function(e){setForm(Object.assign({},form,{description:e.target.value}))},style:{width:'100%',padding:'8px 10px',borderRadius:6,border:'1px solid #2a3040',background:'#0F172A',color:'#e8eaed',fontSize:13,marginBottom:8,boxSizing:'border-box'}}),
+        React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:8}},
+          React.createElement('input',{placeholder:'Location on site',value:form.location,onChange:function(e){setForm(Object.assign({},form,{location:e.target.value}))},style:{padding:'8px 10px',borderRadius:6,border:'1px solid #2a3040',background:'#0F172A',color:'#e8eaed',fontSize:12}}),
+          React.createElement('input',{placeholder:'Assigned to',value:form.assigned_to,onChange:function(e){setForm(Object.assign({},form,{assigned_to:e.target.value}))},style:{padding:'8px 10px',borderRadius:6,border:'1px solid #2a3040',background:'#0F172A',color:'#e8eaed',fontSize:12}})
+        ),
+        React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:10}},
+          React.createElement('select',{value:form.priority,onChange:function(e){setForm(Object.assign({},form,{priority:e.target.value}))},style:{padding:'8px 10px',borderRadius:6,border:'1px solid #2a3040',background:'#0F172A',color:'#e8eaed',fontSize:12}},
+            React.createElement('option',{value:'low'},'Low'),React.createElement('option',{value:'normal'},'Normal'),React.createElement('option',{value:'high'},'High'),React.createElement('option',{value:'critical'},'Critical')
+          ),
+          React.createElement('input',{type:'date',value:form.due_date,onChange:function(e){setForm(Object.assign({},form,{due_date:e.target.value}))},style:{padding:'8px 10px',borderRadius:6,border:'1px solid #2a3040',background:'#0F172A',color:'#e8eaed',fontSize:12}})
+        ),
+        React.createElement('button',{onClick:addPunch,disabled:saving||!form.description,style:{padding:'8px 16px',borderRadius:6,border:'none',background:saving?'#374151':'#00d4ff',color:'#0F172A',fontSize:12,fontWeight:700,cursor:saving?'wait':'pointer'}},saving?'Saving...':'Add Punch Item')
+      ):null,
+
+      // Punch items list
+      punchItems.length===0?React.createElement('div',{style:{background:'#1a1f2e',borderRadius:10,border:'1px solid #2a3040',padding:40,textAlign:'center',color:'#94a3b8',fontSize:12}},'No punch list items yet'):
+      React.createElement('div',{style:{display:'flex',flexDirection:'column',gap:6}},
+        punchItems.map(function(item){return React.createElement('div',{key:item.id,style:{background:'#1a1f2e',borderRadius:8,border:'1px solid #2a3040',borderLeft:'3px solid '+(prioColors[item.priority]||'#94a3b8'),padding:'12px 14px',opacity:item.status==='complete'?0.6:1}},
+          React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'flex-start',marginBottom:4}},
+            React.createElement('div',{style:{flex:1}},
+              React.createElement('div',{style:{fontSize:13,fontWeight:600,color:'#e8eaed'}},item.description),
+              React.createElement('div',{style:{fontSize:11,color:'#94a3b8',marginTop:2}},
+                [item.location,item.assigned_to?'Assigned: '+item.assigned_to:null,item.due_date?'Due: '+item.due_date:null].filter(Boolean).join(' · ')
+              )
+            ),
+            React.createElement('div',{style:{display:'flex',gap:4}},
+              item.status!=='complete'?React.createElement('button',{onClick:function(){updatePunch(item.id,{status:'complete'})},style:{padding:'3px 8px',borderRadius:4,border:'1px solid #00ff88',background:'transparent',color:'#00ff88',fontSize:11,cursor:'pointer',fontWeight:600}},'Done'):null,
+              React.createElement('span',{style:{fontSize:11,fontWeight:700,padding:'3px 8px',borderRadius:4,background:(statusColors[item.status]||'#94a3b8')+'18',color:statusColors[item.status]||'#94a3b8'}},item.status)
+            )
+          )
+        )})
+      )
+    ):
+
+    // Closeout checklist sub-tab
+    React.createElement('div',null,
+      React.createElement('h3',{style:{fontSize:15,fontWeight:700,color:'#e8eaed',marginBottom:16}},'Closeout Checklist'),
+      React.createElement('div',{style:{display:'flex',flexDirection:'column',gap:8}},
+        // Punch List stage
+        React.createElement('div',{style:{background:'#1a1f2e',borderRadius:8,border:'1px solid #2a3040',padding:'14px 16px'}},
+          React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center'}},
+            React.createElement('div',null,
+              React.createElement('div',{style:{fontSize:13,fontWeight:600,color:'#e8eaed'}},'Punch List'),
+              React.createElement('div',{style:{fontSize:11,color:'#94a3b8'}},openCount>0?openCount+' items remaining':'All items complete')
+            ),
+            React.createElement('span',{style:{fontSize:12,fontWeight:700,padding:'3px 10px',borderRadius:4,background:openCount===0&&totalCount>0?'#0a2615':'#2a2006',color:openCount===0&&totalCount>0?'#00ff88':'#ffaa00'}},openCount===0&&totalCount>0?'COMPLETE':'IN PROGRESS')
+          )
+        ),
+        // Final Inspection
+        React.createElement('div',{style:{background:'#1a1f2e',borderRadius:8,border:'1px solid #2a3040',padding:'14px 16px'}},
+          React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center'}},
+            React.createElement('div',null,
+              React.createElement('div',{style:{fontSize:13,fontWeight:600,color:'#e8eaed'}},'Final Inspection'),
+              React.createElement('div',{style:{display:'flex',gap:8,marginTop:4}},
+                React.createElement('input',{type:'date',value:co.final_inspection_date||'',onChange:function(e){updateCloseout({final_inspection_date:e.target.value})},style:{padding:'4px 8px',borderRadius:4,border:'1px solid #2a3040',background:'#0F172A',color:'#e8eaed',fontSize:11}}),
+                React.createElement('label',{style:{fontSize:11,color:'#94a3b8',display:'flex',alignItems:'center',gap:4}},
+                  React.createElement('input',{type:'checkbox',checked:!!co.final_inspection_passed,onChange:function(e){updateCloseout({final_inspection_passed:e.target.checked?1:0})}}),
+                  'Passed'
+                )
+              )
+            ),
+            React.createElement('span',{style:{fontSize:12,fontWeight:700,padding:'3px 10px',borderRadius:4,background:co.final_inspection_passed?'#0a2615':'#1e293b',color:co.final_inspection_passed?'#00ff88':'#94a3b8'}},co.final_inspection_passed?'PASSED':'PENDING')
+          )
+        ),
+        // Lien Waiver
+        React.createElement('div',{style:{background:'#1a1f2e',borderRadius:8,border:'1px solid #2a3040',padding:'14px 16px'}},
+          React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center'}},
+            React.createElement('div',null,
+              React.createElement('div',{style:{fontSize:13,fontWeight:600,color:'#e8eaed'}},'Final Lien Waiver'),
+              React.createElement('select',{value:co.final_lien_waiver_status||'not_started',onChange:function(e){updateCloseout({final_lien_waiver_status:e.target.value})},style:{padding:'4px 8px',borderRadius:4,border:'1px solid #2a3040',background:'#0F172A',color:'#e8eaed',fontSize:11,marginTop:4}},
+                React.createElement('option',{value:'not_started'},'Not Started'),React.createElement('option',{value:'requested'},'Requested'),React.createElement('option',{value:'received'},'Received'),React.createElement('option',{value:'submitted'},'Submitted')
+              )
+            ),
+            React.createElement('span',{style:{fontSize:12,fontWeight:700,padding:'3px 10px',borderRadius:4,background:co.final_lien_waiver_status==='submitted'?'#0a2615':'#1e293b',color:co.final_lien_waiver_status==='submitted'?'#00ff88':'#94a3b8'}},(co.final_lien_waiver_status||'not_started').toUpperCase().replace('_',' '))
+          )
+        ),
+        // Retainage
+        React.createElement('div',{style:{background:'#1a1f2e',borderRadius:8,border:'1px solid #2a3040',padding:'14px 16px'}},
+          React.createElement('div',null,
+            React.createElement('div',{style:{fontSize:13,fontWeight:600,color:'#e8eaed',marginBottom:6}},'Retainage'),
+            React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:8}},
+              React.createElement('div',null,
+                React.createElement('div',{style:{fontSize:10,color:'#5a6a7a',textTransform:'uppercase'}},'Amount'),
+                React.createElement('input',{type:'number',value:co.retainage_amount||'',placeholder:'$0',onChange:function(e){updateCloseout({retainage_amount:parseFloat(e.target.value)||0})},style:{width:'100%',padding:'4px 8px',borderRadius:4,border:'1px solid #2a3040',background:'#0F172A',color:'#e8eaed',fontSize:12,boxSizing:'border-box'}})
+              ),
+              React.createElement('div',null,
+                React.createElement('div',{style:{fontSize:10,color:'#5a6a7a',textTransform:'uppercase'}},'Release Date'),
+                React.createElement('input',{type:'date',value:co.retainage_release_date||'',onChange:function(e){updateCloseout({retainage_release_date:e.target.value})},style:{width:'100%',padding:'4px 8px',borderRadius:4,border:'1px solid #2a3040',background:'#0F172A',color:'#e8eaed',fontSize:11,boxSizing:'border-box'}})
+              ),
+              React.createElement('div',null,
+                React.createElement('div',{style:{fontSize:10,color:'#5a6a7a',textTransform:'uppercase'}},'Invoice Sent'),
+                React.createElement('label',{style:{fontSize:11,color:'#94a3b8',display:'flex',alignItems:'center',gap:4,marginTop:4}},
+                  React.createElement('input',{type:'checkbox',checked:!!co.retainage_invoice_sent,onChange:function(e){updateCloseout({retainage_invoice_sent:e.target.checked?1:0})}}),
+                  'Yes'
+                )
+              )
+            )
+          )
+        ),
+        // Warranty & Completion
+        React.createElement('div',{style:{background:'#1a1f2e',borderRadius:8,border:'1px solid #2a3040',padding:'14px 16px'}},
+          React.createElement('div',null,
+            React.createElement('div',{style:{fontSize:13,fontWeight:600,color:'#e8eaed',marginBottom:6}},'Completion & Warranty'),
+            React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}},
+              React.createElement('div',null,
+                React.createElement('div',{style:{fontSize:10,color:'#5a6a7a',textTransform:'uppercase'}},'Substantial Completion'),
+                React.createElement('input',{type:'date',value:co.substantial_completion_date||'',onChange:function(e){updateCloseout({substantial_completion_date:e.target.value})},style:{width:'100%',padding:'4px 8px',borderRadius:4,border:'1px solid #2a3040',background:'#0F172A',color:'#e8eaed',fontSize:11,boxSizing:'border-box'}})
+              ),
+              React.createElement('div',null,
+                React.createElement('div',{style:{fontSize:10,color:'#5a6a7a',textTransform:'uppercase'}},'Final Completion'),
+                React.createElement('input',{type:'date',value:co.final_completion_date||'',onChange:function(e){updateCloseout({final_completion_date:e.target.value})},style:{width:'100%',padding:'4px 8px',borderRadius:4,border:'1px solid #2a3040',background:'#0F172A',color:'#e8eaed',fontSize:11,boxSizing:'border-box'}})
+              ),
+              React.createElement('div',null,
+                React.createElement('div',{style:{fontSize:10,color:'#5a6a7a',textTransform:'uppercase'}},'Warranty Start'),
+                React.createElement('input',{type:'date',value:co.warranty_start_date||'',onChange:function(e){updateCloseout({warranty_start_date:e.target.value})},style:{width:'100%',padding:'4px 8px',borderRadius:4,border:'1px solid #2a3040',background:'#0F172A',color:'#e8eaed',fontSize:11,boxSizing:'border-box'}})
+              ),
+              React.createElement('div',null,
+                React.createElement('div',{style:{fontSize:10,color:'#5a6a7a',textTransform:'uppercase'}},'Warranty End'),
+                React.createElement('input',{type:'date',value:co.warranty_end_date||'',onChange:function(e){updateCloseout({warranty_end_date:e.target.value})},style:{width:'100%',padding:'4px 8px',borderRadius:4,border:'1px solid #2a3040',background:'#0F172A',color:'#e8eaed',fontSize:11,boxSizing:'border-box'}})
+              )
+            )
+          )
+        ),
+        // As-Built & Close-Out Docs
+        React.createElement('div',{style:{background:'#1a1f2e',borderRadius:8,border:'1px solid #2a3040',padding:'14px 16px'}},
+          React.createElement('div',{style:{display:'flex',gap:20}},
+            React.createElement('label',{style:{fontSize:12,color:'#e8eaed',display:'flex',alignItems:'center',gap:6}},
+              React.createElement('input',{type:'checkbox',checked:!!co.as_built_submitted,onChange:function(e){updateCloseout({as_built_submitted:e.target.checked?1:0})}}),
+              'As-Built Drawings Submitted'
+            ),
+            React.createElement('label',{style:{fontSize:12,color:'#e8eaed',display:'flex',alignItems:'center',gap:6}},
+              React.createElement('input',{type:'checkbox',checked:!!co.close_out_docs_submitted,onChange:function(e){updateCloseout({close_out_docs_submitted:e.target.checked?1:0})}}),
+              'Close-Out Docs Submitted'
+            )
+          )
+        )
+      )
+    )
+  );
+}
+
+// ══════════════════════════════════════════════════════════════
+// P3: PO RECEIPT PANEL — Receive material against a PO
+// ══════════════════════════════════════════════════════════════
+
+function POReceiptPanel({job,apiFetch}){
+  var _r=useState([]),receipts=_r[0],setReceipts=_r[1];
+  var _l=useState(true),loading=_l[0],setLoading=_l[1];
+  var _rs=useState(null),recStatus=_rs[0],setRecStatus=_rs[1];
+
+  function load(){
+    setLoading(true);
+    Promise.all([
+      apiFetch('/api/jobs/'+job.id+'/po-receipts'),
+      apiFetch('/api/jobs/'+job.id+'/receiving-status')
+    ]).then(function(r){setReceipts(r[0]||[]);setRecStatus(r[1]||[]);setLoading(false)}).catch(function(){setLoading(false)});
+  }
+  useEffect(function(){load()},[job.id]);
+
+  if(loading)return React.createElement('div',{style:{padding:20,textAlign:'center',color:'#94a3b8',fontSize:12}},'Loading receipts...');
+
+  var totalOrdered=0,totalReceived=0;
+  if(recStatus){recStatus.forEach(function(s){totalOrdered+=s.ordered_qty||0;totalReceived+=s.received_qty||0})}
+
+  return React.createElement('div',{style:{background:'#1a1f2e',borderRadius:10,border:'1px solid #2a3040',padding:20,marginTop:16}},
+    React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:14}},
+      React.createElement('h3',{style:{fontSize:14,fontWeight:700,color:'#e8eaed',margin:0}},'Material Receiving'),
+      totalOrdered>0?React.createElement('div',{style:{fontSize:12,color:'#94a3b8'}},
+        Math.round(totalReceived/totalOrdered*100)+'% received ('+totalReceived+' / '+totalOrdered+')'
+      ):null
+    ),
+
+    // Receiving status per PO line
+    recStatus&&recStatus.length>0?React.createElement('div',null,
+      React.createElement('table',{style:{width:'100%',borderCollapse:'collapse',fontSize:12}},
+        React.createElement('thead',null,
+          React.createElement('tr',{style:{borderBottom:'1px solid #2a3040'}},
+            React.createElement('th',{style:{textAlign:'left',padding:'6px 8px',color:'#5a6a7a',fontWeight:600}},'Item'),
+            React.createElement('th',{style:{textAlign:'center',padding:'6px 8px',color:'#5a6a7a',fontWeight:600}},'Ordered'),
+            React.createElement('th',{style:{textAlign:'center',padding:'6px 8px',color:'#5a6a7a',fontWeight:600}},'Received'),
+            React.createElement('th',{style:{textAlign:'center',padding:'6px 8px',color:'#5a6a7a',fontWeight:600}},'Remaining'),
+            React.createElement('th',{style:{textAlign:'center',padding:'6px 8px',color:'#5a6a7a',fontWeight:600}},'Status')
+          )
+        ),
+        React.createElement('tbody',null,
+          recStatus.map(function(s,i){return React.createElement('tr',{key:i,style:{borderBottom:'1px solid #1e293b'}},
+            React.createElement('td',{style:{padding:'6px 8px',color:'#e8eaed',maxWidth:200,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},s.description),
+            React.createElement('td',{style:{textAlign:'center',padding:'6px 8px',color:'#94a3b8'}},s.ordered_qty),
+            React.createElement('td',{style:{textAlign:'center',padding:'6px 8px',color:'#00d4ff',fontWeight:600}},s.received_qty),
+            React.createElement('td',{style:{textAlign:'center',padding:'6px 8px',color:s.remaining_qty>0?'#ffaa00':'#00ff88'}},s.remaining_qty),
+            React.createElement('td',{style:{textAlign:'center',padding:'6px 8px'}},
+              React.createElement('span',{style:{fontSize:11,fontWeight:700,padding:'2px 6px',borderRadius:4,background:s.fully_received?'#0a2615':'#2a2006',color:s.fully_received?'#00ff88':'#ffaa00'}},s.fully_received?'RECEIVED':'PARTIAL')
+            )
+          )})
+        )
+      )
+    ):React.createElement('div',{style:{padding:20,textAlign:'center',color:'#94a3b8',fontSize:12}},'No PO lines to receive yet'),
+
+    // Receipt history
+    receipts.length>0?React.createElement('div',{style:{marginTop:16}},
+      React.createElement('div',{style:{fontSize:12,fontWeight:600,color:'#5a6a7a',textTransform:'uppercase',marginBottom:8}},'Receipt History'),
+      receipts.map(function(r){return React.createElement('div',{key:r.id,style:{padding:'8px 10px',borderRadius:6,border:'1px solid #2a3040',marginBottom:4,fontSize:12}},
+        React.createElement('div',{style:{display:'flex',justifyContent:'space-between'}},
+          React.createElement('span',{style:{color:'#e8eaed',fontWeight:600}},'Receipt #'+r.id+' — '+r.received_date),
+          React.createElement('span',{style:{color:'#94a3b8'}},r.received_by)
+        ),
+        r.storage_location?React.createElement('div',{style:{color:'#94a3b8',fontSize:11}},'Location: '+r.storage_location):null,
+        React.createElement('div',{style:{color:'#5a6a7a',fontSize:11,marginTop:2}},
+          (r.items||[]).length+' items · Status: '+r.status+(r.pushed_to_plexxis?' · Pushed to Plexxis':'')
+        )
+      )})
+    ):null
+  );
+}
+
+// ══════════════════════════════════════════════════════════════
+// P3: MATERIAL SIGNOUT PANEL — Sign out material from Sky
+// ══════════════════════════════════════════════════════════════
+
+function MaterialSignoutPanel({job,apiFetch}){
+  var _s=useState([]),signouts=_s[0],setSignouts=_s[1];
+  var _l=useState(true),loading=_l[0],setLoading=_l[1];
+
+  function load(){
+    setLoading(true);
+    apiFetch('/api/jobs/'+job.id+'/signouts').then(function(s){setSignouts(s||[]);setLoading(false)}).catch(function(){setLoading(false)});
+  }
+  useEffect(function(){load()},[job.id]);
+
+  if(loading)return React.createElement('div',{style:{padding:20,textAlign:'center',color:'#94a3b8',fontSize:12}},'Loading signouts...');
+
+  return React.createElement('div',{style:{background:'#1a1f2e',borderRadius:10,border:'1px solid #2a3040',padding:20,marginTop:16}},
+    React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:14}},
+      React.createElement('h3',{style:{fontSize:14,fontWeight:700,color:'#e8eaed',margin:0}},'Material Signouts'),
+      React.createElement('span',{style:{fontSize:12,color:'#94a3b8'}},signouts.length+' signouts')
+    ),
+
+    signouts.length===0?React.createElement('div',{style:{padding:20,textAlign:'center',color:'#94a3b8',fontSize:12}},'No signouts yet — material will appear here when signed out from Sky'):
+    React.createElement('div',{style:{display:'flex',flexDirection:'column',gap:6}},
+      signouts.map(function(s){
+        var totalQty=(s.items||[]).reduce(function(sum,i){return sum+i.qty},0);
+        return React.createElement('div',{key:s.id,style:{padding:'10px 12px',borderRadius:6,border:'1px solid #2a3040',borderLeft:'3px solid '+(s.status==='posted'?'#00ff88':s.status==='signed_out'?'#00d4ff':'#ffaa00')}},
+          React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center'}},
+            React.createElement('div',null,
+              React.createElement('div',{style:{fontSize:13,fontWeight:600,color:'#e8eaed'}},'Signout #'+s.id+' — '+s.signout_date),
+              React.createElement('div',{style:{fontSize:11,color:'#94a3b8',marginTop:2}},
+                [s.delivery_method,s.destination,'By: '+s.signed_out_by,(s.items||[]).length+' items ('+totalQty+' units)'].filter(Boolean).join(' · ')
+              )
+            ),
+            React.createElement('span',{style:{fontSize:11,fontWeight:700,padding:'2px 8px',borderRadius:4,background:s.status==='posted'?'#0a2615':'#162a4a',color:s.status==='posted'?'#00ff88':'#00d4ff'}},s.status.toUpperCase())
+          )
+        );
+      })
+    )
+  );
+}
+
+// ══════════════════════════════════════════════════════════════
+// P3: MATERIAL PHOTO GALLERY — View photos for a job (portal)
+// ══════════════════════════════════════════════════════════════
+
+function MaterialPhotoGallery({job,apiFetch}){
+  var _p=useState([]),photos=_p[0],setPhotos=_p[1];
+  var _l=useState(true),loading=_l[0],setLoading=_l[1];
+
+  useEffect(function(){
+    apiFetch('/api/jobs/'+job.id+'/material-photos').then(function(p){setPhotos(p||[]);setLoading(false)}).catch(function(){setLoading(false)});
+  },[job.id]);
+
+  if(loading)return null;
+  if(photos.length===0)return null;
+
+  return React.createElement('div',{style:{background:'#1a1f2e',borderRadius:10,border:'1px solid #2a3040',padding:20,marginTop:16}},
+    React.createElement('h3',{style:{fontSize:14,fontWeight:700,color:'#e8eaed',margin:0,marginBottom:14}},'Material Photos ('+photos.length+')'),
+    React.createElement('div',{style:{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(120px,1fr))',gap:8}},
+      photos.map(function(p){return React.createElement('div',{key:p.id,style:{borderRadius:6,overflow:'hidden',border:'1px solid #2a3040'}},
+        React.createElement('img',{src:'/api/material-photos/'+p.id+'/image',style:{width:'100%',height:80,objectFit:'cover'},loading:'lazy'}),
+        React.createElement('div',{style:{padding:'4px 6px',fontSize:10,color:'#94a3b8',background:'#0F172A'}},p.description||'Photo')
+      )})
+    )
   );
 }
 
