@@ -688,5 +688,96 @@ router.post('/api/billing/requests/:id/dismiss', requireAuth, (req, res) => {
   }
 });
 
+// ══════════════════════════════════════════════════════════════
+// MATERIAL PULL-FORWARD OPTIMIZER
+// ══════════════════════════════════════════════════════════════
+
+// GET /api/billing/pull-forward?month=4&year=2026
+router.get('/api/billing/pull-forward', requireAuth, (req, res) => {
+  const month = parseInt(req.query.month) || (new Date().getMonth() + 1);
+  const year = parseInt(req.query.year) || new Date().getFullYear();
+
+  try {
+    // Get all active jobs with worksheet data
+    const activeJobs = db.prepare(
+      "SELECT j.id, j.name, j.job_number, j.division, j.pm, j.status, j.contract_value, " +
+      "gi.contract_value as intake_cv, gi.gc_name " +
+      "FROM jobs j LEFT JOIN genesis_intake gi ON gi.job_id = j.id " +
+      "WHERE j.status IN ('active', 'pending') AND j.parent_id IS NULL"
+    ).all();
+
+    const opportunities = [];
+
+    for (var i = 0; i < activeJobs.length; i++) {
+      var job = activeJobs[i];
+      // Get material budget from worksheet
+      var wsItems = db.prepare(
+        "SELECT SUM(extended_cost) as total_mat, COUNT(*) as mat_lines FROM job_worksheet_items WHERE job_id = ? AND expense_type = 'Material'"
+      ).get(job.id);
+
+      var matBudget = (wsItems && wsItems.total_mat) || 0;
+      if (matBudget <= 0) continue;
+
+      // Get open PO totals
+      var openPOs = db.prepare(
+        "SELECT SUM(tpo.total) as po_total, COUNT(*) as po_count FROM temp_purchase_orders tpo WHERE tpo.job_id = ? AND tpo.status NOT IN ('cancelled', 'closed')"
+      ).get(job.id);
+
+      var poTotal = (openPOs && openPOs.po_total) || 0;
+
+      // Get contract value for margin calc
+      var cv = job.contract_value || (job.intake_cv || 0);
+      var margin = cv > 0 ? ((cv - matBudget) / cv * 100) : 0;
+      var netCash = cv > 0 ? (poTotal * margin / 100) : 0;
+
+      // Get COI status
+      var coiReq = db.prepare("SELECT * FROM coi_requests WHERE job_id = ? ORDER BY requested_at DESC LIMIT 1").get(job.id);
+      var coiStatus = coiReq ? coiReq.status : 'none';
+
+      // Get billing item status (from most recent cycle)
+      var billingItem = db.prepare(
+        "SELECT bi.has_photos, bi.has_bill_of_sale, bi.has_coi, bi.item_status, bi.billable_amount " +
+        "FROM billing_items bi JOIN billing_cycles bc ON bi.cycle_id = bc.id " +
+        "WHERE bi.job_id = ? ORDER BY bc.cycle_year DESC, bc.cycle_month DESC LIMIT 1"
+      ).get(job.id);
+
+      opportunities.push({
+        job_id: job.id,
+        job_name: job.name,
+        job_number: job.job_number,
+        division: job.division,
+        pm: job.pm,
+        material_budget: matBudget,
+        po_total: poTotal,
+        contract_value: cv,
+        margin_pct: Math.round(margin * 10) / 10,
+        net_cash: Math.round(netCash),
+        coi_status: coiStatus,
+        has_photos: billingItem ? billingItem.has_photos : 0,
+        has_bos: billingItem ? billingItem.has_bill_of_sale : 0,
+        has_coi: billingItem ? billingItem.has_coi : 0,
+        billing_status: billingItem ? billingItem.item_status : 'none',
+        billable_amount: billingItem ? billingItem.billable_amount : 0,
+      });
+    }
+
+    // Sort by net cash impact (highest first)
+    opportunities.sort(function(a, b) { return b.net_cash - a.net_cash; });
+
+    res.json({
+      month: month, year: year,
+      opportunities: opportunities,
+      summary: {
+        total_jobs: opportunities.length,
+        total_material: opportunities.reduce(function(s, o) { return s + o.material_budget; }, 0),
+        total_po: opportunities.reduce(function(s, o) { return s + o.po_total; }, 0),
+        total_net_cash: opportunities.reduce(function(s, o) { return s + o.net_cash; }, 0),
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ error: safeError(err) });
+  }
+});
+
 return router;
 };

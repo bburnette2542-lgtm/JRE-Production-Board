@@ -610,6 +610,8 @@ db.exec(`
 addCol('tm_ticket_labor', 'labor_type', "TEXT DEFAULT 'jre'");   // 'jre' (17.00.01) | 'sub' (17.00.04)
 addCol('tm_tickets', 'work_description', 'TEXT');                  // explicit work description (separate from notes)
 addCol('vendor_profiles', 'plexxis_vendor_code', 'TEXT');          // maps local vendor name to Plexxis vendor code
+addCol('change_orders', 'submitted_to_gc_at', 'TEXT');            // when CO was submitted to GC
+addCol('change_orders', 'gc_response_at', 'TEXT');                // when GC approved/rejected
 addCol('vendor_invoices', 'source', "TEXT DEFAULT 'manual'");      // 'manual' | 'email'
 addCol('vendor_invoices', 'email_id', 'INTEGER');                  // links to inbound_emails.id for traceability
 addCol('vendor_invoices', 'assigned_to_job', 'TEXT');              // JRE job number assigned by office
@@ -946,6 +948,44 @@ db.exec(`
     dispatched_by TEXT,
     dispatched_at TEXT DEFAULT (datetime('now')),
     completed_at TEXT
+  );
+`);
+
+// ═══════════════════════════════════════════
+// JOB CONTACTS — Per-job contact directory
+// ═══════════════════════════════════════════
+db.exec(`
+  CREATE TABLE IF NOT EXISTS job_contacts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    role TEXT NOT NULL DEFAULT 'other',
+    name TEXT,
+    phone TEXT,
+    email TEXT,
+    company TEXT,
+    notes TEXT,
+    source TEXT DEFAULT 'manual',
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+`);
+
+// ═══════════════════════════════════════════
+// COI REQUESTS — Certificate of Insurance tracking
+// ═══════════════════════════════════════════
+db.exec(`
+  CREATE TABLE IF NOT EXISTS coi_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id),
+    material_type TEXT,
+    amount REAL,
+    storage_location TEXT,
+    storage_address TEXT,
+    status TEXT DEFAULT 'requested',
+    requested_at TEXT DEFAULT (datetime('now')),
+    requested_by TEXT,
+    received_at TEXT,
+    email_sent INTEGER DEFAULT 0,
+    notes TEXT
   );
 `);
 
@@ -1712,6 +1752,18 @@ const stmts = {
   getCoworkerTask: db.prepare('SELECT * FROM coworker_tasks WHERE id = ?'),
   getCoworkerTasksByPackage: db.prepare('SELECT * FROM coworker_tasks WHERE package_id = ? ORDER BY dispatched_at DESC'),
   updateCoworkerTask: db.prepare(`UPDATE coworker_tasks SET status=@status, urls_found=@urls_found, ai_response=@ai_response, error=@error, completed_at=@completed_at WHERE id=@id`),
+
+  // ═══ CHANGE ORDERS ═══
+  // ═══ JOB CONTACTS ═══
+  getContactsByJob: db.prepare('SELECT * FROM job_contacts WHERE job_id = ? ORDER BY role, name'),
+  insertContact: db.prepare('INSERT INTO job_contacts (job_id, role, name, phone, email, company, notes, source) VALUES (@job_id, @role, @name, @phone, @email, @company, @notes, @source)'),
+  updateContact: db.prepare('UPDATE job_contacts SET role=@role, name=@name, phone=@phone, email=@email, company=@company, notes=@notes WHERE id=@id'),
+  deleteContact: db.prepare('DELETE FROM job_contacts WHERE id = ?'),
+
+  // ═══ COI REQUESTS ═══
+  getCOIsByJob: db.prepare('SELECT * FROM coi_requests WHERE job_id = ? ORDER BY requested_at DESC'),
+  insertCOI: db.prepare('INSERT INTO coi_requests (job_id, material_type, amount, storage_location, storage_address, status, requested_by, email_sent, notes) VALUES (@job_id, @material_type, @amount, @storage_location, @storage_address, @status, @requested_by, @email_sent, @notes)'),
+  updateCOIStatus: db.prepare('UPDATE coi_requests SET status=@status, received_at=@received_at WHERE id=@id'),
 
   // ═══ CHANGE ORDERS ═══
   insertCO: db.prepare(`INSERT INTO change_orders (job_id, co_number, description, budget_amount, charge_amount, markup_pct, detail_lines, status, created_by)

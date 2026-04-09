@@ -1737,6 +1737,86 @@ Job context: ${jobName}`;
   // WORKSHEET EXPORT — Download standardized worksheet as Excel
   // ══════════════════════════════════════════════════════════════
 
+  // ══════════════════════════════════════════════════════════════
+  // QUANTITY TRACKING — Budgeted vs Ordered vs Remaining
+  // ══════════════════════════════════════════════════════════════
+
+  // GET /api/jobs/:jobId/quantity-tracking — Aggregate budgeted (worksheet) vs ordered (POs)
+  router.get('/api/jobs/:jobId/quantity-tracking', requireAuth, (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    try {
+      // 1. Get budgeted quantities from worksheet (material lines only)
+      const wsItems = db.prepare(
+        "SELECT id, description, cost_code, qty, unit, unit_cost, extended_cost, plexxis_item_code FROM job_worksheet_items WHERE job_id = ? AND expense_type = 'Material' ORDER BY sort_order, id"
+      ).all(jobId);
+
+      // 2. Get ordered quantities from PO items (join with PO header for vendor/status)
+      const poItems = db.prepare(
+        "SELECT tpi.*, tpo.vendor_name, tpo.status as po_status, tpo.id as po_id FROM temp_po_items tpi JOIN temp_purchase_orders tpo ON tpi.temp_po_id = tpo.id WHERE tpo.job_id = ? AND tpo.status != 'cancelled'"
+      ).all(jobId);
+
+      // 3. Build tracking map: group by worksheet item
+      const tracking = [];
+      for (const ws of wsItems) {
+        // Find PO items linked to this worksheet item
+        const linkedPOs = poItems.filter(function(pi) {
+          // Primary: direct link via worksheet_item_id
+          if (pi.worksheet_item_id === ws.id) return true;
+          // Fallback: match by cost_code + fuzzy description
+          if (pi.cost_code === ws.cost_code) {
+            var wsDesc = (ws.description || '').toLowerCase();
+            var poDesc = (pi.description || '').toLowerCase();
+            // Check if descriptions share significant words
+            var wsWords = wsDesc.split(/[\s\-–,]+/).filter(function(w) { return w.length > 3; });
+            return wsWords.some(function(w) { return poDesc.indexOf(w) >= 0; });
+          }
+          return false;
+        });
+
+        var orderedQty = linkedPOs.reduce(function(sum, pi) { return sum + (pi.qty || 0); }, 0);
+        var orderedCost = linkedPOs.reduce(function(sum, pi) { return sum + (pi.extended_cost || 0); }, 0);
+        var budgetedQty = ws.qty || 0;
+        var remainingQty = budgetedQty - orderedQty;
+
+        tracking.push({
+          worksheet_item_id: ws.id,
+          description: ws.description,
+          cost_code: ws.cost_code,
+          unit: ws.unit,
+          plexxis_item_code: ws.plexxis_item_code,
+          budgeted_qty: budgetedQty,
+          budgeted_cost: ws.extended_cost || 0,
+          ordered_qty: orderedQty,
+          ordered_cost: orderedCost,
+          remaining_qty: remainingQty,
+          pct_bought_out: budgetedQty > 0 ? Math.round(orderedQty / budgetedQty * 100) : 0,
+          po_refs: linkedPOs.map(function(pi) {
+            return { po_id: pi.po_id, vendor: pi.vendor_name, qty: pi.qty, status: pi.po_status, description: pi.description };
+          }),
+        });
+      }
+
+      // Summary
+      var totalBudgeted = tracking.reduce(function(s, t) { return s + t.budgeted_cost; }, 0);
+      var totalOrdered = tracking.reduce(function(s, t) { return s + t.ordered_cost; }, 0);
+      var fullyBoughtOut = tracking.filter(function(t) { return t.pct_bought_out >= 100; }).length;
+
+      res.json({
+        items: tracking,
+        summary: {
+          total_items: tracking.length,
+          total_budgeted: totalBudgeted,
+          total_ordered: totalOrdered,
+          total_remaining: totalBudgeted - totalOrdered,
+          fully_bought_out: fullyBoughtOut,
+          pct_bought_out: totalBudgeted > 0 ? Math.round(totalOrdered / totalBudgeted * 100) : 0,
+        },
+      });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
   // GET /api/genesis/:jobId/worksheet/export — Export worksheet as .xlsx in standard Export format
   router.get('/api/genesis/:jobId/worksheet/export', requireAuth, (req, res) => {
     const jobId = parseInt(req.params.jobId);
@@ -1831,6 +1911,190 @@ Job context: ${jobName}`;
       console.error('Pricing calculate error:', err);
       res.status(500).json({ error: safeError(err) });
     }
+  });
+
+  // ══════════════════════════════════════════════════════════════
+  // JOB CONTACTS — Per-job contact directory with auto-seed
+  // ══════════════════════════════════════════════════════════════
+
+  router.get('/api/jobs/:jobId/contacts', requireAuth, async (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    try {
+      let contacts = stmts.getContactsByJob.all(jobId);
+
+      // Auto-seed from genesis intake if no contacts exist
+      if (contacts.length === 0) {
+        const intake = stmts.getIntake.get(jobId);
+        if (intake && intake.gc_name) {
+          stmts.insertContact.run({ job_id: jobId, role: 'gc_pm', name: intake.gc_contact_name || intake.gc_name, phone: null, email: intake.gc_contact_email || null, company: intake.gc_name, notes: null, source: 'genesis' });
+        }
+        // Try Plexxis contacts
+        const job = stmts.getJobById.get(jobId);
+        const plexxis = getPlexxis();
+        if (plexxis && job && job.job_number) {
+          try {
+            const pContacts = await plexxis.getJobContacts(job.job_number);
+            if (Array.isArray(pContacts)) {
+              for (const pc of pContacts) {
+                var name = pc.contact_name || ((pc.first_name || '') + ' ' + (pc.last_name || '')).trim();
+                if (!name) continue;
+                stmts.insertContact.run({ job_id: jobId, role: (pc.contact_role || 'other').toLowerCase().replace(/\s+/g, '_'), name: name, phone: pc.company_cell_phone_number || pc.phone1 || null, email: pc.email || null, company: pc.company || null, notes: null, source: 'plexxis' });
+              }
+            }
+          } catch (e) { console.warn('[Contacts] Plexxis fetch failed:', e.message); }
+        }
+        contacts = stmts.getContactsByJob.all(jobId);
+      }
+
+      res.json({ contacts });
+    } catch (err) { res.status(500).json({ error: safeError(err) }); }
+  });
+
+  router.post('/api/jobs/:jobId/contacts', requireAuth, (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    const { role, name, phone, email, company, notes } = req.body;
+    if (!name && !email) return res.status(400).json({ error: 'Name or email required' });
+    try {
+      stmts.insertContact.run({ job_id: jobId, role: role || 'other', name: name || null, phone: phone || null, email: email || null, company: company || null, notes: notes || null, source: 'manual' });
+      res.json({ contacts: stmts.getContactsByJob.all(jobId) });
+    } catch (err) { res.status(500).json({ error: safeError(err) }); }
+  });
+
+  router.put('/api/jobs/:jobId/contacts/:id', requireAuth, (req, res) => {
+    const { role, name, phone, email, company, notes } = req.body;
+    try {
+      stmts.updateContact.run({ id: parseInt(req.params.id), role: role || 'other', name: name || null, phone: phone || null, email: email || null, company: company || null, notes: notes || null });
+      res.json({ contacts: stmts.getContactsByJob.all(parseInt(req.params.jobId)) });
+    } catch (err) { res.status(500).json({ error: safeError(err) }); }
+  });
+
+  router.delete('/api/jobs/:jobId/contacts/:id', requireAuth, (req, res) => {
+    try {
+      stmts.deleteContact.run(parseInt(req.params.id));
+      res.json({ ok: true });
+    } catch (err) { res.status(500).json({ error: safeError(err) }); }
+  });
+
+  // ══════════════════════════════════════════════════════════════
+  // COI REQUESTS — Certificate of Insurance automation
+  // ══════════════════════════════════════════════════════════════
+
+  const STORAGE_LOCATIONS = {
+    'Sky Building Supply': '7811 Iron Bridge Road, Richmond, VA 23237',
+    'JRE Yard': '8031 White Bark Terrace, Richmond, VA 23237',
+    'Job Site': null, // uses job address
+  };
+
+  router.get('/api/jobs/:jobId/coi-requests', requireAuth, (req, res) => {
+    try { res.json({ requests: stmts.getCOIsByJob.all(parseInt(req.params.jobId)) }); }
+    catch (err) { res.status(500).json({ error: safeError(err) }); }
+  });
+
+  router.post('/api/jobs/:jobId/request-coi', requireAuth, async (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    const job = stmts.getJobById.get(jobId);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+
+    const { material_type, amount, storage_location, notes } = req.body;
+    const intake = stmts.getIntake.get(jobId);
+    const address = STORAGE_LOCATIONS[storage_location] || (intake ? intake.location : '') || '';
+
+    try {
+      // Insert COI request
+      const result = stmts.insertCOI.run({
+        job_id: jobId, material_type: material_type || job.division,
+        amount: amount || 0, storage_location: storage_location || 'Sky Building Supply',
+        storage_address: address, status: 'requested',
+        requested_by: req.user.display_name, email_sent: 0, notes: notes || null,
+      });
+
+      // Send email via Mailgun
+      let emailSent = false;
+      if (process.env.MAILGUN_API_KEY && process.env.MAILGUN_DOMAIN) {
+        const recipients = process.env.COI_RECIPIENTS || 'terrie@jamesriverexteriors.com,regina@jamesriverexteriors.com';
+        const body = (material_type || job.division) + ' Material - $' + Number(amount || 0).toLocaleString() + '\n\n' +
+          'Stored @:      ' + (storage_location || 'Sky Building Supply') + '\n' +
+          '               ' + address + '\n\n' +
+          'Job: ' + job.name + (job.job_number ? ' (' + job.job_number + ')' : '') + '\n' +
+          'Requested by: ' + req.user.display_name;
+
+        try {
+          const FormData = require('form-data');
+          const formData = new FormData();
+          formData.append('from', 'JRE Production Portal <portal@' + process.env.MAILGUN_DOMAIN + '>');
+          formData.append('to', recipients);
+          formData.append('subject', 'COI - ' + job.name);
+          formData.append('text', body);
+          const resp = await fetch('https://api.mailgun.net/v3/' + process.env.MAILGUN_DOMAIN + '/messages', {
+            method: 'POST',
+            headers: { 'Authorization': 'Basic ' + Buffer.from('api:' + process.env.MAILGUN_API_KEY).toString('base64') },
+            body: formData,
+          });
+          emailSent = resp.ok;
+          if (!resp.ok) console.warn('[COI] Mailgun send failed:', resp.status);
+        } catch (e) { console.warn('[COI] Email send failed:', e.message); }
+
+        if (emailSent) {
+          db.prepare('UPDATE coi_requests SET email_sent = 1 WHERE id = ?').run(result.lastInsertRowid);
+        }
+      }
+
+      res.json({ ok: true, coi_request_id: Number(result.lastInsertRowid), email_sent: emailSent });
+    } catch (err) { res.status(500).json({ error: safeError(err) }); }
+  });
+
+  router.patch('/api/jobs/:jobId/coi-requests/:id', requireAuth, (req, res) => {
+    const { status } = req.body;
+    try {
+      stmts.updateCOIStatus.run({ id: parseInt(req.params.id), status: status || 'received', received_at: status === 'received' ? new Date().toISOString() : null });
+      res.json({ requests: stmts.getCOIsByJob.all(parseInt(req.params.jobId)) });
+    } catch (err) { res.status(500).json({ error: safeError(err) }); }
+  });
+
+  // ══════════════════════════════════════════════════════════════
+  // DOCUMENT VAULT — Per-job document storage
+  // ══════════════════════════════════════════════════════════════
+
+  router.get('/api/jobs/:jobId/documents', requireAuth, (req, res) => {
+    try {
+      const docs = stmts.getDocumentsByJob.all(parseInt(req.params.jobId));
+      res.json({ documents: docs });
+    } catch (err) { res.status(500).json({ error: safeError(err) }); }
+  });
+
+  router.post('/api/jobs/:jobId/documents/upload', requireAuth, (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    const { file_data, file_name, doc_type, notes } = req.body;
+    if (!file_data || !file_name) return res.status(400).json({ error: 'file_data and file_name required' });
+    try {
+      const buf = Buffer.from(file_data, 'base64');
+      const ext = file_name.split('.').pop().toLowerCase();
+      const mimeMap = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
+      stmts.createDocument.run({
+        job_id: jobId, doc_type: doc_type || 'other', file_name: file_name,
+        file_data: file_data, mime_type: mimeMap[ext] || 'application/octet-stream',
+        file_size: buf.length, uploaded_by: req.user.display_name, parse_status: 'complete',
+      });
+      res.json({ ok: true, documents: stmts.getDocumentsByJob.all(jobId) });
+    } catch (err) { res.status(500).json({ error: safeError(err) }); }
+  });
+
+  router.get('/api/jobs/:jobId/documents/:docId/download', requireAuth, (req, res) => {
+    try {
+      const doc = stmts.getDocumentById.get(parseInt(req.params.docId));
+      if (!doc || !doc.file_data) return res.status(404).json({ error: 'Document not found' });
+      const buf = Buffer.from(doc.file_data, 'base64');
+      res.setHeader('Content-Type', doc.mime_type || 'application/octet-stream');
+      res.setHeader('Content-Disposition', 'attachment; filename="' + (doc.file_name || 'document') + '"');
+      res.send(buf);
+    } catch (err) { res.status(500).json({ error: safeError(err) }); }
+  });
+
+  router.delete('/api/jobs/:jobId/documents/:docId', requireAuth, (req, res) => {
+    try {
+      stmts.deleteDocument.run(parseInt(req.params.docId));
+      res.json({ ok: true });
+    } catch (err) { res.status(500).json({ error: safeError(err) }); }
   });
 
   return router;
