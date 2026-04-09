@@ -1361,9 +1361,9 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
       scopeLines.forEach(function(l){if(l.description)allLines.push({description:l.description,qty:l.qty,unit:l.unit,unitCost:l.unitCost,expenseType:'Material',plexxisItemCode:l.plexxisItemCode||null,category:l.category||null});});
       allLines.push({description:'Freight',qty:scopeFreight.qty||1,unit:scopeFreight.unit||'LS',unitCost:scopeFreight.unitCost||0,expenseType:'Material',category:'Freight'});
       allLines.push({description:'Misc Expense',qty:scopeMisc.qty||1,unit:scopeMisc.unit||'LS',unitCost:scopeMisc.unitCost||0,expenseType:'Material',category:'Misc Expense'});
-      scopeSubLines.forEach(l=>{if(l.description)allLines.push({...l,expenseType:'Sub-Contract'});});
-      scopeEquipLines.forEach(l=>{if(l.description)allLines.push({...l,expenseType:'Equipment'});});
-      scopeLaborLines.forEach(l=>{if(l.description)allLines.push({...l,expenseType:'Labor'});});
+      scopeSubLines.forEach(function(l){if(l.description)allLines.push({description:l.description,qty:l.qty,unit:l.unit||'HR',unitCost:l.unitCost,expenseType:'Sub-Contract',laborHours:l.qty||null});});
+      scopeEquipLines.forEach(function(l){if(l.description)allLines.push({description:l.description,qty:l.qty,unit:l.unit||'LS',unitCost:l.unitCost,expenseType:'Equipment'});});
+      scopeLaborLines.forEach(function(l){if(l.description)allLines.push({description:l.description,qty:l.qty,unit:l.unit||'HR',unitCost:l.unitCost,expenseType:'Labor',laborHours:l.qty||null});});
       const r=await apiFetch('/api/genesis/'+jobId+'/scope-save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({division:scopeDivision,lines:allLines,mode:'replace-scope'})});
       if(r.ok){setWorksheetItems(r.items||[]);setWorksheetSummary(r.summary||[]);setBuilderMode(null);}
     }catch(e){console.error('Scope save failed:',e);}
@@ -1803,15 +1803,64 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                   {!scopeDivision&&(
                     <div>
                       <div style={{fontSize:12,fontWeight:700,color:'#94a3b8',marginBottom:6}}>Select Scope Division</div>
+                      {/* Package Project: show existing scopes as tabs if worksheet has data */}
+                      {worksheetItems.length>0&&(function(){
+                        var scopeMap={};
+                        worksheetItems.forEach(function(item){
+                          if(!item.cost_code)return;
+                          var base=item.cost_code.split('.').slice(0,2).join('.');
+                          if(!scopeMap[base])scopeMap[base]={base:base,lines:0,total:0,division:''};
+                          scopeMap[base].lines++;
+                          scopeMap[base].total+=(item.extended_cost||0);
+                        });
+                        // Map base codes to division names
+                        var baseToDiv={'04.20':'Unit Masonry','07.20':'EIFS/Stucco','09.24':'Stucco','07.46':'Siding & Trim','04.72':'Stone','07.27':'Air & Water Barrier','07.92':'Joint Sealants','07.10':'Waterproofing','09.96':'Coatings','17.00':'Residential Repairs','18.00':'Commercial Repairs'};
+                        Object.keys(scopeMap).forEach(function(b){scopeMap[b].division=baseToDiv[b]||b;});
+                        var existingScopes=Object.values(scopeMap).filter(function(s){return s.lines>0});
+                        if(existingScopes.length<2)return null;
+                        return React.createElement('div',{style:{marginBottom:12}},
+                          React.createElement('div',{style:{fontSize:11,fontWeight:700,color:'#94a3b8',marginBottom:4,textTransform:'uppercase',letterSpacing:'0.05em'}},'Existing Scopes'),
+                          React.createElement('div',{style:{display:'flex',gap:4,flexWrap:'wrap',marginBottom:8}},
+                            existingScopes.map(function(s){
+                              return React.createElement('button',{key:s.base,onClick:function(){
+                                var div=scopeDivisions.find(function(d){return d.name===s.division});
+                                if(div){
+                                  setScopeDivision(div.name);
+                                  loadScopeProducts(div.name);
+                                  // Pre-populate from existing worksheet items for this scope
+                                  var scopeItems=worksheetItems.filter(function(it){return it.cost_code&&it.cost_code.startsWith(s.base+'.')});
+                                  var matLines=scopeItems.filter(function(it){return it.expense_type==='Material'&&!/freight|misc/i.test(it.description)}).map(function(it){return{description:it.description,qty:it.qty||0,unit:it.unit||'EA',unitCost:it.unit_cost||0,plexxisItemCode:it.plexxis_item_code}});
+                                  var subLines=scopeItems.filter(function(it){return it.expense_type==='Sub-Contract'}).map(function(it){return{description:it.description,qty:it.qty||0,unit:it.unit||'SF',unitCost:it.unit_cost||0}});
+                                  var eqLines=scopeItems.filter(function(it){return it.expense_type==='Equipment'}).map(function(it){return{description:it.description,qty:it.qty||0,unit:it.unit||'LS',unitCost:it.unit_cost||0}});
+                                  var labLines=scopeItems.filter(function(it){return it.expense_type==='Labor'}).map(function(it){return{description:it.description,qty:it.qty||0,unit:it.unit||'HR',unitCost:it.unit_cost||0}});
+                                  var freightItem=scopeItems.find(function(it){return/freight|delivery/i.test(it.description)});
+                                  var miscItem=scopeItems.find(function(it){return/misc/i.test(it.description)});
+                                  setScopeLines(matLines.length>0?matLines:[{description:'',qty:0,unit:'EA',unitCost:0}]);
+                                  setScopeSubLines(subLines.length>0?subLines:[{description:s.division+' Field Labor (Sub)',qty:0,unit:'SF',unitCost:0}]);
+                                  setScopeEquipLines(eqLines.length>0?eqLines:[{description:'Scaffolding',qty:1,unit:'LS',unitCost:0}]);
+                                  setScopeLaborLines(labLines);
+                                  setScopeFreight({qty:freightItem?freightItem.qty||1:1,unit:'LS',unitCost:freightItem?freightItem.unit_cost||0:0});
+                                  setScopeMisc({qty:miscItem?miscItem.qty||1:1,unit:'LS',unitCost:miscItem?miscItem.unit_cost||0:0});
+                                }
+                              },style:{padding:'6px 12px',borderRadius:6,border:'1px solid #00d4ff44',background:'#0a1628',cursor:'pointer',textAlign:'left'}},
+                                React.createElement('div',{style:{fontSize:12,fontWeight:700,color:'#00d4ff'}},s.division),
+                                React.createElement('div',{style:{fontSize:11,color:'#94a3b8'}},s.lines+' lines | $'+Math.round(s.total).toLocaleString())
+                              );
+                            }),
+                            React.createElement('button',{key:'add',onClick:function(){},style:{padding:'6px 12px',borderRadius:6,border:'1px dashed #2a3040',background:'none',cursor:'default',color:'#3d4555',fontSize:12}},'+')
+                          )
+                        );
+                      })()}
                       <div style={{display:'flex',flexDirection:'column',gap:4}}>
                         {scopeDivisions.map(d=>(
                           <button key={d.name} onClick={async()=>{
                             setScopeDivision(d.name);
                             await loadScopeProducts(d.name);
+                            var isRepairs=d.name==='Residential Repairs'||d.name==='Commercial Repairs';
                             setScopeLines([{description:'',qty:0,unit:'EA',unitCost:0}]);
-                            setScopeSubLines([{description:d.name+' Field Labor (Sub)',qty:0,unit:'SF',unitCost:0}]);
-                            setScopeEquipLines([{description:'Scaffolding',qty:1,unit:'LS',unitCost:0}]);
-                            if(d.hasJRELabor)setScopeLaborLines([{description:d.name+' Labor (JRE Crew)',qty:0,unit:'SF',unitCost:0}]);
+                            setScopeSubLines([{description:isRepairs?'Sub Labor':d.name+' Field Labor (Sub)',qty:0,unit:isRepairs?'HR':'SF',unitCost:isRepairs?90:0,men:0,hours:0}]);
+                            setScopeEquipLines([{description:isRepairs?'Boom Lift':'Scaffolding',qty:1,unit:isRepairs?'MO':'LS',unitCost:0}]);
+                            if(d.hasJRELabor)setScopeLaborLines([{description:isRepairs?'JRE Crew Labor':d.name+' Labor (JRE Crew)',qty:0,unit:isRepairs?'HR':'SF',unitCost:isRepairs?90:0,men:0,hours:0}]);
                             else setScopeLaborLines([]);
                             setScopeFreight({qty:1,unit:'LS',unitCost:0});
                             setScopeMisc({qty:1,unit:'LS',unitCost:0});
@@ -1880,35 +1929,95 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                       {/* JRE LABOR section (only for masonry + repairs) */}
                       {scopeLaborLines.length>0&&(
                         <div style={{marginBottom:10}}>
-                          <div style={{fontSize:11,fontWeight:700,color:'#fbbf24',marginBottom:4,textTransform:'uppercase',letterSpacing:'0.05em'}}>JRE Labor (.01)</div>
-                          {scopeLaborLines.map((line,i)=>(
-                            <div key={i} style={{display:'grid',gridTemplateColumns:'2fr 1fr 1fr 1fr 1fr auto',gap:4,marginBottom:3,alignItems:'center'}}>
-                              <input value={line.description} onChange={e=>{const nl=[...scopeLaborLines];nl[i]={...nl[i],description:e.target.value};setScopeLaborLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb'}} placeholder="Labor description"/>
-                              <input type="number" placeholder="Qty" value={line.qty||''} onChange={e=>{const nl=[...scopeLaborLines];nl[i]={...nl[i],qty:Number(e.target.value)||0};setScopeLaborLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}/>
-                              <input value={line.unit||''} onChange={e=>{const nl=[...scopeLaborLines];nl[i]={...nl[i],unit:e.target.value};setScopeLaborLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb'}} placeholder="Unit"/>
-                              <input type="number" step="0.01" placeholder="Rate" value={line.unitCost||''} onChange={e=>{const nl=[...scopeLaborLines];nl[i]={...nl[i],unitCost:Number(e.target.value)||0};setScopeLaborLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}/>
-                              <div style={{fontSize:11,color:'#00ff88',textAlign:'right',fontFamily:'monospace'}}>${((line.qty||0)*(line.unitCost||0)).toLocaleString()}</div>
-                              <button onClick={()=>{const nl=[...scopeLaborLines];nl.splice(i,1);setScopeLaborLines(nl);}} style={{fontSize:10,padding:'2px 5px',border:'none',background:'none',color:'#ef4444',cursor:'pointer'}}>x</button>
-                            </div>
-                          ))}
-                          <button onClick={()=>setScopeLaborLines([...scopeLaborLines,{description:'',qty:0,unit:'HR',unitCost:0}])} style={{fontSize:11,padding:'2px 8px',border:'1px dashed #2a3040',borderRadius:3,background:'none',color:'#94a3b8',cursor:'pointer',marginTop:2}}>+ Add Labor Line</button>
+                          <div style={{fontSize:11,fontWeight:700,color:'#fbbf24',marginBottom:4,textTransform:'uppercase',letterSpacing:'0.05em'}}>
+                            JRE In-House Labor (.01)
+                            {(scopeDivision==='Residential Repairs'||scopeDivision==='Commercial Repairs')&&
+                              <span style={{fontSize:10,fontWeight:500,color:'#94a3b8',marginLeft:8,textTransform:'none'}}>T&M: enter men x hours x rate</span>
+                            }
+                          </div>
+                          {scopeLaborLines.map((line,i)=>{
+                            var isRepairs=scopeDivision==='Residential Repairs'||scopeDivision==='Commercial Repairs';
+                            return(
+                            <div key={i} style={{marginBottom:4}}>
+                              <div style={{display:'grid',gridTemplateColumns:isRepairs?'2fr auto auto auto 1fr auto':'2fr 1fr 1fr 1fr 1fr auto',gap:4,alignItems:'center'}}>
+                                <input value={line.description} onChange={e=>{const nl=[...scopeLaborLines];nl[i]={...nl[i],description:e.target.value};setScopeLaborLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb'}} placeholder="Labor description"/>
+                                {isRepairs?(
+                                  React.createElement(React.Fragment,null,
+                                    React.createElement('div',{style:{display:'flex',alignItems:'center',gap:2}},
+                                      React.createElement('input',{type:'number',placeholder:'Men',value:line.men||'',onChange:function(e){var nl=[].concat(scopeLaborLines);var men=Number(e.target.value)||0;nl[i]=Object.assign({},nl[i],{men:men,qty:men*(nl[i].hours||0)});setScopeLaborLines(nl);},style:{width:42,fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}),
+                                      React.createElement('span',{style:{fontSize:10,color:'#6b7280'}},'men')
+                                    ),
+                                    React.createElement('div',{style:{display:'flex',alignItems:'center',gap:2}},
+                                      React.createElement('input',{type:'number',step:'0.5',placeholder:'Hrs',value:line.hours||'',onChange:function(e){var nl=[].concat(scopeLaborLines);var hrs=Number(e.target.value)||0;nl[i]=Object.assign({},nl[i],{hours:hrs,qty:(nl[i].men||0)*hrs});setScopeLaborLines(nl);},style:{width:42,fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}),
+                                      React.createElement('span',{style:{fontSize:10,color:'#6b7280'}},'hrs')
+                                    ),
+                                    React.createElement('div',{style:{display:'flex',alignItems:'center',gap:2}},
+                                      React.createElement('span',{style:{fontSize:10,color:'#6b7280'}},'$'),
+                                      React.createElement('input',{type:'number',step:'0.01',placeholder:'Rate',value:line.unitCost||'',onChange:function(e){var nl=[].concat(scopeLaborLines);nl[i]=Object.assign({},nl[i],{unitCost:Number(e.target.value)||0});setScopeLaborLines(nl);},style:{width:50,fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}),
+                                      React.createElement('span',{style:{fontSize:10,color:'#6b7280'}},'/hr')
+                                    )
+                                  )
+                                ):(
+                                  React.createElement(React.Fragment,null,
+                                    React.createElement('input',{type:'number',placeholder:'Qty',value:line.qty||'',onChange:function(e){var nl=[].concat(scopeLaborLines);nl[i]=Object.assign({},nl[i],{qty:Number(e.target.value)||0});setScopeLaborLines(nl);},style:{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}),
+                                    React.createElement('input',{value:line.unit||'',onChange:function(e){var nl=[].concat(scopeLaborLines);nl[i]=Object.assign({},nl[i],{unit:e.target.value});setScopeLaborLines(nl);},style:{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb'},placeholder:'Unit'}),
+                                    React.createElement('input',{type:'number',step:'0.01',placeholder:'Rate',value:line.unitCost||'',onChange:function(e){var nl=[].concat(scopeLaborLines);nl[i]=Object.assign({},nl[i],{unitCost:Number(e.target.value)||0});setScopeLaborLines(nl);},style:{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}})
+                                  )
+                                )}
+                                <div style={{fontSize:11,color:'#00ff88',textAlign:'right',fontFamily:'monospace'}}>${((line.qty||0)*(line.unitCost||0)).toLocaleString()}</div>
+                                <button onClick={()=>{const nl=[...scopeLaborLines];nl.splice(i,1);setScopeLaborLines(nl);}} style={{fontSize:10,padding:'2px 5px',border:'none',background:'none',color:'#ef4444',cursor:'pointer'}}>x</button>
+                              </div>
+                              {isRepairs&&line.men>0&&line.hours>0&&<div style={{fontSize:10,color:'#6b7280',paddingLeft:4,marginTop:1}}>{line.men} men x {line.hours} hrs = {(line.men||0)*(line.hours||0)} total hrs x ${line.unitCost||0}/hr</div>}
+                            </div>);
+                          })}
+                          <button onClick={()=>{var isR=scopeDivision==='Residential Repairs'||scopeDivision==='Commercial Repairs';setScopeLaborLines([...scopeLaborLines,{description:'',qty:0,unit:'HR',unitCost:isR?90:0,men:0,hours:0}]);}} style={{fontSize:11,padding:'2px 8px',border:'1px dashed #2a3040',borderRadius:3,background:'none',color:'#94a3b8',cursor:'pointer',marginTop:2}}>+ Add JRE Labor</button>
                         </div>
                       )}
 
                       {/* SUBCONTRACTOR LABOR section */}
                       <div style={{marginBottom:10}}>
-                        <div style={{fontSize:11,fontWeight:700,color:'#a78bfa',marginBottom:4,textTransform:'uppercase',letterSpacing:'0.05em'}}>Subcontractor Labor (.04)</div>
-                        {scopeSubLines.map((line,i)=>(
-                          <div key={i} style={{display:'grid',gridTemplateColumns:'2fr 1fr 1fr 1fr 1fr auto',gap:4,marginBottom:3,alignItems:'center'}}>
-                            <input value={line.description} onChange={e=>{const nl=[...scopeSubLines];nl[i]={...nl[i],description:e.target.value};setScopeSubLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb'}} placeholder="Sub description"/>
-                            <input type="number" placeholder="Qty" value={line.qty||''} onChange={e=>{const nl=[...scopeSubLines];nl[i]={...nl[i],qty:Number(e.target.value)||0};setScopeSubLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}/>
-                            <input value={line.unit||''} onChange={e=>{const nl=[...scopeSubLines];nl[i]={...nl[i],unit:e.target.value};setScopeSubLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb'}} placeholder="Unit"/>
-                            <input type="number" step="0.01" placeholder="Rate" value={line.unitCost||''} onChange={e=>{const nl=[...scopeSubLines];nl[i]={...nl[i],unitCost:Number(e.target.value)||0};setScopeSubLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}/>
-                            <div style={{fontSize:11,color:'#00ff88',textAlign:'right',fontFamily:'monospace'}}>${((line.qty||0)*(line.unitCost||0)).toLocaleString()}</div>
-                            <button onClick={()=>{const nl=[...scopeSubLines];nl.splice(i,1);setScopeSubLines(nl);}} style={{fontSize:10,padding:'2px 5px',border:'none',background:'none',color:'#ef4444',cursor:'pointer'}}>x</button>
-                          </div>
-                        ))}
-                        <button onClick={()=>setScopeSubLines([...scopeSubLines,{description:'',qty:0,unit:'SF',unitCost:0}])} style={{fontSize:11,padding:'2px 8px',border:'1px dashed #2a3040',borderRadius:3,background:'none',color:'#94a3b8',cursor:'pointer',marginTop:2}}>+ Add Sub Line</button>
+                        <div style={{fontSize:11,fontWeight:700,color:'#a78bfa',marginBottom:4,textTransform:'uppercase',letterSpacing:'0.05em'}}>
+                          Subcontractor Labor (.04)
+                          {(scopeDivision==='Residential Repairs'||scopeDivision==='Commercial Repairs')&&
+                            <span style={{fontSize:10,fontWeight:500,color:'#94a3b8',marginLeft:8,textTransform:'none'}}>T&M: enter men x hours x rate</span>
+                          }
+                        </div>
+                        {scopeSubLines.map((line,i)=>{
+                          var isRepairs=scopeDivision==='Residential Repairs'||scopeDivision==='Commercial Repairs';
+                          return(
+                          <div key={i} style={{marginBottom:4}}>
+                            <div style={{display:'grid',gridTemplateColumns:isRepairs?'2fr auto auto auto 1fr auto':'2fr 1fr 1fr 1fr 1fr auto',gap:4,alignItems:'center'}}>
+                              <input value={line.description} onChange={e=>{const nl=[...scopeSubLines];nl[i]={...nl[i],description:e.target.value};setScopeSubLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb'}} placeholder="Sub description"/>
+                              {isRepairs?(
+                                React.createElement(React.Fragment,null,
+                                  React.createElement('div',{style:{display:'flex',alignItems:'center',gap:2}},
+                                    React.createElement('input',{type:'number',placeholder:'Men',value:line.men||'',onChange:function(e){var nl=[].concat(scopeSubLines);var men=Number(e.target.value)||0;nl[i]=Object.assign({},nl[i],{men:men,qty:men*(nl[i].hours||0)});setScopeSubLines(nl);},style:{width:42,fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}),
+                                    React.createElement('span',{style:{fontSize:10,color:'#6b7280'}},'men')
+                                  ),
+                                  React.createElement('div',{style:{display:'flex',alignItems:'center',gap:2}},
+                                    React.createElement('input',{type:'number',step:'0.5',placeholder:'Hrs',value:line.hours||'',onChange:function(e){var nl=[].concat(scopeSubLines);var hrs=Number(e.target.value)||0;nl[i]=Object.assign({},nl[i],{hours:hrs,qty:(nl[i].men||0)*hrs});setScopeSubLines(nl);},style:{width:42,fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}),
+                                    React.createElement('span',{style:{fontSize:10,color:'#6b7280'}},'hrs')
+                                  ),
+                                  React.createElement('div',{style:{display:'flex',alignItems:'center',gap:2}},
+                                    React.createElement('span',{style:{fontSize:10,color:'#6b7280'}},'$'),
+                                    React.createElement('input',{type:'number',step:'0.01',placeholder:'Rate',value:line.unitCost||'',onChange:function(e){var nl=[].concat(scopeSubLines);nl[i]=Object.assign({},nl[i],{unitCost:Number(e.target.value)||0});setScopeSubLines(nl);},style:{width:50,fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}),
+                                    React.createElement('span',{style:{fontSize:10,color:'#6b7280'}},'/hr')
+                                  )
+                                )
+                              ):(
+                                React.createElement(React.Fragment,null,
+                                  React.createElement('input',{type:'number',placeholder:'Qty',value:line.qty||'',onChange:function(e){var nl=[].concat(scopeSubLines);nl[i]=Object.assign({},nl[i],{qty:Number(e.target.value)||0});setScopeSubLines(nl);},style:{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}),
+                                  React.createElement('input',{value:line.unit||'',onChange:function(e){var nl=[].concat(scopeSubLines);nl[i]=Object.assign({},nl[i],{unit:e.target.value});setScopeSubLines(nl);},style:{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb'},placeholder:'Unit'}),
+                                  React.createElement('input',{type:'number',step:'0.01',placeholder:'Rate',value:line.unitCost||'',onChange:function(e){var nl=[].concat(scopeSubLines);nl[i]=Object.assign({},nl[i],{unitCost:Number(e.target.value)||0});setScopeSubLines(nl);},style:{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}})
+                                )
+                              )}
+                              <div style={{fontSize:11,color:'#00ff88',textAlign:'right',fontFamily:'monospace'}}>${((line.qty||0)*(line.unitCost||0)).toLocaleString()}</div>
+                              <button onClick={()=>{const nl=[...scopeSubLines];nl.splice(i,1);setScopeSubLines(nl);}} style={{fontSize:10,padding:'2px 5px',border:'none',background:'none',color:'#ef4444',cursor:'pointer'}}>x</button>
+                            </div>
+                            {isRepairs&&line.men>0&&line.hours>0&&<div style={{fontSize:10,color:'#6b7280',paddingLeft:4,marginTop:1}}>{line.men} men x {line.hours} hrs = {(line.men||0)*(line.hours||0)} total hrs x ${line.unitCost||0}/hr</div>}
+                          </div>);
+                        })}
+                        <button onClick={()=>{var isR=scopeDivision==='Residential Repairs'||scopeDivision==='Commercial Repairs';setScopeSubLines([...scopeSubLines,{description:'',qty:0,unit:isR?'HR':'SF',unitCost:isR?90:0,men:0,hours:0}]);}} style={{fontSize:11,padding:'2px 8px',border:'1px dashed #2a3040',borderRadius:3,background:'none',color:'#94a3b8',cursor:'pointer',marginTop:2}}>+ Add Sub Line</button>
                       </div>
 
                       {/* EQUIPMENT section */}
