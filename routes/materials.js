@@ -49,7 +49,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
   router.post('/api/materials/catalog', requireAuth, (req, res) => {
     const { canonical_name, plexxis_item_code, expense_type, cost_code, uom, cost_uom,
             division, category, item_dimension, aliases, notes, default_unit_cost, sort_order,
-            default_vendor, default_vendor_code } = req.body;
+            default_vendor, default_vendor_code, manufacturer_system, submittal_name, submittal_type } = req.body;
     if (!canonical_name || !division || !cost_code || !expense_type) {
       return res.status(400).json({ error: 'canonical_name, division, cost_code, expense_type required' });
     }
@@ -63,6 +63,9 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
         sort_order: sort_order || 0, pushed_to_plexxis: 0,
         default_vendor: default_vendor || null,
         default_vendor_code: default_vendor_code || null,
+        manufacturer_system: manufacturer_system || null,
+        submittal_name: submittal_name || null,
+        submittal_type: submittal_type || null,
       });
       res.json({ ok: true });
     } catch (err) {
@@ -96,6 +99,9 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
         pushed_to_plexxis: req.body.pushed_to_plexxis !== undefined ? (req.body.pushed_to_plexxis ? 1 : 0) : existing.pushed_to_plexxis,
         default_vendor: req.body.default_vendor !== undefined ? req.body.default_vendor : existing.default_vendor,
         default_vendor_code: req.body.default_vendor_code !== undefined ? req.body.default_vendor_code : existing.default_vendor_code,
+        manufacturer_system: req.body.manufacturer_system !== undefined ? req.body.manufacturer_system : existing.manufacturer_system,
+        submittal_name: req.body.submittal_name !== undefined ? req.body.submittal_name : existing.submittal_name,
+        submittal_type: req.body.submittal_type !== undefined ? req.body.submittal_type : existing.submittal_type,
       };
       stmts.updateMaterialCatalog.run(updated);
       res.json({ ok: true, item: stmts.getMaterialCatalogById.get(id) });
@@ -225,6 +231,9 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
             pushed_to_plexxis: 0,
             default_vendor: null,
             default_vendor_code: null,
+            manufacturer_system: null,
+            submittal_name: null,
+            submittal_type: null,
           });
           catalogCount++;
         }
