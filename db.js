@@ -2124,7 +2124,7 @@ const stmts = {
 
 // ═══════════════════════════════════════════════════════════
 // AUTO-SEED MATERIAL CATALOG from xlsx if tables are empty
-// Source: spreadsheets/JRE_Material_Mapping_Framework_v3.2.xlsx (falls back to v3.1)
+// Source: spreadsheets/JRE_Material_Mapping_Framework_v3.3.xlsx (falls back to v3.2, v3.1)
 // ═══════════════════════════════════════════════════════════
 (function seedMaterialCatalog() {
   try {
@@ -2132,8 +2132,9 @@ const stmts = {
     if (count > 0) return; // Already seeded
 
     const fs = require('fs');
-    // Prefer v3.2, fall back to v3.1
-    let seedPath = path.join(__dirname, 'spreadsheets', 'JRE_Material_Mapping_Framework_v3.2.xlsx');
+    // Prefer v3.3, fall back to v3.2, then v3.1
+    let seedPath = path.join(__dirname, 'spreadsheets', 'JRE_Material_Mapping_Framework_v3.3.xlsx');
+    if (!fs.existsSync(seedPath)) seedPath = path.join(__dirname, 'spreadsheets', 'JRE_Material_Mapping_Framework_v3.2.xlsx');
     if (!fs.existsSync(seedPath)) seedPath = path.join(__dirname, 'spreadsheets', 'JRE Material Mapping Framework v3.1.xlsx');
     if (!fs.existsSync(seedPath)) {
       console.log('  Material catalog: no seed file at', seedPath);
