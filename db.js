@@ -401,6 +401,21 @@ db.exec(`
   -- Material catalog + aliases are seeded from xlsx on first startup (see below)
 
   -- ═══════════════════════════════════════════
+  -- MANUFACTURER SYSTEMS (Pipeline Spec A4)
+  -- ═══════════════════════════════════════════
+
+  CREATE TABLE IF NOT EXISTS manufacturer_systems (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    system_name TEXT NOT NULL,
+    division TEXT NOT NULL,
+    manufacturer TEXT NOT NULL,
+    has_system_submittal INTEGER DEFAULT 0,
+    system_document_id INTEGER,
+    active INTEGER DEFAULT 1,
+    notes TEXT
+  );
+
+  -- ═══════════════════════════════════════════
   -- BILLING SOV LINE DETAIL
   -- ═══════════════════════════════════════════
 
@@ -1707,6 +1722,14 @@ const stmts = {
   getUnpushedMaterials: db.prepare('SELECT * FROM material_catalog WHERE active = 1 AND pushed_to_plexxis = 0 ORDER BY division, sort_order'),
   markMaterialPushed: db.prepare('UPDATE material_catalog SET pushed_to_plexxis = 1, updated_at = datetime(\'now\') WHERE id = ?'),
   clearMaterialCatalog: db.prepare('DELETE FROM material_catalog'),
+
+  // ═══ MANUFACTURER SYSTEMS ═══
+  getManufacturerSystems: db.prepare('SELECT * FROM manufacturer_systems WHERE active = 1 ORDER BY division, system_name'),
+  getManufacturerSystemsByDivision: db.prepare('SELECT * FROM manufacturer_systems WHERE division = ? AND active = 1 ORDER BY system_name'),
+  getManufacturerSystemById: db.prepare('SELECT * FROM manufacturer_systems WHERE id = ?'),
+  insertManufacturerSystem: db.prepare(`INSERT INTO manufacturer_systems (system_name, division, manufacturer, has_system_submittal, system_document_id, active, notes) VALUES (@system_name, @division, @manufacturer, @has_system_submittal, @system_document_id, @active, @notes)`),
+  updateManufacturerSystem: db.prepare(`UPDATE manufacturer_systems SET system_name=@system_name, division=@division, manufacturer=@manufacturer, has_system_submittal=@has_system_submittal, system_document_id=@system_document_id, active=@active, notes=@notes WHERE id=@id`),
+  deleteManufacturerSystem: db.prepare('UPDATE manufacturer_systems SET active = 0 WHERE id = ?'),
 
   // ═══ MATERIAL ALIASES ═══
   getMaterialAliases: db.prepare('SELECT * FROM material_aliases ORDER BY division, alias'),

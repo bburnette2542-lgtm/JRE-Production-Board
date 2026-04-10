@@ -124,6 +124,86 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
   });
 
   // ═══════════════════════════════════════════════════════════
+  // MANUFACTURER SYSTEMS — CRUD (Pipeline Spec A4)
+  // ═══════════════════════════════════════════════════════════
+
+  // GET /api/materials/systems — all active systems (optional ?division=EIFS)
+  router.get('/api/materials/systems', requireAuth, (req, res) => {
+    try {
+      const { division } = req.query;
+      const items = division
+        ? stmts.getManufacturerSystemsByDivision.all(division)
+        : stmts.getManufacturerSystems.all();
+      res.json({ systems: items, count: items.length });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // GET /api/materials/systems/:id — single system
+  router.get('/api/materials/systems/:id', requireAuth, (req, res) => {
+    try {
+      const sys = stmts.getManufacturerSystemById.get(parseInt(req.params.id));
+      if (!sys) return res.status(404).json({ error: 'System not found' });
+      res.json({ system: sys });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // POST /api/materials/systems — add new system
+  router.post('/api/materials/systems', requireAuth, (req, res) => {
+    const { system_name, division, manufacturer, has_system_submittal, system_document_id, notes } = req.body;
+    if (!system_name || !division || !manufacturer) {
+      return res.status(400).json({ error: 'system_name, division, manufacturer required' });
+    }
+    try {
+      const result = stmts.insertManufacturerSystem.run({
+        system_name, division, manufacturer,
+        has_system_submittal: has_system_submittal ? 1 : 0,
+        system_document_id: system_document_id || null,
+        active: 1, notes: notes || null,
+      });
+      res.json({ ok: true, id: result.lastInsertRowid });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // PATCH /api/materials/systems/:id — edit system
+  router.patch('/api/materials/systems/:id', requireAuth, (req, res) => {
+    const id = parseInt(req.params.id);
+    try {
+      const existing = stmts.getManufacturerSystemById.get(id);
+      if (!existing) return res.status(404).json({ error: 'System not found' });
+      const updated = {
+        id,
+        system_name: req.body.system_name !== undefined ? req.body.system_name : existing.system_name,
+        division: req.body.division !== undefined ? req.body.division : existing.division,
+        manufacturer: req.body.manufacturer !== undefined ? req.body.manufacturer : existing.manufacturer,
+        has_system_submittal: req.body.has_system_submittal !== undefined ? (req.body.has_system_submittal ? 1 : 0) : existing.has_system_submittal,
+        system_document_id: req.body.system_document_id !== undefined ? req.body.system_document_id : existing.system_document_id,
+        active: req.body.active !== undefined ? (req.body.active ? 1 : 0) : existing.active,
+        notes: req.body.notes !== undefined ? req.body.notes : existing.notes,
+      };
+      stmts.updateManufacturerSystem.run(updated);
+      res.json({ ok: true, system: stmts.getManufacturerSystemById.get(id) });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // DELETE /api/materials/systems/:id — soft delete
+  router.delete('/api/materials/systems/:id', requireAuth, (req, res) => {
+    try {
+      stmts.deleteManufacturerSystem.run(parseInt(req.params.id));
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════
   // ALIAS SEARCH
   // ═══════════════════════════════════════════════════════════
 
