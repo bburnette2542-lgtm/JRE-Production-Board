@@ -49,7 +49,8 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
   router.post('/api/materials/catalog', requireAuth, (req, res) => {
     const { canonical_name, plexxis_item_code, expense_type, cost_code, uom, cost_uom,
             division, category, item_dimension, aliases, notes, default_unit_cost, sort_order,
-            default_vendor, default_vendor_code, manufacturer_system, submittal_name, submittal_type } = req.body;
+            default_vendor, default_vendor_code, manufacturer_system, submittal_name, submittal_type,
+            needs_submittal } = req.body;
     if (!canonical_name || !division || !cost_code || !expense_type) {
       return res.status(400).json({ error: 'canonical_name, division, cost_code, expense_type required' });
     }
@@ -66,6 +67,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
         manufacturer_system: manufacturer_system || null,
         submittal_name: submittal_name || null,
         submittal_type: submittal_type || null,
+        needs_submittal: needs_submittal != null ? (needs_submittal ? 1 : 0) : 1,
       });
       res.json({ ok: true });
     } catch (err) {
@@ -102,6 +104,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
         manufacturer_system: req.body.manufacturer_system !== undefined ? req.body.manufacturer_system : existing.manufacturer_system,
         submittal_name: req.body.submittal_name !== undefined ? req.body.submittal_name : existing.submittal_name,
         submittal_type: req.body.submittal_type !== undefined ? req.body.submittal_type : existing.submittal_type,
+        needs_submittal: req.body.needs_submittal !== undefined ? (req.body.needs_submittal ? 1 : 0) : existing.needs_submittal,
       };
       stmts.updateMaterialCatalog.run(updated);
       res.json({ ok: true, item: stmts.getMaterialCatalogById.get(id) });
@@ -234,6 +237,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
             manufacturer_system: null,
             submittal_name: null,
             submittal_type: null,
+            needs_submittal: 1,
           });
           catalogCount++;
         }

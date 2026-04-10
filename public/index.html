@@ -10764,6 +10764,7 @@ function MaterialCatalogView({apiFetch,user}){
             React.createElement('th',{style:{padding:'6px 8px',textAlign:'left',fontWeight:700,color:'#94a3b8',width:70}},'Division'),
             React.createElement('th',{style:{padding:'6px 8px',textAlign:'left',fontWeight:700,color:'#94a3b8',width:120}},'Default Vendor'),
             React.createElement('th',{style:{padding:'6px 8px',textAlign:'left',fontWeight:700,color:'#94a3b8',width:110}},'Mfr System'),
+            React.createElement('th',{style:{padding:'6px 4px',textAlign:'center',fontWeight:700,color:'#94a3b8',width:30},title:'Needs Submittal'},'Sm'),
             React.createElement('th',{style:{padding:'6px 4px',textAlign:'center',fontWeight:700,color:'#94a3b8',width:30}},'Px'),
             React.createElement('th',{style:{padding:'6px 4px',textAlign:'center',fontWeight:700,color:'#94a3b8',width:60}},'')
           )
@@ -10803,6 +10804,10 @@ function MaterialCatalogView({apiFetch,user}){
               React.createElement('td',{style:{padding:'4px 8px',color:'#c4b5fd',fontSize:11}},
                 isEdit?React.createElement('input',{style:Object.assign({},S.inp,{width:'100%'}),value:editItem.manufacturer_system||'',onChange:function(e){setEditItem(Object.assign({},editItem,{manufacturer_system:e.target.value}))}}):
                 item.manufacturer_system||'-'
+              ),
+              React.createElement('td',{style:{padding:'4px 4px',textAlign:'center'}},
+                isEdit?React.createElement('input',{type:'checkbox',checked:!!editItem.needs_submittal,onChange:function(e){setEditItem(Object.assign({},editItem,{needs_submittal:e.target.checked?1:0}))}}):
+                item.needs_submittal?React.createElement('span',{style:{color:'#fbbf24',fontSize:11},title:'Needs submittal'},'Y'):React.createElement('span',{style:{color:'#3d4555',fontSize:11}},'-')
               ),
               React.createElement('td',{style:{padding:'4px 4px',textAlign:'center'}},
                 item.pushed_to_plexxis?React.createElement('span',{style:{color:'#22c55e',fontSize:13}},'$'):

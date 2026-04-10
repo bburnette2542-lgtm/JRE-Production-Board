@@ -382,6 +382,7 @@ db.exec(`
     manufacturer_system TEXT,
     submittal_name TEXT,
     submittal_type TEXT,
+    needs_submittal INTEGER DEFAULT 1,
     created_at TEXT DEFAULT (datetime('now')),
     updated_at TEXT DEFAULT (datetime('now')),
     UNIQUE(canonical_name, division)
@@ -528,6 +529,8 @@ addCol('material_catalog','default_vendor_code','TEXT');   // Plexxis vendor cod
 addCol('material_catalog','manufacturer_system','TEXT');   // e.g. 'Masterwall EIFS', 'Dryvit EIFS'
 addCol('material_catalog','submittal_name','TEXT');        // manufacturer product name (what architect sees)
 addCol('material_catalog','submittal_type','TEXT');        // 'system' or 'individual'
+// Phase A3: Pipeline Spec — needs_submittal flag
+addCol('material_catalog','needs_submittal','INTEGER DEFAULT 1'); // 1 = generates submittal item on budget save
 
 // Migration: Remove UNIQUE(job_id) on temp_purchase_orders to support multi-PO per job
 // Check if UNIQUE constraint exists by checking if vendor_name column is missing (migration marker)
@@ -1697,9 +1700,9 @@ const stmts = {
   getMaterialCatalogByCode: db.prepare('SELECT * FROM material_catalog WHERE plexxis_item_code = ? AND active = 1'),
   getMaterialCatalogByName: db.prepare('SELECT * FROM material_catalog WHERE canonical_name = ? AND division = ? AND active = 1'),
   searchMaterialCatalog: db.prepare('SELECT * FROM material_catalog WHERE active = 1 AND (canonical_name LIKE ? OR plexxis_item_code LIKE ? OR category LIKE ? OR aliases LIKE ?) ORDER BY division, sort_order LIMIT 50'),
-  insertMaterialCatalog: db.prepare(`INSERT OR REPLACE INTO material_catalog (canonical_name, plexxis_item_code, expense_type, cost_code, uom, cost_uom, division, category, item_dimension, aliases, active, notes, default_unit_cost, sort_order, pushed_to_plexxis, default_vendor, default_vendor_code, manufacturer_system, submittal_name, submittal_type, updated_at)
-    VALUES (@canonical_name, @plexxis_item_code, @expense_type, @cost_code, @uom, @cost_uom, @division, @category, @item_dimension, @aliases, @active, @notes, @default_unit_cost, @sort_order, @pushed_to_plexxis, @default_vendor, @default_vendor_code, @manufacturer_system, @submittal_name, @submittal_type, datetime('now'))`),
-  updateMaterialCatalog: db.prepare(`UPDATE material_catalog SET canonical_name=@canonical_name, plexxis_item_code=@plexxis_item_code, expense_type=@expense_type, cost_code=@cost_code, uom=@uom, cost_uom=@cost_uom, division=@division, category=@category, item_dimension=@item_dimension, aliases=@aliases, active=@active, notes=@notes, default_unit_cost=@default_unit_cost, sort_order=@sort_order, pushed_to_plexxis=@pushed_to_plexxis, default_vendor=@default_vendor, default_vendor_code=@default_vendor_code, manufacturer_system=@manufacturer_system, submittal_name=@submittal_name, submittal_type=@submittal_type, updated_at=datetime('now') WHERE id=@id`),
+  insertMaterialCatalog: db.prepare(`INSERT OR REPLACE INTO material_catalog (canonical_name, plexxis_item_code, expense_type, cost_code, uom, cost_uom, division, category, item_dimension, aliases, active, notes, default_unit_cost, sort_order, pushed_to_plexxis, default_vendor, default_vendor_code, manufacturer_system, submittal_name, submittal_type, needs_submittal, updated_at)
+    VALUES (@canonical_name, @plexxis_item_code, @expense_type, @cost_code, @uom, @cost_uom, @division, @category, @item_dimension, @aliases, @active, @notes, @default_unit_cost, @sort_order, @pushed_to_plexxis, @default_vendor, @default_vendor_code, @manufacturer_system, @submittal_name, @submittal_type, @needs_submittal, datetime('now'))`),
+  updateMaterialCatalog: db.prepare(`UPDATE material_catalog SET canonical_name=@canonical_name, plexxis_item_code=@plexxis_item_code, expense_type=@expense_type, cost_code=@cost_code, uom=@uom, cost_uom=@cost_uom, division=@division, category=@category, item_dimension=@item_dimension, aliases=@aliases, active=@active, notes=@notes, default_unit_cost=@default_unit_cost, sort_order=@sort_order, pushed_to_plexxis=@pushed_to_plexxis, default_vendor=@default_vendor, default_vendor_code=@default_vendor_code, manufacturer_system=@manufacturer_system, submittal_name=@submittal_name, submittal_type=@submittal_type, needs_submittal=@needs_submittal, updated_at=datetime('now') WHERE id=@id`),
   deleteMaterialCatalog: db.prepare('UPDATE material_catalog SET active = 0, updated_at = datetime(\'now\') WHERE id = ?'),
   getUnpushedMaterials: db.prepare('SELECT * FROM material_catalog WHERE active = 1 AND pushed_to_plexxis = 0 ORDER BY division, sort_order'),
   markMaterialPushed: db.prepare('UPDATE material_catalog SET pushed_to_plexxis = 1, updated_at = datetime(\'now\') WHERE id = ?'),
@@ -2189,6 +2192,7 @@ const stmts = {
             manufacturer_system: null,
             submittal_name: null,
             submittal_type: null,
+            needs_submittal: 1,
           });
           catalogCount++;
         }
