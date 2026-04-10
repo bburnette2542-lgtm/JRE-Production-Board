@@ -377,6 +377,8 @@ db.exec(`
     default_unit_cost REAL,
     sort_order INTEGER DEFAULT 0,
     pushed_to_plexxis INTEGER DEFAULT 0,
+    default_vendor TEXT,
+    default_vendor_code TEXT,
     created_at TEXT DEFAULT (datetime('now')),
     updated_at TEXT DEFAULT (datetime('now')),
     UNIQUE(canonical_name, division)
@@ -515,6 +517,10 @@ db.exec(`CREATE TABLE IF NOT EXISTS product_specs (
 // Logistics: product_specs vendor/notes additions
 addCol('product_specs','vendor','TEXT');            // vendor for this material line
 addCol('product_specs','pm_notes','TEXT');          // flexible PM comment box — AI reads this for submittal data
+
+// Phase A1: Pipeline Spec — default vendor on material catalog
+addCol('material_catalog','default_vendor','TEXT');        // e.g. 'Sky Building Supply', 'Manufacturer'
+addCol('material_catalog','default_vendor_code','TEXT');   // Plexxis vendor code if applicable
 
 // Migration: Remove UNIQUE(job_id) on temp_purchase_orders to support multi-PO per job
 // Check if UNIQUE constraint exists by checking if vendor_name column is missing (migration marker)
@@ -1684,9 +1690,9 @@ const stmts = {
   getMaterialCatalogByCode: db.prepare('SELECT * FROM material_catalog WHERE plexxis_item_code = ? AND active = 1'),
   getMaterialCatalogByName: db.prepare('SELECT * FROM material_catalog WHERE canonical_name = ? AND division = ? AND active = 1'),
   searchMaterialCatalog: db.prepare('SELECT * FROM material_catalog WHERE active = 1 AND (canonical_name LIKE ? OR plexxis_item_code LIKE ? OR category LIKE ? OR aliases LIKE ?) ORDER BY division, sort_order LIMIT 50'),
-  insertMaterialCatalog: db.prepare(`INSERT OR REPLACE INTO material_catalog (canonical_name, plexxis_item_code, expense_type, cost_code, uom, cost_uom, division, category, item_dimension, aliases, active, notes, default_unit_cost, sort_order, pushed_to_plexxis, updated_at)
-    VALUES (@canonical_name, @plexxis_item_code, @expense_type, @cost_code, @uom, @cost_uom, @division, @category, @item_dimension, @aliases, @active, @notes, @default_unit_cost, @sort_order, @pushed_to_plexxis, datetime('now'))`),
-  updateMaterialCatalog: db.prepare(`UPDATE material_catalog SET canonical_name=@canonical_name, plexxis_item_code=@plexxis_item_code, expense_type=@expense_type, cost_code=@cost_code, uom=@uom, cost_uom=@cost_uom, division=@division, category=@category, item_dimension=@item_dimension, aliases=@aliases, active=@active, notes=@notes, default_unit_cost=@default_unit_cost, sort_order=@sort_order, pushed_to_plexxis=@pushed_to_plexxis, updated_at=datetime('now') WHERE id=@id`),
+  insertMaterialCatalog: db.prepare(`INSERT OR REPLACE INTO material_catalog (canonical_name, plexxis_item_code, expense_type, cost_code, uom, cost_uom, division, category, item_dimension, aliases, active, notes, default_unit_cost, sort_order, pushed_to_plexxis, default_vendor, default_vendor_code, updated_at)
+    VALUES (@canonical_name, @plexxis_item_code, @expense_type, @cost_code, @uom, @cost_uom, @division, @category, @item_dimension, @aliases, @active, @notes, @default_unit_cost, @sort_order, @pushed_to_plexxis, @default_vendor, @default_vendor_code, datetime('now'))`),
+  updateMaterialCatalog: db.prepare(`UPDATE material_catalog SET canonical_name=@canonical_name, plexxis_item_code=@plexxis_item_code, expense_type=@expense_type, cost_code=@cost_code, uom=@uom, cost_uom=@cost_uom, division=@division, category=@category, item_dimension=@item_dimension, aliases=@aliases, active=@active, notes=@notes, default_unit_cost=@default_unit_cost, sort_order=@sort_order, pushed_to_plexxis=@pushed_to_plexxis, default_vendor=@default_vendor, default_vendor_code=@default_vendor_code, updated_at=datetime('now') WHERE id=@id`),
   deleteMaterialCatalog: db.prepare('UPDATE material_catalog SET active = 0, updated_at = datetime(\'now\') WHERE id = ?'),
   getUnpushedMaterials: db.prepare('SELECT * FROM material_catalog WHERE active = 1 AND pushed_to_plexxis = 0 ORDER BY division, sort_order'),
   markMaterialPushed: db.prepare('UPDATE material_catalog SET pushed_to_plexxis = 1, updated_at = datetime(\'now\') WHERE id = ?'),
@@ -2168,6 +2174,8 @@ const stmts = {
             default_unit_cost: null,
             sort_order: sort++,
             pushed_to_plexxis: 0,
+            default_vendor: null,
+            default_vendor_code: null,
           });
           catalogCount++;
         }
