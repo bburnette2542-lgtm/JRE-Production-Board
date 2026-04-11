@@ -426,6 +426,27 @@ db.exec(`
   );
 
   -- ═══════════════════════════════════════════
+  -- DOCUMENT LIBRARY (Pipeline Spec B1)
+  -- ═══════════════════════════════════════════
+
+  CREATE TABLE IF NOT EXISTS document_library (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    manufacturer TEXT,
+    product_name TEXT,
+    document_type TEXT,
+    division TEXT,
+    file_data BLOB,
+    file_name TEXT,
+    file_size INTEGER,
+    mime_type TEXT DEFAULT 'application/pdf',
+    tags TEXT,
+    uploaded_by TEXT,
+    uploaded_at TEXT DEFAULT (datetime('now')),
+    active INTEGER DEFAULT 1
+  );
+
+  -- ═══════════════════════════════════════════
   -- BILLING SOV LINE DETAIL
   -- ═══════════════════════════════════════════
 
@@ -1749,6 +1770,18 @@ const stmts = {
   updateSystemItem: db.prepare('UPDATE manufacturer_system_items SET manufacturer_product_name=@manufacturer_product_name, manufacturer_sku=@manufacturer_sku WHERE id=@id'),
   deleteSystemItem: db.prepare('DELETE FROM manufacturer_system_items WHERE id = ?'),
   deleteSystemItemsBySystem: db.prepare('DELETE FROM manufacturer_system_items WHERE system_id = ?'),
+
+  // ═══ DOCUMENT LIBRARY ═══
+  getDocuments: db.prepare('SELECT id, title, manufacturer, product_name, document_type, division, file_name, file_size, mime_type, tags, uploaded_by, uploaded_at, active FROM document_library WHERE active = 1 ORDER BY manufacturer, title'),
+  getDocumentById: db.prepare('SELECT * FROM document_library WHERE id = ?'),
+  getDocumentMeta: db.prepare('SELECT id, title, manufacturer, product_name, document_type, division, file_name, file_size, mime_type, tags, uploaded_by, uploaded_at FROM document_library WHERE id = ? AND active = 1'),
+  searchDocuments: db.prepare('SELECT id, title, manufacturer, product_name, document_type, division, file_name, file_size, mime_type, tags, uploaded_by, uploaded_at FROM document_library WHERE active = 1 AND (title LIKE ? OR manufacturer LIKE ? OR product_name LIKE ? OR tags LIKE ? OR division LIKE ?) ORDER BY manufacturer, title LIMIT 50'),
+  getDocumentsByManufacturer: db.prepare('SELECT id, title, manufacturer, product_name, document_type, division, file_name, file_size, mime_type, tags, uploaded_by, uploaded_at FROM document_library WHERE manufacturer = ? AND active = 1 ORDER BY title'),
+  getDocumentsByDivision: db.prepare('SELECT id, title, manufacturer, product_name, document_type, division, file_name, file_size, mime_type, tags, uploaded_by, uploaded_at FROM document_library WHERE division = ? AND active = 1 ORDER BY manufacturer, title'),
+  getDocumentsByType: db.prepare('SELECT id, title, manufacturer, product_name, document_type, division, file_name, file_size, mime_type, tags, uploaded_by, uploaded_at FROM document_library WHERE document_type = ? AND active = 1 ORDER BY manufacturer, title'),
+  insertDocument: db.prepare('INSERT INTO document_library (title, manufacturer, product_name, document_type, division, file_data, file_name, file_size, mime_type, tags, uploaded_by) VALUES (@title, @manufacturer, @product_name, @document_type, @division, @file_data, @file_name, @file_size, @mime_type, @tags, @uploaded_by)'),
+  updateDocumentMeta: db.prepare('UPDATE document_library SET title=@title, manufacturer=@manufacturer, product_name=@product_name, document_type=@document_type, division=@division, tags=@tags WHERE id=@id'),
+  deleteDocument: db.prepare('UPDATE document_library SET active = 0 WHERE id = ?'),
 
   // ═══ MATERIAL ALIASES ═══
   getMaterialAliases: db.prepare('SELECT * FROM material_aliases ORDER BY division, alias'),
