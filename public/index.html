@@ -10612,6 +10612,13 @@ function MaterialCatalogView({apiFetch,user}){
   const[seedFile,setSeedFile]=useState(null);
   const[seeding,setSeeding]=useState(false);
   const[newItem,setNewItem]=useState({canonical_name:'',plexxis_item_code:'',expense_type:'M',cost_code:'',uom:'EA',cost_uom:'',division:'',category:'',item_dimension:'',notes:''});
+  const[showSystems,setShowSystems]=useState(false);
+  const[systems,setSystems]=useState([]);
+  const[editSys,setEditSys]=useState(null);
+  const[addSys,setAddSys]=useState(false);
+  const[newSys,setNewSys]=useState({system_name:'',division:'EIFS',manufacturer:'',notes:''});
+  const[sysItems,setSysItems]=useState({});
+  const[expandedSys,setExpandedSys]=useState(null);
 
   useEffect(function(){loadCatalog();},[]);
 
@@ -10682,6 +10689,50 @@ function MaterialCatalogView({apiFetch,user}){
       };
       reader.readAsDataURL(seedFile);
     }catch(e){alert('Seed error: '+e.message);setSeeding(false);}
+  }
+
+  async function loadSystems(){
+    try{
+      const r=await apiFetch('/api/materials/systems');
+      setSystems(r.systems||[]);
+    }catch(e){console.error('Load systems failed:',e);}
+  }
+  async function addSystem(){
+    if(!newSys.system_name||!newSys.division||!newSys.manufacturer)return alert('System name, division, manufacturer required');
+    try{
+      await apiFetch('/api/materials/systems',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({},newSys,{has_system_submittal:1}))});
+      setAddSys(false);setNewSys({system_name:'',division:'EIFS',manufacturer:'',notes:''});loadSystems();
+    }catch(e){alert('Add system failed: '+e.message);}
+  }
+  async function saveSysEdit(){
+    if(!editSys)return;
+    try{
+      await apiFetch('/api/materials/systems/'+editSys.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(editSys)});
+      setEditSys(null);loadSystems();
+    }catch(e){alert('Save failed: '+e.message);}
+  }
+  async function deleteSys(id){
+    if(!confirm('Deactivate this system?'))return;
+    try{await apiFetch('/api/materials/systems/'+id,{method:'DELETE'});loadSystems();}catch(e){alert(e.message);}
+  }
+  async function loadSystemItems(sysId){
+    try{
+      const r=await apiFetch('/api/materials/systems/'+sysId+'/items');
+      setSysItems(function(prev){var n=Object.assign({},prev);n[sysId]=r.items||[];return n;});
+    }catch(e){console.error(e);}
+  }
+  function toggleExpandSys(sysId){
+    if(expandedSys===sysId){setExpandedSys(null);}
+    else{setExpandedSys(sysId);if(!sysItems[sysId])loadSystemItems(sysId);}
+  }
+  async function addItemToSystem(sysId,catalogId,productName){
+    try{
+      await apiFetch('/api/materials/system-items',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({system_id:sysId,catalog_id:catalogId,manufacturer_product_name:productName||null})});
+      loadSystemItems(sysId);
+    }catch(e){alert(e.message);}
+  }
+  async function removeSystemItem(itemId,sysId){
+    try{await apiFetch('/api/materials/system-items/'+itemId,{method:'DELETE'});loadSystemItems(sysId);}catch(e){alert(e.message);}
   }
 
   const typeColor={M:'#00d4ff',L:'#fbbf24',S:'#a78bfa',E:'#fb923c'};
@@ -10832,6 +10883,92 @@ function MaterialCatalogView({apiFetch,user}){
     // Footer count
     React.createElement('div',{style:{marginTop:8,fontSize:12,color:'#94a3b8'}},
       filtered.length+' items shown'+(divFilter!=='All'?' ('+divFilter+')':'')
+    ),
+
+    // ═══ Manufacturer Systems Panel ═══
+    user&&(user.role==='admin'||user.role==='office')&&React.createElement('div',{style:{marginTop:20,border:'1px solid #2a3040',borderRadius:8,background:'#1a1f2e',overflow:'hidden'}},
+      React.createElement('div',{onClick:function(){if(!showSystems){setShowSystems(true);loadSystems();}else setShowSystems(false);},style:{padding:'10px 14px',cursor:'pointer',display:'flex',justifyContent:'space-between',alignItems:'center',background:'#232a3b'}},
+        React.createElement('span',{style:{fontSize:14,fontWeight:700,color:'#c4b5fd',fontFamily:"'Space Grotesk',sans-serif"}},'Manufacturer Systems'),
+        React.createElement('span',{style:{fontSize:12,color:'#94a3b8'}},showSystems?'▲':'▼')
+      ),
+      showSystems&&React.createElement('div',{style:{padding:'12px 14px'}},
+        // Add system button
+        React.createElement('div',{style:{display:'flex',gap:6,marginBottom:10}},
+          React.createElement('button',{onClick:function(){setAddSys(!addSys)},style:{padding:'4px 12px',borderRadius:5,border:'1px solid #c4b5fd',background:addSys?'#c4b5fd':'transparent',color:addSys?'#0a1628':'#c4b5fd',fontSize:11,fontWeight:600,cursor:'pointer'}},addSys?'Cancel':'+ Add System')
+        ),
+        // Add system form
+        addSys&&React.createElement('div',{style:{padding:10,marginBottom:10,border:'1px solid #2a3040',borderRadius:6,background:'#111827'}},
+          React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr 1fr 1fr',gap:6}},
+            React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'System Name *'),React.createElement('input',{style:S.inp,value:newSys.system_name,onChange:function(e){setNewSys(Object.assign({},newSys,{system_name:e.target.value}))},placeholder:'Masterwall EIFS'})),
+            React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'Division *'),React.createElement('select',{style:S.inp,value:newSys.division,onChange:function(e){setNewSys(Object.assign({},newSys,{division:e.target.value}))}},['EIFS','STONE','MASONRY','STUCCO','SEALANT','WRB','SIDING'].map(function(d){return React.createElement('option',{key:d,value:d},d)}))),
+            React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'Manufacturer *'),React.createElement('input',{style:S.inp,value:newSys.manufacturer,onChange:function(e){setNewSys(Object.assign({},newSys,{manufacturer:e.target.value}))},placeholder:'Masterwall'})),
+            React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'Notes'),React.createElement('input',{style:S.inp,value:newSys.notes,onChange:function(e){setNewSys(Object.assign({},newSys,{notes:e.target.value}))}}))
+          ),
+          React.createElement('div',{style:{marginTop:6,display:'flex',justifyContent:'flex-end'}},
+            React.createElement('button',{onClick:addSystem,style:{padding:'4px 14px',borderRadius:5,border:'none',background:'#c4b5fd',color:'#0a1628',fontSize:11,fontWeight:700,cursor:'pointer'}},'Add System')
+          )
+        ),
+        // Systems list
+        systems.length===0?React.createElement('div',{style:{padding:12,color:'#4a5a6a',fontSize:12,textAlign:'center'}},'No manufacturer systems defined'):
+        systems.map(function(sys){
+          var isExp=expandedSys===sys.id;
+          var isEditS=editSys&&editSys.id===sys.id;
+          var sItems=sysItems[sys.id]||[];
+          return React.createElement('div',{key:sys.id,style:{border:'1px solid #2a3040',borderRadius:6,marginBottom:6,overflow:'hidden'}},
+            // System header row
+            React.createElement('div',{style:{padding:'8px 12px',background:isExp?'#2a2040':'#1e2330',display:'flex',alignItems:'center',gap:8,cursor:'pointer'},onClick:function(){toggleExpandSys(sys.id)}},
+              React.createElement('span',{style:{fontSize:12,color:'#c4b5fd',fontWeight:700,minWidth:20}},isExp?'▼':'▶'),
+              isEditS?React.createElement('input',{style:Object.assign({},S.inp,{width:160,fontSize:11}),value:editSys.system_name,onClick:function(e){e.stopPropagation()},onChange:function(e){setEditSys(Object.assign({},editSys,{system_name:e.target.value}))}}):
+              React.createElement('span',{style:{fontSize:13,fontWeight:600,color:'#e5e7eb',flex:1}},sys.system_name),
+              React.createElement('span',{style:{fontSize:11,padding:'1px 8px',borderRadius:10,background:'#c4b5fd22',color:'#c4b5fd'}},sys.division),
+              React.createElement('span',{style:{fontSize:11,color:'#94a3b8'}},sys.manufacturer),
+              isEditS?React.createElement('div',{style:{display:'flex',gap:3},onClick:function(e){e.stopPropagation()}},
+                React.createElement('button',{onClick:saveSysEdit,style:{fontSize:10,padding:'2px 8px',border:'none',borderRadius:3,background:'#22c55e',color:'white',cursor:'pointer'}},'Save'),
+                React.createElement('button',{onClick:function(){setEditSys(null)},style:{fontSize:10,padding:'2px 8px',border:'none',borderRadius:3,background:'#3d4555',color:'#94a3b8',cursor:'pointer'}},'X')
+              ):
+              React.createElement('div',{style:{display:'flex',gap:3},onClick:function(e){e.stopPropagation()}},
+                React.createElement('button',{onClick:function(){setEditSys(Object.assign({},sys))},style:{fontSize:10,padding:'2px 6px',border:'none',borderRadius:3,background:'#c4b5fd22',color:'#c4b5fd',cursor:'pointer'}},'Edit'),
+                React.createElement('button',{onClick:function(){deleteSys(sys.id)},style:{fontSize:10,padding:'2px 6px',border:'none',background:'none',color:'#ef4444',cursor:'pointer'}},'x')
+              )
+            ),
+            // Expanded: system items
+            isExp&&React.createElement('div',{style:{padding:'8px 12px 10px 36px',background:'#111827',borderTop:'1px solid #2a3040'}},
+              sItems.length===0?React.createElement('div',{style:{fontSize:11,color:'#4a5a6a',padding:4}},'No items mapped to this system yet'):
+              React.createElement('table',{style:{width:'100%',borderCollapse:'collapse',fontSize:11}},
+                React.createElement('thead',null,React.createElement('tr',null,
+                  React.createElement('th',{style:{textAlign:'left',padding:'3px 6px',color:'#94a3b8',fontWeight:600}},'Canonical Name'),
+                  React.createElement('th',{style:{textAlign:'left',padding:'3px 6px',color:'#94a3b8',fontWeight:600}},'Mfr Product Name'),
+                  React.createElement('th',{style:{textAlign:'left',padding:'3px 6px',color:'#94a3b8',fontWeight:600,width:80}},'SKU'),
+                  React.createElement('th',{style:{width:30}})
+                )),
+                React.createElement('tbody',null,sItems.map(function(si){
+                  return React.createElement('tr',{key:si.id,style:{borderTop:'1px solid #1e2330'}},
+                    React.createElement('td',{style:{padding:'3px 6px',color:'#67e8f9'}},si.canonical_name),
+                    React.createElement('td',{style:{padding:'3px 6px',color:'#e5e7eb'}},si.manufacturer_product_name||'-'),
+                    React.createElement('td',{style:{padding:'3px 6px',color:'#94a3b8',fontFamily:'monospace'}},si.manufacturer_sku||'-'),
+                    React.createElement('td',{style:{padding:'3px 2px'}},React.createElement('button',{onClick:function(){removeSystemItem(si.id,sys.id)},style:{fontSize:10,border:'none',background:'none',color:'#ef4444',cursor:'pointer'}},'x'))
+                  );
+                }))
+              ),
+              // Quick-add item to system
+              React.createElement('div',{style:{marginTop:6,display:'flex',gap:4,alignItems:'center'}},
+                React.createElement('select',{id:'sysAddCat_'+sys.id,style:Object.assign({},S.inp,{width:200,fontSize:11})},
+                  React.createElement('option',{value:''},'— Add catalog item —'),
+                  items.filter(function(ci){return ci.division===sys.division&&!sItems.some(function(si){return si.catalog_id===ci.id})}).map(function(ci){return React.createElement('option',{key:ci.id,value:ci.id},ci.canonical_name)})
+                ),
+                React.createElement('input',{id:'sysAddName_'+sys.id,style:Object.assign({},S.inp,{width:160,fontSize:11}),placeholder:'Mfr product name'}),
+                React.createElement('button',{onClick:function(){
+                  var sel=document.getElementById('sysAddCat_'+sys.id);
+                  var nameInp=document.getElementById('sysAddName_'+sys.id);
+                  if(!sel.value)return alert('Select a catalog item');
+                  addItemToSystem(sys.id,parseInt(sel.value),nameInp.value);
+                  sel.value='';nameInp.value='';
+                },style:{padding:'3px 10px',borderRadius:4,border:'none',background:'#c4b5fd',color:'#0a1628',fontSize:11,fontWeight:600,cursor:'pointer'}},'+Add')
+              )
+            )
+          );
+        })
+      )
     )
   );
 }
