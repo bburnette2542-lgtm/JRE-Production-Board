@@ -2309,4 +2309,61 @@ const stmts = {
   }
 })();
 
+// ═══════════════════════════════════════════════════════════
+// AUTO-SEED DEFAULT VENDOR ASSIGNMENTS (Pipeline Spec A7)
+// Based on spec: EIFS/Stone ~90%/80% through Sky, Sealant/WRB direct
+// ═══════════════════════════════════════════════════════════
+(function seedDefaultVendors() {
+  try {
+    // Only run if no items have default_vendor set yet
+    const assigned = db.prepare("SELECT COUNT(*) as c FROM material_catalog WHERE default_vendor IS NOT NULL").get().c;
+    if (assigned > 0) return;
+
+    const total = db.prepare("SELECT COUNT(*) as c FROM material_catalog WHERE active = 1").get().c;
+    if (total === 0) return;
+
+    // Skip categories: equipment, delivery, sub labor, freight — these aren't material vendors
+    const skipCategories = ['EQUIPMENT', 'DELIVERY', 'SUB LABOR', 'FREIGHT'];
+
+    const updateVendor = db.prepare("UPDATE material_catalog SET default_vendor = ?, default_vendor_code = ? WHERE id = ?");
+
+    const setVendors = db.transaction(function() {
+      let count = 0;
+      const items = db.prepare("SELECT id, division, category, expense_type FROM material_catalog WHERE active = 1").all();
+
+      for (const item of items) {
+        const cat = (item.category || '').toUpperCase();
+        // Skip non-material items (equipment, delivery, sub labor, freight)
+        if (skipCategories.some(function(sc) { return cat.indexOf(sc) >= 0; })) continue;
+        if (item.expense_type === 'E' || item.expense_type === 'S') continue;
+
+        var vendor = null;
+        var code = null;
+
+        if (item.division === 'EIFS') {
+          vendor = 'Sky Building Supply'; code = 'SKY';
+        } else if (item.division === 'STONE') {
+          vendor = 'Sky Building Supply'; code = 'SKY';
+        } else if (item.division === 'SEALANT') {
+          vendor = 'Manufacturer'; code = null;
+        } else if (item.division === 'WRB') {
+          vendor = 'Manufacturer'; code = null;
+        }
+        // MASONRY, STUCCO = item-dependent, leave null for now
+
+        if (vendor) {
+          updateVendor.run(vendor, code, item.id);
+          count++;
+        }
+      }
+      return count;
+    });
+
+    var vendorCount = setVendors();
+    console.log('  Default vendor assignments seeded:', vendorCount, 'items');
+  } catch (e) {
+    console.warn('  Default vendor seed skipped:', e.message);
+  }
+})();
+
 module.exports = { db, stmts };
