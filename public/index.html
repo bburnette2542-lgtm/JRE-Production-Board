@@ -10620,6 +10620,12 @@ function MaterialCatalogView({apiFetch,user}){
   const[newSys,setNewSys]=useState({system_name:'',division:'EIFS',manufacturer:'',notes:''});
   const[sysItems,setSysItems]=useState({});
   const[expandedSys,setExpandedSys]=useState(null);
+  const[showDocLib,setShowDocLib]=useState(false);
+  const[docItems,setDocItems]=useState([]);
+  const[docUpload,setDocUpload]=useState(false);
+  const[docSearch,setDocSearch]=useState('');
+  const[docMfrFilter,setDocMfrFilter]=useState('All');
+  const[docMfrs,setDocMfrs]=useState([]);
 
   useEffect(function(){loadCatalog();},[]);
 
@@ -10752,6 +10758,31 @@ function MaterialCatalogView({apiFetch,user}){
   }
   async function removeSystemItem(itemId,sysId){
     try{await apiFetch('/api/materials/system-items/'+itemId,{method:'DELETE'});loadSystemItems(sysId);}catch(e){alert(e.message);}
+  }
+
+  async function loadDocLibrary(){
+    try{
+      var params='';
+      if(docSearch)params='?q='+encodeURIComponent(docSearch);
+      else if(docMfrFilter!=='All')params='?manufacturer='+encodeURIComponent(docMfrFilter);
+      var r=await apiFetch('/api/documents/library'+params);
+      setDocItems(r.documents||[]);
+      setDocMfrs(r.manufacturers||[]);
+    }catch(e){console.error('Load doc library:',e);}
+  }
+  async function uploadDoc(formEl){
+    var fd=new FormData(formEl);
+    try{
+      var r=await fetch('/api/documents/library',{method:'POST',body:fd,headers:{'Authorization':'Bearer '+(localStorage.getItem('jre_token')||'')}});
+      var j=await r.json();
+      if(!r.ok)throw new Error(j.error||'Upload failed');
+      alert('Document uploaded (ID: '+j.id+')');
+      setDocUpload(false);loadDocLibrary();
+    }catch(e){alert('Upload failed: '+e.message);}
+  }
+  async function deleteDoc(id){
+    if(!confirm('Remove this document?'))return;
+    try{await apiFetch('/api/documents/library/'+id,{method:'DELETE'});loadDocLibrary();}catch(e){alert(e.message);}
   }
 
   const typeColor={M:'#00d4ff',L:'#fbbf24',S:'#a78bfa',E:'#fb923c'};
@@ -11027,6 +11058,72 @@ function MaterialCatalogView({apiFetch,user}){
             )
           );
         })
+      )
+    ),
+
+    // ═══ Document Library Panel ═══
+    user&&(user.role==='admin'||user.role==='office')&&React.createElement('div',{style:{marginTop:12,border:'1px solid #2a3040',borderRadius:8,background:'#1a1f2e',overflow:'hidden'}},
+      React.createElement('div',{onClick:function(){if(!showDocLib){setShowDocLib(true);loadDocLibrary();}else setShowDocLib(false);},style:{padding:'10px 14px',cursor:'pointer',display:'flex',justifyContent:'space-between',alignItems:'center',background:'#232a3b'}},
+        React.createElement('span',{style:{fontSize:14,fontWeight:700,color:'#fb923c',fontFamily:"'Space Grotesk',sans-serif"}},'Document Library'),
+        React.createElement('span',{style:{fontSize:12,color:'#94a3b8'}},showDocLib?'▲':'▼')
+      ),
+      showDocLib&&React.createElement('div',{style:{padding:'12px 14px'}},
+        // Controls bar
+        React.createElement('div',{style:{display:'flex',gap:6,marginBottom:10,alignItems:'center',flexWrap:'wrap'}},
+          React.createElement('button',{onClick:function(){setDocUpload(!docUpload)},style:{padding:'4px 12px',borderRadius:5,border:'1px solid #fb923c',background:docUpload?'#fb923c':'transparent',color:docUpload?'#0a1628':'#fb923c',fontSize:11,fontWeight:600,cursor:'pointer'}},docUpload?'Cancel':'+ Upload PDF'),
+          React.createElement('input',{value:docSearch,onChange:function(e){setDocSearch(e.target.value)},onKeyDown:function(e){if(e.key==='Enter')loadDocLibrary()},placeholder:'Search docs...',style:{padding:'4px 8px',borderRadius:4,border:'1px solid #2a3040',fontSize:11,width:160,background:'#111827',color:'#e5e7eb'}}),
+          React.createElement('select',{value:docMfrFilter,onChange:function(e){setDocMfrFilter(e.target.value);setTimeout(loadDocLibrary,50)},style:{padding:'4px 6px',borderRadius:4,border:'1px solid #2a3040',fontSize:11,background:'#111827',color:'#e5e7eb'}},
+            React.createElement('option',{value:'All'},'All Manufacturers'),
+            docMfrs.map(function(m){return React.createElement('option',{key:m,value:m},m)})
+          ),
+          React.createElement('button',{onClick:loadDocLibrary,style:{padding:'4px 8px',borderRadius:4,border:'1px solid #2a3040',background:'#1a1f2e',color:'#94a3b8',fontSize:11,cursor:'pointer'}},'Search'),
+          React.createElement('span',{style:{fontSize:11,color:'#4a5a6a',marginLeft:'auto'}},docItems.length+' documents')
+        ),
+        // Upload form
+        docUpload&&React.createElement('form',{onSubmit:function(e){e.preventDefault();uploadDoc(e.target)},style:{padding:10,marginBottom:10,border:'1px solid #2a3040',borderRadius:6,background:'#111827'}},
+          React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr 1fr 1fr',gap:6}},
+            React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'Title *'),React.createElement('input',{name:'title',required:true,style:S.inp,placeholder:'Masterwall MBB System'})),
+            React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'Manufacturer'),React.createElement('input',{name:'manufacturer',style:S.inp,placeholder:'Masterwall'})),
+            React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'Product Name'),React.createElement('input',{name:'product_name',style:S.inp,placeholder:'MBB 60LBS'})),
+            React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'Type'),React.createElement('select',{name:'document_type',style:S.inp},React.createElement('option',{value:'spec_sheet'},'Spec Sheet'),React.createElement('option',{value:'icc_report'},'ICC Report'),React.createElement('option',{value:'installation_guide'},'Installation Guide'),React.createElement('option',{value:'color_chart'},'Color Chart'),React.createElement('option',{value:'system_guide'},'System Guide'),React.createElement('option',{value:'other'},'Other'))),
+            React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'Division'),React.createElement('select',{name:'division',style:S.inp},React.createElement('option',{value:''},'—'),['EIFS','STONE','MASONRY','STUCCO','SEALANT','WRB','SIDING'].map(function(d){return React.createElement('option',{key:d,value:d},d)}))),
+            React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'Tags'),React.createElement('input',{name:'tags',style:S.inp,placeholder:'eifs, basecoat, system'})),
+            React.createElement('div',{style:{gridColumn:'span 2'}},React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'PDF File *'),React.createElement('input',{name:'file',type:'file',accept:'.pdf,.doc,.docx,.xlsx,.jpg,.png',required:true,style:Object.assign({},S.inp,{padding:'3px 6px'})}))
+          ),
+          React.createElement('div',{style:{marginTop:6,display:'flex',justifyContent:'flex-end'}},
+            React.createElement('button',{type:'submit',style:{padding:'4px 14px',borderRadius:5,border:'none',background:'#fb923c',color:'#0a1628',fontSize:11,fontWeight:700,cursor:'pointer'}},'Upload Document')
+          )
+        ),
+        // Document list
+        docItems.length===0?React.createElement('div',{style:{padding:16,color:'#4a5a6a',fontSize:12,textAlign:'center'}},'No documents in library'):
+        React.createElement('div',{style:{maxHeight:300,overflowY:'auto',border:'1px solid #2a3040',borderRadius:4}},
+          React.createElement('table',{style:{width:'100%',borderCollapse:'collapse',fontSize:11}},
+            React.createElement('thead',{style:{position:'sticky',top:0}},React.createElement('tr',{style:{background:'#232a3b'}},
+              React.createElement('th',{style:{padding:'5px 8px',textAlign:'left',color:'#94a3b8'}},'Title'),
+              React.createElement('th',{style:{padding:'5px 8px',textAlign:'left',color:'#94a3b8',width:100}},'Manufacturer'),
+              React.createElement('th',{style:{padding:'5px 8px',textAlign:'left',color:'#94a3b8',width:80}},'Type'),
+              React.createElement('th',{style:{padding:'5px 8px',textAlign:'left',color:'#94a3b8',width:60}},'Division'),
+              React.createElement('th',{style:{padding:'5px 8px',textAlign:'left',color:'#94a3b8',width:80}},'File'),
+              React.createElement('th',{style:{padding:'5px 4px',textAlign:'center',color:'#94a3b8',width:60}},'')
+            )),
+            React.createElement('tbody',null,docItems.map(function(doc,idx){
+              var typeLabels={spec_sheet:'Spec',icc_report:'ICC',installation_guide:'Install',color_chart:'Color',system_guide:'System',other:'Other'};
+              return React.createElement('tr',{key:doc.id,style:{borderTop:'1px solid #1e2330',background:idx%2===0?'#1a1f2e':'#1e1e22'}},
+                React.createElement('td',{style:{padding:'4px 8px',color:'#e5e7eb'}},doc.title),
+                React.createElement('td',{style:{padding:'4px 8px',color:'#fb923c'}},doc.manufacturer||'-'),
+                React.createElement('td',{style:{padding:'4px 8px',color:'#94a3b8'}},typeLabels[doc.document_type]||doc.document_type||'-'),
+                React.createElement('td',{style:{padding:'4px 8px',color:'#c4b5fd'}},doc.division||'-'),
+                React.createElement('td',{style:{padding:'4px 8px',fontSize:10,color:'#67e8f9'}},doc.file_name?(doc.file_name.length>15?doc.file_name.slice(0,15)+'...':doc.file_name):'-'),
+                React.createElement('td',{style:{padding:'4px 4px',textAlign:'center'}},
+                  React.createElement('div',{style:{display:'flex',gap:3,justifyContent:'center'}},
+                    React.createElement('a',{href:'/api/documents/library/'+doc.id+'/download',target:'_blank',style:{fontSize:10,padding:'2px 5px',borderRadius:3,background:'#fb923c22',color:'#fb923c',textDecoration:'none',cursor:'pointer'}},'View'),
+                    React.createElement('button',{onClick:function(){deleteDoc(doc.id)},style:{fontSize:10,padding:'2px 5px',border:'none',background:'none',color:'#ef4444',cursor:'pointer'}},'x')
+                  )
+                )
+              );
+            }))
+          )
+        )
       )
     )
   );
