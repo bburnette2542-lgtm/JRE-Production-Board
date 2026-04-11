@@ -2280,4 +2280,33 @@ const stmts = {
   }
 })();
 
+// ═══════════════════════════════════════════════════════════
+// AUTO-SEED MANUFACTURER SYSTEMS (Pipeline Spec A6)
+// Seeds: Masterwall EIFS, Dryvit EIFS, Provia Stone, Cultured Stone
+// ═══════════════════════════════════════════════════════════
+(function seedManufacturerSystems() {
+  try {
+    const count = db.prepare('SELECT COUNT(*) as c FROM manufacturer_systems').get().c;
+    if (count > 0) return; // Already seeded
+
+    const systems = [
+      { system_name: 'Masterwall EIFS', division: 'EIFS', manufacturer: 'Masterwall', has_system_submittal: 1, system_document_id: null, active: 1, notes: 'Primary EIFS system — MBB basecoat, Rollershield WRB' },
+      { system_name: 'Dryvit EIFS',     division: 'EIFS', manufacturer: 'Dryvit',     has_system_submittal: 1, system_document_id: null, active: 1, notes: 'Dryvit Outsulation system' },
+      { system_name: 'Provia Stone',    division: 'STONE', manufacturer: 'Provia',    has_system_submittal: 1, system_document_id: null, active: 1, notes: 'Manufactured stone veneer' },
+      { system_name: 'Cultured Stone',  division: 'STONE', manufacturer: 'Boral',     has_system_submittal: 1, system_document_id: null, active: 1, notes: 'Cultured Stone by Boral' },
+    ];
+
+    const insertSys = db.transaction(function(data) {
+      for (const sys of data) {
+        stmts.insertManufacturerSystem.run(sys);
+      }
+      return data.length;
+    });
+    const inserted = insertSys(systems);
+    console.log('  Manufacturer systems seeded:', inserted, 'systems');
+  } catch (e) {
+    console.warn('  Manufacturer systems seed skipped:', e.message);
+  }
+})();
+
 module.exports = { db, stmts };
