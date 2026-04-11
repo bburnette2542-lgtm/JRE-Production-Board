@@ -10612,6 +10612,7 @@ function MaterialCatalogView({apiFetch,user}){
   const[seedFile,setSeedFile]=useState(null);
   const[seeding,setSeeding]=useState(false);
   const[newItem,setNewItem]=useState({canonical_name:'',plexxis_item_code:'',expense_type:'M',cost_code:'',uom:'EA',cost_uom:'',division:'',category:'',item_dimension:'',notes:''});
+  const[pushPreview,setPushPreview]=useState(null);
   const[showSystems,setShowSystems]=useState(false);
   const[systems,setSystems]=useState([]);
   const[editSys,setEditSys]=useState(null);
@@ -10664,11 +10665,29 @@ function MaterialCatalogView({apiFetch,user}){
   }
 
   async function pushToPlexxis(itemIds){
+    // Single-item push bypasses review
+    if(itemIds&&itemIds.length>0){
+      setPushing(true);setPushResult(null);
+      try{
+        const r=await apiFetch('/api/materials/push-to-plexxis',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({item_ids:itemIds})});
+        setPushResult(r);loadCatalog();
+      }catch(e){setPushResult({error:e.message});}
+      setPushing(false);
+      return;
+    }
+    // Bulk push: show dry-run preview first
     setPushing(true);setPushResult(null);
     try{
-      const r=await apiFetch('/api/materials/push-to-plexxis',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({item_ids:itemIds||null})});
-      setPushResult(r);
-      loadCatalog();
+      const r=await apiFetch('/api/materials/push-to-plexxis',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dry_run:true})});
+      setPushPreview(r);
+    }catch(e){setPushResult({error:e.message});}
+    setPushing(false);
+  }
+  async function confirmPush(){
+    setPushing(true);setPushPreview(null);setPushResult(null);
+    try{
+      const r=await apiFetch('/api/materials/push-to-plexxis',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})});
+      setPushResult(r);loadCatalog();
     }catch(e){setPushResult({error:e.message});}
     setPushing(false);
   }
@@ -10749,7 +10768,7 @@ function MaterialCatalogView({apiFetch,user}){
       ),
       React.createElement('div',{style:{display:'flex',gap:6,alignItems:'center'}},
         React.createElement('button',{onClick:function(){setAddMode(!addMode)},style:{padding:'5px 12px',borderRadius:5,border:'1px solid #00d4ff',background:addMode?'#00d4ff':'#0a1628',color:addMode?'#0a1628':'#00d4ff',fontSize:12,fontWeight:600,cursor:'pointer'}},addMode?'Cancel':'+ Add Item'),
-        user&&user.role==='admin'&&React.createElement('button',{onClick:function(){pushToPlexxis()},disabled:pushing,style:{padding:'5px 12px',borderRadius:5,border:'1px solid #a78bfa',background:'#1a1f2e',color:'#a78bfa',fontSize:12,fontWeight:600,cursor:'pointer'}},pushing?'Pushing...':'Push All to Plexxis'),
+        user&&user.role==='admin'&&React.createElement('button',{onClick:function(){pushToPlexxis()},disabled:pushing,style:{padding:'5px 12px',borderRadius:5,border:'1px solid #a78bfa',background:'#1a1f2e',color:'#a78bfa',fontSize:12,fontWeight:600,cursor:'pointer'}},pushing?'Reviewing...':'Review & Push to Plexxis'),
         user&&user.role==='admin'&&React.createElement('label',{style:{padding:'5px 12px',borderRadius:5,border:'1px solid #3d4555',background:'#1a1f2e',color:'#94a3b8',fontSize:12,fontWeight:600,cursor:'pointer'}},
           seeding?'Seeding...':'Seed from xlsx',
           React.createElement('input',{type:'file',accept:'.xlsx,.xls',style:{display:'none'},onChange:function(e){var f=e.target.files[0];if(f){setSeedFile(f);setTimeout(function(){seedFromFile()},100);}e.target.value='';}})
@@ -10761,6 +10780,46 @@ function MaterialCatalogView({apiFetch,user}){
     pushResult&&React.createElement('div',{style:{padding:'8px 12px',marginBottom:10,borderRadius:6,border:'1px solid '+(pushResult.error?'#ef4444':'#22c55e'),background:pushResult.error?'#450a0a':'#052e16',fontSize:12,color:pushResult.error?'#fca5a5':'#86efac'}},
       pushResult.error?'Push failed: '+pushResult.error:
         'Pushed: '+pushResult.pushed+' | Failed: '+pushResult.failed+' | Total: '+pushResult.total
+    ),
+
+    // Dry-run preview panel
+    pushPreview&&React.createElement('div',{style:{padding:12,marginBottom:12,border:'1px solid #a78bfa',borderRadius:8,background:'#1a1030'}},
+      React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}},
+        React.createElement('div',{style:{fontSize:13,fontWeight:700,color:'#a78bfa'}},'Plexxis Push Preview — Review Before Pushing'),
+        React.createElement('button',{onClick:function(){setPushPreview(null)},style:{fontSize:11,padding:'2px 8px',border:'none',borderRadius:3,background:'#3d4555',color:'#94a3b8',cursor:'pointer'}},'Dismiss')
+      ),
+      React.createElement('div',{style:{display:'flex',gap:12,marginBottom:8,fontSize:12}},
+        React.createElement('span',{style:{color:'#86efac'}},'Ready: '+pushPreview.ready_to_push),
+        React.createElement('span',{style:{color:'#fca5a5'}},'Missing code: '+pushPreview.missing_code),
+        React.createElement('span',{style:{color:'#94a3b8'}},'Total: '+pushPreview.total),
+        pushPreview.by_division&&Object.keys(pushPreview.by_division).map(function(d){return React.createElement('span',{key:d,style:{fontSize:11,padding:'1px 6px',borderRadius:8,background:'#c4b5fd22',color:'#c4b5fd'}},d+': '+pushPreview.by_division[d])})
+      ),
+      pushPreview.items&&pushPreview.items.length>0&&React.createElement('div',{style:{maxHeight:200,overflowY:'auto',border:'1px solid #2a3040',borderRadius:4,marginBottom:8}},
+        React.createElement('table',{style:{width:'100%',borderCollapse:'collapse',fontSize:11}},
+          React.createElement('thead',null,React.createElement('tr',{style:{background:'#232a3b'}},
+            React.createElement('th',{style:{padding:'4px 6px',textAlign:'left',color:'#94a3b8'}},'Item'),
+            React.createElement('th',{style:{padding:'4px 6px',textAlign:'left',color:'#94a3b8',width:100}},'Plexxis Code'),
+            React.createElement('th',{style:{padding:'4px 6px',textAlign:'left',color:'#94a3b8',width:60}},'Div'),
+            React.createElement('th',{style:{padding:'4px 6px',textAlign:'left',color:'#94a3b8',width:110}},'Vendor'),
+            React.createElement('th',{style:{padding:'4px 6px',textAlign:'center',color:'#94a3b8',width:30}},'Sm'),
+            React.createElement('th',{style:{padding:'4px 6px',textAlign:'center',color:'#94a3b8',width:40}},'OK')
+          )),
+          React.createElement('tbody',null,pushPreview.items.map(function(p){
+            return React.createElement('tr',{key:p.id,style:{borderTop:'1px solid #1e2330'}},
+              React.createElement('td',{style:{padding:'3px 6px',color:'#e5e7eb'}},p.canonical_name),
+              React.createElement('td',{style:{padding:'3px 6px',color:p.has_code?'#67e8f9':'#ef4444',fontFamily:'monospace'}},p.plexxis_item_code||'MISSING'),
+              React.createElement('td',{style:{padding:'3px 6px',color:'#c4b5fd'}},p.division),
+              React.createElement('td',{style:{padding:'3px 6px',color:'#94a3b8'}},p.default_vendor||'-'),
+              React.createElement('td',{style:{padding:'3px 6px',textAlign:'center',color:p.needs_submittal?'#fbbf24':'#3d4555'}},p.needs_submittal?'Y':'-'),
+              React.createElement('td',{style:{padding:'3px 6px',textAlign:'center'}},p.has_code?React.createElement('span',{style:{color:'#22c55e'}},'✓'):React.createElement('span',{style:{color:'#ef4444'}},'✗'))
+            );
+          }))
+        )
+      ),
+      React.createElement('div',{style:{display:'flex',gap:8,justifyContent:'flex-end'}},
+        React.createElement('button',{onClick:function(){setPushPreview(null)},style:{padding:'5px 14px',borderRadius:5,border:'1px solid #3d4555',background:'#1a1f2e',color:'#94a3b8',fontSize:12,cursor:'pointer'}},'Cancel'),
+        pushPreview.ready_to_push>0&&React.createElement('button',{onClick:confirmPush,disabled:pushing,style:{padding:'5px 14px',borderRadius:5,border:'none',background:'#a78bfa',color:'#0a1628',fontSize:12,fontWeight:700,cursor:'pointer'}},pushing?'Pushing...':'Confirm Push '+pushPreview.ready_to_push+' Items to Plexxis')
+      )
     ),
 
     // Add item form
