@@ -415,6 +415,16 @@ db.exec(`
     notes TEXT
   );
 
+  CREATE TABLE IF NOT EXISTS manufacturer_system_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    system_id INTEGER NOT NULL,
+    catalog_id INTEGER NOT NULL,
+    manufacturer_product_name TEXT,
+    manufacturer_sku TEXT,
+    FOREIGN KEY (system_id) REFERENCES manufacturer_systems(id),
+    FOREIGN KEY (catalog_id) REFERENCES material_catalog(id)
+  );
+
   -- ═══════════════════════════════════════════
   -- BILLING SOV LINE DETAIL
   -- ═══════════════════════════════════════════
@@ -1730,6 +1740,15 @@ const stmts = {
   insertManufacturerSystem: db.prepare(`INSERT INTO manufacturer_systems (system_name, division, manufacturer, has_system_submittal, system_document_id, active, notes) VALUES (@system_name, @division, @manufacturer, @has_system_submittal, @system_document_id, @active, @notes)`),
   updateManufacturerSystem: db.prepare(`UPDATE manufacturer_systems SET system_name=@system_name, division=@division, manufacturer=@manufacturer, has_system_submittal=@has_system_submittal, system_document_id=@system_document_id, active=@active, notes=@notes WHERE id=@id`),
   deleteManufacturerSystem: db.prepare('UPDATE manufacturer_systems SET active = 0 WHERE id = ?'),
+
+  // ═══ MANUFACTURER SYSTEM ITEMS ═══
+  getSystemItems: db.prepare('SELECT msi.*, mc.canonical_name, mc.division, mc.plexxis_item_code FROM manufacturer_system_items msi JOIN material_catalog mc ON msi.catalog_id = mc.id WHERE msi.system_id = ? ORDER BY mc.sort_order, mc.canonical_name'),
+  getSystemItemById: db.prepare('SELECT * FROM manufacturer_system_items WHERE id = ?'),
+  getSystemItemByCatalogId: db.prepare('SELECT msi.*, ms.system_name, ms.manufacturer FROM manufacturer_system_items msi JOIN manufacturer_systems ms ON msi.system_id = ms.id WHERE msi.catalog_id = ? AND ms.active = 1'),
+  insertSystemItem: db.prepare('INSERT INTO manufacturer_system_items (system_id, catalog_id, manufacturer_product_name, manufacturer_sku) VALUES (@system_id, @catalog_id, @manufacturer_product_name, @manufacturer_sku)'),
+  updateSystemItem: db.prepare('UPDATE manufacturer_system_items SET manufacturer_product_name=@manufacturer_product_name, manufacturer_sku=@manufacturer_sku WHERE id=@id'),
+  deleteSystemItem: db.prepare('DELETE FROM manufacturer_system_items WHERE id = ?'),
+  deleteSystemItemsBySystem: db.prepare('DELETE FROM manufacturer_system_items WHERE system_id = ?'),
 
   // ═══ MATERIAL ALIASES ═══
   getMaterialAliases: db.prepare('SELECT * FROM material_aliases ORDER BY division, alias'),

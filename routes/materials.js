@@ -204,6 +204,76 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
   });
 
   // ═══════════════════════════════════════════════════════════
+  // MANUFACTURER SYSTEM ITEMS — CRUD (Pipeline Spec A5)
+  // ═══════════════════════════════════════════════════════════
+
+  // GET /api/materials/systems/:id/items — items in a system
+  router.get('/api/materials/systems/:id/items', requireAuth, (req, res) => {
+    try {
+      const items = stmts.getSystemItems.all(parseInt(req.params.id));
+      res.json({ items, count: items.length });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // GET /api/materials/catalog/:id/systems — which systems a catalog item belongs to
+  router.get('/api/materials/catalog/:id/systems', requireAuth, (req, res) => {
+    try {
+      const items = stmts.getSystemItemByCatalogId.all(parseInt(req.params.id));
+      res.json({ systems: items, count: items.length });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // POST /api/materials/system-items — add catalog item to a system
+  router.post('/api/materials/system-items', requireAuth, (req, res) => {
+    const { system_id, catalog_id, manufacturer_product_name, manufacturer_sku } = req.body;
+    if (!system_id || !catalog_id) {
+      return res.status(400).json({ error: 'system_id and catalog_id required' });
+    }
+    try {
+      const result = stmts.insertSystemItem.run({
+        system_id: parseInt(system_id),
+        catalog_id: parseInt(catalog_id),
+        manufacturer_product_name: manufacturer_product_name || null,
+        manufacturer_sku: manufacturer_sku || null,
+      });
+      res.json({ ok: true, id: result.lastInsertRowid });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // PATCH /api/materials/system-items/:id — update item mapping
+  router.patch('/api/materials/system-items/:id', requireAuth, (req, res) => {
+    const id = parseInt(req.params.id);
+    try {
+      const existing = stmts.getSystemItemById.get(id);
+      if (!existing) return res.status(404).json({ error: 'System item not found' });
+      stmts.updateSystemItem.run({
+        id,
+        manufacturer_product_name: req.body.manufacturer_product_name !== undefined ? req.body.manufacturer_product_name : existing.manufacturer_product_name,
+        manufacturer_sku: req.body.manufacturer_sku !== undefined ? req.body.manufacturer_sku : existing.manufacturer_sku,
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // DELETE /api/materials/system-items/:id — hard delete
+  router.delete('/api/materials/system-items/:id', requireAuth, (req, res) => {
+    try {
+      stmts.deleteSystemItem.run(parseInt(req.params.id));
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════
   // ALIAS SEARCH
   // ═══════════════════════════════════════════════════════════
 
