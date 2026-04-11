@@ -2344,12 +2344,14 @@ const stmts = {
           vendor = 'Sky Building Supply'; code = 'SKY';
         } else if (item.division === 'STONE') {
           vendor = 'Sky Building Supply'; code = 'SKY';
+        } else if (item.division === 'STUCCO') {
+          vendor = 'Sky Building Supply'; code = 'SKY';
         } else if (item.division === 'SEALANT') {
           vendor = 'Manufacturer'; code = null;
         } else if (item.division === 'WRB') {
           vendor = 'Manufacturer'; code = null;
         }
-        // MASONRY, STUCCO = item-dependent, leave null for now
+        // MASONRY = item-dependent, leave null for now
 
         if (vendor) {
           updateVendor.run(vendor, code, item.id);
@@ -2364,6 +2366,16 @@ const stmts = {
   } catch (e) {
     console.warn('  Default vendor seed skipped:', e.message);
   }
+})();
+
+// Patch: assign Stucco material items to Sky (added after initial seed)
+(function patchStuccoVendor() {
+  try {
+    const unassigned = db.prepare("SELECT COUNT(*) as c FROM material_catalog WHERE division='STUCCO' AND default_vendor IS NULL AND expense_type='M' AND active=1").get().c;
+    if (unassigned === 0) return;
+    db.prepare("UPDATE material_catalog SET default_vendor='Sky Building Supply', default_vendor_code='SKY' WHERE division='STUCCO' AND default_vendor IS NULL AND expense_type='M' AND active=1").run();
+    console.log('  Stucco vendor patch: assigned', unassigned, 'items to Sky Building Supply');
+  } catch (e) { /* ignore */ }
 })();
 
 module.exports = { db, stmts };
