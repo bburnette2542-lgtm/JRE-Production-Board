@@ -456,13 +456,21 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
           uom: item.uom,
           item_dimension: item.item_dimension,
           division: item.division,
+          default_vendor: item.default_vendor,
+          default_vendor_code: item.default_vendor_code,
+          manufacturer_system: item.manufacturer_system,
+          submittal_name: item.submittal_name,
+          needs_submittal: item.needs_submittal,
           has_code: !!item.plexxis_item_code,
         }));
         const withCode = preview.filter(p => p.has_code);
         const withoutCode = preview.filter(p => !p.has_code);
+        const byDivision = {};
+        preview.forEach(p => { byDivision[p.division] = (byDivision[p.division] || 0) + 1; });
         return res.json({
           ok: true, dry_run: true, total: items.length,
           ready_to_push: withCode.length, missing_code: withoutCode.length,
+          by_division: byDivision,
           items: preview,
         });
       }
