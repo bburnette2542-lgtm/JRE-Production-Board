@@ -556,5 +556,128 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
     }
   });
 
+  // ═══════════════════════════════════════════════════════════
+  // DOCUMENT LIBRARY — Upload, Browse, Search (Pipeline Spec B1-B5)
+  // ═══════════════════════════════════════════════════════════
+
+  // GET /api/documents/library — browse/search documents
+  // Query params: ?manufacturer=Masterwall&division=EIFS&type=spec_sheet&q=search
+  router.get('/api/documents/library', requireAuth, (req, res) => {
+    try {
+      const { manufacturer, division, type, q } = req.query;
+      let docs;
+      if (q) {
+        const like = '%' + q + '%';
+        docs = stmts.searchDocuments.all(like, like, like, like, like);
+      } else if (manufacturer) {
+        docs = stmts.getDocumentsByManufacturer.all(manufacturer);
+      } else if (division) {
+        docs = stmts.getDocumentsByDivision.all(division);
+      } else if (type) {
+        docs = stmts.getDocumentsByType.all(type);
+      } else {
+        docs = stmts.getDocuments.all();
+      }
+      // Apply additional filters if combined
+      if (q && manufacturer) docs = docs.filter(d => d.manufacturer === manufacturer);
+      if (q && division) docs = docs.filter(d => d.division === division);
+      const manufacturers = [...new Set(docs.map(d => d.manufacturer).filter(Boolean))].sort();
+      const divisions = [...new Set(docs.map(d => d.division).filter(Boolean))].sort();
+      res.json({ documents: docs, count: docs.length, manufacturers, divisions });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // GET /api/documents/library/:id — document metadata
+  router.get('/api/documents/library/:id', requireAuth, (req, res) => {
+    try {
+      const doc = stmts.getDocumentMeta.get(parseInt(req.params.id));
+      if (!doc) return res.status(404).json({ error: 'Document not found' });
+      res.json({ document: doc });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // GET /api/documents/library/:id/download — download PDF file
+  router.get('/api/documents/library/:id/download', requireAuth, (req, res) => {
+    try {
+      const doc = stmts.getDocumentById.get(parseInt(req.params.id));
+      if (!doc || !doc.file_data) return res.status(404).json({ error: 'Document not found' });
+      res.setHeader('Content-Type', doc.mime_type || 'application/pdf');
+      res.setHeader('Content-Disposition', 'inline; filename="' + (doc.file_name || 'document.pdf') + '"');
+      res.setHeader('Content-Length', doc.file_data.length);
+      res.send(doc.file_data);
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // POST /api/documents/library — upload new document (admin)
+  router.post('/api/documents/library', requireAuth, upload.single('file'), (req, res) => {
+    try {
+      let fileData, fileName, fileSize, mimeType;
+      if (req.file) {
+        fileData = req.file.buffer;
+        fileName = req.file.originalname;
+        fileSize = req.file.size;
+        mimeType = req.file.mimetype;
+      } else if (req.body.file_data) {
+        fileData = Buffer.from(req.body.file_data, 'base64');
+        fileName = req.body.file_name || 'document.pdf';
+        fileSize = fileData.length;
+        mimeType = req.body.mime_type || 'application/pdf';
+      } else {
+        return res.status(400).json({ error: 'File required (multipart or base64 file_data)' });
+      }
+
+      const { title, manufacturer, product_name, document_type, division, tags } = req.body;
+      if (!title) return res.status(400).json({ error: 'title required' });
+
+      const result = stmts.insertDocument.run({
+        title, manufacturer: manufacturer || null, product_name: product_name || null,
+        document_type: document_type || 'spec_sheet', division: division || null,
+        file_data: fileData, file_name: fileName, file_size: fileSize,
+        mime_type: mimeType, tags: tags || null,
+        uploaded_by: req.user ? req.user.display_name || req.user.username : 'admin',
+      });
+      res.json({ ok: true, id: result.lastInsertRowid });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // PATCH /api/documents/library/:id — update metadata/tags
+  router.patch('/api/documents/library/:id', requireAuth, (req, res) => {
+    const id = parseInt(req.params.id);
+    try {
+      const existing = stmts.getDocumentMeta.get(id);
+      if (!existing) return res.status(404).json({ error: 'Document not found' });
+      stmts.updateDocumentMeta.run({
+        id,
+        title: req.body.title !== undefined ? req.body.title : existing.title,
+        manufacturer: req.body.manufacturer !== undefined ? req.body.manufacturer : existing.manufacturer,
+        product_name: req.body.product_name !== undefined ? req.body.product_name : existing.product_name,
+        document_type: req.body.document_type !== undefined ? req.body.document_type : existing.document_type,
+        division: req.body.division !== undefined ? req.body.division : existing.division,
+        tags: req.body.tags !== undefined ? req.body.tags : existing.tags,
+      });
+      res.json({ ok: true, document: stmts.getDocumentMeta.get(id) });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // DELETE /api/documents/library/:id — soft delete
+  router.delete('/api/documents/library/:id', requireAuth, (req, res) => {
+    try {
+      stmts.deleteDocument.run(parseInt(req.params.id));
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
   return router;
 };

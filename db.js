@@ -426,6 +426,27 @@ db.exec(`
   );
 
   -- ═══════════════════════════════════════════
+  -- DOCUMENT LIBRARY (Pipeline Spec B1)
+  -- ═══════════════════════════════════════════
+
+  CREATE TABLE IF NOT EXISTS document_library (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    manufacturer TEXT,
+    product_name TEXT,
+    document_type TEXT,
+    division TEXT,
+    file_data BLOB,
+    file_name TEXT,
+    file_size INTEGER,
+    mime_type TEXT DEFAULT 'application/pdf',
+    tags TEXT,
+    uploaded_by TEXT,
+    uploaded_at TEXT DEFAULT (datetime('now')),
+    active INTEGER DEFAULT 1
+  );
+
+  -- ═══════════════════════════════════════════
   -- BILLING SOV LINE DETAIL
   -- ═══════════════════════════════════════════
 
@@ -1750,6 +1771,18 @@ const stmts = {
   deleteSystemItem: db.prepare('DELETE FROM manufacturer_system_items WHERE id = ?'),
   deleteSystemItemsBySystem: db.prepare('DELETE FROM manufacturer_system_items WHERE system_id = ?'),
 
+  // ═══ DOCUMENT LIBRARY ═══
+  getDocuments: db.prepare('SELECT id, title, manufacturer, product_name, document_type, division, file_name, file_size, mime_type, tags, uploaded_by, uploaded_at, active FROM document_library WHERE active = 1 ORDER BY manufacturer, title'),
+  getDocumentById: db.prepare('SELECT * FROM document_library WHERE id = ?'),
+  getDocumentMeta: db.prepare('SELECT id, title, manufacturer, product_name, document_type, division, file_name, file_size, mime_type, tags, uploaded_by, uploaded_at FROM document_library WHERE id = ? AND active = 1'),
+  searchDocuments: db.prepare('SELECT id, title, manufacturer, product_name, document_type, division, file_name, file_size, mime_type, tags, uploaded_by, uploaded_at FROM document_library WHERE active = 1 AND (title LIKE ? OR manufacturer LIKE ? OR product_name LIKE ? OR tags LIKE ? OR division LIKE ?) ORDER BY manufacturer, title LIMIT 50'),
+  getDocumentsByManufacturer: db.prepare('SELECT id, title, manufacturer, product_name, document_type, division, file_name, file_size, mime_type, tags, uploaded_by, uploaded_at FROM document_library WHERE manufacturer = ? AND active = 1 ORDER BY title'),
+  getDocumentsByDivision: db.prepare('SELECT id, title, manufacturer, product_name, document_type, division, file_name, file_size, mime_type, tags, uploaded_by, uploaded_at FROM document_library WHERE division = ? AND active = 1 ORDER BY manufacturer, title'),
+  getDocumentsByType: db.prepare('SELECT id, title, manufacturer, product_name, document_type, division, file_name, file_size, mime_type, tags, uploaded_by, uploaded_at FROM document_library WHERE document_type = ? AND active = 1 ORDER BY manufacturer, title'),
+  insertDocument: db.prepare('INSERT INTO document_library (title, manufacturer, product_name, document_type, division, file_data, file_name, file_size, mime_type, tags, uploaded_by) VALUES (@title, @manufacturer, @product_name, @document_type, @division, @file_data, @file_name, @file_size, @mime_type, @tags, @uploaded_by)'),
+  updateDocumentMeta: db.prepare('UPDATE document_library SET title=@title, manufacturer=@manufacturer, product_name=@product_name, document_type=@document_type, division=@division, tags=@tags WHERE id=@id'),
+  deleteDocument: db.prepare('UPDATE document_library SET active = 0 WHERE id = ?'),
+
   // ═══ MATERIAL ALIASES ═══
   getMaterialAliases: db.prepare('SELECT * FROM material_aliases ORDER BY division, alias'),
   searchMaterialAlias: db.prepare('SELECT * FROM material_aliases WHERE alias LIKE ? ORDER BY division LIMIT 20'),
@@ -2376,6 +2409,39 @@ const stmts = {
     db.prepare("UPDATE material_catalog SET default_vendor='Sky Building Supply', default_vendor_code='SKY' WHERE division='STUCCO' AND default_vendor IS NULL AND expense_type='M' AND active=1").run();
     console.log('  Stucco vendor patch: assigned', unassigned, 'items to Sky Building Supply');
   } catch (e) { /* ignore */ }
+})();
+
+// ═══════════════════════════════════════════════════════════
+// DOCUMENT LIBRARY — Seed placeholder records (Pipeline Spec B4)
+// Actual PDFs to be uploaded by admin via the Document Library UI
+// ═══════════════════════════════════════════════════════════
+(function seedDocumentLibrary() {
+  try {
+    const count = db.prepare('SELECT COUNT(*) as c FROM document_library').get().c;
+    if (count > 0) return;
+
+    const placeholders = [
+      { title: 'Masterwall EIFS System Guide', manufacturer: 'Masterwall', product_name: 'MBB System', document_type: 'system_guide', division: 'EIFS', tags: 'eifs,masterwall,mbb,basecoat,system' },
+      { title: 'Masterwall MBB Technical Data Sheet', manufacturer: 'Masterwall', product_name: 'MBB 60LBS', document_type: 'spec_sheet', division: 'EIFS', tags: 'eifs,masterwall,mbb,basecoat,tds' },
+      { title: 'Nichiha AWP Fiber Cement Specs', manufacturer: 'Nichiha', product_name: 'Architectural Wall Panel', document_type: 'spec_sheet', division: 'SIDING', tags: 'siding,nichiha,fiber cement,awp' },
+      { title: 'Provia Stone Veneer Specs', manufacturer: 'Provia', product_name: 'Stone Veneer', document_type: 'spec_sheet', division: 'STONE', tags: 'stone,provia,veneer,manufactured stone' },
+      { title: 'Metal Alliance Color Chart', manufacturer: 'Metal Alliance', product_name: 'Flashing Colors', document_type: 'color_chart', division: 'EIFS', tags: 'flashing,metal,color chart,metal alliance' },
+      { title: 'Knightwall System Package', manufacturer: 'Knightwall', product_name: 'Knightwall System', document_type: 'system_guide', division: 'EIFS', tags: 'knightwall,ci,insulation,system' },
+    ];
+
+    const insertPlaceholder = db.prepare('INSERT INTO document_library (title, manufacturer, product_name, document_type, division, tags, uploaded_by) VALUES (@title, @manufacturer, @product_name, @document_type, @division, @tags, @uploaded_by)');
+
+    const seedDocs = db.transaction(function(docs) {
+      for (const doc of docs) {
+        insertPlaceholder.run(Object.assign({}, doc, { uploaded_by: 'system-seed' }));
+      }
+      return docs.length;
+    });
+    var docCount = seedDocs(placeholders);
+    console.log('  Document library seeded:', docCount, 'placeholder records (upload PDFs via admin UI)');
+  } catch (e) {
+    console.warn('  Document library seed skipped:', e.message);
+  }
 })();
 
 module.exports = { db, stmts };
