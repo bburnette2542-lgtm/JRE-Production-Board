@@ -2411,4 +2411,37 @@ const stmts = {
   } catch (e) { /* ignore */ }
 })();
 
+// ═══════════════════════════════════════════════════════════
+// DOCUMENT LIBRARY — Seed placeholder records (Pipeline Spec B4)
+// Actual PDFs to be uploaded by admin via the Document Library UI
+// ═══════════════════════════════════════════════════════════
+(function seedDocumentLibrary() {
+  try {
+    const count = db.prepare('SELECT COUNT(*) as c FROM document_library').get().c;
+    if (count > 0) return;
+
+    const placeholders = [
+      { title: 'Masterwall EIFS System Guide', manufacturer: 'Masterwall', product_name: 'MBB System', document_type: 'system_guide', division: 'EIFS', tags: 'eifs,masterwall,mbb,basecoat,system' },
+      { title: 'Masterwall MBB Technical Data Sheet', manufacturer: 'Masterwall', product_name: 'MBB 60LBS', document_type: 'spec_sheet', division: 'EIFS', tags: 'eifs,masterwall,mbb,basecoat,tds' },
+      { title: 'Nichiha AWP Fiber Cement Specs', manufacturer: 'Nichiha', product_name: 'Architectural Wall Panel', document_type: 'spec_sheet', division: 'SIDING', tags: 'siding,nichiha,fiber cement,awp' },
+      { title: 'Provia Stone Veneer Specs', manufacturer: 'Provia', product_name: 'Stone Veneer', document_type: 'spec_sheet', division: 'STONE', tags: 'stone,provia,veneer,manufactured stone' },
+      { title: 'Metal Alliance Color Chart', manufacturer: 'Metal Alliance', product_name: 'Flashing Colors', document_type: 'color_chart', division: 'EIFS', tags: 'flashing,metal,color chart,metal alliance' },
+      { title: 'Knightwall System Package', manufacturer: 'Knightwall', product_name: 'Knightwall System', document_type: 'system_guide', division: 'EIFS', tags: 'knightwall,ci,insulation,system' },
+    ];
+
+    const insertPlaceholder = db.prepare('INSERT INTO document_library (title, manufacturer, product_name, document_type, division, tags, uploaded_by) VALUES (@title, @manufacturer, @product_name, @document_type, @division, @tags, @uploaded_by)');
+
+    const seedDocs = db.transaction(function(docs) {
+      for (const doc of docs) {
+        insertPlaceholder.run(Object.assign({}, doc, { uploaded_by: 'system-seed' }));
+      }
+      return docs.length;
+    });
+    var docCount = seedDocs(placeholders);
+    console.log('  Document library seeded:', docCount, 'placeholder records (upload PDFs via admin UI)');
+  } catch (e) {
+    console.warn('  Document library seed skipped:', e.message);
+  }
+})();
+
 module.exports = { db, stmts };
