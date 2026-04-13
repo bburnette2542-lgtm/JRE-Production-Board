@@ -6916,6 +6916,10 @@ function SubmittalTab({job,apiFetch}){
   const[docLibrary,setDocLibrary]=useState([]);
   const[loading,setLoading]=useState(true);
   const[selectedDocs,setSelectedDocs]=useState({});
+  const[showBlank,setShowBlank]=useState(false);
+  const[blankDiv,setBlankDiv]=useState('EIFS');
+  const[blankTitle,setBlankTitle]=useState('');
+  const[blankDocs,setBlankDocs]=useState([]);
 
   useEffect(()=>{if(job&&job.id){loadAll();}},[job&&job.id]);
 
@@ -7008,16 +7012,62 @@ function SubmittalTab({job,apiFetch}){
   async function viewCover(pkgId){try{await apiFetch('/api/submittal-packages/'+pkgId+'/cover-sheet',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})});var r=await fetch('/api/submittal-packages/'+pkgId+'/cover-sheet',{headers:{'Authorization':'Bearer '+(localStorage.getItem('jre_token')||'')}});if(!r.ok)throw new Error(await r.text());var h=await r.text();var w=window.open('','_blank','width=850,height=1100');w.document.write(h);w.document.close()}catch(e){alert(e.message)}}
   async function deletePkg(id){if(!confirm('Delete this submittal?'))return;try{await apiFetch('/api/submittal-packages/'+id,{method:'DELETE'});loadAll();}catch(e){alert(e.message)}}
 
+  function toggleBlankDoc(docId){setBlankDocs(function(prev){var idx=prev.indexOf(docId);if(idx>=0){var n=prev.slice();n.splice(idx,1);return n}return prev.concat([docId])})}
+
+  async function generateBlankPackage(){
+    var specMap={'EIFS':'07.20.00','STONE':'04.72.00','MASONRY':'04.20.00','STUCCO':'09.24.00','SEALANT':'07.92.00','WRB':'07.26.00','SIDING':'07.46.00'};
+    var title=blankTitle||(blankDiv+' Submittal');
+    var items=blankDocs.map(function(docId,i){var doc=docLibrary.find(function(d){return d.id===docId});return{catalog_id:null,description:doc?doc.title:'Document',document_library_id:docId,sort_order:i}});
+    if(items.length===0)return alert('Select at least one document');
+    try{
+      var r=await apiFetch('/api/submittal-packages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+        job_id:job.id,title:title,spec_section:specMap[blankDiv]||blankDiv,
+        submittal_type:'individual',system_id:null,submitted_to:null,
+        cover_sheet_data:{job_name:job.name,job_number:job.job_number||'',division:blankDiv,system:null,pm:job.pm||'Brian Burnette'},
+        items:items
+      })});
+      try{await apiFetch('/api/submittal-packages/'+r.id+'/cover-sheet',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})});}catch(e){}
+      alert('Submittal '+r.submittal_number+' created');
+      setShowBlank(false);setBlankTitle('');setBlankDocs([]);loadAll();
+    }catch(e){alert(e.message)}
+  }
+
   var stColors={draft:'#94a3b8',submitted:'#fbbf24',approved:'#22c55e',rejected:'#ef4444',resubmit:'#fb923c'};
   var stNext={draft:'submitted',submitted:'approved',approved:null,rejected:'resubmit',resubmit:'submitted'};
 
   if(loading)return(<div style={{padding:20,textAlign:'center',color:'#94a3b8'}}>Loading...</div>);
 
   return(<div style={{padding:16}}>
-    <div style={{marginBottom:16}}>
-      <h3 style={{color:'#00d4ff',margin:0,fontSize:18,fontFamily:"'Space Grotesk',sans-serif"}}>Submittal Engine</h3>
-      <div style={{fontSize:12,color:'#4a5a6a',marginTop:2}}>{eligibleItems.length} items | {divisions.length} spec section{divisions.length!==1?'s':''} | One package per spec section per submittal</div>
+    <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:16}}>
+      <div>
+        <h3 style={{color:'#00d4ff',margin:0,fontSize:18,fontFamily:"'Space Grotesk',sans-serif"}}>Submittal Engine</h3>
+        <div style={{fontSize:12,color:'#4a5a6a',marginTop:2}}>{eligibleItems.length} budget items | {packages.length} package{packages.length!==1?'s':''}</div>
+      </div>
+      <button onClick={function(){setShowBlank(!showBlank)}} style={{padding:'6px 14px',borderRadius:6,border:'1px solid #c4b5fd',background:showBlank?'#c4b5fd':'transparent',color:showBlank?'#0a1628':'#c4b5fd',fontSize:12,fontWeight:700,cursor:'pointer'}}>{showBlank?'Cancel':'+ Create Submittal'}</button>
     </div>
+
+    {/* Blank submittal creator — no budget required */}
+    {showBlank&&<div style={{marginBottom:16,border:'1px solid #c4b5fd',borderRadius:8,background:'#1a1030',padding:14}}>
+      <div style={{fontSize:13,fontWeight:700,color:'#c4b5fd',marginBottom:10}}>Create Submittal from Scratch</div>
+      <div style={{display:'flex',gap:8,marginBottom:10,flexWrap:'wrap',alignItems:'center'}}>
+        <div>
+          <div style={{fontSize:11,color:'#94a3b8',marginBottom:2}}>Spec Section</div>
+          <select value={blankDiv} onChange={function(e){setBlankDiv(e.target.value)}} style={{padding:'5px 8px',borderRadius:5,border:'1px solid #2a3040',fontSize:12,background:'#111827',color:'#e5e7eb'}}>
+            {['EIFS','STONE','MASONRY','STUCCO','SEALANT','WRB','SIDING'].map(function(d){return(<option key={d} value={d}>{d}</option>)})}
+          </select>
+        </div>
+        <div style={{flex:1,minWidth:200}}>
+          <div style={{fontSize:11,color:'#94a3b8',marginBottom:2}}>Title (optional)</div>
+          <input value={blankTitle} onChange={function(e){setBlankTitle(e.target.value)}} placeholder={blankDiv+' Submittal'} style={{padding:'5px 8px',borderRadius:5,border:'1px solid #2a3040',fontSize:12,background:'#111827',color:'#e5e7eb',width:'100%',boxSizing:'border-box'}}/>
+        </div>
+      </div>
+      <div style={{marginBottom:10}}>
+        <div style={{fontSize:12,fontWeight:600,color:'#fb923c',marginBottom:4}}>Attach Documents ({blankDocs.length})</div>
+        {docLibrary.length===0?<div style={{fontSize:11,color:'#4a5a6a'}}>No documents in library. Upload docs in Material Catalog first.</div>:
+        <div style={{display:'flex',gap:4,flexWrap:'wrap'}}>{docLibrary.filter(function(d){return d.division===blankDiv||!d.division}).map(function(doc){var isSel=blankDocs.indexOf(doc.id)>=0;return(<button key={doc.id} onClick={function(){toggleBlankDoc(doc.id)}} style={{padding:'3px 8px',borderRadius:4,border:'1px solid '+(isSel?'#fb923c':'#2a3040'),background:isSel?'#fb923c22':'transparent',color:isSel?'#fb923c':'#94a3b8',fontSize:11,cursor:'pointer'}}>{isSel?'\u2713 ':''}{doc.title}</button>)})}</div>}
+      </div>
+      <button onClick={generateBlankPackage} style={{padding:'6px 16px',borderRadius:6,border:'none',background:'#c4b5fd',color:'#0a1628',fontSize:12,fontWeight:700,cursor:'pointer'}}>Generate Submittal</button>
+    </div>}
 
     {/* Existing Packages */}
     {packages.length>0&&<div style={{marginBottom:16}}>
@@ -7101,7 +7151,7 @@ function SubmittalTab({job,apiFetch}){
       </div>);
     })}
 
-    {divisions.length===0&&<div style={{padding:20,textAlign:'center',color:'#4a5a6a',fontSize:12}}>No budget items. Upload a budget first.</div>}
+    {divisions.length===0&&!showBlank&&<div style={{padding:20,textAlign:'center',color:'#4a5a6a',fontSize:12}}>No budget items yet. Use "+ Create Submittal" above to build a submittal from scratch.</div>}
   </div>);
 }
 function _OldSubmittalTab_REMOVED({job,apiFetch,fmtD,d,docRequirements,setDocRequirements,refDocs,setRefDocs,showAddDoc,setShowAddDoc,docForm,setDocForm,docSaving,handleCreateDoc,handleUploadFile,uploading}){
