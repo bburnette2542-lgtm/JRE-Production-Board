@@ -475,6 +475,24 @@ db.exec(`
   );
 
   -- ═══════════════════════════════════════════
+  -- VENDOR PRICING HISTORY (Pipeline Spec D3)
+  -- ═══════════════════════════════════════════
+
+  CREATE TABLE IF NOT EXISTS vendor_pricing_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vendor_code TEXT,
+    vendor_name TEXT NOT NULL,
+    plexxis_item_code TEXT,
+    description TEXT,
+    unit_cost REAL,
+    uom TEXT,
+    source TEXT,
+    source_date TEXT,
+    job_number TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+
+  -- ═══════════════════════════════════════════
   -- BILLING SOV LINE DETAIL
   -- ═══════════════════════════════════════════
 
@@ -1845,6 +1863,11 @@ const stmts = {
   updateJobSystem: db.prepare('UPDATE job_manufacturer_systems SET system_id=@system_id, selected_by=@selected_by, selected_at=datetime(\'now\') WHERE id=@id'),
   deleteJobSystem: db.prepare('DELETE FROM job_manufacturer_systems WHERE id = ?'),
   deleteJobSystemByJobDiv: db.prepare('DELETE FROM job_manufacturer_systems WHERE job_id = ? AND division = ?'),
+
+  // ═══ VENDOR PRICING HISTORY ═══
+  getLatestPrice: db.prepare('SELECT * FROM vendor_pricing_history WHERE vendor_name = ? AND plexxis_item_code = ? ORDER BY source_date DESC, created_at DESC LIMIT 1'),
+  getVendorPrices: db.prepare('SELECT * FROM vendor_pricing_history WHERE vendor_name = ? ORDER BY source_date DESC, created_at DESC LIMIT 100'),
+  insertVendorPrice: db.prepare('INSERT INTO vendor_pricing_history (vendor_code, vendor_name, plexxis_item_code, description, unit_cost, uom, source, source_date, job_number) VALUES (@vendor_code, @vendor_name, @plexxis_item_code, @description, @unit_cost, @uom, @source, @source_date, @job_number)'),
 
   // ═══ MATERIAL ALIASES ═══
   getMaterialAliases: db.prepare('SELECT * FROM material_aliases ORDER BY division, alias'),

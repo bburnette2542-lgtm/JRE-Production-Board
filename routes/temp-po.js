@@ -635,5 +635,155 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
     } catch (e) { res.status(500).json({ error: safeError(e) }); }
   });
 
+  // ═══════════════════════════════════════════════════════════
+  // PO SHELL AUTO-GENERATION — Pipeline Spec D2
+  // Groups worksheet M items by vendor, creates shell POs
+  // ═══════════════════════════════════════════════════════════
+
+  // POST /api/temp-po/:jobId/generate-shells — auto-generate PO shells from budget
+  router.post('/api/temp-po/:jobId/generate-shells', requireAuth, (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    try {
+      const job = stmts.getJobById.get(jobId);
+      if (!job) return res.status(404).json({ error: 'Job not found' });
+
+      // Get worksheet items (material only)
+      const wsItems = stmts.getWorksheetItems.all(jobId).filter(w => w.expense_type === 'M');
+      if (wsItems.length === 0) return res.json({ ok: true, shells: 0, message: 'No material items in budget' });
+
+      // Get vendor overrides from request body (PM overrides from UI)
+      const vendorOverrides = req.body.vendor_overrides || {};
+
+      // Get job's selected systems for manufacturer alias resolution
+      const jobSystems = {};
+      try {
+        const jSys = stmts.getJobSystems.all(jobId);
+        jSys.forEach(s => { jobSystems[s.division] = s; });
+      } catch(e) {}
+
+      // Group by vendor
+      const vendorGroups = {};
+      for (const ws of wsItems) {
+        // Determine vendor: override > catalog default > 'Unassigned'
+        let vendor = vendorOverrides[ws.id] || null;
+        if (!vendor && ws.plexxis_item_code) {
+          const cat = stmts.getMaterialCatalogByCode.get(ws.plexxis_item_code);
+          if (cat) vendor = cat.default_vendor;
+        }
+        vendor = vendor || 'Unassigned';
+
+        if (!vendorGroups[vendor]) vendorGroups[vendor] = [];
+
+        // Resolve description: use manufacturer alias if system selected
+        let desc = ws.description;
+        if (ws.plexxis_item_code) {
+          const cat = stmts.getMaterialCatalogByCode.get(ws.plexxis_item_code);
+          if (cat) {
+            const jSys = jobSystems[cat.division];
+            if (jSys) {
+              const sysItem = db.prepare('SELECT manufacturer_product_name FROM manufacturer_system_items WHERE system_id=? AND catalog_id=?').get(jSys.system_id, cat.id);
+              if (sysItem && sysItem.manufacturer_product_name) desc = sysItem.manufacturer_product_name;
+            }
+          }
+        }
+
+        // Look up latest vendor price
+        let unitCost = ws.unit_cost || null;
+        if (!unitCost && ws.plexxis_item_code) {
+          try {
+            const price = stmts.getLatestPrice.get(vendor, ws.plexxis_item_code);
+            if (price) unitCost = price.unit_cost;
+          } catch(e) {}
+        }
+
+        vendorGroups[vendor].push({
+          ws_id: ws.id,
+          description: desc,
+          qty: ws.qty,
+          unit: ws.unit,
+          unit_cost: unitCost,
+          extended_cost: unitCost && ws.qty ? ws.qty * unitCost : null,
+          cost_code: ws.cost_code,
+          plexxis_item_code: ws.plexxis_item_code,
+        });
+      }
+
+      // Dry run check
+      if (req.body.dry_run) {
+        const preview = Object.entries(vendorGroups).map(function(entry) {
+          return { vendor: entry[0], items: entry[1].length, is_sky: entry[0] === 'Sky Building Supply' };
+        });
+        return res.json({ ok: true, dry_run: true, vendor_count: preview.length, total_items: wsItems.length, vendors: preview });
+      }
+
+      // Create PO shells
+      const shells = [];
+      for (const [vendor, items] of Object.entries(vendorGroups)) {
+        const total = items.reduce(function(sum, i) { return sum + (i.extended_cost || 0); }, 0);
+        const poResult = stmts.insertTempPO.run({
+          job_id: jobId, vendor_name: vendor, scope_group: null,
+          status: 'shell', total: total,
+          confirm_deadline: null, created_by: req.user ? req.user.display_name || req.user.username : 'admin',
+        });
+        const poId = poResult.lastInsertRowid;
+
+        for (const item of items) {
+          stmts.insertTempPOItem.run({
+            temp_po_id: poId, worksheet_item_id: item.ws_id, product_spec_id: null,
+            description: item.description, resolved_product: null, resolved_manufacturer: null,
+            qty: item.qty, unit: item.unit, unit_cost: item.unit_cost,
+            extended_cost: item.extended_cost, cost_code: item.cost_code,
+            pm_notes: null, vendor: vendor,
+          });
+        }
+
+        shells.push({ id: poId, vendor, item_count: items.length, total, is_sky: vendor === 'Sky Building Supply' });
+      }
+
+      res.json({ ok: true, shells: shells.length, total_items: wsItems.length, pos: shells });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════
+  // VENDOR PRICING CAPTURE — Pipeline Spec D3
+  // Auto-captures pricing when PO is approved
+  // ═══════════════════════════════════════════════════════════
+
+  // POST /api/temp-po/:jobId/:poId/capture-pricing — write PO prices to history
+  router.post('/api/temp-po/:jobId/:poId/capture-pricing', requireAuth, (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    const poId = parseInt(req.params.poId);
+    try {
+      const job = stmts.getJobById.get(jobId);
+      const po = stmts.getTempPO.get(poId);
+      if (!po) return res.status(404).json({ error: 'PO not found' });
+
+      const items = stmts.getTempPOItems.all(poId);
+      let captured = 0;
+
+      for (const item of items) {
+        if (!item.unit_cost || !item.description) continue;
+        stmts.insertVendorPrice.run({
+          vendor_code: null,
+          vendor_name: po.vendor_name || 'Unknown',
+          plexxis_item_code: item.cost_code || null,
+          description: item.description,
+          unit_cost: item.unit_cost,
+          uom: item.unit || null,
+          source: 'temp_po',
+          source_date: new Date().toISOString().split('T')[0],
+          job_number: job ? job.job_number : null,
+        });
+        captured++;
+      }
+
+      res.json({ ok: true, captured, total: items.length });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
   return router;
 };
