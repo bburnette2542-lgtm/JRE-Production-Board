@@ -10784,9 +10784,19 @@ function MaterialCatalogView({apiFetch,user}){
     if(!confirm('Remove this document?'))return;
     try{await apiFetch('/api/documents/library/'+id,{method:'DELETE'});loadDocLibrary();}catch(e){alert(e.message);}
   }
+  async function viewDoc(doc){
+    try{
+      var r=await fetch('/api/documents/library/'+doc.id+'/download',{headers:{'Authorization':'Bearer '+(localStorage.getItem('jre_token')||'')}});
+      if(!r.ok)throw new Error('Download failed: '+(await r.text()));
+      var blob=await r.blob();
+      var url=URL.createObjectURL(blob);
+      window.open(url,'_blank');
+    }catch(e){alert(e.message);}
+  }
 
   const typeColor={M:'#00d4ff',L:'#fbbf24',S:'#a78bfa',E:'#fb923c'};
   const typeLabel={M:'MAT',L:'LAB',S:'SUB',E:'EQUIP'};
+  const vendorSuggestions=['Sky Building Supply','Manufacturer','Pecora','Geocel','Prosoco','Tremco','Sika','Bostik','Henry','GCP Applied Technologies','Carlisle','Metal Alliance','Nichiha','Boral','Provia','Masterwall','Dryvit','Knightwall'];
   const filtered=items;
   const S={inp:{fontSize:12,padding:'4px 8px',border:'1px solid #2a3040',borderRadius:4,background:'#111827',color:'#e5e7eb',width:'100%'}};
 
@@ -10865,7 +10875,7 @@ function MaterialCatalogView({apiFetch,user}){
         React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'UOM'),React.createElement('input',{style:S.inp,value:newItem.uom,onChange:function(e){setNewItem(Object.assign({},newItem,{uom:e.target.value}))},placeholder:'EA, SF, LF, BAG...'})),
         React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'Category'),React.createElement('input',{style:S.inp,value:newItem.category,onChange:function(e){setNewItem(Object.assign({},newItem,{category:e.target.value}))}})),
         React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'Dimension'),React.createElement('input',{style:S.inp,value:newItem.item_dimension,onChange:function(e){setNewItem(Object.assign({},newItem,{item_dimension:e.target.value}))}})),
-        React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'Default Vendor'),React.createElement('input',{style:S.inp,value:newItem.default_vendor||'',onChange:function(e){setNewItem(Object.assign({},newItem,{default_vendor:e.target.value}))},placeholder:'Sky Building Supply'})),
+        React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'Default Vendor'),React.createElement('input',{list:'vendorListAdd',style:S.inp,value:newItem.default_vendor||'',onChange:function(e){setNewItem(Object.assign({},newItem,{default_vendor:e.target.value}))},placeholder:'Sky Building Supply, Pecora, etc.'}),React.createElement('datalist',{id:'vendorListAdd'},vendorSuggestions.map(function(v){return React.createElement('option',{key:v,value:v})}))),
         React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'Vendor Code'),React.createElement('input',{style:S.inp,value:newItem.default_vendor_code||'',onChange:function(e){setNewItem(Object.assign({},newItem,{default_vendor_code:e.target.value}))},placeholder:'Plexxis vendor code'})),
         React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'Mfr System'),React.createElement('input',{style:S.inp,value:newItem.manufacturer_system||'',onChange:function(e){setNewItem(Object.assign({},newItem,{manufacturer_system:e.target.value}))},placeholder:'Masterwall EIFS'})),
         React.createElement('div',null,React.createElement('label',{style:{fontSize:11,color:'#94a3b8'}},'Submittal Name'),React.createElement('input',{style:S.inp,value:newItem.submittal_name||'',onChange:function(e){setNewItem(Object.assign({},newItem,{submittal_name:e.target.value}))},placeholder:'Manufacturer product name'})),
@@ -10905,7 +10915,7 @@ function MaterialCatalogView({apiFetch,user}){
             React.createElement('th',{style:{padding:'6px 8px',textAlign:'left',fontWeight:700,color:'#94a3b8',width:70}},'Division'),
             React.createElement('th',{style:{padding:'6px 8px',textAlign:'left',fontWeight:700,color:'#94a3b8',width:120}},'Default Vendor'),
             React.createElement('th',{style:{padding:'6px 8px',textAlign:'left',fontWeight:700,color:'#94a3b8',width:110}},'Mfr System'),
-            React.createElement('th',{style:{padding:'6px 4px',textAlign:'center',fontWeight:700,color:'#94a3b8',width:30},title:'Needs Submittal'},'Sm'),
+            React.createElement('th',{style:{padding:'6px 4px',textAlign:'center',fontWeight:700,color:'#fbbf24',width:40}},'Sub'),
             React.createElement('th',{style:{padding:'6px 4px',textAlign:'center',fontWeight:700,color:'#94a3b8',width:30}},'Px'),
             React.createElement('th',{style:{padding:'6px 4px',textAlign:'center',fontWeight:700,color:'#94a3b8',width:60}},'')
           )
@@ -10939,16 +10949,22 @@ function MaterialCatalogView({apiFetch,user}){
               ),
               React.createElement('td',{style:{padding:'4px 8px',color:'#67e8f9',fontSize:11}},item.division),
               React.createElement('td',{style:{padding:'4px 8px',color:'#94a3b8',fontSize:11}},
-                isEdit?React.createElement('input',{style:Object.assign({},S.inp,{width:'100%'}),value:editItem.default_vendor||'',onChange:function(e){setEditItem(Object.assign({},editItem,{default_vendor:e.target.value}))}}):
+                isEdit?React.createElement(React.Fragment,null,
+                  React.createElement('input',{list:'vendorList',style:Object.assign({},S.inp,{width:'100%'}),value:editItem.default_vendor||'',onChange:function(e){setEditItem(Object.assign({},editItem,{default_vendor:e.target.value}))}}),
+                  React.createElement('datalist',{id:'vendorList'},vendorSuggestions.map(function(v){return React.createElement('option',{key:v,value:v})}))
+                ):
                 item.default_vendor||'-'
               ),
               React.createElement('td',{style:{padding:'4px 8px',color:'#c4b5fd',fontSize:11}},
                 isEdit?React.createElement('input',{style:Object.assign({},S.inp,{width:'100%'}),value:editItem.manufacturer_system||'',onChange:function(e){setEditItem(Object.assign({},editItem,{manufacturer_system:e.target.value}))}}):
                 item.manufacturer_system||'-'
               ),
-              React.createElement('td',{style:{padding:'4px 4px',textAlign:'center'}},
-                isEdit?React.createElement('input',{type:'checkbox',checked:!!editItem.needs_submittal,onChange:function(e){setEditItem(Object.assign({},editItem,{needs_submittal:e.target.checked?1:0}))}}):
-                item.needs_submittal?React.createElement('span',{style:{color:'#fbbf24',fontSize:11},title:'Needs submittal'},'Y'):React.createElement('span',{style:{color:'#3d4555',fontSize:11}},'-')
+              React.createElement('td',{style:{padding:'4px 4px',textAlign:'center',cursor:'pointer'},onClick:function(e){
+                e.stopPropagation();
+                var newVal=item.needs_submittal?0:1;
+                apiFetch('/api/materials/catalog/'+item.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({needs_submittal:newVal})}).then(function(){loadCatalog()}).catch(function(){});
+              },title:'Click to toggle submittal requirement'},
+                item.needs_submittal?React.createElement('span',{style:{color:'#fbbf24',fontSize:12,fontWeight:700}},'Y'):React.createElement('span',{style:{color:'#3d4555',fontSize:12}},'N')
               ),
               React.createElement('td',{style:{padding:'4px 4px',textAlign:'center'}},
                 item.pushed_to_plexxis?React.createElement('span',{style:{color:'#22c55e',fontSize:13}},'$'):
@@ -11104,6 +11120,7 @@ function MaterialCatalogView({apiFetch,user}){
               React.createElement('th',{style:{padding:'5px 8px',textAlign:'left',color:'#94a3b8',width:80}},'Type'),
               React.createElement('th',{style:{padding:'5px 8px',textAlign:'left',color:'#94a3b8',width:60}},'Division'),
               React.createElement('th',{style:{padding:'5px 8px',textAlign:'left',color:'#94a3b8',width:80}},'File'),
+              React.createElement('th',{style:{padding:'5px 8px',textAlign:'left',color:'#94a3b8',width:120}},'Tags'),
               React.createElement('th',{style:{padding:'5px 4px',textAlign:'center',color:'#94a3b8',width:60}},'')
             )),
             React.createElement('tbody',null,docItems.map(function(doc,idx){
@@ -11114,9 +11131,10 @@ function MaterialCatalogView({apiFetch,user}){
                 React.createElement('td',{style:{padding:'4px 8px',color:'#94a3b8'}},typeLabels[doc.document_type]||doc.document_type||'-'),
                 React.createElement('td',{style:{padding:'4px 8px',color:'#c4b5fd'}},doc.division||'-'),
                 React.createElement('td',{style:{padding:'4px 8px',fontSize:10,color:'#67e8f9'}},doc.file_name?(doc.file_name.length>15?doc.file_name.slice(0,15)+'...':doc.file_name):'-'),
+                React.createElement('td',{style:{padding:'4px 8px',fontSize:10,color:'#94a3b8'}},doc.tags||'-'),
                 React.createElement('td',{style:{padding:'4px 4px',textAlign:'center'}},
                   React.createElement('div',{style:{display:'flex',gap:3,justifyContent:'center'}},
-                    React.createElement('a',{href:'/api/documents/library/'+doc.id+'/download',target:'_blank',style:{fontSize:10,padding:'2px 5px',borderRadius:3,background:'#fb923c22',color:'#fb923c',textDecoration:'none',cursor:'pointer'}},'View'),
+                    React.createElement('button',{onClick:function(){viewDoc(doc)},style:{fontSize:10,padding:'2px 5px',borderRadius:3,border:'none',background:'#fb923c22',color:'#fb923c',cursor:'pointer'}},'View'),
                     React.createElement('button',{onClick:function(){deleteDoc(doc.id)},style:{fontSize:10,padding:'2px 5px',border:'none',background:'none',color:'#ef4444',cursor:'pointer'}},'x')
                   )
                 )
