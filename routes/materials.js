@@ -767,6 +767,186 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
   });
 
   // ═══════════════════════════════════════════════════════════
+  // COVER SHEET GENERATOR — Pipeline Spec C4
+  // ═══════════════════════════════════════════════════════════
+
+  // POST /api/submittal-packages/:id/cover-sheet — generate cover sheet data
+  router.post('/api/submittal-packages/:id/cover-sheet', requireAuth, (req, res) => {
+    const id = parseInt(req.params.id);
+    try {
+      const pkg = stmts.getSubmittalById.get(id);
+      if (!pkg) return res.status(404).json({ error: 'Package not found' });
+      const job = stmts.getJobById.get(pkg.job_id);
+      if (!job) return res.status(404).json({ error: 'Job not found' });
+
+      // Get GC contact
+      const contacts = stmts.getContactsByJob.all(pkg.job_id);
+      const gc = contacts.find(c => c.role === 'gc' || c.role === 'general_contractor') || contacts[0] || {};
+
+      // Spec section mapping
+      const specMap = {
+        'EIFS': { section: '07 20 00', subject: 'EIFS Materials' },
+        'STONE': { section: '04 72 00', subject: 'Cast Stone / Manufactured Stone Veneer' },
+        'MASONRY': { section: '04 20 00', subject: 'Unit Masonry' },
+        'STUCCO': { section: '09 24 00', subject: 'Portland Cement Plastering' },
+        'SEALANT': { section: '07 92 00', subject: 'Joint Sealants' },
+        'WRB': { section: '07 26 00', subject: 'Vapor Retarders / Air Barriers' },
+        'SIDING': { section: '07 46 00', subject: 'Fiber Cement Siding' },
+      };
+
+      // Parse existing cover_sheet_data if any
+      let existing = {};
+      try { existing = JSON.parse(pkg.cover_sheet_data) || {}; } catch(e) {}
+
+      const division = existing.division || pkg.spec_section || '';
+      const divKey = division.replace(/[^A-Z]/g, '').toUpperCase();
+      const spec = specMap[divKey] || specMap[division] || { section: pkg.spec_section || '', subject: pkg.title };
+
+      // Override with request body if provided
+      const overrides = req.body || {};
+
+      const coverSheet = {
+        // JRE Company Info
+        company: 'JRE Exterior Wall Systems, Inc.',
+        address: 'PO Box 2979',
+        city_state_zip: 'Chesterfield, VA 23832',
+        phone: '(804) 794-6502',
+        fax: '(804) 794-6584',
+        website: 'www.jre-inc.com',
+
+        // Submittal Info
+        submittal_number: pkg.submittal_number || '',
+        date: new Date().toISOString().split('T')[0],
+        job_number: job.job_number || '',
+        job_name: job.name || '',
+
+        // To (GC)
+        to_name: overrides.to_name || gc.name || '',
+        to_company: overrides.to_company || gc.company || '',
+        to_address: overrides.to_address || '',
+        to_email: overrides.to_email || gc.email || '',
+
+        // From
+        from_name: overrides.from_name || job.pm || 'Brian Burnette',
+        from_title: 'Project Manager',
+
+        // Submittal Details
+        reason: 'For Review',
+        approval_status: 'For Your Approval',
+        delivery_method: 'E-mail',
+        spec_section: overrides.spec_section || spec.section,
+        subject: overrides.subject || spec.subject,
+
+        // System info
+        system_name: existing.system || null,
+        submittal_type: pkg.submittal_type || 'individual',
+      };
+
+      // Save cover sheet data back to package
+      stmts.updateSubmittalCoverSheet.run(JSON.stringify(coverSheet), id);
+
+      res.json({ ok: true, cover_sheet: coverSheet });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // GET /api/submittal-packages/:id/cover-sheet — get cover sheet HTML preview
+  router.get('/api/submittal-packages/:id/cover-sheet', requireAuth, (req, res) => {
+    const id = parseInt(req.params.id);
+    try {
+      const pkg = stmts.getSubmittalById.get(id);
+      if (!pkg) return res.status(404).json({ error: 'Package not found' });
+
+      let cs = {};
+      try { cs = JSON.parse(pkg.cover_sheet_data) || {}; } catch(e) {}
+
+      if (!cs.submittal_number) {
+        return res.status(400).json({ error: 'Cover sheet not generated yet. POST first.' });
+      }
+
+      const html = `<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Submittal ${cs.submittal_number}</title>
+<style>
+  body{font-family:'Segoe UI',Arial,sans-serif;margin:0;padding:40px;color:#222;max-width:800px;margin:0 auto}
+  .header{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #003366;padding-bottom:16px;margin-bottom:24px}
+  .logo-block{font-size:22px;font-weight:700;color:#003366;letter-spacing:1px}
+  .logo-block .sub{font-size:11px;color:#666;font-weight:400;letter-spacing:0}
+  .company-info{text-align:right;font-size:11px;color:#555;line-height:1.6}
+  .field-grid{display:grid;grid-template-columns:140px 1fr;gap:4px 12px;font-size:13px;line-height:1.8}
+  .field-label{font-weight:600;color:#003366}
+  .field-value{color:#333}
+  .section{margin-bottom:20px}
+  .section-title{font-size:14px;font-weight:700;color:#003366;border-bottom:1px solid #ccc;padding-bottom:4px;margin-bottom:8px}
+  .approval-box{border:2px solid #003366;padding:12px 16px;margin-top:24px;text-align:center}
+  .approval-box .label{font-size:12px;color:#003366;font-weight:600;text-transform:uppercase;letter-spacing:1px}
+  .approval-box .status{font-size:18px;font-weight:700;color:#003366;margin-top:4px}
+  .footer{margin-top:32px;padding-top:12px;border-top:1px solid #ddd;font-size:10px;color:#999;text-align:center}
+</style></head><body>
+  <div class="header">
+    <div class="logo-block">JRE<div class="sub">Exterior Wall Systems, Inc.</div></div>
+    <div class="company-info">${cs.address||''}<br>${cs.city_state_zip||''}<br>Phone: ${cs.phone||''}<br>Fax: ${cs.fax||''}<br>${cs.website||''}</div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">Submittal Transmittal</div>
+    <div class="field-grid">
+      <span class="field-label">Submittal #:</span><span class="field-value">${cs.submittal_number||''}</span>
+      <span class="field-label">Date:</span><span class="field-value">${cs.date||''}</span>
+      <span class="field-label">Job #:</span><span class="field-value">${cs.job_number||''}</span>
+      <span class="field-label">Job Name:</span><span class="field-value">${cs.job_name||''}</span>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">To</div>
+    <div class="field-grid">
+      <span class="field-label">Name:</span><span class="field-value">${cs.to_name||''}</span>
+      <span class="field-label">Company:</span><span class="field-value">${cs.to_company||''}</span>
+      ${cs.to_address?'<span class="field-label">Address:</span><span class="field-value">'+cs.to_address+'</span>':''}
+      ${cs.to_email?'<span class="field-label">Email:</span><span class="field-value">'+cs.to_email+'</span>':''}
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">From</div>
+    <div class="field-grid">
+      <span class="field-label">Name:</span><span class="field-value">${cs.from_name||''}</span>
+      <span class="field-label">Title:</span><span class="field-value">${cs.from_title||''}</span>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">Submittal Details</div>
+    <div class="field-grid">
+      <span class="field-label">Reason:</span><span class="field-value">${cs.reason||''}</span>
+      <span class="field-label">Delivery Method:</span><span class="field-value">${cs.delivery_method||''}</span>
+      <span class="field-label">Spec Section:</span><span class="field-value">${cs.spec_section||''}</span>
+      <span class="field-label">Subject:</span><span class="field-value">${cs.subject||''}</span>
+      ${cs.system_name?'<span class="field-label">System:</span><span class="field-value">'+cs.system_name+'</span>':''}
+      <span class="field-label">Type:</span><span class="field-value">${(cs.submittal_type||'').charAt(0).toUpperCase()+(cs.submittal_type||'').slice(1)}</span>
+    </div>
+  </div>
+
+  <div class="approval-box">
+    <div class="label">Approval Status</div>
+    <div class="status">${cs.approval_status||'For Your Approval'}</div>
+  </div>
+
+  <div class="footer">${cs.company||''} &middot; ${cs.address||''}, ${cs.city_state_zip||''} &middot; ${cs.phone||''}</div>
+</body></html>`;
+
+      if (req.query.format === 'json') {
+        return res.json({ cover_sheet: cs });
+      }
+      res.setHeader('Content-Type', 'text/html');
+      res.send(html);
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════
   // SUBMITTAL PACKAGES — Pipeline Spec C1
   // ═══════════════════════════════════════════════════════════
 

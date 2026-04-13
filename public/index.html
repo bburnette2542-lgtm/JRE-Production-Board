@@ -6972,6 +6972,8 @@ function SubmittalTab({job,apiFetch}){
         items:divItems.map(function(item,idx){return{catalog_id:item.catalog_id,description:item.canonical_name||item.description,document_library_id:null,sort_order:idx};})
       })});
       alert('Submittal created: '+r.submittal_number);
+      // Auto-generate cover sheet
+      try{await apiFetch('/api/submittal-packages/'+r.id+'/cover-sheet',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})});}catch(e){}
       loadAll();
     }catch(e){alert('Generate failed: '+e.message);}
   }
@@ -6984,6 +6986,20 @@ function SubmittalTab({job,apiFetch}){
       await apiFetch('/api/submittal-packages/'+pkgId+'/status',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       loadAll();
     }catch(e){alert(e.message);}
+  }
+
+  async function viewCoverSheet(pkgId){
+    try{
+      // Ensure cover sheet is generated
+      await apiFetch('/api/submittal-packages/'+pkgId+'/cover-sheet',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})});
+      // Fetch HTML and open in new window
+      var r=await fetch('/api/submittal-packages/'+pkgId+'/cover-sheet',{headers:{'Authorization':'Bearer '+(localStorage.getItem('jre_token')||'')}});
+      if(!r.ok)throw new Error(await r.text());
+      var html=await r.text();
+      var w=window.open('','_blank','width=850,height=1100');
+      w.document.write(html);
+      w.document.close();
+    }catch(e){alert('Cover sheet error: '+e.message);}
   }
 
   async function deletePkg(pkgId){
@@ -7063,6 +7079,7 @@ function SubmittalTab({job,apiFetch}){
               <td style={{padding:'5px 8px',color:'#94a3b8',fontSize:11}}>{pkg.submitted_to||'-'}</td>
               <td style={{padding:'5px 4px',textAlign:'center'}}>
                 <div style={{display:'flex',gap:3,justifyContent:'center'}}>
+                  <button onClick={function(){viewCoverSheet(pkg.id)}} style={{fontSize:10,padding:'2px 6px',border:'none',borderRadius:3,background:'#00d4ff33',color:'#00d4ff',cursor:'pointer'}}>Cover</button>
                   {nextSt&&<button onClick={function(){updatePkgStatus(pkg.id,nextSt)}} style={{fontSize:10,padding:'2px 6px',border:'none',borderRadius:3,background:(statusColors[nextSt]||'#666')+'33',color:statusColors[nextSt]||'#666',cursor:'pointer'}}>{nextSt==='submitted'?'Mark Sent':nextSt==='approved'?'Approve':nextSt==='resubmit'?'Resubmit':nextSt}</button>}
                   {pkg.status==='submitted'&&<button onClick={function(){updatePkgStatus(pkg.id,'rejected')}} style={{fontSize:10,padding:'2px 6px',border:'none',borderRadius:3,background:'#ef444433',color:'#ef4444',cursor:'pointer'}}>Reject</button>}
                   <button onClick={function(){deletePkg(pkg.id)}} style={{fontSize:10,padding:'2px 4px',border:'none',background:'none',color:'#ef4444',cursor:'pointer'}}>x</button>
