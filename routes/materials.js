@@ -693,5 +693,98 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
     }
   });
 
+  // ═══════════════════════════════════════════════════════════
+  // SUBMITTAL PACKAGES — Pipeline Spec C1
+  // ═══════════════════════════════════════════════════════════
+
+  // GET /api/submittal-packages/:jobId — list packages for a job
+  router.get('/api/submittal-packages/:jobId', requireAuth, (req, res) => {
+    try {
+      const packages = stmts.getSubmittalsByJob.all(parseInt(req.params.jobId));
+      res.json({ packages, count: packages.length });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // GET /api/submittal-packages/detail/:id — single package with items
+  router.get('/api/submittal-packages/detail/:id', requireAuth, (req, res) => {
+    try {
+      const pkg = stmts.getSubmittalById.get(parseInt(req.params.id));
+      if (!pkg) return res.status(404).json({ error: 'Package not found' });
+      const items = stmts.getSubmittalItems.all(pkg.id);
+      try { pkg.cover_sheet_data = JSON.parse(pkg.cover_sheet_data); } catch(e) { /* leave as string */ }
+      res.json({ package: pkg, items });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // POST /api/submittal-packages — create new package
+  router.post('/api/submittal-packages', requireAuth, (req, res) => {
+    const { job_id, spec_section, title, submittal_type, system_id, submitted_to, cover_sheet_data, items } = req.body;
+    if (!job_id || !title) return res.status(400).json({ error: 'job_id and title required' });
+    try {
+      const nextNum = stmts.getNextSubmittalNumber.get(parseInt(job_id)).next_num;
+      const submittal_number = 'SU-' + job_id + '-' + String(nextNum).padStart(5, '0');
+
+      const result = stmts.insertSubmittal.run({
+        job_id: parseInt(job_id), submittal_number, spec_section: spec_section || null,
+        title, submittal_type: submittal_type || 'individual',
+        system_id: system_id || null, status: 'draft', submitted_to: submitted_to || null,
+        cover_sheet_data: cover_sheet_data ? JSON.stringify(cover_sheet_data) : null,
+        created_by: req.user ? req.user.display_name || req.user.username : 'admin',
+      });
+      const pkgId = result.lastInsertRowid;
+
+      // Insert items if provided
+      if (items && Array.isArray(items)) {
+        items.forEach(function(item, idx) {
+          stmts.insertSubmittalItem.run({
+            package_id: pkgId, catalog_id: item.catalog_id || null,
+            description: item.description || null,
+            document_library_id: item.document_library_id || null,
+            sort_order: idx,
+          });
+        });
+      }
+
+      res.json({ ok: true, id: pkgId, submittal_number });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // PATCH /api/submittal-packages/:id/status — update status
+  router.patch('/api/submittal-packages/:id/status', requireAuth, (req, res) => {
+    const id = parseInt(req.params.id);
+    try {
+      const existing = stmts.getSubmittalById.get(id);
+      if (!existing) return res.status(404).json({ error: 'Package not found' });
+      stmts.updateSubmittalStatus.run({
+        id,
+        status: req.body.status || existing.status,
+        submitted_at: req.body.submitted_at || existing.submitted_at,
+        responded_at: req.body.responded_at || existing.responded_at,
+        response_notes: req.body.response_notes || existing.response_notes,
+      });
+      res.json({ ok: true, package: stmts.getSubmittalById.get(id) });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // DELETE /api/submittal-packages/:id — delete package and items
+  router.delete('/api/submittal-packages/:id', requireAuth, (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      stmts.deleteSubmittalItemsByPackage.run(id);
+      stmts.deleteSubmittal.run(id);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
   return router;
 };
