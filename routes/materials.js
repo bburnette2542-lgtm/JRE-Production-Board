@@ -3,6 +3,9 @@ const router = express.Router();
 const multer = require('multer');
 const XLSX = require('xlsx');
 
+const PDFDocument = require('pdfkit');
+const { PDFDocument: PDFLib } = require('pdf-lib');
+
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
 
 module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, getPlexxis }) {
@@ -767,6 +770,476 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
   });
 
   // ═══════════════════════════════════════════════════════════
+  // DISPATCH ALIAS RESOLVER — Pipeline Spec C9
+  // Resolves canonical name to manufacturer alias for doc search
+  // ═══════════════════════════════════════════════════════════
+
+  // GET /api/materials/resolve-alias?catalog_id=1&job_id=5
+  // Returns the manufacturer product name if a system is selected for this job+division
+  // Otherwise returns the catalog submittal_name or canonical_name
+  router.get('/api/materials/resolve-alias', requireAuth, (req, res) => {
+    try {
+      const { catalog_id, job_id } = req.query;
+      if (!catalog_id) return res.status(400).json({ error: 'catalog_id required' });
+
+      const catItem = stmts.getMaterialCatalogById.get(parseInt(catalog_id));
+      if (!catItem) return res.status(404).json({ error: 'Catalog item not found' });
+
+      let resolvedName = catItem.canonical_name;
+      let source = 'canonical';
+
+      // If job_id provided, check if a system is selected for this item's division
+      if (job_id) {
+        const jobSys = stmts.getJobSystemByDivision.get(parseInt(job_id), catItem.division);
+        if (jobSys) {
+          // Look up the manufacturer product name from system_items
+          const sysItems = db.prepare(
+            'SELECT manufacturer_product_name FROM manufacturer_system_items WHERE system_id=? AND catalog_id=?'
+          ).get(jobSys.system_id, catItem.id);
+          if (sysItems && sysItems.manufacturer_product_name) {
+            resolvedName = sysItems.manufacturer_product_name;
+            source = 'system_item';
+          } else {
+            // Fall back to catalog submittal_name
+            if (catItem.submittal_name) {
+              resolvedName = catItem.submittal_name;
+              source = 'submittal_name';
+            }
+          }
+        }
+      }
+
+      // If no system match, try catalog's submittal_name
+      if (source === 'canonical' && catItem.submittal_name) {
+        resolvedName = catItem.submittal_name;
+        source = 'submittal_name';
+      }
+
+      res.json({
+        catalog_id: catItem.id,
+        canonical_name: catItem.canonical_name,
+        resolved_name: resolvedName,
+        source,
+        division: catItem.division,
+        manufacturer_system: catItem.manufacturer_system,
+      });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // GET /api/materials/resolve-aliases?job_id=5&division=EIFS
+  // Bulk resolve all items in a division for a job
+  router.get('/api/materials/resolve-aliases', requireAuth, (req, res) => {
+    try {
+      const { job_id, division } = req.query;
+      if (!job_id || !division) return res.status(400).json({ error: 'job_id and division required' });
+
+      const items = db.prepare(
+        'SELECT id, canonical_name, submittal_name, division FROM material_catalog WHERE division=? AND active=1 AND needs_submittal=1 ORDER BY sort_order'
+      ).all(division);
+
+      const jobSys = stmts.getJobSystemByDivision.get(parseInt(job_id), division);
+      const sysItemMap = {};
+      if (jobSys) {
+        const sysItems = db.prepare('SELECT catalog_id, manufacturer_product_name FROM manufacturer_system_items WHERE system_id=?').all(jobSys.system_id);
+        sysItems.forEach(si => { sysItemMap[si.catalog_id] = si.manufacturer_product_name; });
+      }
+
+      const resolved = items.map(item => {
+        let name = item.canonical_name;
+        let source = 'canonical';
+        if (sysItemMap[item.id]) { name = sysItemMap[item.id]; source = 'system_item'; }
+        else if (item.submittal_name) { name = item.submittal_name; source = 'submittal_name'; }
+        return { catalog_id: item.id, canonical_name: item.canonical_name, resolved_name: name, source };
+      });
+
+      res.json({
+        job_id: parseInt(job_id), division,
+        system: jobSys ? jobSys.system_name : null,
+        items: resolved, count: resolved.length,
+      });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════
+  // ASSEMBLE PDF — Pipeline Spec C7
+  // Cover sheet (generated via pdfkit) + spec docs (merged via pdf-lib)
+  // ═══════════════════════════════════════════════════════════
+
+  // GET /api/submittal-packages/:id/pdf — download assembled PDF
+  router.get('/api/submittal-packages/:id/pdf', requireAuth, async (req, res) => {
+    const pkgId = parseInt(req.params.id);
+    try {
+      const pkg = stmts.getSubmittalById.get(pkgId);
+      if (!pkg) return res.status(404).json({ error: 'Package not found' });
+
+      let cs = {};
+      try { cs = JSON.parse(pkg.cover_sheet_data) || {}; } catch(e) {}
+
+      // Step 1: Generate cover sheet PDF with pdfkit
+      const coverPdfBuffer = await new Promise((resolve, reject) => {
+        const doc = new PDFDocument({ size: 'LETTER', margin: 50 });
+        const chunks = [];
+        doc.on('data', c => chunks.push(c));
+        doc.on('end', () => resolve(Buffer.concat(chunks)));
+        doc.on('error', reject);
+
+        // Header
+        doc.fontSize(22).font('Helvetica-Bold').fillColor('#003366').text('JRE', 50, 50);
+        doc.fontSize(10).font('Helvetica').fillColor('#666').text('Exterior Wall Systems, Inc.', 50, 75);
+        doc.fontSize(9).fillColor('#555').text(cs.address || 'PO Box 2979', 400, 50, { align: 'right' });
+        doc.text(cs.city_state_zip || 'Chesterfield, VA 23832', { align: 'right' });
+        doc.text('Phone: ' + (cs.phone || '(804) 794-6502'), { align: 'right' });
+        doc.text('Fax: ' + (cs.fax || '(804) 794-6584'), { align: 'right' });
+        doc.text(cs.website || 'www.jre-inc.com', { align: 'right' });
+
+        // Line
+        doc.moveTo(50, 105).lineTo(562, 105).strokeColor('#003366').lineWidth(2).stroke();
+
+        // Submittal Transmittal
+        let y = 125;
+        doc.fontSize(14).font('Helvetica-Bold').fillColor('#003366').text('Submittal Transmittal', 50, y);
+        y += 30;
+
+        function field(label, value, yPos) {
+          doc.fontSize(10).font('Helvetica-Bold').fillColor('#003366').text(label, 50, yPos);
+          doc.font('Helvetica').fillColor('#333').text(value || '', 190, yPos);
+          return yPos + 18;
+        }
+
+        y = field('Submittal #:', cs.submittal_number, y);
+        y = field('Date:', cs.date || new Date().toISOString().split('T')[0], y);
+        y = field('Job #:', cs.job_number, y);
+        y = field('Job Name:', cs.job_name, y);
+
+        y += 10;
+        doc.fontSize(12).font('Helvetica-Bold').fillColor('#003366').text('To', 50, y);
+        y += 20;
+        y = field('Name:', cs.to_name, y);
+        y = field('Company:', cs.to_company, y);
+        if (cs.to_email) y = field('Email:', cs.to_email, y);
+
+        y += 10;
+        doc.fontSize(12).font('Helvetica-Bold').fillColor('#003366').text('From', 50, y);
+        y += 20;
+        y = field('Name:', cs.from_name, y);
+        y = field('Title:', cs.from_title || 'Project Manager', y);
+
+        y += 10;
+        doc.fontSize(12).font('Helvetica-Bold').fillColor('#003366').text('Submittal Details', 50, y);
+        y += 20;
+        y = field('Reason:', cs.reason || 'For Review', y);
+        y = field('Delivery:', cs.delivery_method || 'E-mail', y);
+        y = field('Spec Section:', cs.spec_section, y);
+        y = field('Subject:', cs.subject, y);
+        if (cs.system_name) y = field('System:', cs.system_name, y);
+        y = field('Type:', (cs.submittal_type || '').charAt(0).toUpperCase() + (cs.submittal_type || '').slice(1), y);
+
+        // Approval box
+        y += 20;
+        doc.rect(150, y, 262, 50).strokeColor('#003366').lineWidth(2).stroke();
+        doc.fontSize(10).font('Helvetica-Bold').fillColor('#003366').text('APPROVAL STATUS', 150, y + 10, { width: 262, align: 'center' });
+        doc.fontSize(16).text(cs.approval_status || 'For Your Approval', 150, y + 28, { width: 262, align: 'center' });
+
+        // Footer
+        doc.fontSize(8).font('Helvetica').fillColor('#999').text(
+          (cs.company || 'JRE Exterior Wall Systems, Inc.') + ' | ' + (cs.address || '') + ', ' + (cs.city_state_zip || '') + ' | ' + (cs.phone || ''),
+          50, 720, { align: 'center', width: 512 }
+        );
+
+        doc.end();
+      });
+
+      // Step 2: Merge cover sheet with linked document library PDFs
+      const items = stmts.getSubmittalItems.all(pkgId);
+      const docIds = [...new Set(items.map(i => i.document_library_id).filter(Boolean))];
+
+      const merged = await PDFLib.create();
+
+      // Add cover sheet
+      const coverDoc = await PDFLib.load(coverPdfBuffer);
+      const coverPages = await merged.copyPages(coverDoc, coverDoc.getPageIndices());
+      coverPages.forEach(p => merged.addPage(p));
+
+      // Add spec docs
+      for (const docId of docIds) {
+        const libDoc = stmts.getDocumentById.get(docId);
+        if (libDoc && libDoc.file_data && libDoc.mime_type === 'application/pdf') {
+          try {
+            const specDoc = await PDFLib.load(libDoc.file_data);
+            const specPages = await merged.copyPages(specDoc, specDoc.getPageIndices());
+            specPages.forEach(p => merged.addPage(p));
+          } catch (mergeErr) {
+            console.warn('[Submittal PDF] Could not merge doc', docId, ':', mergeErr.message);
+          }
+        }
+      }
+
+      const pdfBytes = await merged.save();
+
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', 'inline; filename="' + (pkg.submittal_number || 'submittal') + '.pdf"');
+      res.setHeader('Content-Length', pdfBytes.length);
+      res.send(Buffer.from(pdfBytes));
+    } catch (err) {
+      console.error('[Submittal PDF] Error:', err);
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════
+  // GENERATE SUBMITTAL — Pipeline Spec C5 (system) + C6 (individual)
+  // Auto-links documents from library to package items
+  // ═══════════════════════════════════════════════════════════
+
+  // POST /api/submittal-packages/:id/auto-link-docs — match docs to items
+  router.post('/api/submittal-packages/:id/auto-link-docs', requireAuth, (req, res) => {
+    const pkgId = parseInt(req.params.id);
+    try {
+      const pkg = stmts.getSubmittalById.get(pkgId);
+      if (!pkg) return res.status(404).json({ error: 'Package not found' });
+
+      const items = stmts.getSubmittalItems.all(pkgId);
+      const allDocs = stmts.getDocuments.all();
+      let linked = 0;
+
+      if (pkg.submittal_type === 'system' && pkg.system_id) {
+        // System submittal: find the system guide/spec PDF for this manufacturer
+        const sys = stmts.getManufacturerSystemById.get(pkg.system_id);
+        if (sys) {
+          const systemDoc = allDocs.find(d =>
+            d.manufacturer && d.manufacturer.toLowerCase() === sys.manufacturer.toLowerCase() &&
+            (d.document_type === 'system_guide' || d.document_type === 'spec_sheet')
+          );
+          if (systemDoc) {
+            // Link the system doc to all items (or first item as the system doc)
+            if (items.length > 0 && !items[0].document_library_id) {
+              db.prepare('UPDATE submittal_package_items SET document_library_id=? WHERE id=?').run(systemDoc.id, items[0].id);
+              linked++;
+            }
+          }
+        }
+      } else {
+        // Individual submittal: match docs per item by manufacturer/product name
+        for (const item of items) {
+          if (item.document_library_id) continue; // Already linked
+
+          // Try to find a matching doc by product name, canonical name, or tags
+          const name = (item.description || item.canonical_name || '').toLowerCase();
+          const matchDoc = allDocs.find(d => {
+            if (!d.manufacturer && !d.product_name && !d.tags) return false;
+            const prodMatch = d.product_name && name.indexOf(d.product_name.toLowerCase()) >= 0;
+            const tagMatch = d.tags && d.tags.split(',').some(t => name.indexOf(t.trim().toLowerCase()) >= 0);
+            const mfrMatch = d.manufacturer && name.indexOf(d.manufacturer.toLowerCase()) >= 0;
+            return prodMatch || tagMatch || mfrMatch;
+          });
+
+          if (matchDoc) {
+            db.prepare('UPDATE submittal_package_items SET document_library_id=? WHERE id=?').run(matchDoc.id, item.id);
+            linked++;
+          }
+        }
+      }
+
+      // Reload items with linked docs
+      const updatedItems = stmts.getSubmittalItems.all(pkgId);
+      const withDocs = updatedItems.filter(i => i.document_library_id);
+      const withoutDocs = updatedItems.filter(i => !i.document_library_id);
+
+      res.json({
+        ok: true, linked, total: items.length,
+        with_docs: withDocs.length, without_docs: withoutDocs.length,
+        items: updatedItems,
+      });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════
+  // COVER SHEET GENERATOR — Pipeline Spec C4
+  // ═══════════════════════════════════════════════════════════
+
+  // POST /api/submittal-packages/:id/cover-sheet — generate cover sheet data
+  router.post('/api/submittal-packages/:id/cover-sheet', requireAuth, (req, res) => {
+    const id = parseInt(req.params.id);
+    try {
+      const pkg = stmts.getSubmittalById.get(id);
+      if (!pkg) return res.status(404).json({ error: 'Package not found' });
+      const job = stmts.getJobById.get(pkg.job_id);
+      if (!job) return res.status(404).json({ error: 'Job not found' });
+
+      // Get GC contact
+      const contacts = stmts.getContactsByJob.all(pkg.job_id);
+      const gc = contacts.find(c => c.role === 'gc' || c.role === 'general_contractor') || contacts[0] || {};
+
+      // Spec section mapping
+      const specMap = {
+        'EIFS': { section: '07 20 00', subject: 'EIFS Materials' },
+        'STONE': { section: '04 72 00', subject: 'Cast Stone / Manufactured Stone Veneer' },
+        'MASONRY': { section: '04 20 00', subject: 'Unit Masonry' },
+        'STUCCO': { section: '09 24 00', subject: 'Portland Cement Plastering' },
+        'SEALANT': { section: '07 92 00', subject: 'Joint Sealants' },
+        'WRB': { section: '07 26 00', subject: 'Vapor Retarders / Air Barriers' },
+        'SIDING': { section: '07 46 00', subject: 'Fiber Cement Siding' },
+      };
+
+      // Parse existing cover_sheet_data if any
+      let existing = {};
+      try { existing = JSON.parse(pkg.cover_sheet_data) || {}; } catch(e) {}
+
+      const division = existing.division || pkg.spec_section || '';
+      const divKey = division.replace(/[^A-Z]/g, '').toUpperCase();
+      const spec = specMap[divKey] || specMap[division] || { section: pkg.spec_section || '', subject: pkg.title };
+
+      // Override with request body if provided
+      const overrides = req.body || {};
+
+      const coverSheet = {
+        // JRE Company Info
+        company: 'JRE Exterior Wall Systems, Inc.',
+        address: 'PO Box 2979',
+        city_state_zip: 'Chesterfield, VA 23832',
+        phone: '(804) 794-6502',
+        fax: '(804) 794-6584',
+        website: 'www.jre-inc.com',
+
+        // Submittal Info
+        submittal_number: pkg.submittal_number || '',
+        date: new Date().toISOString().split('T')[0],
+        job_number: job.job_number || '',
+        job_name: job.name || '',
+
+        // To (GC)
+        to_name: overrides.to_name || gc.name || '',
+        to_company: overrides.to_company || gc.company || '',
+        to_address: overrides.to_address || '',
+        to_email: overrides.to_email || gc.email || '',
+
+        // From
+        from_name: overrides.from_name || job.pm || 'Brian Burnette',
+        from_title: 'Project Manager',
+
+        // Submittal Details
+        reason: 'For Review',
+        approval_status: 'For Your Approval',
+        delivery_method: 'E-mail',
+        spec_section: overrides.spec_section || spec.section,
+        subject: overrides.subject || spec.subject,
+
+        // System info
+        system_name: existing.system || null,
+        submittal_type: pkg.submittal_type || 'individual',
+      };
+
+      // Save cover sheet data back to package
+      stmts.updateSubmittalCoverSheet.run(JSON.stringify(coverSheet), id);
+
+      res.json({ ok: true, cover_sheet: coverSheet });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // GET /api/submittal-packages/:id/cover-sheet — get cover sheet HTML preview
+  router.get('/api/submittal-packages/:id/cover-sheet', requireAuth, (req, res) => {
+    const id = parseInt(req.params.id);
+    try {
+      const pkg = stmts.getSubmittalById.get(id);
+      if (!pkg) return res.status(404).json({ error: 'Package not found' });
+
+      let cs = {};
+      try { cs = JSON.parse(pkg.cover_sheet_data) || {}; } catch(e) {}
+
+      if (!cs.submittal_number) {
+        return res.status(400).json({ error: 'Cover sheet not generated yet. POST first.' });
+      }
+
+      const html = `<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Submittal ${cs.submittal_number}</title>
+<style>
+  body{font-family:'Segoe UI',Arial,sans-serif;margin:0;padding:40px;color:#222;max-width:800px;margin:0 auto}
+  .header{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #003366;padding-bottom:16px;margin-bottom:24px}
+  .logo-block{font-size:22px;font-weight:700;color:#003366;letter-spacing:1px}
+  .logo-block .sub{font-size:11px;color:#666;font-weight:400;letter-spacing:0}
+  .company-info{text-align:right;font-size:11px;color:#555;line-height:1.6}
+  .field-grid{display:grid;grid-template-columns:140px 1fr;gap:4px 12px;font-size:13px;line-height:1.8}
+  .field-label{font-weight:600;color:#003366}
+  .field-value{color:#333}
+  .section{margin-bottom:20px}
+  .section-title{font-size:14px;font-weight:700;color:#003366;border-bottom:1px solid #ccc;padding-bottom:4px;margin-bottom:8px}
+  .approval-box{border:2px solid #003366;padding:12px 16px;margin-top:24px;text-align:center}
+  .approval-box .label{font-size:12px;color:#003366;font-weight:600;text-transform:uppercase;letter-spacing:1px}
+  .approval-box .status{font-size:18px;font-weight:700;color:#003366;margin-top:4px}
+  .footer{margin-top:32px;padding-top:12px;border-top:1px solid #ddd;font-size:10px;color:#999;text-align:center}
+</style></head><body>
+  <div class="header">
+    <div class="logo-block">JRE<div class="sub">Exterior Wall Systems, Inc.</div></div>
+    <div class="company-info">${cs.address||''}<br>${cs.city_state_zip||''}<br>Phone: ${cs.phone||''}<br>Fax: ${cs.fax||''}<br>${cs.website||''}</div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">Submittal Transmittal</div>
+    <div class="field-grid">
+      <span class="field-label">Submittal #:</span><span class="field-value">${cs.submittal_number||''}</span>
+      <span class="field-label">Date:</span><span class="field-value">${cs.date||''}</span>
+      <span class="field-label">Job #:</span><span class="field-value">${cs.job_number||''}</span>
+      <span class="field-label">Job Name:</span><span class="field-value">${cs.job_name||''}</span>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">To</div>
+    <div class="field-grid">
+      <span class="field-label">Name:</span><span class="field-value">${cs.to_name||''}</span>
+      <span class="field-label">Company:</span><span class="field-value">${cs.to_company||''}</span>
+      ${cs.to_address?'<span class="field-label">Address:</span><span class="field-value">'+cs.to_address+'</span>':''}
+      ${cs.to_email?'<span class="field-label">Email:</span><span class="field-value">'+cs.to_email+'</span>':''}
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">From</div>
+    <div class="field-grid">
+      <span class="field-label">Name:</span><span class="field-value">${cs.from_name||''}</span>
+      <span class="field-label">Title:</span><span class="field-value">${cs.from_title||''}</span>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">Submittal Details</div>
+    <div class="field-grid">
+      <span class="field-label">Reason:</span><span class="field-value">${cs.reason||''}</span>
+      <span class="field-label">Delivery Method:</span><span class="field-value">${cs.delivery_method||''}</span>
+      <span class="field-label">Spec Section:</span><span class="field-value">${cs.spec_section||''}</span>
+      <span class="field-label">Subject:</span><span class="field-value">${cs.subject||''}</span>
+      ${cs.system_name?'<span class="field-label">System:</span><span class="field-value">'+cs.system_name+'</span>':''}
+      <span class="field-label">Type:</span><span class="field-value">${(cs.submittal_type||'').charAt(0).toUpperCase()+(cs.submittal_type||'').slice(1)}</span>
+    </div>
+  </div>
+
+  <div class="approval-box">
+    <div class="label">Approval Status</div>
+    <div class="status">${cs.approval_status||'For Your Approval'}</div>
+  </div>
+
+  <div class="footer">${cs.company||''} &middot; ${cs.address||''}, ${cs.city_state_zip||''} &middot; ${cs.phone||''}</div>
+</body></html>`;
+
+      if (req.query.format === 'json') {
+        return res.json({ cover_sheet: cs });
+      }
+      res.setHeader('Content-Type', 'text/html');
+      res.send(html);
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════
   // SUBMITTAL PACKAGES — Pipeline Spec C1
   // ═══════════════════════════════════════════════════════════
 
@@ -841,6 +1314,10 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
         responded_at: req.body.responded_at || existing.responded_at,
         response_notes: req.body.response_notes || existing.response_notes,
       });
+      // Also update submitted_to if provided
+      if (req.body.submitted_to) {
+        db.prepare('UPDATE submittal_packages SET submitted_to=? WHERE id=?').run(req.body.submitted_to, id);
+      }
       res.json({ ok: true, package: stmts.getSubmittalById.get(id) });
     } catch (err) {
       res.status(500).json({ error: safeError(err) });
