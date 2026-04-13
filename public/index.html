@@ -6913,24 +6913,32 @@ function SubmittalTab({job,apiFetch}){
   const[jobSystems,setJobSystems]=useState([]);
   const[allSystems,setAllSystems]=useState([]);
   const[packages,setPackages]=useState([]);
+  const[docLibrary,setDocLibrary]=useState([]);
   const[loading,setLoading]=useState(true);
+  const[selectedDocs,setSelectedDocs]=useState({});
+  const[showBlank,setShowBlank]=useState(false);
+  const[blankDiv,setBlankDiv]=useState('EIFS');
+  const[blankTitle,setBlankTitle]=useState('');
+  const[blankDocs,setBlankDocs]=useState([]);
 
   useEffect(()=>{if(job&&job.id){loadAll();}},[job&&job.id]);
 
   async function loadAll(){
     setLoading(true);
     try{
-      const[items,sys,allSys,pkgs]=await Promise.all([
+      const[items,sys,allSys,pkgs,docs]=await Promise.all([
         apiFetch('/api/jobs/'+job.id+'/submittal-items'),
         apiFetch('/api/jobs/'+job.id+'/systems'),
         apiFetch('/api/materials/systems'),
         apiFetch('/api/submittal-packages/'+job.id),
+        apiFetch('/api/documents/library'),
       ]);
       setEligibleItems(items.items||[]);
       setDivisions(items.divisions||[]);
       setJobSystems(sys.systems||[]);
       setAllSystems(allSys.systems||[]);
       setPackages(pkgs.packages||[]);
+      setDocLibrary(docs.documents||[]);
     }catch(e){console.error('Submittal load:',e);}
     setLoading(false);
   }
@@ -6949,29 +6957,43 @@ function SubmittalTab({job,apiFetch}){
     }catch(e){alert(e.message);}
   }
 
-  async function generateSubmittal(division,type){
-    var jobSys=jobSystems.find(s=>s.division===division);
-    var divItems=eligibleItems.filter(i=>i.division===division);
-    var title=type==='system'&&jobSys?jobSys.system_name+' Submittal Package':division+' Individual Submittal Package';
+  function toggleDoc(div,docId){
+    setSelectedDocs(function(prev){
+      var n=Object.assign({},prev);
+      if(!n[div])n[div]=[];
+      var idx=n[div].indexOf(docId);
+      if(idx>=0)n[div].splice(idx,1);
+      else n[div].push(docId);
+      return n;
+    });
+  }
+
+  async function generatePackage(div){
+    var jobSys=jobSystems.find(function(s){return s.division===div});
+    var divItems=eligibleItems.filter(function(i){return i.division===div});
     var specMap={'EIFS':'07.20.00','STONE':'04.72.00','MASONRY':'04.20.00','STUCCO':'09.24.00','SEALANT':'07.92.00','WRB':'07.26.00'};
+    var title=div+' Submittal'+(jobSys?' \u2014 '+jobSys.system_name:'');
+    var docIds=selectedDocs[div]||[];
+
+    // Build items: eligible budget items + any unmatched docs as extra items
+    var packageItems=divItems.map(function(item,idx){return{catalog_id:item.catalog_id,description:item.canonical_name||item.description,document_library_id:null,sort_order:idx}});
+    // Attach selected docs as package items (the PDF assembler merges all unique doc_ids)
+    docIds.forEach(function(docId,i){
+      var doc=docLibrary.find(function(d){return d.id===docId});
+      packageItems.push({catalog_id:null,description:doc?doc.title:'Document',document_library_id:docId,sort_order:divItems.length+i});
+    });
+
     try{
       var r=await apiFetch('/api/submittal-packages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-        job_id:job.id,
-        title:title,
-        spec_section:specMap[division]||division,
-        submittal_type:type,
-        system_id:jobSys?jobSys.system_id:null,
+        job_id:job.id,title:title,spec_section:specMap[div]||div,
+        submittal_type:jobSys?'system':'individual',system_id:jobSys?jobSys.system_id:null,
         submitted_to:null,
-        cover_sheet_data:{job_name:job.name,job_number:job.job_number||'',division:division,system:jobSys?jobSys.system_name:null,pm:job.pm||'Brian Burnette'},
-        items:divItems.map(function(item,idx){return{catalog_id:item.catalog_id,description:item.canonical_name||item.description,document_library_id:null,sort_order:idx};})
+        cover_sheet_data:{job_name:job.name,job_number:job.job_number||'',division:div,system:jobSys?jobSys.system_name:null,pm:job.pm||'Brian Burnette'},
+        items:packageItems
       })});
-      // Auto-generate cover sheet + auto-link docs
       try{await apiFetch('/api/submittal-packages/'+r.id+'/cover-sheet',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})});}catch(e){}
-      var linkResult;
-      try{linkResult=await apiFetch('/api/submittal-packages/'+r.id+'/auto-link-docs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})});}catch(e){}
-      var msg='Submittal '+r.submittal_number+' created';
-      if(linkResult)msg+=' — '+linkResult.with_docs+' of '+linkResult.total+' items linked to docs';
-      alert(msg);
+      alert('Submittal '+r.submittal_number+' created \u2014 '+docIds.length+' doc(s) attached');
+      setSelectedDocs(function(prev){var n=Object.assign({},prev);delete n[div];return n;});
       loadAll();
     }catch(e){alert('Generate failed: '+e.message);}
   }
@@ -6979,164 +7001,157 @@ function SubmittalTab({job,apiFetch}){
   async function updatePkgStatus(pkgId,newStatus){
     try{
       var body={status:newStatus};
-      if(newStatus==='submitted'){
-        body.submitted_at=new Date().toISOString();
-        var gcName=prompt('Submitted to (GC name):');
-        if(gcName===null)return;
-        if(gcName)body.submitted_to=gcName;
-      }
-      if(newStatus==='approved'||newStatus==='rejected'){
-        body.responded_at=new Date().toISOString();
-        var notes=prompt((newStatus==='rejected'?'Rejection':'Approval')+' notes (optional):');
-        if(notes===null)return;
-        if(notes)body.response_notes=notes;
-      }
+      if(newStatus==='submitted'){body.submitted_at=new Date().toISOString();var gc=prompt('Submitted to (GC name):');if(gc===null)return;if(gc)body.submitted_to=gc;}
+      if(newStatus==='approved'||newStatus==='rejected'){body.responded_at=new Date().toISOString();var n2=prompt((newStatus==='rejected'?'Rejection':'Approval')+' notes:');if(n2===null)return;if(n2)body.response_notes=n2;}
       await apiFetch('/api/submittal-packages/'+pkgId+'/status',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       loadAll();
     }catch(e){alert(e.message);}
   }
 
-  async function downloadPdf(pkgId,submittalNumber){
+  async function downloadPdf(pkgId,num){try{var r=await fetch('/api/submittal-packages/'+pkgId+'/pdf',{headers:{'Authorization':'Bearer '+(localStorage.getItem('jre_token')||'')}});if(!r.ok)throw new Error(await r.text());var b=await r.blob();var u=URL.createObjectURL(b);var a=document.createElement('a');a.href=u;a.download=(num||'submittal')+'.pdf';document.body.appendChild(a);a.click();document.body.removeChild(a);URL.revokeObjectURL(u)}catch(e){alert('PDF: '+e.message)}}
+  async function viewCover(pkgId){try{await apiFetch('/api/submittal-packages/'+pkgId+'/cover-sheet',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})});var r=await fetch('/api/submittal-packages/'+pkgId+'/cover-sheet',{headers:{'Authorization':'Bearer '+(localStorage.getItem('jre_token')||'')}});if(!r.ok)throw new Error(await r.text());var h=await r.text();var w=window.open('','_blank','width=850,height=1100');w.document.write(h);w.document.close()}catch(e){alert(e.message)}}
+  async function deletePkg(id){if(!confirm('Delete this submittal?'))return;try{await apiFetch('/api/submittal-packages/'+id,{method:'DELETE'});loadAll();}catch(e){alert(e.message)}}
+
+  function toggleBlankDoc(docId){setBlankDocs(function(prev){var idx=prev.indexOf(docId);if(idx>=0){var n=prev.slice();n.splice(idx,1);return n}return prev.concat([docId])})}
+
+  async function generateBlankPackage(){
+    var specMap={'EIFS':'07.20.00','STONE':'04.72.00','MASONRY':'04.20.00','STUCCO':'09.24.00','SEALANT':'07.92.00','WRB':'07.26.00','SIDING':'07.46.00'};
+    var title=blankTitle||(blankDiv+' Submittal');
+    var items=blankDocs.map(function(docId,i){var doc=docLibrary.find(function(d){return d.id===docId});return{catalog_id:null,description:doc?doc.title:'Document',document_library_id:docId,sort_order:i}});
+    if(items.length===0)return alert('Select at least one document');
     try{
-      var r=await fetch('/api/submittal-packages/'+pkgId+'/pdf',{headers:{'Authorization':'Bearer '+(localStorage.getItem('jre_token')||'')}});
-      if(!r.ok)throw new Error(await r.text());
-      var blob=await r.blob();
-      var url=URL.createObjectURL(blob);
-      var a=document.createElement('a');a.href=url;a.download=(submittalNumber||'submittal')+'.pdf';document.body.appendChild(a);a.click();document.body.removeChild(a);URL.revokeObjectURL(url);
-    }catch(e){alert('PDF download failed: '+e.message);}
+      var r=await apiFetch('/api/submittal-packages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+        job_id:job.id,title:title,spec_section:specMap[blankDiv]||blankDiv,
+        submittal_type:'individual',system_id:null,submitted_to:null,
+        cover_sheet_data:{job_name:job.name,job_number:job.job_number||'',division:blankDiv,system:null,pm:job.pm||'Brian Burnette'},
+        items:items
+      })});
+      try{await apiFetch('/api/submittal-packages/'+r.id+'/cover-sheet',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})});}catch(e){}
+      alert('Submittal '+r.submittal_number+' created');
+      setShowBlank(false);setBlankTitle('');setBlankDocs([]);loadAll();
+    }catch(e){alert(e.message)}
   }
 
-  async function viewCoverSheet(pkgId){
-    try{
-      // Ensure cover sheet is generated
-      await apiFetch('/api/submittal-packages/'+pkgId+'/cover-sheet',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})});
-      // Fetch HTML and open in new window
-      var r=await fetch('/api/submittal-packages/'+pkgId+'/cover-sheet',{headers:{'Authorization':'Bearer '+(localStorage.getItem('jre_token')||'')}});
-      if(!r.ok)throw new Error(await r.text());
-      var html=await r.text();
-      var w=window.open('','_blank','width=850,height=1100');
-      w.document.write(html);
-      w.document.close();
-    }catch(e){alert('Cover sheet error: '+e.message);}
-  }
+  var stColors={draft:'#94a3b8',submitted:'#fbbf24',approved:'#22c55e',rejected:'#ef4444',resubmit:'#fb923c'};
+  var stNext={draft:'submitted',submitted:'approved',approved:null,rejected:'resubmit',resubmit:'submitted'};
 
-  async function deletePkg(pkgId){
-    if(!confirm('Delete this submittal package?'))return;
-    try{await apiFetch('/api/submittal-packages/'+pkgId,{method:'DELETE'});loadAll();}catch(e){alert(e.message);}
-  }
-
-  var statusColors={draft:'#94a3b8',submitted:'#fbbf24',approved:'#22c55e',rejected:'#ef4444',resubmit:'#fb923c'};
-  var statusNext={draft:'submitted',submitted:'approved',approved:null,rejected:'resubmit',resubmit:'submitted'};
-
-  if(loading)return(<div style={{padding:20,textAlign:'center',color:'#94a3b8',fontSize:13}}>Loading submittal data...</div>);
+  if(loading)return(<div style={{padding:20,textAlign:'center',color:'#94a3b8'}}>Loading...</div>);
 
   return(<div style={{padding:16}}>
     <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:16}}>
       <div>
         <h3 style={{color:'#00d4ff',margin:0,fontSize:18,fontFamily:"'Space Grotesk',sans-serif"}}>Submittal Engine</h3>
-        <div style={{fontSize:12,color:'#4a5a6a',marginTop:2}}>{eligibleItems.length} items need submittals across {divisions.length} division{divisions.length!==1?'s':''}</div>
+        <div style={{fontSize:12,color:'#4a5a6a',marginTop:2}}>{eligibleItems.length} budget items | {packages.length} package{packages.length!==1?'s':''}</div>
       </div>
+      <button onClick={function(){setShowBlank(!showBlank)}} style={{padding:'6px 14px',borderRadius:6,border:'1px solid #c4b5fd',background:showBlank?'#c4b5fd':'transparent',color:showBlank?'#0a1628':'#c4b5fd',fontSize:12,fontWeight:700,cursor:'pointer'}}>{showBlank?'Cancel':'+ Create Submittal'}</button>
     </div>
 
-    {/* System Selector per Division */}
-    {divisions.length>0&&<div style={{marginBottom:16}}>
-      <div style={{fontSize:13,fontWeight:700,color:'#c4b5fd',marginBottom:8}}>Manufacturer System Selection</div>
-      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(300px,1fr))',gap:8}}>
-        {divisions.map(function(div){
-          var selected=jobSystems.find(s=>s.division===div);
-          var available=allSystems.filter(s=>s.division===div);
-          var divCount=eligibleItems.filter(i=>i.division===div).length;
-          return(<div key={div} style={{padding:'10px 14px',border:'1px solid '+(selected?'#c4b5fd':'#2a3040'),borderRadius:8,background:selected?'#1a1030':'#1a1f2e'}}>
-            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:6}}>
-              <span style={{fontSize:13,fontWeight:700,color:'#e5e7eb'}}>{div}</span>
-              <span style={{fontSize:11,color:'#4a5a6a'}}>{divCount} items</span>
-            </div>
-            <div style={{display:'flex',gap:6,alignItems:'center'}}>
-              <select value={selected?selected.system_id:''} onChange={function(e){
-                if(e.target.value)selectSystem(div,parseInt(e.target.value));
-                else removeSystem(div);
-              }} style={{flex:1,padding:'5px 8px',borderRadius:5,border:'1px solid #2a3040',fontSize:12,background:'#111827',color:'#e5e7eb'}}>
-                <option value="">— No system selected —</option>
-                {available.map(function(s){return(<option key={s.id} value={s.id}>{s.system_name} ({s.manufacturer})</option>);})}
-              </select>
-              {selected&&<span style={{fontSize:11,color:'#22c55e',whiteSpace:'nowrap'}}>System</span>}
-              {!selected&&divCount>0&&<span style={{fontSize:11,color:'#fbbf24',whiteSpace:'nowrap'}}>Individual</span>}
-            </div>
-            {/* Generate button */}
-            <div style={{marginTop:8,display:'flex',gap:4}}>
-              {selected&&<button onClick={function(){generateSubmittal(div,'system')}} style={{flex:1,padding:'4px 10px',borderRadius:5,border:'none',background:'#c4b5fd',color:'#0a1628',fontSize:11,fontWeight:600,cursor:'pointer'}}>Generate System Submittal</button>}
-              {!selected&&divCount>0&&<button onClick={function(){generateSubmittal(div,'built')}} style={{flex:1,padding:'4px 10px',borderRadius:5,border:'none',background:'#fbbf2433',color:'#fbbf24',fontSize:11,fontWeight:600,cursor:'pointer'}}>Generate Individual Submittal</button>}
-            </div>
-          </div>);
-        })}
+    {/* Blank submittal creator — no budget required */}
+    {showBlank&&<div style={{marginBottom:16,border:'1px solid #c4b5fd',borderRadius:8,background:'#1a1030',padding:14}}>
+      <div style={{fontSize:13,fontWeight:700,color:'#c4b5fd',marginBottom:10}}>Create Submittal from Scratch</div>
+      <div style={{display:'flex',gap:8,marginBottom:10,flexWrap:'wrap',alignItems:'center'}}>
+        <div>
+          <div style={{fontSize:11,color:'#94a3b8',marginBottom:2}}>Spec Section</div>
+          <select value={blankDiv} onChange={function(e){setBlankDiv(e.target.value)}} style={{padding:'5px 8px',borderRadius:5,border:'1px solid #2a3040',fontSize:12,background:'#111827',color:'#e5e7eb'}}>
+            {['EIFS','STONE','MASONRY','STUCCO','SEALANT','WRB','SIDING'].map(function(d){return(<option key={d} value={d}>{d}</option>)})}
+          </select>
+        </div>
+        <div style={{flex:1,minWidth:200}}>
+          <div style={{fontSize:11,color:'#94a3b8',marginBottom:2}}>Title (optional)</div>
+          <input value={blankTitle} onChange={function(e){setBlankTitle(e.target.value)}} placeholder={blankDiv+' Submittal'} style={{padding:'5px 8px',borderRadius:5,border:'1px solid #2a3040',fontSize:12,background:'#111827',color:'#e5e7eb',width:'100%',boxSizing:'border-box'}}/>
+        </div>
       </div>
+      <div style={{marginBottom:10}}>
+        <div style={{fontSize:12,fontWeight:600,color:'#fb923c',marginBottom:4}}>Attach Documents ({blankDocs.length})</div>
+        {docLibrary.length===0?<div style={{fontSize:11,color:'#4a5a6a'}}>No documents in library. Upload docs in Material Catalog first.</div>:
+        <div style={{display:'flex',gap:4,flexWrap:'wrap'}}>{docLibrary.filter(function(d){return d.division===blankDiv||!d.division}).map(function(doc){var isSel=blankDocs.indexOf(doc.id)>=0;return(<button key={doc.id} onClick={function(){toggleBlankDoc(doc.id)}} style={{padding:'3px 8px',borderRadius:4,border:'1px solid '+(isSel?'#fb923c':'#2a3040'),background:isSel?'#fb923c22':'transparent',color:isSel?'#fb923c':'#94a3b8',fontSize:11,cursor:'pointer'}}>{isSel?'\u2713 ':''}{doc.title}</button>)})}</div>}
+      </div>
+      <button onClick={generateBlankPackage} style={{padding:'6px 16px',borderRadius:6,border:'none',background:'#c4b5fd',color:'#0a1628',fontSize:12,fontWeight:700,cursor:'pointer'}}>Generate Submittal</button>
     </div>}
 
     {/* Existing Packages */}
     {packages.length>0&&<div style={{marginBottom:16}}>
-      <div style={{fontSize:13,fontWeight:700,color:'#00d4ff',marginBottom:8}}>Submittal Packages ({packages.length})</div>
+      <div style={{fontSize:13,fontWeight:700,color:'#00d4ff',marginBottom:8}}>Submittals ({packages.length})</div>
       <div style={{border:'1px solid #2a3040',borderRadius:8,overflow:'hidden'}}>
         <table style={{width:'100%',borderCollapse:'collapse',fontSize:12}}>
           <thead><tr style={{background:'#232a3b'}}>
             <th style={{padding:'6px 10px',textAlign:'left',color:'#94a3b8'}}>Number</th>
             <th style={{padding:'6px 10px',textAlign:'left',color:'#94a3b8'}}>Title</th>
-            <th style={{padding:'6px 8px',textAlign:'left',color:'#94a3b8',width:70}}>Type</th>
             <th style={{padding:'6px 8px',textAlign:'left',color:'#94a3b8',width:60}}>Spec</th>
             <th style={{padding:'6px 8px',textAlign:'center',color:'#94a3b8',width:80}}>Status</th>
-            <th style={{padding:'6px 8px',textAlign:'left',color:'#94a3b8',width:100}}>Submitted To</th>
-            <th style={{padding:'6px 4px',textAlign:'center',color:'#94a3b8',width:90}}></th>
+            <th style={{padding:'6px 8px',textAlign:'left',color:'#94a3b8',width:100}}>To</th>
+            <th style={{padding:'6px 4px',width:130}}></th>
           </tr></thead>
-          <tbody>{packages.map(function(pkg,idx){
-            var nextSt=statusNext[pkg.status];
-            return(<tr key={pkg.id} style={{borderTop:'1px solid #2a3040',background:idx%2===0?'#1a1f2e':'#1e1e22'}}>
-              <td style={{padding:'5px 10px',fontFamily:'monospace',color:'#67e8f9'}}>{pkg.submittal_number||'-'}</td>
-              <td style={{padding:'5px 10px',color:'#e5e7eb'}}>{pkg.title}</td>
-              <td style={{padding:'5px 8px'}}><span style={{fontSize:11,padding:'1px 6px',borderRadius:8,background:pkg.submittal_type==='system'?'#c4b5fd22':'#fbbf2422',color:pkg.submittal_type==='system'?'#c4b5fd':'#fbbf24'}}>{pkg.submittal_type||'-'}</span></td>
-              <td style={{padding:'5px 8px',color:'#94a3b8',fontFamily:'monospace',fontSize:11}}>{pkg.spec_section||'-'}</td>
-              <td style={{padding:'5px 8px',textAlign:'center'}}><span style={{fontSize:11,padding:'2px 8px',borderRadius:10,fontWeight:600,background:(statusColors[pkg.status]||'#666')+'22',color:statusColors[pkg.status]||'#666'}}>{pkg.status}</span></td>
-              <td style={{padding:'5px 8px',color:'#94a3b8',fontSize:11}}>{pkg.submitted_to||'-'}</td>
-              <td style={{padding:'5px 4px',textAlign:'center'}}>
-                <div style={{display:'flex',gap:3,justifyContent:'center'}}>
-                  <button onClick={function(){downloadPdf(pkg.id,pkg.submittal_number)}} style={{fontSize:10,padding:'2px 6px',border:'none',borderRadius:3,background:'#22c55e33',color:'#22c55e',cursor:'pointer'}}>PDF</button>
-                  <button onClick={function(){viewCoverSheet(pkg.id)}} style={{fontSize:10,padding:'2px 6px',border:'none',borderRadius:3,background:'#00d4ff33',color:'#00d4ff',cursor:'pointer'}}>Cover</button>
-                  {nextSt&&<button onClick={function(){updatePkgStatus(pkg.id,nextSt)}} style={{fontSize:10,padding:'2px 6px',border:'none',borderRadius:3,background:(statusColors[nextSt]||'#666')+'33',color:statusColors[nextSt]||'#666',cursor:'pointer'}}>{nextSt==='submitted'?'Mark Sent':nextSt==='approved'?'Approve':nextSt==='resubmit'?'Resubmit':nextSt}</button>}
-                  {pkg.status==='submitted'&&<button onClick={function(){updatePkgStatus(pkg.id,'rejected')}} style={{fontSize:10,padding:'2px 6px',border:'none',borderRadius:3,background:'#ef444433',color:'#ef4444',cursor:'pointer'}}>Reject</button>}
-                  <button onClick={function(){deletePkg(pkg.id)}} style={{fontSize:10,padding:'2px 4px',border:'none',background:'none',color:'#ef4444',cursor:'pointer'}}>x</button>
-                </div>
-              </td>
-            </tr>);
-          })}</tbody>
+          <tbody>{packages.map(function(pkg,idx){var ns=stNext[pkg.status];return(<tr key={pkg.id} style={{borderTop:'1px solid #2a3040',background:idx%2===0?'#1a1f2e':'#1e1e22'}}>
+            <td style={{padding:'5px 10px',fontFamily:'monospace',color:'#67e8f9'}}>{pkg.submittal_number||'-'}</td>
+            <td style={{padding:'5px 10px',color:'#e5e7eb'}}>{pkg.title}</td>
+            <td style={{padding:'5px 8px',color:'#94a3b8',fontFamily:'monospace',fontSize:11}}>{pkg.spec_section||'-'}</td>
+            <td style={{padding:'5px 8px',textAlign:'center'}}><span style={{fontSize:11,padding:'2px 8px',borderRadius:10,fontWeight:600,background:(stColors[pkg.status]||'#666')+'22',color:stColors[pkg.status]||'#666'}}>{pkg.status}</span></td>
+            <td style={{padding:'5px 8px',color:'#94a3b8',fontSize:11}}>{pkg.submitted_to||'-'}</td>
+            <td style={{padding:'5px 4px'}}><div style={{display:'flex',gap:3,justifyContent:'center'}}>
+              <button onClick={function(){downloadPdf(pkg.id,pkg.submittal_number)}} style={{fontSize:10,padding:'2px 6px',border:'none',borderRadius:3,background:'#22c55e33',color:'#22c55e',cursor:'pointer'}}>PDF</button>
+              <button onClick={function(){viewCover(pkg.id)}} style={{fontSize:10,padding:'2px 6px',border:'none',borderRadius:3,background:'#00d4ff33',color:'#00d4ff',cursor:'pointer'}}>Cover</button>
+              {ns&&<button onClick={function(){updatePkgStatus(pkg.id,ns)}} style={{fontSize:10,padding:'2px 6px',border:'none',borderRadius:3,background:(stColors[ns]||'#666')+'33',color:stColors[ns]||'#666',cursor:'pointer'}}>{ns==='submitted'?'Send':ns==='approved'?'Approve':'Resubmit'}</button>}
+              {pkg.status==='submitted'&&<button onClick={function(){updatePkgStatus(pkg.id,'rejected')}} style={{fontSize:10,padding:'2px 6px',border:'none',borderRadius:3,background:'#ef444433',color:'#ef4444',cursor:'pointer'}}>Reject</button>}
+              <button onClick={function(){deletePkg(pkg.id)}} style={{fontSize:10,padding:'2px 4px',border:'none',background:'none',color:'#ef4444',cursor:'pointer'}}>x</button>
+            </div></td>
+          </tr>)})}</tbody>
         </table>
       </div>
     </div>}
 
-    {/* Eligible Items by Division */}
-    <div>
-      <div style={{fontSize:13,fontWeight:700,color:'#94a3b8',marginBottom:8}}>Submittal-Eligible Items</div>
-      {divisions.map(function(div){
-        var divItems=eligibleItems.filter(i=>i.division===div);
-        var jobSys=jobSystems.find(s=>s.division===div);
-        return(<div key={div} style={{marginBottom:10}}>
-          <div style={{fontSize:12,fontWeight:600,color:'#c4b5fd',marginBottom:4,display:'flex',gap:8,alignItems:'center'}}>
-            {div} ({divItems.length})
-            {jobSys&&<span style={{fontSize:10,padding:'1px 6px',borderRadius:8,background:'#22c55e22',color:'#22c55e'}}>System: {jobSys.system_name}</span>}
+    {/* Per-Division Builder */}
+    {divisions.map(function(div){
+      var divItems=eligibleItems.filter(function(i){return i.division===div});
+      var jobSys=jobSystems.find(function(s){return s.division===div});
+      var available=allSystems.filter(function(s){return s.division===div});
+      var specMap={'EIFS':'07.20.00','STONE':'04.72.00','MASONRY':'04.20.00','STUCCO':'09.24.00','SEALANT':'07.92.00','WRB':'07.26.00'};
+      var divDocs=docLibrary.filter(function(d){return d.division===div||!d.division});
+      var selDocs=selectedDocs[div]||[];
+      var divPkgs=packages.filter(function(p){return(p.spec_section||'').indexOf(specMap[div]||div)>=0||(p.title||'').indexOf(div)>=0});
+
+      return(<div key={div} style={{marginBottom:14,border:'1px solid #2a3040',borderRadius:8,background:'#1a1f2e',padding:14}}>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}>
+          <div style={{display:'flex',alignItems:'center',gap:8}}>
+            <span style={{fontSize:14,fontWeight:700,color:'#e5e7eb'}}>{div}</span>
+            <span style={{fontSize:11,color:'#4a5a6a'}}>Spec {specMap[div]||div} | {divItems.length} items</span>
+            {divPkgs.length>0&&<span style={{fontSize:10,padding:'1px 6px',borderRadius:8,background:'#22c55e22',color:'#22c55e'}}>{divPkgs.length} package{divPkgs.length>1?'s':''}</span>}
           </div>
-          <div style={{border:'1px solid #2a3040',borderRadius:6,overflow:'hidden',marginBottom:4}}>
-            <table style={{width:'100%',borderCollapse:'collapse',fontSize:11}}>
-              <tbody>{divItems.map(function(item,idx){
-                return(<tr key={item.id} style={{borderTop:idx?'1px solid #1e2330':'none',background:idx%2===0?'#1a1f2e':'#1e1e22'}}>
-                  <td style={{padding:'3px 8px',color:'#e5e7eb'}}>{item.canonical_name||item.description}</td>
-                  <td style={{padding:'3px 8px',color:'#94a3b8',fontSize:10,width:80}}>{item.category||'-'}</td>
-                  <td style={{padding:'3px 8px',color:'#67e8f9',fontFamily:'monospace',fontSize:10,width:70}}>{item.cost_code}</td>
-                  <td style={{padding:'3px 8px',color:'#94a3b8',fontSize:10,width:60}}>{item.qty} {item.unit}</td>
-                </tr>);
-              })}</tbody>
-            </table>
-          </div>
-        </div>);
-      })}
-      {divisions.length===0&&<div style={{padding:20,textAlign:'center',color:'#4a5a6a',fontSize:12}}>No budget items found. Upload a budget first to see submittal-eligible items.</div>}
-    </div>
+        </div>
+
+        {/* System selector */}
+        <div style={{display:'flex',gap:8,alignItems:'center',marginBottom:8}}>
+          <span style={{fontSize:12,color:'#94a3b8',whiteSpace:'nowrap'}}>System:</span>
+          <select value={jobSys?jobSys.system_id:''} onChange={function(e){if(e.target.value)selectSystem(div,parseInt(e.target.value));else removeSystem(div);}} style={{padding:'4px 8px',borderRadius:5,border:'1px solid #2a3040',fontSize:12,background:'#111827',color:'#e5e7eb',minWidth:200}}>
+            <option value="">-- None --</option>
+            {available.map(function(s){return(<option key={s.id} value={s.id}>{s.system_name} ({s.manufacturer})</option>)})}
+          </select>
+          {jobSys&&<span style={{fontSize:11,color:'#22c55e'}}>System PDF included</span>}
+        </div>
+
+        {/* Doc picker */}
+        <div style={{marginBottom:8}}>
+          <div style={{fontSize:12,fontWeight:600,color:'#fb923c',marginBottom:4}}>Attach Documents ({selDocs.length})</div>
+          {divDocs.length===0?<div style={{fontSize:11,color:'#4a5a6a'}}>No docs in library for {div}</div>:
+          <div style={{display:'flex',gap:4,flexWrap:'wrap'}}>{divDocs.map(function(doc){var isSel=selDocs.indexOf(doc.id)>=0;return(<button key={doc.id} onClick={function(){toggleDoc(div,doc.id)}} style={{padding:'3px 8px',borderRadius:4,border:'1px solid '+(isSel?'#fb923c':'#2a3040'),background:isSel?'#fb923c22':'transparent',color:isSel?'#fb923c':'#94a3b8',fontSize:11,cursor:'pointer'}}>{isSel?'\u2713 ':''}{doc.title}</button>)})}</div>}
+        </div>
+
+        {/* Items */}
+        <div style={{border:'1px solid #2a3040',borderRadius:6,overflow:'hidden',marginBottom:8}}>
+          <table style={{width:'100%',borderCollapse:'collapse',fontSize:11}}>
+            <tbody>{divItems.map(function(item,idx){return(<tr key={item.id} style={{borderTop:idx?'1px solid #1e2330':'none',background:idx%2===0?'#1a1f2e':'#1e1e22'}}>
+              <td style={{padding:'3px 8px',color:'#e5e7eb'}}>{item.canonical_name||item.description}</td>
+              <td style={{padding:'3px 8px',color:'#94a3b8',fontSize:10,width:80}}>{item.category||'-'}</td>
+              <td style={{padding:'3px 8px',color:'#67e8f9',fontFamily:'monospace',fontSize:10,width:70}}>{item.cost_code}</td>
+            </tr>)})}</tbody>
+          </table>
+        </div>
+
+        {divItems.length>0&&<button onClick={function(){generatePackage(div)}} style={{padding:'6px 16px',borderRadius:6,border:'none',background:'#c4b5fd',color:'#0a1628',fontSize:12,fontWeight:700,cursor:'pointer'}}>Generate Submittal \u2014 {div}</button>}
+      </div>);
+    })}
+
+    {divisions.length===0&&!showBlank&&<div style={{padding:20,textAlign:'center',color:'#4a5a6a',fontSize:12}}>No budget items yet. Use "+ Create Submittal" above to build a submittal from scratch.</div>}
   </div>);
 }
 function _OldSubmittalTab_REMOVED({job,apiFetch,fmtD,d,docRequirements,setDocRequirements,refDocs,setRefDocs,showAddDoc,setShowAddDoc,docForm,setDocForm,docSaving,handleCreateDoc,handleUploadFile,uploading}){
