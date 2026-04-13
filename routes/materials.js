@@ -240,6 +240,12 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
         manufacturer_product_name: manufacturer_product_name || null,
         manufacturer_sku: manufacturer_sku || null,
       });
+      // Sync manufacturer_system on catalog item
+      const sys = stmts.getManufacturerSystemById.get(parseInt(system_id));
+      if (sys) {
+        db.prepare('UPDATE material_catalog SET manufacturer_system=?, submittal_name=? WHERE id=?')
+          .run(sys.system_name, manufacturer_product_name || null, parseInt(catalog_id));
+      }
       res.json({ ok: true, id: result.lastInsertRowid });
     } catch (err) {
       res.status(500).json({ error: safeError(err) });
@@ -266,7 +272,15 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
   // DELETE /api/materials/system-items/:id — hard delete
   router.delete('/api/materials/system-items/:id', requireAuth, (req, res) => {
     try {
+      const item = stmts.getSystemItemById.get(parseInt(req.params.id));
       stmts.deleteSystemItem.run(parseInt(req.params.id));
+      // Clear manufacturer_system on catalog item if no other system mappings remain
+      if (item) {
+        const remaining = stmts.getSystemItemByCatalogId.all(item.catalog_id);
+        if (remaining.length === 0) {
+          db.prepare('UPDATE material_catalog SET manufacturer_system=NULL, submittal_name=NULL WHERE id=?').run(item.catalog_id);
+        }
+      }
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({ error: safeError(err) });

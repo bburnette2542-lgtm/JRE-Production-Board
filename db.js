@@ -2281,7 +2281,7 @@ const stmts = {
             manufacturer_system: null,
             submittal_name: null,
             submittal_type: null,
-            needs_submittal: 1,
+            needs_submittal: (function(){var cat=(row[7]?String(row[7]).trim():'').toUpperCase();return(/FREIGHT|MISC|DELIVERY|EQUIPMENT/.test(cat)||expenseType==='E')?0:1;})(),
           });
           catalogCount++;
         }
