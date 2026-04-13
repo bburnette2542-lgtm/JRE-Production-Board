@@ -2209,46 +2209,60 @@ const stmts = {
 
 // ═══════════════════════════════════════════════════════════
 // AUTO-SEED MATERIAL CATALOG from xlsx if tables are empty
-// Source: spreadsheets/JRE_Material_Mapping_Framework_v3.3.xlsx (falls back to v3.2, v3.1)
+// Source: spreadsheets/JRE_Material_Mapping_Framework_v3.4.xlsx
 // ═══════════════════════════════════════════════════════════
 (function seedMaterialCatalog() {
   try {
-    const count = db.prepare('SELECT COUNT(*) as c FROM material_catalog').get().c;
-    if (count > 0) return; // Already seeded
-
     const fs = require('fs');
-    // Prefer v3.3, fall back to v3.2, then v3.1
-    let seedPath = path.join(__dirname, 'spreadsheets', 'JRE_Material_Mapping_Framework_v3.3.xlsx');
+    // Prefer latest version, fall back through older versions
+    let seedPath = path.join(__dirname, 'spreadsheets', 'JRE_Material_Mapping_Framework_v3.4.xlsx');
+    const isV34 = fs.existsSync(seedPath);
+    if (!isV34) seedPath = path.join(__dirname, 'spreadsheets', 'JRE_Material_Mapping_Framework_v3.3.xlsx');
     if (!fs.existsSync(seedPath)) seedPath = path.join(__dirname, 'spreadsheets', 'JRE_Material_Mapping_Framework_v3.2.xlsx');
     if (!fs.existsSync(seedPath)) seedPath = path.join(__dirname, 'spreadsheets', 'JRE Material Mapping Framework v3.1.xlsx');
     if (!fs.existsSync(seedPath)) {
-      console.log('  Material catalog: no seed file at', seedPath);
+      console.log('  Material catalog: no seed file found');
       return;
+    }
+
+    // Force re-seed from v3.4 if catalog was seeded from an older version
+    const existingCount = db.prepare('SELECT COUNT(*) as c FROM material_catalog').get().c;
+    if (isV34 && existingCount > 0) {
+      // Check if already seeded from v3.4 by looking for a marker
+      const marker = db.prepare("SELECT COUNT(*) as c FROM material_catalog WHERE notes = 'v3.4'").get().c;
+      if (marker > 0) return; // Already seeded from v3.4
+      // Wipe and re-seed
+      console.log('  Material catalog: wiping stale data, re-seeding from v3.4...');
+      db.exec('DELETE FROM material_catalog');
+      db.exec('DELETE FROM material_aliases');
+    } else if (existingCount > 0) {
+      return; // Already seeded, no v3.4 available
     }
 
     const XLSX = require('xlsx');
     const wb = XLSX.read(fs.readFileSync(seedPath), { type: 'buffer' });
 
-    // Parse MASTER MAP sheet (headers at row 2, data rows 3+)
+    // Parse MASTER MAP sheet — data starts at row 5 (0-indexed: 4)
     const masterSheet = wb.Sheets['MASTER MAP'];
     if (masterSheet) {
       const rows = XLSX.utils.sheet_to_json(masterSheet, { header: 1, defval: null });
       let sort = 0, catalogCount = 0;
       const insertCatalog = db.transaction(function(dataRows) {
-        for (var i = 3; i < dataRows.length; i++) {
+        for (var i = 4; i < dataRows.length; i++) {
           var row = dataRows[i];
           if (!row || !row[0]) continue;
-          var name = String(row[0]).trim();
-          // Skip divider rows (start with spaces, contain "Division", or match header)
-          if (/^\s/.test(String(row[0])) || /Division \d/i.test(name) || /^CANONICAL/i.test(name)) continue;
+          var colA = String(row[0]).trim();  // canonical_name — verbatim from file
+          var colB = row[1] ? String(row[1]).trim() : null;  // plexxis_item_code — verbatim from file
+          // Skip divider/header rows
+          if (/^\s/.test(String(row[0])) || /Division/i.test(colA) || /^CANONICAL/i.test(colA)) continue;
           var expenseType = row[2] ? String(row[2]).trim().charAt(0).toUpperCase() : 'M';
           var costCode = row[3] ? String(row[3]).trim() : '';
           var division = row[6] ? String(row[6]).trim() : '';
           if (!costCode || !division) continue;
 
           stmts.insertMaterialCatalog.run({
-            canonical_name: name,
-            plexxis_item_code: row[1] ? String(row[1]).trim() : null,
+            canonical_name: colA,
+            plexxis_item_code: colB,
             expense_type: expenseType,
             cost_code: costCode,
             uom: row[4] ? String(row[4]).trim() : 'EA',
@@ -2258,7 +2272,7 @@ const stmts = {
             item_dimension: row[8] ? String(row[8]).trim() : null,
             aliases: row[9] ? String(row[9]).trim() : null,
             active: (row[10] && String(row[10]).trim().toUpperCase() === 'N') ? 0 : 1,
-            notes: row[11] ? String(row[11]).trim() : null,
+            notes: isV34 ? 'v3.4' : null,
             default_unit_cost: null,
             sort_order: sort++,
             pushed_to_plexxis: 0,
@@ -2274,10 +2288,10 @@ const stmts = {
         return catalogCount;
       });
       var catCount = insertCatalog(rows);
-      console.log('  Material catalog seeded:', catCount, 'items from MASTER MAP');
+      console.log('  Material catalog seeded:', catCount, 'items from MASTER MAP (v3.4)');
     }
 
-    // Parse ALIAS LOOKUP sheet (headers at row 2, data rows 3+)
+    // Parse ALIAS LOOKUP sheet — data starts at row 4 (0-indexed: 3)
     const aliasSheet = wb.Sheets['ALIAS LOOKUP'];
     if (aliasSheet) {
       const rows = XLSX.utils.sheet_to_json(aliasSheet, { header: 1, defval: null });
