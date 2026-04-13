@@ -1321,12 +1321,12 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
   // Scope form state
   const[scopeDivision,setScopeDivision]=useState('');
   const[scopeProducts,setScopeProducts]=useState([]);
+  const[scopeSubProducts,setScopeSubProducts]=useState([]);
+  const[scopeEquipProducts,setScopeEquipProducts]=useState([]);
   const[scopeLines,setScopeLines]=useState([]);
   const[scopeSubLines,setScopeSubLines]=useState([]);
   const[scopeEquipLines,setScopeEquipLines]=useState([]);
   const[scopeLaborLines,setScopeLaborLines]=useState([]);
-  const[scopeFreight,setScopeFreight]=useState({qty:1,unit:'LS',unitCost:0});
-  const[scopeMisc,setScopeMisc]=useState({qty:1,unit:'LS',unitCost:0});
   const[scopeDivisions,setScopeDivisions]=useState([]);
   const[scopeSaving,setScopeSaving]=useState(false);
   // Map division display names to catalog division codes
@@ -1341,9 +1341,10 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
         try{
           const mc=await apiFetch('/api/materials/catalog?division='+encodeURIComponent(catDiv));
           if(mc.items&&mc.items.length>0){
-            // Convert catalog items to scope product format, filter to materials only
-            const matItems=mc.items.filter(function(i){return i.expense_type==='M'});
-            setScopeProducts(matItems.map(function(i){return{id:i.id,description:i.canonical_name,default_unit:i.uom,default_unit_cost:i.default_unit_cost,plexxis_item_code:i.plexxis_item_code,category:i.category,cost_uom:i.cost_uom,item_dimension:i.item_dimension}}));
+            var toProduct=function(i){return{id:i.id,description:i.canonical_name,default_unit:i.uom,default_unit_cost:i.default_unit_cost,plexxis_item_code:i.plexxis_item_code,category:i.category,cost_uom:i.cost_uom,item_dimension:i.item_dimension}};
+            setScopeProducts(mc.items.filter(function(i){return i.expense_type==='M'&&!/FREIGHT|MISC|DELIVERY/.test((i.category||'').toUpperCase())}).map(toProduct));
+            setScopeSubProducts(mc.items.filter(function(i){return i.expense_type==='S'}).map(toProduct));
+            setScopeEquipProducts(mc.items.filter(function(i){return i.expense_type==='E'}).map(toProduct));
             return;
           }
         }catch(e){}
@@ -1359,10 +1360,8 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
     try{
       const allLines=[];
       scopeLines.forEach(function(l){if(l.description)allLines.push({description:l.description,qty:l.qty,unit:l.unit,unitCost:l.unitCost,expenseType:'Material',plexxisItemCode:l.plexxisItemCode||null,category:l.category||null});});
-      allLines.push({description:'Freight',qty:scopeFreight.qty||1,unit:scopeFreight.unit||'LS',unitCost:scopeFreight.unitCost||0,expenseType:'Material',category:'Freight'});
-      allLines.push({description:'Misc Expense',qty:scopeMisc.qty||1,unit:scopeMisc.unit||'LS',unitCost:scopeMisc.unitCost||0,expenseType:'Material',category:'Misc Expense'});
-      scopeSubLines.forEach(function(l){if(l.description)allLines.push({description:l.description,qty:l.qty,unit:l.unit||'HR',unitCost:l.unitCost,expenseType:'Sub-Contract',laborHours:l.qty||null});});
-      scopeEquipLines.forEach(function(l){if(l.description)allLines.push({description:l.description,qty:l.qty,unit:l.unit||'LS',unitCost:l.unitCost,expenseType:'Equipment'});});
+      scopeSubLines.forEach(function(l){if(l.description)allLines.push({description:l.description,qty:l.qty,unit:l.unit||'HR',unitCost:l.unitCost,expenseType:'Sub-Contract',plexxisItemCode:l.plexxisItemCode||null,laborHours:l.qty||null});});
+      scopeEquipLines.forEach(function(l){if(l.description)allLines.push({description:l.description,qty:l.qty,unit:l.unit||'LS',unitCost:l.unitCost,expenseType:'Equipment',plexxisItemCode:l.plexxisItemCode||null});});
       scopeLaborLines.forEach(function(l){if(l.description)allLines.push({description:l.description,qty:l.qty,unit:l.unit||'HR',unitCost:l.unitCost,expenseType:'Labor',laborHours:l.qty||null});});
       const r=await apiFetch('/api/genesis/'+jobId+'/scope-save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({division:scopeDivision,lines:allLines,mode:'replace-scope'})});
       if(r.ok){setWorksheetItems(r.items||[]);setWorksheetSummary(r.summary||[]);setBuilderMode(null);}
@@ -1839,8 +1838,6 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                                   setScopeSubLines(subLines.length>0?subLines:[{description:s.division+' Field Labor (Sub)',qty:0,unit:'SF',unitCost:0}]);
                                   setScopeEquipLines(eqLines.length>0?eqLines:[{description:'Scaffolding',qty:1,unit:'LS',unitCost:0}]);
                                   setScopeLaborLines(labLines);
-                                  setScopeFreight({qty:freightItem?freightItem.qty||1:1,unit:'LS',unitCost:freightItem?freightItem.unit_cost||0:0});
-                                  setScopeMisc({qty:miscItem?miscItem.qty||1:1,unit:'LS',unitCost:miscItem?miscItem.unit_cost||0:0});
                                 }
                               },style:{padding:'6px 12px',borderRadius:6,border:'1px solid #00d4ff44',background:'#0a1628',cursor:'pointer',textAlign:'left'}},
                                 React.createElement('div',{style:{fontSize:12,fontWeight:700,color:'#00d4ff'}},s.division),
@@ -1862,8 +1859,6 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                             setScopeEquipLines([{description:isRepairs?'Boom Lift':'Scaffolding',qty:1,unit:isRepairs?'MO':'LS',unitCost:0}]);
                             if(d.hasJRELabor)setScopeLaborLines([{description:isRepairs?'JRE Crew Labor':d.name+' Labor (JRE Crew)',qty:0,unit:isRepairs?'HR':'SF',unitCost:isRepairs?90:0,men:0,hours:0}]);
                             else setScopeLaborLines([]);
-                            setScopeFreight({qty:1,unit:'LS',unitCost:0});
-                            setScopeMisc({qty:1,unit:'LS',unitCost:0});
                           }} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'8px 12px',borderRadius:6,border:'1px solid #2a3040',background:'#1a1f2e',cursor:'pointer',textAlign:'left'}}>
                             <div>
                               <div style={{fontSize:12,fontWeight:700,color:'#e5e7eb'}}>{d.name}</div>
@@ -1907,23 +1902,7 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                         ))}
                         <button onClick={()=>setScopeLines([...scopeLines,{description:'',qty:0,unit:'EA',unitCost:0}])} style={{fontSize:11,padding:'2px 8px',border:'1px dashed #2a3040',borderRadius:3,background:'none',color:'#94a3b8',cursor:'pointer',marginTop:2}}>+ Add Material</button>
 
-                        {/* Freight & Misc (always present) */}
-                        <div style={{display:'grid',gridTemplateColumns:'2fr 1fr 1fr 1fr 1fr auto',gap:4,marginTop:6,alignItems:'center'}}>
-                          <div style={{fontSize:11,color:'#94a3b8',fontWeight:600}}>Freight</div>
-                          <input type="number" value={scopeFreight.qty||''} onChange={e=>setScopeFreight({...scopeFreight,qty:Number(e.target.value)||0})} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}/>
-                          <input value={scopeFreight.unit||'LS'} onChange={e=>setScopeFreight({...scopeFreight,unit:e.target.value})} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb'}}/>
-                          <input type="number" step="0.01" value={scopeFreight.unitCost||''} onChange={e=>setScopeFreight({...scopeFreight,unitCost:Number(e.target.value)||0})} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}/>
-                          <div style={{fontSize:11,color:'#00ff88',textAlign:'right',fontFamily:'monospace'}}>${((scopeFreight.qty||0)*(scopeFreight.unitCost||0)).toLocaleString()}</div>
-                          <div/>
-                        </div>
-                        <div style={{display:'grid',gridTemplateColumns:'2fr 1fr 1fr 1fr 1fr auto',gap:4,marginTop:2,alignItems:'center'}}>
-                          <div style={{fontSize:11,color:'#94a3b8',fontWeight:600}}>Misc Expense</div>
-                          <input type="number" value={scopeMisc.qty||''} onChange={e=>setScopeMisc({...scopeMisc,qty:Number(e.target.value)||0})} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}/>
-                          <input value={scopeMisc.unit||'LS'} onChange={e=>setScopeMisc({...scopeMisc,unit:e.target.value})} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb'}}/>
-                          <input type="number" step="0.01" value={scopeMisc.unitCost||''} onChange={e=>setScopeMisc({...scopeMisc,unitCost:Number(e.target.value)||0})} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}/>
-                          <div style={{fontSize:11,color:'#00ff88',textAlign:'right',fontFamily:'monospace'}}>${((scopeMisc.qty||0)*(scopeMisc.unitCost||0)).toLocaleString()}</div>
-                          <div/>
-                        </div>
+                        {/* Freight & Misc removed — add manually if needed via + Add Material */}
                       </div>
 
                       {/* JRE LABOR section (only for masonry + repairs) */}
@@ -1987,7 +1966,11 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                           return(
                           <div key={i} style={{marginBottom:4}}>
                             <div style={{display:'grid',gridTemplateColumns:isRepairs?'2fr auto auto auto 1fr auto':'2fr 1fr 1fr 1fr 1fr auto',gap:4,alignItems:'center'}}>
-                              <input value={line.description} onChange={e=>{const nl=[...scopeSubLines];nl[i]={...nl[i],description:e.target.value};setScopeSubLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb'}} placeholder="Sub description"/>
+                              React.createElement('select',{value:line.description||'',onChange:function(e){var nl=[].concat(scopeSubLines);var prod=scopeSubProducts.find(function(p){return p.description===e.target.value});nl[i]=Object.assign({},nl[i],{description:e.target.value,unit:prod?prod.default_unit||'SF':'SF',plexxisItemCode:prod?prod.plexxis_item_code:null});setScopeSubLines(nl);},style:{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',minWidth:160}},
+                                React.createElement('option',{value:''},'Select sub...'),
+                                scopeSubProducts.map(function(p){return React.createElement('option',{key:p.id,value:p.description},p.description)}),
+                                line.description&&!scopeSubProducts.find(function(p){return p.description===line.description})?React.createElement('option',{key:'custom',value:line.description},line.description):null
+                              )
                               {isRepairs?(
                                 React.createElement(React.Fragment,null,
                                   React.createElement('div',{style:{display:'flex',alignItems:'center',gap:2}},
@@ -2025,7 +2008,11 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                         <div style={{fontSize:11,fontWeight:700,color:'#fb923c',marginBottom:4,textTransform:'uppercase',letterSpacing:'0.05em'}}>Equipment (.00)</div>
                         {scopeEquipLines.map((line,i)=>(
                           <div key={i} style={{display:'grid',gridTemplateColumns:'2fr 1fr 1fr 1fr 1fr auto',gap:4,marginBottom:3,alignItems:'center'}}>
-                            <input value={line.description} onChange={e=>{const nl=[...scopeEquipLines];nl[i]={...nl[i],description:e.target.value};setScopeEquipLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb'}} placeholder="Equipment description"/>
+                            React.createElement('select',{value:line.description||'',onChange:function(e){var nl=[].concat(scopeEquipLines);var prod=scopeEquipProducts.find(function(p){return p.description===e.target.value});nl[i]=Object.assign({},nl[i],{description:e.target.value,unit:prod?prod.default_unit||'LS':'LS',plexxisItemCode:prod?prod.plexxis_item_code:null});setScopeEquipLines(nl);},style:{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',minWidth:160}},
+                              React.createElement('option',{value:''},'Select equipment...'),
+                              scopeEquipProducts.map(function(p){return React.createElement('option',{key:p.id,value:p.description},p.description)}),
+                              line.description&&!scopeEquipProducts.find(function(p){return p.description===line.description})?React.createElement('option',{key:'custom',value:line.description},line.description):null
+                            )
                             <input type="number" placeholder="Qty" value={line.qty||''} onChange={e=>{const nl=[...scopeEquipLines];nl[i]={...nl[i],qty:Number(e.target.value)||0};setScopeEquipLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}/>
                             <input value={line.unit||''} onChange={e=>{const nl=[...scopeEquipLines];nl[i]={...nl[i],unit:e.target.value};setScopeEquipLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb'}} placeholder="Unit"/>
                             <input type="number" step="0.01" placeholder="Rate" value={line.unitCost||''} onChange={e=>{const nl=[...scopeEquipLines];nl[i]={...nl[i],unitCost:Number(e.target.value)||0};setScopeEquipLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}/>
@@ -2042,8 +2029,6 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                           Scope Total: <span style={{color:'#00ff88',fontFamily:'monospace'}}>
                             ${(
                               scopeLines.reduce((s,l)=>s+(l.qty||0)*(l.unitCost||0),0)+
-                              (scopeFreight.qty||0)*(scopeFreight.unitCost||0)+
-                              (scopeMisc.qty||0)*(scopeMisc.unitCost||0)+
                               scopeSubLines.reduce((s,l)=>s+(l.qty||0)*(l.unitCost||0),0)+
                               scopeEquipLines.reduce((s,l)=>s+(l.qty||0)*(l.unitCost||0),0)+
                               scopeLaborLines.reduce((s,l)=>s+(l.qty||0)*(l.unitCost||0),0)
