@@ -7014,6 +7014,22 @@ function SubmittalTab({job,apiFetch}){
 
   function toggleBlankDoc(docId){setBlankDocs(function(prev){var idx=prev.indexOf(docId);if(idx>=0){var n=prev.slice();n.splice(idx,1);return n}return prev.concat([docId])})}
 
+  async function uploadAndAttach(formEl,div){
+    var fd=new FormData(formEl);
+    fd.set('division',div);
+    try{
+      var r=await fetch('/api/documents/library',{method:'POST',body:fd,headers:{'Authorization':'Bearer '+(localStorage.getItem('jre_token')||'')}});
+      var j=await r.json();
+      if(!r.ok)throw new Error(j.error||'Upload failed');
+      // Auto-select the newly uploaded doc
+      setBlankDocs(function(prev){return prev.concat([j.id])});
+      formEl.reset();
+      // Reload doc library so it appears in the picker
+      var docs=await apiFetch('/api/documents/library');
+      setDocLibrary(docs.documents||[]);
+    }catch(e){alert('Upload failed: '+e.message)}
+  }
+
   async function generateBlankPackage(){
     var specMap={'EIFS':'07.20.00','STONE':'04.72.00','MASONRY':'04.20.00','STUCCO':'09.24.00','SEALANT':'07.92.00','WRB':'07.26.00','SIDING':'07.46.00'};
     var title=blankTitle||(blankDiv+' Submittal');
@@ -7066,7 +7082,18 @@ function SubmittalTab({job,apiFetch}){
         {docLibrary.length===0?<div style={{fontSize:11,color:'#4a5a6a'}}>No documents in library. Upload docs in Material Catalog first.</div>:
         <div style={{display:'flex',gap:4,flexWrap:'wrap'}}>{docLibrary.filter(function(d){return d.division===blankDiv||!d.division}).map(function(doc){var isSel=blankDocs.indexOf(doc.id)>=0;return(<button key={doc.id} onClick={function(){toggleBlankDoc(doc.id)}} style={{padding:'3px 8px',borderRadius:4,border:'1px solid '+(isSel?'#fb923c':'#2a3040'),background:isSel?'#fb923c22':'transparent',color:isSel?'#fb923c':'#94a3b8',fontSize:11,cursor:'pointer'}}>{isSel?'\u2713 ':''}{doc.title}</button>)})}</div>}
       </div>
-      <button onClick={generateBlankPackage} style={{padding:'6px 16px',borderRadius:6,border:'none',background:'#c4b5fd',color:'#0a1628',fontSize:12,fontWeight:700,cursor:'pointer'}}>Generate Submittal</button>
+      {/* Quick upload — saves to library + auto-attaches */}
+      <form onSubmit={function(e){e.preventDefault();uploadAndAttach(e.target,blankDiv)}} style={{marginBottom:10,padding:8,border:'1px dashed #2a3040',borderRadius:6,background:'#111827'}}>
+        <div style={{fontSize:11,fontWeight:600,color:'#94a3b8',marginBottom:4}}>Upload new doc (saves to library for future use)</div>
+        <div style={{display:'flex',gap:6,alignItems:'center',flexWrap:'wrap'}}>
+          <input name="title" required placeholder="Doc title (e.g. Masterwall MBB)" style={{padding:'4px 8px',borderRadius:4,border:'1px solid #2a3040',fontSize:11,background:'#0F172A',color:'#e5e7eb',width:160}}/>
+          <input name="manufacturer" placeholder="Manufacturer" style={{padding:'4px 8px',borderRadius:4,border:'1px solid #2a3040',fontSize:11,background:'#0F172A',color:'#e5e7eb',width:120}}/>
+          <input name="file" type="file" accept=".pdf,.doc,.docx,.jpg,.png" required style={{fontSize:11,color:'#94a3b8'}}/>
+          <button type="submit" style={{padding:'4px 12px',borderRadius:4,border:'none',background:'#fb923c',color:'#0a1628',fontSize:11,fontWeight:700,cursor:'pointer'}}>Upload + Attach</button>
+        </div>
+      </form>
+
+      <button onClick={generateBlankPackage} style={{padding:'6px 16px',borderRadius:6,border:'none',background:'#c4b5fd',color:'#0a1628',fontSize:12,fontWeight:700,cursor:'pointer'}}>Generate Submittal ({blankDocs.length} doc{blankDocs.length!==1?'s':''})</button>
     </div>}
 
     {/* Existing Packages */}
