@@ -6985,8 +6985,18 @@ function SubmittalTab({job,apiFetch}){
   async function updatePkgStatus(pkgId,newStatus){
     try{
       var body={status:newStatus};
-      if(newStatus==='submitted')body.submitted_at=new Date().toISOString();
-      if(newStatus==='approved'||newStatus==='rejected')body.responded_at=new Date().toISOString();
+      if(newStatus==='submitted'){
+        body.submitted_at=new Date().toISOString();
+        var gcName=prompt('Submitted to (GC name):');
+        if(gcName===null)return;
+        if(gcName)body.submitted_to=gcName;
+      }
+      if(newStatus==='approved'||newStatus==='rejected'){
+        body.responded_at=new Date().toISOString();
+        var notes=prompt((newStatus==='rejected'?'Rejection':'Approval')+' notes (optional):');
+        if(notes===null)return;
+        if(notes)body.response_notes=notes;
+      }
       await apiFetch('/api/submittal-packages/'+pkgId+'/status',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       loadAll();
     }catch(e){alert(e.message);}

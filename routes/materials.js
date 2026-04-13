@@ -1219,6 +1219,10 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
         responded_at: req.body.responded_at || existing.responded_at,
         response_notes: req.body.response_notes || existing.response_notes,
       });
+      // Also update submitted_to if provided
+      if (req.body.submitted_to) {
+        db.prepare('UPDATE submittal_packages SET submitted_to=? WHERE id=?').run(req.body.submitted_to, id);
+      }
       res.json({ ok: true, package: stmts.getSubmittalById.get(id) });
     } catch (err) {
       res.status(500).json({ error: safeError(err) });
