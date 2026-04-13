@@ -6561,79 +6561,75 @@ function QuantityTrackingPanel({job,apiFetch,d}){
 }
 
 function MaterialsTab({job,apiFetch,fmtD,d}){
-  const[specs,setSpecs]=useState([]);
-  const[stats,setStats]=useState({});
+  const[wsItems,setWsItems]=useState([]);
   const[pos,setPos]=useState(null);
   const[matSubTab,setMatSubTab]=useState("materials");
   const[loading,setLoading]=useState(true);
-  const[saving,setSaving]=useState(false);
   const[generating,setGenerating]=useState(false);
   const[vendors,setVendors]=useState([]);
   const[expandedPO,setExpandedPO]=useState(null);
   const[matFilter,setMatFilter]=useState('');
   const[showReceive,setShowReceive]=useState(null);
   const[showSignout,setShowSignout]=useState(false);
+  const[sortCol,setSortCol]=useState(null);
+  const[sortDir,setSortDir]=useState('asc');
+  const[vendorOverrides,setVendorOverrides]=useState({});
+  const[jobSystems,setJobSystems]=useState([]);
 
-  // Load Plexxis vendors once
-  useEffect(()=>{
-    apiFetch('/api/plexxis/vendors').then(v=>setVendors(Array.isArray(v)?v:[])).catch(()=>setVendors([]));
+  useEffect(function(){
+    apiFetch('/api/plexxis/vendors').then(function(v){setVendors(Array.isArray(v)?v:[])}).catch(function(){setVendors([])});
   },[]);
 
-  const loadData=()=>{
+  var loadData=function(){
     setLoading(true);
     Promise.all([
-      apiFetch('/api/product-specs/'+job.id).catch(()=>({specs:[],stats:{}})),
-      apiFetch('/api/temp-po/'+job.id).catch(()=>null),
-    ]).then(([specData,poData])=>{
-      setSpecs(specData.specs||[]);setStats(specData.stats||{});
-      setPos(Array.isArray(poData)?poData:poData?[poData]:null);
+      apiFetch('/api/worksheet/'+job.id+'/items').catch(function(){return[]}),
+      apiFetch('/api/temp-po/'+job.id).catch(function(){return null}),
+      apiFetch('/api/jobs/'+job.id+'/systems').catch(function(){return{systems:[]}}),
+    ]).then(function(results){
+      var ws=results[0]||[];
+      // Enrich with catalog data
+      setWsItems(ws);
+      setPos(Array.isArray(results[1])?results[1]:results[1]?[results[1]]:null);
+      setJobSystems((results[2].systems||[]));
       setLoading(false);
     });
   };
   useEffect(loadData,[job.id]);
 
-  const handleGenerate=()=>{
-    setSaving(true);
-    apiFetch('/api/product-specs/'+job.id+'/generate',{method:'POST'}).then(()=>{
-      loadData();setSaving(false);
-    }).catch(e=>{alert(e.message||'Failed');setSaving(false);});
-  };
-
-  const handleSaveLine=(specId,field,value)=>{
-    const body={};body[field]=value;
-    apiFetch('/api/product-specs/'+job.id+'/lines/'+specId,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(updated=>{
-      setSpecs(prev=>prev.map(s=>s.id===specId?updated:s));
-      // Refresh stats
-      apiFetch('/api/product-specs/'+job.id).then(d=>setStats(d.stats||{}));
+  var handlePOStatus=function(poId,status){
+    apiFetch('/api/temp-po/'+job.id+'/status',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:status,po_id:poId})}).then(function(){
+      // Auto-capture pricing on approval
+      if(status==='approved'){
+        apiFetch('/api/temp-po/'+job.id+'/'+poId+'/capture-pricing',{method:'POST'}).catch(function(){});
+      }
+      loadData();
     });
   };
 
-  const handleGeneratePOs=()=>{
+  var handleGenerateShells=function(){
     setGenerating(true);
-    apiFetch('/api/temp-po/'+job.id+'/generate-from-specs',{method:'POST'}).then(result=>{
-      setPos(result.pos||[]);setMatSubTab('pos');setGenerating(false);
-    }).catch(e=>{alert(e.message||'Failed');setGenerating(false);});
+    // First do dry run
+    apiFetch('/api/temp-po/'+job.id+'/generate-shells',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dry_run:true,vendor_overrides:vendorOverrides})}).then(function(preview){
+      var msg='Generate '+preview.vendor_count+' PO shells for '+preview.total_items+' items?\n\n';
+      (preview.vendors||[]).forEach(function(v){msg+=v.vendor+(v.is_sky?' (Sky)':'')+': '+v.items+' items\n';});
+      if(!confirm(msg)){setGenerating(false);return;}
+      // Actual generation
+      apiFetch('/api/temp-po/'+job.id+'/generate-shells',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({vendor_overrides:vendorOverrides})}).then(function(result){
+        alert('Generated '+result.shells+' PO shells');
+        setMatSubTab('pos');loadData();setGenerating(false);
+      }).catch(function(e){alert(e.message);setGenerating(false);});
+    }).catch(function(e){alert(e.message);setGenerating(false);});
   };
 
-  const handleGenerateSubmittal=()=>{
-    const title=prompt('Submittal title (e.g. "Material Submittal - EIFS"):');
-    if(!title)return;
-    setGenerating(true);
-    apiFetch('/api/submittals/'+job.id+'/generate-from-notes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title})}).then(result=>{
-      alert('Submittal generation started ('+result.lines_with_notes+' lines). Check the Submittals tab.');
-      setGenerating(false);
-    }).catch(e=>{alert(e.message||'Failed');setGenerating(false);});
-  };
-
-  const handlePOStatus=async(poId,status)=>{
-    await apiFetch('/api/temp-po/'+job.id+'/status',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status,po_id:poId})});
-    loadData();
-  };
-
-  const fmtCur=(v)=>v!=null?"$"+Number(v).toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}):"—";
-  const specifiedCount=(stats.specified_count||0)+(stats.na_count||0);
-  const totalCount=stats.total||0;
-  const poCount=pos?pos.length:0;
+  var fmtCur=function(v){return v!=null?"$"+Number(v).toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}):"—"};
+  var matItems=wsItems.filter(function(w){return w.expense_type==='M'});
+  var subItems=wsItems.filter(function(w){return w.expense_type==='S'});
+  var equipItems=wsItems.filter(function(w){return w.expense_type==='E'});
+  var matTotal=matItems.reduce(function(s,i){return s+(i.extended_cost||0)},0);
+  var subTotal=subItems.reduce(function(s,i){return s+(i.extended_cost||0)},0);
+  var equipTotal=equipItems.reduce(function(s,i){return s+(i.extended_cost||0)},0);
+  var poCount=pos?pos.length:0;
 
   return<div style={{display:"flex",flexDirection:"column",gap:16}}>
     {/* Plexxis vendor datalist for autocomplete */}
@@ -6642,73 +6638,71 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
     </datalist>
     {/* Sub-tabs */}
     <div style={{display:"flex",gap:0}}>
-      {[{id:"materials",label:"Material Lines"+(totalCount?" ("+specifiedCount+"/"+totalCount+")":"")},{id:"pos",label:"Purchase Orders"+(poCount?" ("+poCount+")":"")},{id:"signout",label:"Sign Out"},{id:"buyout",label:"Budget Buyout"},{id:"qtytrack",label:"Qty Tracking"}].map(t=><button key={t.id} onClick={()=>setMatSubTab(t.id)} style={{padding:"8px 16px",fontSize:12,fontWeight:matSubTab===t.id?700:500,color:matSubTab===t.id?d.color:"#94a3b8",borderBottom:matSubTab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>)}
+      {[{id:"materials",label:"Material Lines ("+matItems.length+")"},{id:"pos",label:"Purchase Orders"+(poCount?" ("+poCount+")":"")},{id:"signout",label:"Sign Out"},{id:"buyout",label:"Budget Buyout"},{id:"qtytrack",label:"Qty Tracking"}].map(function(t){return<button key={t.id} onClick={function(){setMatSubTab(t.id)}} style={{padding:"8px 16px",fontSize:12,fontWeight:matSubTab===t.id?700:500,color:matSubTab===t.id?d.color:"#94a3b8",borderBottom:matSubTab===t.id?"2px solid "+d.color:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>})}
     </div>
 
-    {/* ── UNIFIED MATERIAL LINES ── */}
-    {matSubTab==="materials"&&<div style={{background:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040",padding:24}}>
-      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+    {/* ── MATERIAL LINES — Clean budget-style table ── */}
+    {matSubTab==="materials"&&<div style={{background:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040",padding:16}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
         <div>
           <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",margin:0}}>Material Lines</h3>
-          <div style={{fontSize:12,color:"#94a3b8",marginTop:4}}>Add PM notes and vendor for each material. Notes feed submittal generation and PO creation.</div>
+          <div style={{fontSize:12,color:"#94a3b8",marginTop:2}}>MAT: {matItems.length} ({fmtCur(matTotal)}) | SUB: {subItems.length} ({fmtCur(subTotal)}) | EQUIP: {equipItems.length} ({fmtCur(equipTotal)}) | Grand Total: {fmtCur(matTotal+subTotal+equipTotal)}</div>
         </div>
         <div style={{display:"flex",gap:8}}>
-          {specs.length>0&&<button onClick={handleGeneratePOs} disabled={generating||specifiedCount===0} style={{padding:"6px 14px",borderRadius:6,border:"none",background:specifiedCount>0?d.color:"#3d4555",color:specifiedCount>0?"#000":"#71717a",fontSize:12,fontWeight:700,cursor:specifiedCount>0?"pointer":"not-allowed",opacity:generating?0.5:1}}>{generating?"Generating...":"Generate POs by Vendor"}</button>}
-          {specs.length>0&&specifiedCount>0&&<button onClick={handleGenerateSubmittal} disabled={generating} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #7c3aed44",background:"#1a0a2e",color:"#bf5af2",fontSize:12,fontWeight:700,cursor:"pointer",opacity:generating?0.5:1}}>Generate Submittal</button>}
+          {matItems.length>0&&<button onClick={handleGenerateShells} disabled={generating} style={{padding:"6px 14px",borderRadius:6,border:"none",background:d.color,color:"#000",fontSize:12,fontWeight:700,cursor:"pointer",opacity:generating?0.5:1}}>{generating?"Generating...":"Generate POs by Vendor"}</button>}
         </div>
       </div>
-
-      {loading?<div style={{padding:30,textAlign:"center",color:"#94a3b8",fontSize:12}}>Loading...</div>:
-      specs.length===0?<div style={{padding:40,textAlign:"center"}}>
-        <div style={{fontSize:13,color:"#94a3b8",marginBottom:16}}>No material lines loaded. Generate from your budget worksheet.</div>
-        <button onClick={handleGenerate} disabled={saving} style={{padding:"8px 16px",borderRadius:6,background:d.color,color:"#000",fontSize:12,fontWeight:700,border:"none",cursor:"pointer",opacity:saving?0.5:1}}>{saving?"Loading...":"Load Material Lines from Budget"}</button>
-      </div>:
-      <div style={{display:"flex",flexDirection:"column",gap:0}}>
-        {/* Search/filter bar */}
-        <div style={{marginBottom:12}}>
-          <input value={matFilter} onChange={e=>setMatFilter(e.target.value)} placeholder="Search by description, cost code, or vendor..." style={{padding:"8px 12px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:6,color:"#e8eaed",width:"100%",boxSizing:"border-box"}}/>
-        </div>
-        {specs.filter(s=>{if(!matFilter)return true;const q=matFilter.toLowerCase();return(s.generic_description||'').toLowerCase().includes(q)||(s.vendor||'').toLowerCase().includes(q)||(s.pm_notes||'').toLowerCase().includes(q)}).map((spec,i)=>{
-          const extCost=(spec.worksheet_item_id)?specs._wsLookup?.[spec.worksheet_item_id]?.extended_cost:null;
-          return<div key={spec.id} style={{borderBottom:"1px solid #2a3040",padding:"12px 0"}}>
-            {/* Top row: generic description + qty/cost */}
-            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
-              <div style={{display:"flex",alignItems:"center",gap:8}}>
-                <span style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",color:"#8b8b94",width:20}}>{i+1}</span>
-                <span style={{fontSize:13,fontWeight:600,color:"#e8eaed"}}>{spec.generic_description}</span>
-              </div>
-              <div style={{display:"flex",gap:12,alignItems:"center"}}>
-                <span style={{fontSize:12,fontWeight:600,padding:"2px 6px",borderRadius:3,
-                  background:spec.spec_status==='specified'?"#0a2615":spec.spec_status==='not_applicable'?"#2a3040":"#2a2006",
-                  color:spec.spec_status==='specified'?"#00ff88":spec.spec_status==='not_applicable'?"#71717a":"#ffaa00"
-                }}>{spec.spec_status==='specified'?"Specified":spec.spec_status==='not_applicable'?"N/A":"Unspecified"}</span>
-              </div>
-            </div>
-            {/* PM Notes textarea */}
-            <div style={{marginLeft:28,marginBottom:6}}>
-              <textarea
-                defaultValue={spec.pm_notes||""}
-                onBlur={e=>{if(e.target.value!==(spec.pm_notes||""))handleSaveLine(spec.id,'pm_notes',e.target.value)}}
-                placeholder="PM notes: brand, product, spec ref, install details — anything AI should know for submittals..."
-                rows={2}
-                style={{width:"100%",padding:"8px 10px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:6,color:"#e8eaed",resize:"vertical",boxSizing:"border-box",fontFamily:"inherit",lineHeight:1.4}}
-              />
-            </div>
-            {/* Vendor */}
-            <div style={{marginLeft:28,display:"flex",gap:12,alignItems:"center"}}>
-              <div style={{display:"flex",alignItems:"center",gap:4}}>
-                <span style={{fontSize:12,color:"#94a3b8"}}>Vendor:</span>
-                <input
-                  defaultValue={spec.vendor||""}
-                  onBlur={e=>{if(e.target.value!==(spec.vendor||""))handleSaveLine(spec.id,'vendor',e.target.value)}}
-                  list="plexxis-vendors"
-                  placeholder="Select vendor..."
-                  style={{padding:"4px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed",width:180}}
-                />
-              </div>
-              {spec.spec_status!=='not_applicable'&&<button onClick={()=>handleSaveLine(spec.id,'spec_status','not_applicable')} style={{padding:"2px 6px",fontSize:12,background:"transparent",color:"#8b8b94",border:"1px solid #3d4555",borderRadius:3,cursor:"pointer"}}>N/A</button>}
-            </div>
-          </div>;
+      <div style={{marginBottom:8}}>
+        <input value={matFilter} onChange={function(e){setMatFilter(e.target.value)}} placeholder="Search description, cost code, vendor..." style={{padding:"6px 10px",fontSize:12,background:"#0F172A",border:"1px solid #2a3040",borderRadius:5,color:"#e8eaed",width:300}}/>
+      </div>
+      {loading?<div style={{padding:20,textAlign:"center",color:"#94a3b8",fontSize:12}}>Loading budget...</div>:
+      wsItems.length===0?<div style={{padding:30,textAlign:"center",color:"#94a3b8",fontSize:13}}>No budget items. Upload a budget to see material lines.</div>:
+      <div>
+        {/* Vendor datalist */}
+        <datalist id="vendor-suggest">{['Sky Building Supply','Manufacturer','Pecora','Geocel','Prosoco','Tremco','Sika','Bostik','Metal Alliance','Nichiha','Provia','Masterwall','Dryvit','Knightwall'].map(function(v){return React.createElement('option',{key:v,value:v})})}</datalist>
+        {[{label:'Materials',items:matItems,type:'M',color:'#00d4ff'},{label:'Subcontractor',items:subItems,type:'S',color:'#a78bfa'},{label:'Equipment',items:equipItems,type:'E',color:'#fb923c'}].map(function(section){
+          if(section.items.length===0)return null;
+          var filtered=section.items.filter(function(w){if(!matFilter)return true;var q=matFilter.toLowerCase();return(w.description||'').toLowerCase().indexOf(q)>=0||(w.cost_code||'').toLowerCase().indexOf(q)>=0||(w.category||'').toLowerCase().indexOf(q)>=0});
+          var sectionTotal=filtered.reduce(function(s,i){return s+(i.extended_cost||0)},0);
+          return React.createElement('div',{key:section.type,style:{marginBottom:12}},
+            React.createElement('div',{style:{fontSize:12,fontWeight:700,color:section.color,marginBottom:4,display:'flex',justifyContent:'space-between'}},
+              React.createElement('span',null,section.label+' ('+filtered.length+')'),
+              React.createElement('span',{style:{fontFamily:"'IBM Plex Mono',monospace"}},fmtCur(sectionTotal))
+            ),
+            React.createElement('div',{style:{border:'1px solid #2a3040',borderRadius:6,overflow:'hidden'}},
+              React.createElement('table',{style:{width:'100%',borderCollapse:'collapse',fontSize:11}},
+                React.createElement('thead',null,React.createElement('tr',{style:{background:'#0F172A'}},
+                  React.createElement('th',{style:{padding:'5px 6px',textAlign:'left',color:'#94a3b8',width:30}},'#'),
+                  React.createElement('th',{style:{padding:'5px 6px',textAlign:'left',color:'#94a3b8'}},'Description'),
+                  React.createElement('th',{style:{padding:'5px 6px',textAlign:'left',color:'#94a3b8',width:80}},'Category'),
+                  React.createElement('th',{style:{padding:'5px 6px',textAlign:'left',color:'#94a3b8',width:70}},'Cost Code'),
+                  React.createElement('th',{style:{padding:'5px 6px',textAlign:'right',color:'#94a3b8',width:50}},'Qty'),
+                  React.createElement('th',{style:{padding:'5px 6px',textAlign:'left',color:'#94a3b8',width:40}},'Unit'),
+                  React.createElement('th',{style:{padding:'5px 6px',textAlign:'right',color:'#94a3b8',width:70}},'Unit Cost'),
+                  React.createElement('th',{style:{padding:'5px 6px',textAlign:'right',color:'#94a3b8',width:80}},'Extended'),
+                  section.type==='M'?React.createElement('th',{style:{padding:'5px 6px',textAlign:'left',color:'#94a3b8',width:130}},'Default Vendor'):null,
+                  section.type==='M'?React.createElement('th',{style:{padding:'5px 6px',textAlign:'left',color:'#94a3b8',width:100}},'Mfr System'):null
+                )),
+                React.createElement('tbody',null,filtered.map(function(w,idx){
+                  var jSys=jobSystems.find(function(s){return w.cost_code&&w.cost_code.indexOf(s.division==='EIFS'?'07.20':s.division==='STONE'?'04.72':s.division==='MASONRY'?'04.20':s.division==='STUCCO'?'09.24':s.division==='SEALANT'?'07.92':s.division==='WRB'?'07.26':'XX')===0});
+                  return React.createElement('tr',{key:w.id,style:{borderTop:idx?'1px solid #1e2330':'none',background:idx%2===0?'#1a1f2e':'#1e1e22'}},
+                    React.createElement('td',{style:{padding:'4px 6px',color:'#4a5a6a',fontSize:10}},idx+1),
+                    React.createElement('td',{style:{padding:'4px 6px',color:'#e8eaed'}},w.description),
+                    React.createElement('td',{style:{padding:'4px 6px',color:'#94a3b8',fontSize:10}},w.category||'-'),
+                    React.createElement('td',{style:{padding:'4px 6px',color:'#67e8f9',fontFamily:"monospace",fontSize:10}},w.cost_code),
+                    React.createElement('td',{style:{padding:'4px 6px',textAlign:'right',color:'#e8eaed',fontFamily:"monospace"}},w.qty!=null?Number(w.qty).toLocaleString():''),
+                    React.createElement('td',{style:{padding:'4px 6px',color:'#94a3b8'}},w.unit||''),
+                    React.createElement('td',{style:{padding:'4px 6px',textAlign:'right',color:'#e8eaed',fontFamily:"monospace"}},w.unit_cost?'$'+Number(w.unit_cost).toFixed(2):''),
+                    React.createElement('td',{style:{padding:'4px 6px',textAlign:'right',color:section.color,fontWeight:600,fontFamily:"monospace"}},fmtCur(w.extended_cost)),
+                    section.type==='M'?React.createElement('td',{style:{padding:'4px 4px'}},
+                      React.createElement('input',{list:'vendor-suggest',defaultValue:vendorOverrides[w.id]||'',placeholder:w._defaultVendor||'—',onBlur:function(e){if(e.target.value){var o=Object.assign({},vendorOverrides);o[w.id]=e.target.value;setVendorOverrides(o)}},style:{padding:'2px 4px',fontSize:10,background:'#0F172A',border:'1px solid #2a3040',borderRadius:3,color:'#e8eaed',width:'100%'}})
+                    ):null,
+                    section.type==='M'?React.createElement('td',{style:{padding:'4px 6px',color:'#c4b5fd',fontSize:10}},jSys?jSys.system_name:'-'):null
+                  );
+                }))
+              )
+            )
+          );
         })}
       </div>}
     </div>}
