@@ -767,6 +767,75 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
   });
 
   // ═══════════════════════════════════════════════════════════
+  // GENERATE SUBMITTAL — Pipeline Spec C5 (system) + C6 (individual)
+  // Auto-links documents from library to package items
+  // ═══════════════════════════════════════════════════════════
+
+  // POST /api/submittal-packages/:id/auto-link-docs — match docs to items
+  router.post('/api/submittal-packages/:id/auto-link-docs', requireAuth, (req, res) => {
+    const pkgId = parseInt(req.params.id);
+    try {
+      const pkg = stmts.getSubmittalById.get(pkgId);
+      if (!pkg) return res.status(404).json({ error: 'Package not found' });
+
+      const items = stmts.getSubmittalItems.all(pkgId);
+      const allDocs = stmts.getDocuments.all();
+      let linked = 0;
+
+      if (pkg.submittal_type === 'system' && pkg.system_id) {
+        // System submittal: find the system guide/spec PDF for this manufacturer
+        const sys = stmts.getManufacturerSystemById.get(pkg.system_id);
+        if (sys) {
+          const systemDoc = allDocs.find(d =>
+            d.manufacturer && d.manufacturer.toLowerCase() === sys.manufacturer.toLowerCase() &&
+            (d.document_type === 'system_guide' || d.document_type === 'spec_sheet')
+          );
+          if (systemDoc) {
+            // Link the system doc to all items (or first item as the system doc)
+            if (items.length > 0 && !items[0].document_library_id) {
+              db.prepare('UPDATE submittal_package_items SET document_library_id=? WHERE id=?').run(systemDoc.id, items[0].id);
+              linked++;
+            }
+          }
+        }
+      } else {
+        // Individual submittal: match docs per item by manufacturer/product name
+        for (const item of items) {
+          if (item.document_library_id) continue; // Already linked
+
+          // Try to find a matching doc by product name, canonical name, or tags
+          const name = (item.description || item.canonical_name || '').toLowerCase();
+          const matchDoc = allDocs.find(d => {
+            if (!d.manufacturer && !d.product_name && !d.tags) return false;
+            const prodMatch = d.product_name && name.indexOf(d.product_name.toLowerCase()) >= 0;
+            const tagMatch = d.tags && d.tags.split(',').some(t => name.indexOf(t.trim().toLowerCase()) >= 0);
+            const mfrMatch = d.manufacturer && name.indexOf(d.manufacturer.toLowerCase()) >= 0;
+            return prodMatch || tagMatch || mfrMatch;
+          });
+
+          if (matchDoc) {
+            db.prepare('UPDATE submittal_package_items SET document_library_id=? WHERE id=?').run(matchDoc.id, item.id);
+            linked++;
+          }
+        }
+      }
+
+      // Reload items with linked docs
+      const updatedItems = stmts.getSubmittalItems.all(pkgId);
+      const withDocs = updatedItems.filter(i => i.document_library_id);
+      const withoutDocs = updatedItems.filter(i => !i.document_library_id);
+
+      res.json({
+        ok: true, linked, total: items.length,
+        with_docs: withDocs.length, without_docs: withoutDocs.length,
+        items: updatedItems,
+      });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════
   // COVER SHEET GENERATOR — Pipeline Spec C4
   // ═══════════════════════════════════════════════════════════
 

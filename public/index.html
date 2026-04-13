@@ -6971,9 +6971,13 @@ function SubmittalTab({job,apiFetch}){
         cover_sheet_data:{job_name:job.name,job_number:job.job_number||'',division:division,system:jobSys?jobSys.system_name:null,pm:job.pm||'Brian Burnette'},
         items:divItems.map(function(item,idx){return{catalog_id:item.catalog_id,description:item.canonical_name||item.description,document_library_id:null,sort_order:idx};})
       })});
-      alert('Submittal created: '+r.submittal_number);
-      // Auto-generate cover sheet
+      // Auto-generate cover sheet + auto-link docs
       try{await apiFetch('/api/submittal-packages/'+r.id+'/cover-sheet',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})});}catch(e){}
+      var linkResult;
+      try{linkResult=await apiFetch('/api/submittal-packages/'+r.id+'/auto-link-docs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})});}catch(e){}
+      var msg='Submittal '+r.submittal_number+' created';
+      if(linkResult)msg+=' — '+linkResult.with_docs+' of '+linkResult.total+' items linked to docs';
+      alert(msg);
       loadAll();
     }catch(e){alert('Generate failed: '+e.message);}
   }
