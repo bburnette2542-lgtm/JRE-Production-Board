@@ -6568,17 +6568,17 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
   var loadData=function(){
     setLoading(true);
     Promise.all([
-      apiFetch('/api/worksheet/'+job.id+'/items').catch(function(){return[]}),
+      apiFetch('/api/worksheet/'+job.id+'/items').catch(function(e){console.error('Worksheet load error:',e);return[];}),
       apiFetch('/api/temp-po/'+job.id).catch(function(){return null}),
       apiFetch('/api/jobs/'+job.id+'/systems').catch(function(){return{systems:[]}}),
     ]).then(function(results){
-      var ws=results[0]||[];
-      // Enrich with catalog data
+      var ws=Array.isArray(results[0])?results[0]:[];
+      console.log('MaterialsTab loaded',ws.length,'worksheet items for job',job.id);
       setWsItems(ws);
       setPos(Array.isArray(results[1])?results[1]:results[1]?[results[1]]:null);
       setJobSystems((results[2].systems||[]));
       setLoading(false);
-    });
+    }).catch(function(e){console.error('MaterialsTab loadData failed:',e);setLoading(false);});
   };
   useEffect(loadData,[job.id]);
 
@@ -6608,9 +6608,9 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
   };
 
   var fmtCur=function(v){return v!=null?"$"+Number(v).toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:0}):"—"};
-  var matItems=wsItems.filter(function(w){return w.expense_type==='M'});
-  var subItems=wsItems.filter(function(w){return w.expense_type==='S'});
-  var equipItems=wsItems.filter(function(w){return w.expense_type==='E'});
+  var matItems=wsItems.filter(function(w){return w.expense_type==='M'||w.expense_type==='Material'});
+  var subItems=wsItems.filter(function(w){return w.expense_type==='S'||w.expense_type==='Sub-Contract'});
+  var equipItems=wsItems.filter(function(w){return w.expense_type==='E'||w.expense_type==='Equipment'});
   var matTotal=matItems.reduce(function(s,i){return s+(i.extended_cost||0)},0);
   var subTotal=subItems.reduce(function(s,i){return s+(i.extended_cost||0)},0);
   var equipTotal=equipItems.reduce(function(s,i){return s+(i.extended_cost||0)},0);
