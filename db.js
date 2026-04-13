@@ -461,6 +461,20 @@ db.exec(`
   );
 
   -- ═══════════════════════════════════════════
+  -- JOB MANUFACTURER SYSTEMS (Pipeline Spec C2)
+  -- ═══════════════════════════════════════════
+
+  CREATE TABLE IF NOT EXISTS job_manufacturer_systems (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL,
+    division TEXT NOT NULL,
+    system_id INTEGER NOT NULL,
+    selected_by TEXT,
+    selected_at TEXT DEFAULT (datetime('now')),
+    FOREIGN KEY (system_id) REFERENCES manufacturer_systems(id)
+  );
+
+  -- ═══════════════════════════════════════════
   -- BILLING SOV LINE DETAIL
   -- ═══════════════════════════════════════════
 
@@ -1823,6 +1837,14 @@ const stmts = {
   insertSubmittalItem: db.prepare('INSERT INTO submittal_package_items (package_id, catalog_id, description, document_library_id, sort_order) VALUES (@package_id, @catalog_id, @description, @document_library_id, @sort_order)'),
   deleteSubmittalItem: db.prepare('DELETE FROM submittal_package_items WHERE id = ?'),
   deleteSubmittalItemsByPackage: db.prepare('DELETE FROM submittal_package_items WHERE package_id = ?'),
+
+  // ═══ JOB MANUFACTURER SYSTEMS ═══
+  getJobSystems: db.prepare('SELECT jms.*, ms.system_name, ms.manufacturer, ms.has_system_submittal FROM job_manufacturer_systems jms JOIN manufacturer_systems ms ON jms.system_id = ms.id WHERE jms.job_id = ? ORDER BY jms.division'),
+  getJobSystemByDivision: db.prepare('SELECT jms.*, ms.system_name, ms.manufacturer FROM job_manufacturer_systems jms JOIN manufacturer_systems ms ON jms.system_id = ms.id WHERE jms.job_id = ? AND jms.division = ?'),
+  insertJobSystem: db.prepare('INSERT INTO job_manufacturer_systems (job_id, division, system_id, selected_by) VALUES (@job_id, @division, @system_id, @selected_by)'),
+  updateJobSystem: db.prepare('UPDATE job_manufacturer_systems SET system_id=@system_id, selected_by=@selected_by, selected_at=datetime(\'now\') WHERE id=@id'),
+  deleteJobSystem: db.prepare('DELETE FROM job_manufacturer_systems WHERE id = ?'),
+  deleteJobSystemByJobDiv: db.prepare('DELETE FROM job_manufacturer_systems WHERE job_id = ? AND division = ?'),
 
   // ═══ MATERIAL ALIASES ═══
   getMaterialAliases: db.prepare('SELECT * FROM material_aliases ORDER BY division, alias'),
