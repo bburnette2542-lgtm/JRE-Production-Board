@@ -770,6 +770,63 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
   });
 
   // ═══════════════════════════════════════════════════════════
+  // ═══════════════════════════════════════════════════════════
+  // MANUFACTURERS — CRUD (Billing-Driven Procurement)
+  // ═══════════════════════════════════════════════════════════
+
+  router.get('/api/manufacturers', requireAuth, (req, res) => {
+    try {
+      res.json({ manufacturers: stmts.getManufacturers.all() });
+    } catch (err) { res.status(500).json({ error: safeError(err) }); }
+  });
+
+  router.get('/api/manufacturers/:id', requireAuth, (req, res) => {
+    try {
+      const mfr = stmts.getManufacturerById.get(parseInt(req.params.id));
+      if (!mfr) return res.status(404).json({ error: 'Manufacturer not found' });
+      res.json({ manufacturer: mfr });
+    } catch (err) { res.status(500).json({ error: safeError(err) }); }
+  });
+
+  router.post('/api/manufacturers', requireAuth, (req, res) => {
+    const { name, contact_name, contact_email, contact_phone, lead_time_days, ships_to_sky, payment_terms, notes } = req.body;
+    if (!name) return res.status(400).json({ error: 'name required' });
+    try {
+      const result = stmts.insertManufacturer.run({
+        name, contact_name: contact_name || null, contact_email: contact_email || null,
+        contact_phone: contact_phone || null, lead_time_days: lead_time_days || 7,
+        ships_to_sky: ships_to_sky != null ? (ships_to_sky ? 1 : 0) : 1,
+        payment_terms: payment_terms || null, notes: notes || null, active: 1,
+      });
+      res.json({ ok: true, id: result.lastInsertRowid });
+    } catch (err) { res.status(500).json({ error: safeError(err) }); }
+  });
+
+  router.patch('/api/manufacturers/:id', requireAuth, (req, res) => {
+    const id = parseInt(req.params.id);
+    try {
+      const existing = stmts.getManufacturerById.get(id);
+      if (!existing) return res.status(404).json({ error: 'Manufacturer not found' });
+      stmts.updateManufacturer.run({
+        id, name: req.body.name !== undefined ? req.body.name : existing.name,
+        contact_name: req.body.contact_name !== undefined ? req.body.contact_name : existing.contact_name,
+        contact_email: req.body.contact_email !== undefined ? req.body.contact_email : existing.contact_email,
+        contact_phone: req.body.contact_phone !== undefined ? req.body.contact_phone : existing.contact_phone,
+        lead_time_days: req.body.lead_time_days !== undefined ? req.body.lead_time_days : existing.lead_time_days,
+        ships_to_sky: req.body.ships_to_sky !== undefined ? (req.body.ships_to_sky ? 1 : 0) : existing.ships_to_sky,
+        payment_terms: req.body.payment_terms !== undefined ? req.body.payment_terms : existing.payment_terms,
+        notes: req.body.notes !== undefined ? req.body.notes : existing.notes,
+        active: req.body.active !== undefined ? (req.body.active ? 1 : 0) : existing.active,
+      });
+      res.json({ ok: true, manufacturer: stmts.getManufacturerById.get(id) });
+    } catch (err) { res.status(500).json({ error: safeError(err) }); }
+  });
+
+  router.delete('/api/manufacturers/:id', requireAuth, (req, res) => {
+    try { stmts.deleteManufacturer.run(parseInt(req.params.id)); res.json({ ok: true }); }
+    catch (err) { res.status(500).json({ error: safeError(err) }); }
+  });
+
   // DISPATCH ALIAS RESOLVER — Pipeline Spec C9
   // Resolves canonical name to manufacturer alias for doc search
   // ═══════════════════════════════════════════════════════════

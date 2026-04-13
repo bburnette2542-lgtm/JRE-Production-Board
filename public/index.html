@@ -6561,7 +6561,9 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
   const[vendorOverrides,setVendorOverrides]=useState({});
   const[jobSystems,setJobSystems]=useState([]);
 
+  var[mfrList,setMfrList]=useState([]);
   useEffect(function(){
+    apiFetch('/api/manufacturers').then(function(r){setMfrList(r.manufacturers||[])}).catch(function(){setMfrList([])});
     apiFetch('/api/plexxis/vendors').then(function(v){setVendors(Array.isArray(v)?v:[])}).catch(function(){setVendors([])});
   },[]);
 
@@ -6594,14 +6596,12 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
 
   var handleGenerateShells=function(){
     setGenerating(true);
-    // First do dry run
-    apiFetch('/api/temp-po/'+job.id+'/generate-shells',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dry_run:true,vendor_overrides:vendorOverrides})}).then(function(preview){
-      var msg='Generate '+preview.vendor_count+' PO shells for '+preview.total_items+' items?\n\n';
-      (preview.vendors||[]).forEach(function(v){msg+=v.vendor+(v.is_sky?' (Sky)':'')+': '+v.items+' items\n';});
+    apiFetch('/api/temp-po/'+job.id+'/generate-shells',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dry_run:true,manufacturer_overrides:vendorOverrides})}).then(function(preview){
+      var msg='Generate '+preview.manufacturer_count+' manufacturer POs for '+preview.total_items+' items?\n\n';
+      (preview.manufacturers||[]).forEach(function(m){msg+=m.manufacturer+(m.ships_to_sky?' -> Ship to Sky':' -> Direct')+': '+m.items+' items'+(m.lead_time_days?' ('+m.lead_time_days+' day lead)':'')+'\n';});
       if(!confirm(msg)){setGenerating(false);return;}
-      // Actual generation
-      apiFetch('/api/temp-po/'+job.id+'/generate-shells',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({vendor_overrides:vendorOverrides})}).then(function(result){
-        alert('Generated '+result.shells+' PO shells');
+      apiFetch('/api/temp-po/'+job.id+'/generate-shells',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({manufacturer_overrides:vendorOverrides})}).then(function(result){
+        alert('Generated '+result.shells+' manufacturer PO shells');
         setMatSubTab('pos');loadData();setGenerating(false);
       }).catch(function(e){alert(e.message);setGenerating(false);});
     }).catch(function(e){alert(e.message);setGenerating(false);});
@@ -6634,7 +6634,7 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
           <div style={{fontSize:12,color:"#94a3b8",marginTop:2}}>MAT: {matItems.length} ({fmtCur(matTotal)}) | SUB: {subItems.length} ({fmtCur(subTotal)}) | EQUIP: {equipItems.length} ({fmtCur(equipTotal)}) | Grand Total: {fmtCur(matTotal+subTotal+equipTotal)}</div>
         </div>
         <div style={{display:"flex",gap:8}}>
-          {matItems.length>0&&<button onClick={handleGenerateShells} disabled={generating} style={{padding:"6px 14px",borderRadius:6,border:"none",background:d.color,color:"#000",fontSize:12,fontWeight:700,cursor:"pointer",opacity:generating?0.5:1}}>{generating?"Generating...":"Generate POs by Vendor"}</button>}
+          {matItems.length>0&&<button onClick={handleGenerateShells} disabled={generating} style={{padding:"6px 14px",borderRadius:6,border:"none",background:d.color,color:"#000",fontSize:12,fontWeight:700,cursor:"pointer",opacity:generating?0.5:1}}>{generating?"Generating...":"Generate POs by Manufacturer"}</button>}
         </div>
       </div>
       <div style={{marginBottom:8}}>
@@ -6644,7 +6644,7 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
       wsItems.length===0?<div style={{padding:30,textAlign:"center",color:"#94a3b8",fontSize:13}}>No budget items. Upload a budget to see material lines.</div>:
       <div>
         {/* Vendor datalist */}
-        <datalist id="vendor-suggest">{['Sky Building Supply','Manufacturer','Pecora','Geocel','Prosoco','Tremco','Sika','Bostik','Metal Alliance','Nichiha','Provia','Masterwall','Dryvit','Knightwall'].map(function(v){return React.createElement('option',{key:v,value:v})})}</datalist>
+        <datalist id="vendor-suggest">{mfrList.map(function(m){return React.createElement('option',{key:m.id,value:m.name})})}</datalist>
         {[{label:'Materials',items:matItems,type:'M',color:'#00d4ff'},{label:'Subcontractor',items:subItems,type:'S',color:'#a78bfa'},{label:'Equipment',items:equipItems,type:'E',color:'#fb923c'}].map(function(section){
           if(section.items.length===0)return null;
           var filtered=section.items.filter(function(w){if(!matFilter)return true;var q=matFilter.toLowerCase();return(w.description||'').toLowerCase().indexOf(q)>=0||(w.cost_code||'').toLowerCase().indexOf(q)>=0||(w.category||'').toLowerCase().indexOf(q)>=0});
@@ -6695,24 +6695,24 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
     {/* ── PURCHASE ORDERS (grouped by vendor) ── */}
     {matSubTab==="pos"&&<div style={{display:"flex",flexDirection:"column",gap:16}}>
       {!pos||pos.length===0?<div style={{background:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040",padding:40,textAlign:"center"}}>
-        <div style={{fontSize:13,color:"#94a3b8",marginBottom:16}}>No POs generated yet. Add PM notes and vendors to material lines, then click "Generate POs by Vendor".</div>
+        <div style={{fontSize:13,color:"#94a3b8",marginBottom:16}}>No POs generated yet. Add PM notes and vendors to material lines, then click "Generate POs by Manufacturer".</div>
         <button onClick={()=>setMatSubTab("materials")} style={{padding:"8px 16px",borderRadius:6,border:"1px solid #3d4555",background:"#2a3040",color:d.color,fontSize:12,fontWeight:700,cursor:"pointer"}}>Go to Material Lines</button>
       </div>:
       pos.map(po=>{
-        const vendorLabel=po.vendor_name||po.scope_group||"General";
-        const isSky=vendorLabel==='Sky Building Supply';
+        const mfrLabel=po.manufacturer||po.vendor_name||po.scope_group||"General";
+        const isSkyRouted=po.is_sky_routed||po.ship_to==='Sky Building Supply';
         const isShell=po.status==='shell';
-        const statusColors={shell:"#c4b5fd",draft:"#71717a",pending_submittal:"#ffaa00",submitted:"#00d4ff",approved:"#00ff88",sent:"#2563eb",received:"#00ff88",closed:"#3d4555",ordered:"#ff6b00"};
+        const statusColors={shell:"#c4b5fd",draft:"#71717a",pending_submittal:"#ffaa00",submitted:"#00d4ff",approved:"#00ff88",sent:"#2563eb",acknowledged:"#7c3aed",shipped:"#ff6b00",received:"#00ff88",closed:"#3d4555",ordered:"#ff6b00"};
         const sc=statusColors[po.status]||"#71717a";
-        return<div key={po.id} style={{background:"#1a1f2e",borderRadius:10,border:"1px solid "+(isSky?"#fbbf2444":"#2a3040"),overflow:"hidden"}}>
-          {/* PO Header — click to expand/collapse */}
-          <div onClick={()=>setExpandedPO(expandedPO===po.id?null:po.id)} style={{padding:"14px 20px",display:"flex",justifyContent:"space-between",alignItems:"center",borderBottom:"1px solid #2a3040",background:isSky?"#1a1a0e":"#0f0f10",cursor:"pointer"}}>
+        return<div key={po.id} style={{background:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040",overflow:"hidden"}}>
+          {/* PO Header */}
+          <div onClick={()=>setExpandedPO(expandedPO===po.id?null:po.id)} style={{padding:"14px 20px",display:"flex",justifyContent:"space-between",alignItems:"center",borderBottom:"1px solid #2a3040",background:"#0f0f10",cursor:"pointer"}}>
             <div style={{display:"flex",alignItems:"center",gap:10}}>
               <span style={{fontSize:12,color:"#8b8b94",transition:"transform 0.2s",transform:expandedPO===po.id?"rotate(90deg)":"rotate(0deg)"}}>▶</span>
-              {isSky&&<span style={{fontSize:10,fontWeight:700,padding:"2px 6px",borderRadius:3,background:"#fbbf2433",color:"#fbbf24",border:"1px solid #fbbf2444"}}>SKY</span>}
-              {!isSky&&<span style={{fontSize:10,fontWeight:700,padding:"2px 6px",borderRadius:3,background:"#2563eb22",color:"#60a5fa",border:"1px solid #2563eb44"}}>VENDOR</span>}
-              <span style={{fontSize:14,fontWeight:700,color:"#e8eaed"}}>{vendorLabel}</span>
+              <span style={{fontSize:14,fontWeight:700,color:"#e8eaed"}}>{mfrLabel}</span>
               {isShell&&<span style={{fontSize:10,fontWeight:700,padding:"2px 6px",borderRadius:3,background:"#c4b5fd22",color:"#c4b5fd",border:"1px solid #c4b5fd44"}}>SHELL</span>}
+              {isSkyRouted&&<span style={{fontSize:10,fontWeight:600,padding:"2px 6px",borderRadius:3,background:"#fbbf2422",color:"#fbbf24"}}>Ship to Sky</span>}
+              {!isSkyRouted&&po.ship_to&&<span style={{fontSize:10,fontWeight:600,padding:"2px 6px",borderRadius:3,background:"#2563eb22",color:"#60a5fa"}}>Direct: {po.ship_to}</span>}
               <span style={{fontSize:12,color:"#94a3b8"}}>{(po.items||[]).length} item{(po.items||[]).length!==1?"s":""}</span>
               <span style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:d.color}}>{fmtCur(po.total)}</span>
             </div>
@@ -6743,11 +6743,11 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
             {po.status==='pending_submittal'&&<button onClick={()=>handlePOStatus(po.id,'approved')} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #00ff88, #00d4ff)",color:"#0f0f10",fontSize:12,fontWeight:700,cursor:"pointer"}}>Approve</button>}
             {po.status==='pending_submittal'&&<button onClick={()=>handlePOStatus(po.id,'draft')} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #3d4555",background:"transparent",color:"#94a3b8",fontSize:12,fontWeight:700,cursor:"pointer"}}>Back to Draft</button>}
             {/* D7: Approved → Send PO (Sky vs Vendor) */}
-            {po.status==='approved'&&isSky&&<button onClick={()=>handlePOStatus(po.id,'sent')} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"#fbbf24",color:"#0f0f10",fontSize:12,fontWeight:700,cursor:"pointer"}}>Mark Sent to Sky (Internal)</button>}
-            {po.status==='approved'&&!isSky&&<button onClick={()=>{const to=prompt('Vendor email address:');if(!to)return;apiFetch('/api/temp-po/'+job.id+'/'+po.id+'/email',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to,subject:'Purchase Order — '+job.name})}).then(r=>{if(r.success){alert('PO emailed to '+to);handlePOStatus(po.id,'sent')}else if(r.pdf_base64){alert('Email not configured. Downloading PDF instead.');const a=document.createElement('a');a.href='data:application/pdf;base64,'+r.pdf_base64;a.download=r.filename;a.click()}else alert(r.error||'Failed')}).catch(e=>alert(e.message))}} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #2563eb, #00d4ff)",color:"white",fontSize:12,fontWeight:700,cursor:"pointer"}}>Send PO to Vendor</button>}
+            {po.status==='approved'&&isSkyRouted&&<button onClick={()=>handlePOStatus(po.id,'sent')} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"#fbbf24",color:"#0f0f10",fontSize:12,fontWeight:700,cursor:"pointer"}}>Mark Sent to Sky (Internal)</button>}
+            {po.status==='approved'&&!isSkyRouted&&<button onClick={()=>{const to=prompt('Vendor email address:');if(!to)return;apiFetch('/api/temp-po/'+job.id+'/'+po.id+'/email',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to,subject:'Purchase Order — '+job.name})}).then(r=>{if(r.success){alert('PO emailed to '+to);handlePOStatus(po.id,'sent')}else if(r.pdf_base64){alert('Email not configured. Downloading PDF instead.');const a=document.createElement('a');a.href='data:application/pdf;base64,'+r.pdf_base64;a.download=r.filename;a.click()}else alert(r.error||'Failed')}).catch(e=>alert(e.message))}} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #2563eb, #00d4ff)",color:"white",fontSize:12,fontWeight:700,cursor:"pointer"}}>Send PO to Vendor</button>}
             {po.status==='approved'&&<button onClick={()=>handlePOStatus(po.id,'draft')} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #7f1d1d",background:"transparent",color:"#ff3366",fontSize:12,fontWeight:700,cursor:"pointer"}}>Reject — Revise</button>}
             {/* Sent → Received */}
-            {po.status==='sent'&&<div style={{padding:"6px 14px",borderRadius:6,background:isSky?"#1a1a0e":"#0a1628",border:"1px solid "+(isSky?"#fbbf2444":"#2563eb44"),color:isSky?"#fbbf24":"#60a5fa",fontSize:12,fontWeight:600}}>{isSky?"Sent to Sky (Internal Transfer)":"Sent to Vendor"}</div>}
+            {po.status==='sent'&&<div style={{padding:"6px 14px",borderRadius:6,background:isSkyRouted?"#1a1a0e":"#0a1628",border:"1px solid "+(isSkyRouted?"#fbbf2444":"#2563eb44"),color:isSkyRouted?"#fbbf24":"#60a5fa",fontSize:12,fontWeight:600}}>{isSkyRouted?"Sent — Ships to Sky":"Sent to "+mfrLabel}</div>}
             {(po.status==='sent'||po.status==='approved'||po.status==='ordered')&&<button onClick={function(e){e.stopPropagation();setShowReceive(showReceive===po.id?null:po.id)}} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #00d4ff",background:"transparent",color:"#00d4ff",fontSize:12,fontWeight:700,cursor:"pointer"}}>Receive Material</button>}
             {po.status==='closed'&&<div style={{padding:"6px 14px",borderRadius:6,background:"#1a1f2e",border:"1px solid #3d4555",color:"#3d4555",fontSize:12,fontWeight:600}}>Closed</div>}
             <div style={{marginLeft:"auto",display:"flex",gap:6}}>

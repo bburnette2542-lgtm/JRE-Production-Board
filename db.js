@@ -383,6 +383,7 @@ db.exec(`
     submittal_name TEXT,
     submittal_type TEXT,
     needs_submittal INTEGER DEFAULT 1,
+    default_manufacturer TEXT,
     created_at TEXT DEFAULT (datetime('now')),
     updated_at TEXT DEFAULT (datetime('now')),
     UNIQUE(canonical_name, division)
@@ -489,6 +490,24 @@ db.exec(`
     source TEXT,
     source_date TEXT,
     job_number TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+
+  -- ═══════════════════════════════════════════
+  -- MANUFACTURERS (Billing-Driven Procurement)
+  -- ═══════════════════════════════════════════
+
+  CREATE TABLE IF NOT EXISTS manufacturers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    contact_name TEXT,
+    contact_email TEXT,
+    contact_phone TEXT,
+    lead_time_days INTEGER DEFAULT 7,
+    ships_to_sky INTEGER DEFAULT 1,
+    payment_terms TEXT,
+    notes TEXT,
+    active INTEGER DEFAULT 1,
     created_at TEXT DEFAULT (datetime('now'))
   );
 
@@ -622,7 +641,9 @@ addCol('material_catalog','manufacturer_system','TEXT');   // e.g. 'Masterwall E
 addCol('material_catalog','submittal_name','TEXT');        // manufacturer product name (what architect sees)
 addCol('material_catalog','submittal_type','TEXT');        // 'system' or 'individual'
 // Phase A3: Pipeline Spec — needs_submittal flag
-addCol('material_catalog','needs_submittal','INTEGER DEFAULT 1'); // 1 = generates submittal item on budget save
+addCol('material_catalog','needs_submittal','INTEGER DEFAULT 1');
+// Billing-Driven Procurement — default manufacturer per catalog item
+addCol('material_catalog','default_manufacturer','TEXT'); // 1 = generates submittal item on budget save
 
 // Migration: Remove UNIQUE(job_id) on temp_purchase_orders to support multi-PO per job
 // Check if UNIQUE constraint exists by checking if vendor_name column is missing (migration marker)
@@ -659,6 +680,13 @@ try{addCol('temp_po_items','product_spec_id','INTEGER')}catch(e){}  // links bac
 try{addCol('temp_po_items','pm_notes','TEXT')}catch(e){}             // PM notes copied from product_specs
 try{addCol('temp_po_items','vendor','TEXT')}catch(e){}               // vendor copied from product_specs
 addCol('temp_purchase_orders','closed_at','TEXT');                    // timestamp when PO was closed
+// Billing-Driven Procurement — new PO fields
+addCol('temp_purchase_orders','ship_to',"TEXT DEFAULT 'Sky Building Supply'");
+addCol('temp_purchase_orders','ship_to_address',"TEXT DEFAULT '7811 Iron Bridge Road, Richmond, VA 23235'");
+addCol('temp_purchase_orders','is_sky_routed','INTEGER DEFAULT 1');
+addCol('temp_purchase_orders','manufacturer','TEXT');
+addCol('temp_purchase_orders','billing_target_date','TEXT');
+addCol('temp_purchase_orders','order_by_date','TEXT');
 
 // Migrate old status values to new scheme
 db.exec(`UPDATE jobs SET status = 'demobilized' WHERE status = 'demobilizing'`);
@@ -1803,9 +1831,9 @@ const stmts = {
   getMaterialCatalogByCode: db.prepare('SELECT * FROM material_catalog WHERE plexxis_item_code = ? AND active = 1'),
   getMaterialCatalogByName: db.prepare('SELECT * FROM material_catalog WHERE canonical_name = ? AND division = ? AND active = 1'),
   searchMaterialCatalog: db.prepare('SELECT * FROM material_catalog WHERE active = 1 AND (canonical_name LIKE ? OR plexxis_item_code LIKE ? OR category LIKE ? OR aliases LIKE ?) ORDER BY division, sort_order LIMIT 50'),
-  insertMaterialCatalog: db.prepare(`INSERT OR REPLACE INTO material_catalog (canonical_name, plexxis_item_code, expense_type, cost_code, uom, cost_uom, division, category, item_dimension, aliases, active, notes, default_unit_cost, sort_order, pushed_to_plexxis, default_vendor, default_vendor_code, manufacturer_system, submittal_name, submittal_type, needs_submittal, updated_at)
-    VALUES (@canonical_name, @plexxis_item_code, @expense_type, @cost_code, @uom, @cost_uom, @division, @category, @item_dimension, @aliases, @active, @notes, @default_unit_cost, @sort_order, @pushed_to_plexxis, @default_vendor, @default_vendor_code, @manufacturer_system, @submittal_name, @submittal_type, @needs_submittal, datetime('now'))`),
-  updateMaterialCatalog: db.prepare(`UPDATE material_catalog SET canonical_name=@canonical_name, plexxis_item_code=@plexxis_item_code, expense_type=@expense_type, cost_code=@cost_code, uom=@uom, cost_uom=@cost_uom, division=@division, category=@category, item_dimension=@item_dimension, aliases=@aliases, active=@active, notes=@notes, default_unit_cost=@default_unit_cost, sort_order=@sort_order, pushed_to_plexxis=@pushed_to_plexxis, default_vendor=@default_vendor, default_vendor_code=@default_vendor_code, manufacturer_system=@manufacturer_system, submittal_name=@submittal_name, submittal_type=@submittal_type, needs_submittal=@needs_submittal, updated_at=datetime('now') WHERE id=@id`),
+  insertMaterialCatalog: db.prepare(`INSERT OR REPLACE INTO material_catalog (canonical_name, plexxis_item_code, expense_type, cost_code, uom, cost_uom, division, category, item_dimension, aliases, active, notes, default_unit_cost, sort_order, pushed_to_plexxis, default_vendor, default_vendor_code, manufacturer_system, submittal_name, submittal_type, needs_submittal, default_manufacturer, updated_at)
+    VALUES (@canonical_name, @plexxis_item_code, @expense_type, @cost_code, @uom, @cost_uom, @division, @category, @item_dimension, @aliases, @active, @notes, @default_unit_cost, @sort_order, @pushed_to_plexxis, @default_vendor, @default_vendor_code, @manufacturer_system, @submittal_name, @submittal_type, @needs_submittal, @default_manufacturer, datetime('now'))`),
+  updateMaterialCatalog: db.prepare(`UPDATE material_catalog SET canonical_name=@canonical_name, plexxis_item_code=@plexxis_item_code, expense_type=@expense_type, cost_code=@cost_code, uom=@uom, cost_uom=@cost_uom, division=@division, category=@category, item_dimension=@item_dimension, aliases=@aliases, active=@active, notes=@notes, default_unit_cost=@default_unit_cost, sort_order=@sort_order, pushed_to_plexxis=@pushed_to_plexxis, default_vendor=@default_vendor, default_vendor_code=@default_vendor_code, manufacturer_system=@manufacturer_system, submittal_name=@submittal_name, submittal_type=@submittal_type, needs_submittal=@needs_submittal, default_manufacturer=@default_manufacturer, updated_at=datetime('now') WHERE id=@id`),
   deleteMaterialCatalog: db.prepare('UPDATE material_catalog SET active = 0, updated_at = datetime(\'now\') WHERE id = ?'),
   getUnpushedMaterials: db.prepare('SELECT * FROM material_catalog WHERE active = 1 AND pushed_to_plexxis = 0 ORDER BY division, sort_order'),
   markMaterialPushed: db.prepare('UPDATE material_catalog SET pushed_to_plexxis = 1, updated_at = datetime(\'now\') WHERE id = ?'),
@@ -1863,6 +1891,14 @@ const stmts = {
   updateJobSystem: db.prepare('UPDATE job_manufacturer_systems SET system_id=@system_id, selected_by=@selected_by, selected_at=datetime(\'now\') WHERE id=@id'),
   deleteJobSystem: db.prepare('DELETE FROM job_manufacturer_systems WHERE id = ?'),
   deleteJobSystemByJobDiv: db.prepare('DELETE FROM job_manufacturer_systems WHERE job_id = ? AND division = ?'),
+
+  // ═══ MANUFACTURERS ═══
+  getManufacturers: db.prepare('SELECT * FROM manufacturers WHERE active = 1 ORDER BY name'),
+  getManufacturerById: db.prepare('SELECT * FROM manufacturers WHERE id = ?'),
+  getManufacturerByName: db.prepare('SELECT * FROM manufacturers WHERE name = ? AND active = 1'),
+  insertManufacturer: db.prepare('INSERT INTO manufacturers (name, contact_name, contact_email, contact_phone, lead_time_days, ships_to_sky, payment_terms, notes, active) VALUES (@name, @contact_name, @contact_email, @contact_phone, @lead_time_days, @ships_to_sky, @payment_terms, @notes, @active)'),
+  updateManufacturer: db.prepare('UPDATE manufacturers SET name=@name, contact_name=@contact_name, contact_email=@contact_email, contact_phone=@contact_phone, lead_time_days=@lead_time_days, ships_to_sky=@ships_to_sky, payment_terms=@payment_terms, notes=@notes, active=@active WHERE id=@id'),
+  deleteManufacturer: db.prepare('UPDATE manufacturers SET active = 0 WHERE id = ?'),
 
   // ═══ VENDOR PRICING HISTORY ═══
   getLatestPrice: db.prepare('SELECT * FROM vendor_pricing_history WHERE vendor_name = ? AND plexxis_item_code = ? ORDER BY source_date DESC, created_at DESC LIMIT 1'),
@@ -2368,6 +2404,7 @@ const stmts = {
             submittal_name: null,
             submittal_type: null,
             needs_submittal: (function(){ if(expenseType!=='M')return 0; var cat=(row[7]?String(row[7]).trim():'').toUpperCase(); return(/FREIGHT|MISC|DELIVERY|EQUIPMENT/.test(cat))?0:1; })(),
+            default_manufacturer: null,
           });
           catalogCount++;
         }
@@ -2541,6 +2578,61 @@ const stmts = {
     console.log('  Document library seeded:', docCount, 'placeholder records (upload PDFs via admin UI)');
   } catch (e) {
     console.warn('  Document library seed skipped:', e.message);
+  }
+})();
+
+// ═══════════════════════════════════════════════════════════
+// AUTO-SEED MANUFACTURERS (Billing-Driven Procurement)
+// ═══════════════════════════════════════════════════════════
+(function seedManufacturers() {
+  try {
+    var count = db.prepare('SELECT COUNT(*) as c FROM manufacturers').get().c;
+    if (count > 0) return;
+
+    var mfrs = [
+      { name: 'Masterwall', contact_name: null, contact_email: null, contact_phone: null, lead_time_days: 7, ships_to_sky: 1, payment_terms: 'Net 30', notes: 'Primary EIFS manufacturer', active: 1 },
+      { name: 'Dryvit', contact_name: null, contact_email: null, contact_phone: null, lead_time_days: 10, ships_to_sky: 1, payment_terms: 'Net 30', notes: 'EIFS manufacturer', active: 1 },
+      { name: 'Provia', contact_name: null, contact_email: null, contact_phone: null, lead_time_days: 10, ships_to_sky: 1, payment_terms: 'Net 30', notes: 'Manufactured stone veneer', active: 1 },
+      { name: 'Metal Alliance', contact_name: null, contact_email: null, contact_phone: null, lead_time_days: 5, ships_to_sky: 1, payment_terms: 'Net 30', notes: 'Flashing and metal trim', active: 1 },
+      { name: 'Nichiha', contact_name: null, contact_email: null, contact_phone: null, lead_time_days: 14, ships_to_sky: 1, payment_terms: 'Net 30', notes: 'Fiber cement panels', active: 1 },
+      { name: 'Knightwall', contact_name: null, contact_email: null, contact_phone: null, lead_time_days: 21, ships_to_sky: 1, payment_terms: 'Net 30', notes: 'CI panel system', active: 1 },
+      { name: 'Boral', contact_name: null, contact_email: null, contact_phone: null, lead_time_days: 10, ships_to_sky: 1, payment_terms: 'Net 30', notes: 'Cultured stone', active: 1 },
+      { name: 'Pecora', contact_name: null, contact_email: null, contact_phone: null, lead_time_days: 5, ships_to_sky: 0, payment_terms: 'Net 30', notes: 'Sealants — ships direct', active: 1 },
+      { name: 'Geocel', contact_name: null, contact_email: null, contact_phone: null, lead_time_days: 5, ships_to_sky: 0, payment_terms: 'Net 30', notes: 'Sealants — ships direct', active: 1 },
+      { name: 'Sky Building Supply', contact_name: null, contact_email: null, contact_phone: null, lead_time_days: 1, ships_to_sky: 0, payment_terms: null, notes: 'Stock items only — internal transfer', active: 1 },
+    ];
+
+    var insertMfr = db.transaction(function(data) {
+      for (var m of data) { stmts.insertManufacturer.run(m); }
+      return data.length;
+    });
+    var mfrCount = insertMfr(mfrs);
+    console.log('  Manufacturers seeded:', mfrCount);
+  } catch (e) {
+    console.warn('  Manufacturers seed skipped:', e.message);
+  }
+})();
+
+// Seed default_manufacturer on catalog items based on division/vendor
+(function seedDefaultManufacturer() {
+  try {
+    var assigned = db.prepare("SELECT COUNT(*) as c FROM material_catalog WHERE default_manufacturer IS NOT NULL").get().c;
+    if (assigned > 0) return;
+    var total = db.prepare("SELECT COUNT(*) as c FROM material_catalog WHERE active = 1").get().c;
+    if (total === 0) return;
+
+    // EIFS items where default_vendor = Sky → manufacturer = Masterwall (primary)
+    db.prepare("UPDATE material_catalog SET default_manufacturer = 'Masterwall' WHERE division = 'EIFS' AND default_vendor = 'Sky Building Supply' AND expense_type = 'M' AND active = 1").run();
+    // STONE items → Provia as default
+    db.prepare("UPDATE material_catalog SET default_manufacturer = 'Provia' WHERE division = 'STONE' AND default_vendor = 'Sky Building Supply' AND expense_type = 'M' AND active = 1").run();
+    // STUCCO → Masterwall
+    db.prepare("UPDATE material_catalog SET default_manufacturer = 'Masterwall' WHERE division = 'STUCCO' AND default_vendor = 'Sky Building Supply' AND expense_type = 'M' AND active = 1").run();
+    // SEALANT → leave null (multiple manufacturers per product)
+    // WRB → leave null
+    var count = db.prepare("SELECT COUNT(*) as c FROM material_catalog WHERE default_manufacturer IS NOT NULL").get().c;
+    console.log('  Default manufacturer assigned:', count, 'items');
+  } catch (e) {
+    console.warn('  Default manufacturer seed skipped:', e.message);
   }
 })();
 

@@ -636,45 +636,45 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
   });
 
   // ═══════════════════════════════════════════════════════════
-  // PO SHELL AUTO-GENERATION — Pipeline Spec D2
-  // Groups worksheet M items by vendor, creates shell POs
+  // PO SHELL AUTO-GENERATION — Billing-Driven Procurement
+  // Groups worksheet M items by MANUFACTURER, ship-to Sky
   // ═══════════════════════════════════════════════════════════
 
-  // POST /api/temp-po/:jobId/generate-shells — auto-generate PO shells from budget
+  // POST /api/temp-po/:jobId/generate-shells — auto-generate PO shells by manufacturer
   router.post('/api/temp-po/:jobId/generate-shells', requireAuth, (req, res) => {
     const jobId = parseInt(req.params.jobId);
     try {
       const job = stmts.getJobById.get(jobId);
       if (!job) return res.status(404).json({ error: 'Job not found' });
 
-      // Get worksheet items (material only)
       const wsItems = stmts.getWorksheetItems.all(jobId).filter(w => w.expense_type === 'M' || w.expense_type === 'Material');
       if (wsItems.length === 0) return res.json({ ok: true, shells: 0, message: 'No material items in budget' });
 
-      // Get vendor overrides from request body (PM overrides from UI)
-      const vendorOverrides = req.body.vendor_overrides || {};
+      const mfrOverrides = req.body.manufacturer_overrides || {};
 
-      // Get job's selected systems for manufacturer alias resolution
+      // Get job's selected manufacturer systems per division
       const jobSystems = {};
-      try {
-        const jSys = stmts.getJobSystems.all(jobId);
-        jSys.forEach(s => { jobSystems[s.division] = s; });
-      } catch(e) {}
+      try { stmts.getJobSystems.all(jobId).forEach(s => { jobSystems[s.division] = s; }); } catch(e) {}
 
-      // Group by vendor
-      const vendorGroups = {};
+      // Group by MANUFACTURER (not vendor)
+      const mfrGroups = {};
       for (const ws of wsItems) {
-        // Determine vendor: override > catalog default > 'Unassigned'
-        let vendor = vendorOverrides[ws.id] || null;
-        if (!vendor && ws.plexxis_item_code) {
+        let manufacturer = mfrOverrides[ws.id] || null;
+
+        if (!manufacturer && ws.plexxis_item_code) {
           const cat = stmts.getMaterialCatalogByCode.get(ws.plexxis_item_code);
-          if (cat) vendor = cat.default_vendor;
+          if (cat) {
+            // Priority: job system manufacturer > catalog default_manufacturer
+            const jSys = jobSystems[cat.division];
+            if (jSys) manufacturer = jSys.manufacturer;
+            if (!manufacturer) manufacturer = cat.default_manufacturer;
+          }
         }
-        vendor = vendor || 'Unassigned';
+        manufacturer = manufacturer || 'Unassigned — Set Manufacturer';
 
-        if (!vendorGroups[vendor]) vendorGroups[vendor] = [];
+        if (!mfrGroups[manufacturer]) mfrGroups[manufacturer] = [];
 
-        // Resolve description: use manufacturer alias if system selected
+        // Resolve description to manufacturer product name
         let desc = ws.description;
         if (ws.plexxis_item_code) {
           const cat = stmts.getMaterialCatalogByCode.get(ws.plexxis_item_code);
@@ -683,61 +683,70 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
             if (jSys) {
               const sysItem = db.prepare('SELECT manufacturer_product_name FROM manufacturer_system_items WHERE system_id=? AND catalog_id=?').get(jSys.system_id, cat.id);
               if (sysItem && sysItem.manufacturer_product_name) desc = sysItem.manufacturer_product_name;
+              else if (cat.submittal_name) desc = cat.submittal_name;
             }
           }
         }
 
-        // Look up latest vendor price
+        // Auto-fill unit cost from manufacturer pricing history
         let unitCost = ws.unit_cost || null;
         if (!unitCost && ws.plexxis_item_code) {
           try {
-            const price = stmts.getLatestPrice.get(vendor, ws.plexxis_item_code);
+            const price = stmts.getLatestPrice.get(manufacturer, ws.plexxis_item_code);
             if (price) unitCost = price.unit_cost;
           } catch(e) {}
         }
 
-        vendorGroups[vendor].push({
-          ws_id: ws.id,
-          description: desc,
-          qty: ws.qty,
-          unit: ws.unit,
-          unit_cost: unitCost,
-          extended_cost: unitCost && ws.qty ? ws.qty * unitCost : null,
-          cost_code: ws.cost_code,
-          plexxis_item_code: ws.plexxis_item_code,
+        mfrGroups[manufacturer].push({
+          ws_id: ws.id, description: desc, qty: ws.qty, unit: ws.unit,
+          unit_cost: unitCost, extended_cost: unitCost && ws.qty ? ws.qty * unitCost : null,
+          cost_code: ws.cost_code, plexxis_item_code: ws.plexxis_item_code,
         });
       }
 
-      // Dry run check
+      // Dry run
       if (req.body.dry_run) {
-        const preview = Object.entries(vendorGroups).map(function(entry) {
-          return { vendor: entry[0], items: entry[1].length, is_sky: entry[0] === 'Sky Building Supply' };
+        const preview = Object.entries(mfrGroups).map(function(e) {
+          const mfr = stmts.getManufacturerByName ? stmts.getManufacturerByName.get(e[0]) : null;
+          return { manufacturer: e[0], items: e[1].length, ships_to_sky: mfr ? mfr.ships_to_sky : 1, lead_time_days: mfr ? mfr.lead_time_days : null };
         });
-        return res.json({ ok: true, dry_run: true, vendor_count: preview.length, total_items: wsItems.length, vendors: preview });
+        return res.json({ ok: true, dry_run: true, manufacturer_count: preview.length, total_items: wsItems.length, manufacturers: preview });
       }
 
-      // Create PO shells
+      // Create PO shells grouped by manufacturer
       const shells = [];
-      for (const [vendor, items] of Object.entries(vendorGroups)) {
-        const total = items.reduce(function(sum, i) { return sum + (i.extended_cost || 0); }, 0);
+      for (const [mfr, items] of Object.entries(mfrGroups)) {
+        const mfrRecord = stmts.getManufacturerByName ? stmts.getManufacturerByName.get(mfr) : null;
+        const shipsToSky = mfrRecord ? mfrRecord.ships_to_sky : 1;
+        const total = items.reduce(function(s, i) { return s + (i.extended_cost || 0); }, 0);
+
         const poResult = stmts.insertTempPO.run({
-          job_id: jobId, vendor_name: vendor, scope_group: null,
+          job_id: jobId, vendor_name: mfr, scope_group: null,
           status: 'shell', total: total,
           confirm_deadline: null, created_by: req.user ? req.user.display_name || req.user.username : 'admin',
         });
         const poId = poResult.lastInsertRowid;
 
+        // Set new procurement fields
+        db.prepare("UPDATE temp_purchase_orders SET manufacturer=?, ship_to=?, ship_to_address=?, is_sky_routed=? WHERE id=?").run(
+          mfr,
+          shipsToSky ? 'Sky Building Supply' : (job.location || 'Job Site'),
+          shipsToSky ? '7811 Iron Bridge Road, Richmond, VA 23235' : (job.location || ''),
+          shipsToSky ? 1 : 0,
+          poId
+        );
+
         for (const item of items) {
           stmts.insertTempPOItem.run({
             temp_po_id: poId, worksheet_item_id: item.ws_id, product_spec_id: null,
-            description: item.description, resolved_product: null, resolved_manufacturer: null,
+            description: item.description, resolved_product: null, resolved_manufacturer: mfr,
             qty: item.qty, unit: item.unit, unit_cost: item.unit_cost,
             extended_cost: item.extended_cost, cost_code: item.cost_code,
-            pm_notes: null, vendor: vendor,
+            pm_notes: null, vendor: mfr,
           });
         }
 
-        shells.push({ id: poId, vendor, item_count: items.length, total, is_sky: vendor === 'Sky Building Supply' });
+        shells.push({ id: poId, manufacturer: mfr, item_count: items.length, total, ships_to_sky: shipsToSky });
       }
 
       res.json({ ok: true, shells: shells.length, total_items: wsItems.length, pos: shells });
