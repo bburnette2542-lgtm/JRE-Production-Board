@@ -1966,11 +1966,11 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                           return(
                           <div key={i} style={{marginBottom:4}}>
                             <div style={{display:'grid',gridTemplateColumns:isRepairs?'2fr auto auto auto 1fr auto':'2fr 1fr 1fr 1fr 1fr auto',gap:4,alignItems:'center'}}>
-                              React.createElement('select',{value:line.description||'',onChange:function(e){var nl=[].concat(scopeSubLines);var prod=scopeSubProducts.find(function(p){return p.description===e.target.value});nl[i]=Object.assign({},nl[i],{description:e.target.value,unit:prod?prod.default_unit||'SF':'SF',plexxisItemCode:prod?prod.plexxis_item_code:null});setScopeSubLines(nl);},style:{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',minWidth:160}},
+                              {React.createElement('select',{value:line.description||'',onChange:function(e){var nl=[].concat(scopeSubLines);var prod=scopeSubProducts.find(function(p){return p.description===e.target.value});nl[i]=Object.assign({},nl[i],{description:e.target.value,unit:prod?prod.default_unit||'SF':'SF',plexxisItemCode:prod?prod.plexxis_item_code:null});setScopeSubLines(nl);},style:{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',minWidth:160}},
                                 React.createElement('option',{value:''},'Select sub...'),
                                 scopeSubProducts.map(function(p){return React.createElement('option',{key:p.id,value:p.description},p.description)}),
                                 line.description&&!scopeSubProducts.find(function(p){return p.description===line.description})?React.createElement('option',{key:'custom',value:line.description},line.description):null
-                              )
+                              )}
                               {isRepairs?(
                                 React.createElement(React.Fragment,null,
                                   React.createElement('div',{style:{display:'flex',alignItems:'center',gap:2}},
@@ -2008,11 +2008,11 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                         <div style={{fontSize:11,fontWeight:700,color:'#fb923c',marginBottom:4,textTransform:'uppercase',letterSpacing:'0.05em'}}>Equipment (.00)</div>
                         {scopeEquipLines.map((line,i)=>(
                           <div key={i} style={{display:'grid',gridTemplateColumns:'2fr 1fr 1fr 1fr 1fr auto',gap:4,marginBottom:3,alignItems:'center'}}>
-                            React.createElement('select',{value:line.description||'',onChange:function(e){var nl=[].concat(scopeEquipLines);var prod=scopeEquipProducts.find(function(p){return p.description===e.target.value});nl[i]=Object.assign({},nl[i],{description:e.target.value,unit:prod?prod.default_unit||'LS':'LS',plexxisItemCode:prod?prod.plexxis_item_code:null});setScopeEquipLines(nl);},style:{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',minWidth:160}},
+                            {React.createElement('select',{value:line.description||'',onChange:function(e){var nl=[].concat(scopeEquipLines);var prod=scopeEquipProducts.find(function(p){return p.description===e.target.value});nl[i]=Object.assign({},nl[i],{description:e.target.value,unit:prod?prod.default_unit||'LS':'LS',plexxisItemCode:prod?prod.plexxis_item_code:null});setScopeEquipLines(nl);},style:{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',minWidth:160}},
                               React.createElement('option',{value:''},'Select equipment...'),
                               scopeEquipProducts.map(function(p){return React.createElement('option',{key:p.id,value:p.description},p.description)}),
                               line.description&&!scopeEquipProducts.find(function(p){return p.description===line.description})?React.createElement('option',{key:'custom',value:line.description},line.description):null
-                            )
+                            )}
                             <input type="number" placeholder="Qty" value={line.qty||''} onChange={e=>{const nl=[...scopeEquipLines];nl[i]={...nl[i],qty:Number(e.target.value)||0};setScopeEquipLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}/>
                             <input value={line.unit||''} onChange={e=>{const nl=[...scopeEquipLines];nl[i]={...nl[i],unit:e.target.value};setScopeEquipLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb'}} placeholder="Unit"/>
                             <input type="number" step="0.01" placeholder="Rate" value={line.unitCost||''} onChange={e=>{const nl=[...scopeEquipLines];nl[i]={...nl[i],unitCost:Number(e.target.value)||0};setScopeEquipLines(nl);}} style={{fontSize:11,padding:'3px 4px',border:'1px solid #2a3040',borderRadius:3,background:'#111827',color:'#e5e7eb',textAlign:'right'}}/>
