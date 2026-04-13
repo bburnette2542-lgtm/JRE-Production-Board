@@ -447,6 +447,20 @@ db.exec(`
   );
 
   -- ═══════════════════════════════════════════
+  -- SUBMITTAL PACKAGE ITEMS (Pipeline Spec C1)
+  -- ═══════════════════════════════════════════
+
+  CREATE TABLE IF NOT EXISTS submittal_package_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    package_id INTEGER NOT NULL,
+    catalog_id INTEGER,
+    description TEXT,
+    document_library_id INTEGER,
+    sort_order INTEGER,
+    FOREIGN KEY (package_id) REFERENCES submittal_packages(id)
+  );
+
+  -- ═══════════════════════════════════════════
   -- BILLING SOV LINE DETAIL
   -- ═══════════════════════════════════════════
 
@@ -803,6 +817,17 @@ db.exec(`
     created_at TEXT DEFAULT (datetime('now'))
   );
 `);
+
+// Phase C1: Pipeline Spec — new fields on existing submittal_packages table
+addCol('submittal_packages','submittal_number','TEXT');        // SU-#-00001
+addCol('submittal_packages','submittal_type','TEXT');          // 'system' or 'built'
+addCol('submittal_packages','system_id','INTEGER');            // FK to manufacturer_systems
+addCol('submittal_packages','submitted_to','TEXT');            // GC name
+addCol('submittal_packages','submitted_at','TEXT');
+addCol('submittal_packages','responded_at','TEXT');
+addCol('submittal_packages','response_notes','TEXT');
+addCol('submittal_packages','cover_sheet_data','TEXT');        // JSON with all cover sheet fields
+addCol('submittal_packages','created_by','TEXT');
 
 // ═══════════════════════════════════════════
 // SOV CONFIG — Strategic billing line editor
@@ -1782,6 +1807,22 @@ const stmts = {
   insertDocument: db.prepare('INSERT INTO document_library (title, manufacturer, product_name, document_type, division, file_data, file_name, file_size, mime_type, tags, uploaded_by) VALUES (@title, @manufacturer, @product_name, @document_type, @division, @file_data, @file_name, @file_size, @mime_type, @tags, @uploaded_by)'),
   updateDocumentMeta: db.prepare('UPDATE document_library SET title=@title, manufacturer=@manufacturer, product_name=@product_name, document_type=@document_type, division=@division, tags=@tags WHERE id=@id'),
   deleteDocument: db.prepare('UPDATE document_library SET active = 0 WHERE id = ?'),
+
+  // ═══ SUBMITTAL PACKAGES ═══
+  getSubmittalsByJob: db.prepare('SELECT * FROM submittal_packages WHERE job_id = ? ORDER BY created_at DESC'),
+  getSubmittalById: db.prepare('SELECT * FROM submittal_packages WHERE id = ?'),
+  getSubmittalsByJobAndStatus: db.prepare('SELECT * FROM submittal_packages WHERE job_id = ? AND status = ? ORDER BY created_at DESC'),
+  getNextSubmittalNumber: db.prepare("SELECT COUNT(*) + 1 as next_num FROM submittal_packages WHERE job_id = ?"),
+  insertSubmittal: db.prepare(`INSERT INTO submittal_packages (job_id, submittal_number, spec_section, title, submittal_type, system_id, status, submitted_to, cover_sheet_data, created_by) VALUES (@job_id, @submittal_number, @spec_section, @title, @submittal_type, @system_id, @status, @submitted_to, @cover_sheet_data, @created_by)`),
+  updateSubmittalStatus: db.prepare('UPDATE submittal_packages SET status=@status, submitted_at=@submitted_at, responded_at=@responded_at, response_notes=@response_notes WHERE id=@id'),
+  updateSubmittalCoverSheet: db.prepare('UPDATE submittal_packages SET cover_sheet_data=? WHERE id=?'),
+  deleteSubmittal: db.prepare('DELETE FROM submittal_packages WHERE id = ?'),
+
+  // ═══ SUBMITTAL PACKAGE ITEMS ═══
+  getSubmittalItems: db.prepare('SELECT spi.*, mc.canonical_name, mc.division, dl.title as doc_title, dl.file_name as doc_file_name FROM submittal_package_items spi LEFT JOIN material_catalog mc ON spi.catalog_id = mc.id LEFT JOIN document_library dl ON spi.document_library_id = dl.id WHERE spi.package_id = ? ORDER BY spi.sort_order'),
+  insertSubmittalItem: db.prepare('INSERT INTO submittal_package_items (package_id, catalog_id, description, document_library_id, sort_order) VALUES (@package_id, @catalog_id, @description, @document_library_id, @sort_order)'),
+  deleteSubmittalItem: db.prepare('DELETE FROM submittal_package_items WHERE id = ?'),
+  deleteSubmittalItemsByPackage: db.prepare('DELETE FROM submittal_package_items WHERE package_id = ?'),
 
   // ═══ MATERIAL ALIASES ═══
   getMaterialAliases: db.prepare('SELECT * FROM material_aliases ORDER BY division, alias'),
