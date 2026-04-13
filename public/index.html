@@ -6700,14 +6700,19 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
       </div>:
       pos.map(po=>{
         const vendorLabel=po.vendor_name||po.scope_group||"General";
-        const statusColors={draft:"#71717a",pending_submittal:"#ffaa00",submitted:"#00d4ff",approved:"#00ff88",ordered:"#ff6b00"};
+        const isSky=vendorLabel==='Sky Building Supply';
+        const isShell=po.status==='shell';
+        const statusColors={shell:"#c4b5fd",draft:"#71717a",pending_submittal:"#ffaa00",submitted:"#00d4ff",approved:"#00ff88",sent:"#2563eb",received:"#00ff88",closed:"#3d4555",ordered:"#ff6b00"};
         const sc=statusColors[po.status]||"#71717a";
-        return<div key={po.id} style={{background:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040",overflow:"hidden"}}>
+        return<div key={po.id} style={{background:"#1a1f2e",borderRadius:10,border:"1px solid "+(isSky?"#fbbf2444":"#2a3040"),overflow:"hidden"}}>
           {/* PO Header — click to expand/collapse */}
-          <div onClick={()=>setExpandedPO(expandedPO===po.id?null:po.id)} style={{padding:"14px 20px",display:"flex",justifyContent:"space-between",alignItems:"center",borderBottom:"1px solid #2a3040",background:"#0f0f10",cursor:"pointer"}}>
+          <div onClick={()=>setExpandedPO(expandedPO===po.id?null:po.id)} style={{padding:"14px 20px",display:"flex",justifyContent:"space-between",alignItems:"center",borderBottom:"1px solid #2a3040",background:isSky?"#1a1a0e":"#0f0f10",cursor:"pointer"}}>
             <div style={{display:"flex",alignItems:"center",gap:10}}>
               <span style={{fontSize:12,color:"#8b8b94",transition:"transform 0.2s",transform:expandedPO===po.id?"rotate(90deg)":"rotate(0deg)"}}>▶</span>
+              {isSky&&<span style={{fontSize:10,fontWeight:700,padding:"2px 6px",borderRadius:3,background:"#fbbf2433",color:"#fbbf24",border:"1px solid #fbbf2444"}}>SKY</span>}
+              {!isSky&&<span style={{fontSize:10,fontWeight:700,padding:"2px 6px",borderRadius:3,background:"#2563eb22",color:"#60a5fa",border:"1px solid #2563eb44"}}>VENDOR</span>}
               <span style={{fontSize:14,fontWeight:700,color:"#e8eaed"}}>{vendorLabel}</span>
+              {isShell&&<span style={{fontSize:10,fontWeight:700,padding:"2px 6px",borderRadius:3,background:"#c4b5fd22",color:"#c4b5fd",border:"1px solid #c4b5fd44"}}>SHELL</span>}
               <span style={{fontSize:12,color:"#94a3b8"}}>{(po.items||[]).length} item{(po.items||[]).length!==1?"s":""}</span>
               <span style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:d.color}}>{fmtCur(po.total)}</span>
             </div>
@@ -6727,18 +6732,26 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
               </div>
             </div>)}
           </div>}
-          {/* PO Actions — always visible */}
+          {/* PO Actions — D5/D6/D7 workflow */}
           {expandedPO===po.id&&<div style={{padding:"12px 20px",borderTop:"1px solid #2a3040",display:"flex",gap:8,flexWrap:"wrap"}}>
+            {/* D6: Shell → Draft (promote) */}
+            {po.status==='shell'&&<button onClick={()=>handlePOStatus(po.id,'draft')} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #c4b5fd, #7c3aed)",color:"white",fontSize:12,fontWeight:700,cursor:"pointer"}}>Promote to Draft</button>}
+            {po.status==='shell'&&<button onClick={()=>{if(confirm('Delete this PO shell?'))apiFetch('/api/temp-po/'+job.id+'/'+po.id,{method:'DELETE'}).then(loadData)}} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #7f1d1d",background:"transparent",color:"#ff3366",fontSize:12,fontWeight:700,cursor:"pointer"}}>Delete Shell</button>}
+            {/* Draft → Pending Approval */}
             {po.status==='draft'&&<button onClick={()=>handlePOStatus(po.id,'pending_submittal')} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #2563eb, #7c3aed)",color:"white",fontSize:12,fontWeight:700,cursor:"pointer"}}>Submit for Approval</button>}
-            {po.status==='pending_submittal'&&<button onClick={()=>handlePOStatus(po.id,'submitted')} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #00d4ff, #2563eb)",color:"white",fontSize:12,fontWeight:700,cursor:"pointer"}}>Mark Submitted to Vendor</button>}
+            {/* Pending → Approved */}
+            {po.status==='pending_submittal'&&<button onClick={()=>handlePOStatus(po.id,'approved')} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #00ff88, #00d4ff)",color:"#0f0f10",fontSize:12,fontWeight:700,cursor:"pointer"}}>Approve</button>}
             {po.status==='pending_submittal'&&<button onClick={()=>handlePOStatus(po.id,'draft')} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #3d4555",background:"transparent",color:"#94a3b8",fontSize:12,fontWeight:700,cursor:"pointer"}}>Back to Draft</button>}
-            {po.status==='submitted'&&<button onClick={()=>handlePOStatus(po.id,'approved')} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #00ff88, #00d4ff)",color:"#0f0f10",fontSize:12,fontWeight:700,cursor:"pointer"}}>Approve — Push to Plexxis</button>}
-            {po.status==='submitted'&&<button onClick={()=>handlePOStatus(po.id,'draft')} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #7f1d1d",background:"transparent",color:"#ff3366",fontSize:12,fontWeight:700,cursor:"pointer"}}>Rejected — Revise</button>}
-            {po.status==='approved'&&<div style={{padding:"6px 14px",borderRadius:6,background:"#0a2615",border:"1px solid #166534",color:"#00ff88",fontSize:12,fontWeight:600}}>Approved — Pushed to Plexxis</div>}
-            {(po.status==='approved'||po.status==='ordered')&&<button onClick={function(e){e.stopPropagation();setShowReceive(showReceive===po.id?null:po.id)}} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #00d4ff",background:"transparent",color:"#00d4ff",fontSize:12,fontWeight:700,cursor:"pointer"}}>Receive Material</button>}
+            {/* D7: Approved → Send PO (Sky vs Vendor) */}
+            {po.status==='approved'&&isSky&&<button onClick={()=>handlePOStatus(po.id,'sent')} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"#fbbf24",color:"#0f0f10",fontSize:12,fontWeight:700,cursor:"pointer"}}>Mark Sent to Sky (Internal)</button>}
+            {po.status==='approved'&&!isSky&&<button onClick={()=>{const to=prompt('Vendor email address:');if(!to)return;apiFetch('/api/temp-po/'+job.id+'/'+po.id+'/email',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to,subject:'Purchase Order — '+job.name})}).then(r=>{if(r.success){alert('PO emailed to '+to);handlePOStatus(po.id,'sent')}else if(r.pdf_base64){alert('Email not configured. Downloading PDF instead.');const a=document.createElement('a');a.href='data:application/pdf;base64,'+r.pdf_base64;a.download=r.filename;a.click()}else alert(r.error||'Failed')}).catch(e=>alert(e.message))}} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #2563eb, #00d4ff)",color:"white",fontSize:12,fontWeight:700,cursor:"pointer"}}>Send PO to Vendor</button>}
+            {po.status==='approved'&&<button onClick={()=>handlePOStatus(po.id,'draft')} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #7f1d1d",background:"transparent",color:"#ff3366",fontSize:12,fontWeight:700,cursor:"pointer"}}>Reject — Revise</button>}
+            {/* Sent → Received */}
+            {po.status==='sent'&&<div style={{padding:"6px 14px",borderRadius:6,background:isSky?"#1a1a0e":"#0a1628",border:"1px solid "+(isSky?"#fbbf2444":"#2563eb44"),color:isSky?"#fbbf24":"#60a5fa",fontSize:12,fontWeight:600}}>{isSky?"Sent to Sky (Internal Transfer)":"Sent to Vendor"}</div>}
+            {(po.status==='sent'||po.status==='approved'||po.status==='ordered')&&<button onClick={function(e){e.stopPropagation();setShowReceive(showReceive===po.id?null:po.id)}} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #00d4ff",background:"transparent",color:"#00d4ff",fontSize:12,fontWeight:700,cursor:"pointer"}}>Receive Material</button>}
+            {po.status==='closed'&&<div style={{padding:"6px 14px",borderRadius:6,background:"#1a1f2e",border:"1px solid #3d4555",color:"#3d4555",fontSize:12,fontWeight:600}}>Closed</div>}
             <div style={{marginLeft:"auto",display:"flex",gap:6}}>
-              <button onClick={async()=>{try{const token=localStorage.jre_token;const resp=await fetch('/api/temp-po/'+job.id+'/'+po.id+'/pdf',{headers:{'Authorization':'Bearer '+token}});if(!resp.ok){alert('PDF generation failed');return}const blob=await resp.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='PO-'+(job.job_number||'DRAFT')+'-'+po.id+'.pdf';a.click();URL.revokeObjectURL(url)}catch(e){alert(e.message)}}} style={{padding:"4px 10px",fontSize:12,borderRadius:3,background:"#2a3040",color:"#94a3b8",border:"1px solid #3d4555",cursor:"pointer"}}>Download PDF</button>
-              <button onClick={()=>{const to=prompt('Vendor email address:');if(!to)return;apiFetch('/api/temp-po/'+job.id+'/'+po.id+'/email',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to,subject:'Purchase Order — '+job.name})}).then(r=>{if(r.success)alert('PO emailed to '+to);else if(r.pdf_base64){alert('Email not configured. Downloading PDF instead.');const a=document.createElement('a');a.href='data:application/pdf;base64,'+r.pdf_base64;a.download=r.filename;a.click()}else alert(r.error||'Failed')}).catch(e=>alert(e.message))}} style={{padding:"4px 10px",fontSize:12,borderRadius:3,background:"#0a1628",color:"#00d4ff",border:"1px solid #1e3a5f",cursor:"pointer"}}>Email to Vendor</button>
+              <button onClick={async()=>{try{const token=localStorage.jre_token;const resp=await fetch('/api/temp-po/'+job.id+'/'+po.id+'/pdf',{headers:{'Authorization':'Bearer '+token}});if(!resp.ok){alert('PDF generation failed');return}const blob=await resp.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='PO-'+(job.job_number||'DRAFT')+'-'+po.id+'.pdf';a.click();URL.revokeObjectURL(url)}catch(e){alert(e.message)}}} style={{padding:"4px 10px",fontSize:12,borderRadius:3,background:"#2a3040",color:"#94a3b8",border:"1px solid #3d4555",cursor:"pointer"}}>PDF</button>
             </div>
           </div>}
           {showReceive===po.id&&React.createElement(POReceiptPanel,{poId:po.id,poItems:po.items||[],jobId:job.id,apiFetch:apiFetch,onDone:function(){setShowReceive(null);loadData()}})}
