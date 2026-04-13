@@ -648,7 +648,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       if (!job) return res.status(404).json({ error: 'Job not found' });
 
       // Get worksheet items (material only)
-      const wsItems = stmts.getWorksheetItems.all(jobId).filter(w => w.expense_type === 'M');
+      const wsItems = stmts.getWorksheetItems.all(jobId).filter(w => w.expense_type === 'M' || w.expense_type === 'Material');
       if (wsItems.length === 0) return res.json({ ok: true, shells: 0, message: 'No material items in budget' });
 
       // Get vendor overrides from request body (PM overrides from UI)
