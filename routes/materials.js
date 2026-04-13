@@ -694,6 +694,51 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
   });
 
   // ═══════════════════════════════════════════════════════════
+  // ═══════════════════════════════════════════════════════════
+  // JOB MANUFACTURER SYSTEMS — Pipeline Spec C2
+  // PM selects which system to use per division per job
+  // ═══════════════════════════════════════════════════════════
+
+  // GET /api/jobs/:jobId/systems — systems selected for a job
+  router.get('/api/jobs/:jobId/systems', requireAuth, (req, res) => {
+    try {
+      const systems = stmts.getJobSystems.all(parseInt(req.params.jobId));
+      res.json({ systems, count: systems.length });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // POST /api/jobs/:jobId/systems — select a system for a division
+  router.post('/api/jobs/:jobId/systems', requireAuth, (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    const { division, system_id } = req.body;
+    if (!division || !system_id) return res.status(400).json({ error: 'division and system_id required' });
+    try {
+      // Remove existing selection for this division (one system per division per job)
+      stmts.deleteJobSystemByJobDiv.run(jobId, division);
+      stmts.insertJobSystem.run({
+        job_id: jobId, division, system_id: parseInt(system_id),
+        selected_by: req.user ? req.user.display_name || req.user.username : 'admin',
+      });
+      const updated = stmts.getJobSystems.all(jobId);
+      res.json({ ok: true, systems: updated });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // DELETE /api/jobs/:jobId/systems/:division — remove system selection
+  router.delete('/api/jobs/:jobId/systems/:division', requireAuth, (req, res) => {
+    try {
+      stmts.deleteJobSystemByJobDiv.run(parseInt(req.params.jobId), req.params.division);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════
   // SUBMITTAL PACKAGES — Pipeline Spec C1
   // ═══════════════════════════════════════════════════════════
 
