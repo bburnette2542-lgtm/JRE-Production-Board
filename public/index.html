@@ -6992,6 +6992,16 @@ function SubmittalTab({job,apiFetch}){
     }catch(e){alert(e.message);}
   }
 
+  async function downloadPdf(pkgId,submittalNumber){
+    try{
+      var r=await fetch('/api/submittal-packages/'+pkgId+'/pdf',{headers:{'Authorization':'Bearer '+(localStorage.getItem('jre_token')||'')}});
+      if(!r.ok)throw new Error(await r.text());
+      var blob=await r.blob();
+      var url=URL.createObjectURL(blob);
+      var a=document.createElement('a');a.href=url;a.download=(submittalNumber||'submittal')+'.pdf';document.body.appendChild(a);a.click();document.body.removeChild(a);URL.revokeObjectURL(url);
+    }catch(e){alert('PDF download failed: '+e.message);}
+  }
+
   async function viewCoverSheet(pkgId){
     try{
       // Ensure cover sheet is generated
@@ -7083,6 +7093,7 @@ function SubmittalTab({job,apiFetch}){
               <td style={{padding:'5px 8px',color:'#94a3b8',fontSize:11}}>{pkg.submitted_to||'-'}</td>
               <td style={{padding:'5px 4px',textAlign:'center'}}>
                 <div style={{display:'flex',gap:3,justifyContent:'center'}}>
+                  <button onClick={function(){downloadPdf(pkg.id,pkg.submittal_number)}} style={{fontSize:10,padding:'2px 6px',border:'none',borderRadius:3,background:'#22c55e33',color:'#22c55e',cursor:'pointer'}}>PDF</button>
                   <button onClick={function(){viewCoverSheet(pkg.id)}} style={{fontSize:10,padding:'2px 6px',border:'none',borderRadius:3,background:'#00d4ff33',color:'#00d4ff',cursor:'pointer'}}>Cover</button>
                   {nextSt&&<button onClick={function(){updatePkgStatus(pkg.id,nextSt)}} style={{fontSize:10,padding:'2px 6px',border:'none',borderRadius:3,background:(statusColors[nextSt]||'#666')+'33',color:statusColors[nextSt]||'#666',cursor:'pointer'}}>{nextSt==='submitted'?'Mark Sent':nextSt==='approved'?'Approve':nextSt==='resubmit'?'Resubmit':nextSt}</button>}
                   {pkg.status==='submitted'&&<button onClick={function(){updatePkgStatus(pkg.id,'rejected')}} style={{fontSize:10,padding:'2px 6px',border:'none',borderRadius:3,background:'#ef444433',color:'#ef4444',cursor:'pointer'}}>Reject</button>}

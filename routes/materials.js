@@ -3,6 +3,9 @@ const router = express.Router();
 const multer = require('multer');
 const XLSX = require('xlsx');
 
+const PDFDocument = require('pdfkit');
+const { PDFDocument: PDFLib } = require('pdf-lib');
+
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
 
 module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, getPlexxis }) {
@@ -762,6 +765,132 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
       stmts.deleteJobSystemByJobDiv.run(parseInt(req.params.jobId), req.params.division);
       res.json({ ok: true });
     } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════
+  // ASSEMBLE PDF — Pipeline Spec C7
+  // Cover sheet (generated via pdfkit) + spec docs (merged via pdf-lib)
+  // ═══════════════════════════════════════════════════════════
+
+  // GET /api/submittal-packages/:id/pdf — download assembled PDF
+  router.get('/api/submittal-packages/:id/pdf', requireAuth, async (req, res) => {
+    const pkgId = parseInt(req.params.id);
+    try {
+      const pkg = stmts.getSubmittalById.get(pkgId);
+      if (!pkg) return res.status(404).json({ error: 'Package not found' });
+
+      let cs = {};
+      try { cs = JSON.parse(pkg.cover_sheet_data) || {}; } catch(e) {}
+
+      // Step 1: Generate cover sheet PDF with pdfkit
+      const coverPdfBuffer = await new Promise((resolve, reject) => {
+        const doc = new PDFDocument({ size: 'LETTER', margin: 50 });
+        const chunks = [];
+        doc.on('data', c => chunks.push(c));
+        doc.on('end', () => resolve(Buffer.concat(chunks)));
+        doc.on('error', reject);
+
+        // Header
+        doc.fontSize(22).font('Helvetica-Bold').fillColor('#003366').text('JRE', 50, 50);
+        doc.fontSize(10).font('Helvetica').fillColor('#666').text('Exterior Wall Systems, Inc.', 50, 75);
+        doc.fontSize(9).fillColor('#555').text(cs.address || 'PO Box 2979', 400, 50, { align: 'right' });
+        doc.text(cs.city_state_zip || 'Chesterfield, VA 23832', { align: 'right' });
+        doc.text('Phone: ' + (cs.phone || '(804) 794-6502'), { align: 'right' });
+        doc.text('Fax: ' + (cs.fax || '(804) 794-6584'), { align: 'right' });
+        doc.text(cs.website || 'www.jre-inc.com', { align: 'right' });
+
+        // Line
+        doc.moveTo(50, 105).lineTo(562, 105).strokeColor('#003366').lineWidth(2).stroke();
+
+        // Submittal Transmittal
+        let y = 125;
+        doc.fontSize(14).font('Helvetica-Bold').fillColor('#003366').text('Submittal Transmittal', 50, y);
+        y += 30;
+
+        function field(label, value, yPos) {
+          doc.fontSize(10).font('Helvetica-Bold').fillColor('#003366').text(label, 50, yPos);
+          doc.font('Helvetica').fillColor('#333').text(value || '', 190, yPos);
+          return yPos + 18;
+        }
+
+        y = field('Submittal #:', cs.submittal_number, y);
+        y = field('Date:', cs.date || new Date().toISOString().split('T')[0], y);
+        y = field('Job #:', cs.job_number, y);
+        y = field('Job Name:', cs.job_name, y);
+
+        y += 10;
+        doc.fontSize(12).font('Helvetica-Bold').fillColor('#003366').text('To', 50, y);
+        y += 20;
+        y = field('Name:', cs.to_name, y);
+        y = field('Company:', cs.to_company, y);
+        if (cs.to_email) y = field('Email:', cs.to_email, y);
+
+        y += 10;
+        doc.fontSize(12).font('Helvetica-Bold').fillColor('#003366').text('From', 50, y);
+        y += 20;
+        y = field('Name:', cs.from_name, y);
+        y = field('Title:', cs.from_title || 'Project Manager', y);
+
+        y += 10;
+        doc.fontSize(12).font('Helvetica-Bold').fillColor('#003366').text('Submittal Details', 50, y);
+        y += 20;
+        y = field('Reason:', cs.reason || 'For Review', y);
+        y = field('Delivery:', cs.delivery_method || 'E-mail', y);
+        y = field('Spec Section:', cs.spec_section, y);
+        y = field('Subject:', cs.subject, y);
+        if (cs.system_name) y = field('System:', cs.system_name, y);
+        y = field('Type:', (cs.submittal_type || '').charAt(0).toUpperCase() + (cs.submittal_type || '').slice(1), y);
+
+        // Approval box
+        y += 20;
+        doc.rect(150, y, 262, 50).strokeColor('#003366').lineWidth(2).stroke();
+        doc.fontSize(10).font('Helvetica-Bold').fillColor('#003366').text('APPROVAL STATUS', 150, y + 10, { width: 262, align: 'center' });
+        doc.fontSize(16).text(cs.approval_status || 'For Your Approval', 150, y + 28, { width: 262, align: 'center' });
+
+        // Footer
+        doc.fontSize(8).font('Helvetica').fillColor('#999').text(
+          (cs.company || 'JRE Exterior Wall Systems, Inc.') + ' | ' + (cs.address || '') + ', ' + (cs.city_state_zip || '') + ' | ' + (cs.phone || ''),
+          50, 720, { align: 'center', width: 512 }
+        );
+
+        doc.end();
+      });
+
+      // Step 2: Merge cover sheet with linked document library PDFs
+      const items = stmts.getSubmittalItems.all(pkgId);
+      const docIds = [...new Set(items.map(i => i.document_library_id).filter(Boolean))];
+
+      const merged = await PDFLib.create();
+
+      // Add cover sheet
+      const coverDoc = await PDFLib.load(coverPdfBuffer);
+      const coverPages = await merged.copyPages(coverDoc, coverDoc.getPageIndices());
+      coverPages.forEach(p => merged.addPage(p));
+
+      // Add spec docs
+      for (const docId of docIds) {
+        const libDoc = stmts.getDocumentById.get(docId);
+        if (libDoc && libDoc.file_data && libDoc.mime_type === 'application/pdf') {
+          try {
+            const specDoc = await PDFLib.load(libDoc.file_data);
+            const specPages = await merged.copyPages(specDoc, specDoc.getPageIndices());
+            specPages.forEach(p => merged.addPage(p));
+          } catch (mergeErr) {
+            console.warn('[Submittal PDF] Could not merge doc', docId, ':', mergeErr.message);
+          }
+        }
+      }
+
+      const pdfBytes = await merged.save();
+
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', 'inline; filename="' + (pkg.submittal_number || 'submittal') + '.pdf"');
+      res.setHeader('Content-Length', pdfBytes.length);
+      res.send(Buffer.from(pdfBytes));
+    } catch (err) {
+      console.error('[Submittal PDF] Error:', err);
       res.status(500).json({ error: safeError(err) });
     }
   });
