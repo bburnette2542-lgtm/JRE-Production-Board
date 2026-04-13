@@ -770,6 +770,101 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
   });
 
   // ═══════════════════════════════════════════════════════════
+  // DISPATCH ALIAS RESOLVER — Pipeline Spec C9
+  // Resolves canonical name to manufacturer alias for doc search
+  // ═══════════════════════════════════════════════════════════
+
+  // GET /api/materials/resolve-alias?catalog_id=1&job_id=5
+  // Returns the manufacturer product name if a system is selected for this job+division
+  // Otherwise returns the catalog submittal_name or canonical_name
+  router.get('/api/materials/resolve-alias', requireAuth, (req, res) => {
+    try {
+      const { catalog_id, job_id } = req.query;
+      if (!catalog_id) return res.status(400).json({ error: 'catalog_id required' });
+
+      const catItem = stmts.getMaterialCatalogById.get(parseInt(catalog_id));
+      if (!catItem) return res.status(404).json({ error: 'Catalog item not found' });
+
+      let resolvedName = catItem.canonical_name;
+      let source = 'canonical';
+
+      // If job_id provided, check if a system is selected for this item's division
+      if (job_id) {
+        const jobSys = stmts.getJobSystemByDivision.get(parseInt(job_id), catItem.division);
+        if (jobSys) {
+          // Look up the manufacturer product name from system_items
+          const sysItems = db.prepare(
+            'SELECT manufacturer_product_name FROM manufacturer_system_items WHERE system_id=? AND catalog_id=?'
+          ).get(jobSys.system_id, catItem.id);
+          if (sysItems && sysItems.manufacturer_product_name) {
+            resolvedName = sysItems.manufacturer_product_name;
+            source = 'system_item';
+          } else {
+            // Fall back to catalog submittal_name
+            if (catItem.submittal_name) {
+              resolvedName = catItem.submittal_name;
+              source = 'submittal_name';
+            }
+          }
+        }
+      }
+
+      // If no system match, try catalog's submittal_name
+      if (source === 'canonical' && catItem.submittal_name) {
+        resolvedName = catItem.submittal_name;
+        source = 'submittal_name';
+      }
+
+      res.json({
+        catalog_id: catItem.id,
+        canonical_name: catItem.canonical_name,
+        resolved_name: resolvedName,
+        source,
+        division: catItem.division,
+        manufacturer_system: catItem.manufacturer_system,
+      });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // GET /api/materials/resolve-aliases?job_id=5&division=EIFS
+  // Bulk resolve all items in a division for a job
+  router.get('/api/materials/resolve-aliases', requireAuth, (req, res) => {
+    try {
+      const { job_id, division } = req.query;
+      if (!job_id || !division) return res.status(400).json({ error: 'job_id and division required' });
+
+      const items = db.prepare(
+        'SELECT id, canonical_name, submittal_name, division FROM material_catalog WHERE division=? AND active=1 AND needs_submittal=1 ORDER BY sort_order'
+      ).all(division);
+
+      const jobSys = stmts.getJobSystemByDivision.get(parseInt(job_id), division);
+      const sysItemMap = {};
+      if (jobSys) {
+        const sysItems = db.prepare('SELECT catalog_id, manufacturer_product_name FROM manufacturer_system_items WHERE system_id=?').all(jobSys.system_id);
+        sysItems.forEach(si => { sysItemMap[si.catalog_id] = si.manufacturer_product_name; });
+      }
+
+      const resolved = items.map(item => {
+        let name = item.canonical_name;
+        let source = 'canonical';
+        if (sysItemMap[item.id]) { name = sysItemMap[item.id]; source = 'system_item'; }
+        else if (item.submittal_name) { name = item.submittal_name; source = 'submittal_name'; }
+        return { catalog_id: item.id, canonical_name: item.canonical_name, resolved_name: name, source };
+      });
+
+      res.json({
+        job_id: parseInt(job_id), division,
+        system: jobSys ? jobSys.system_name : null,
+        items: resolved, count: resolved.length,
+      });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════
   // ASSEMBLE PDF — Pipeline Spec C7
   // Cover sheet (generated via pdfkit) + spec docs (merged via pdf-lib)
   // ═══════════════════════════════════════════════════════════
