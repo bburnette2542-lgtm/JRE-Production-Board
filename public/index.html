@@ -6910,9 +6910,23 @@ function BudgetBuyoutPanel({job,apiFetch,d,vendors,onPOCreated}){
 }
 
 // ═══════════════════════════════════════════
-// SUBMITTAL TAB — Package Builder + Document Library
+// SUBMITTAL TAB — Pipeline Submittal Engine (Phase C)
+// Old AI-powered submittal builder removed — replaced by pipeline-spec engine
 // ═══════════════════════════════════════════
-function SubmittalTab({job,apiFetch,fmtD,d,docRequirements,setDocRequirements,refDocs,setRefDocs,showAddDoc,setShowAddDoc,docForm,setDocForm,docSaving,handleCreateDoc,handleUploadFile,uploading}){
+function SubmittalTab({job,apiFetch}){
+  return(<div style={{padding:16}}>
+    <div style={{textAlign:'center',padding:'40px 20px'}}>
+      <div style={{fontSize:48,marginBottom:12}}>&#9670;</div>
+      <h3 style={{color:'#00d4ff',marginBottom:8,fontFamily:"'Space Grotesk',sans-serif"}}>Pipeline Submittal Engine</h3>
+      <p style={{color:'#94a3b8',fontSize:13,maxWidth:500,margin:'0 auto'}}>
+        The new submittal engine is being built as part of the Unified Pipeline (Phase C).
+        System submittals, individual spec sheets, cover sheet generation, and status tracking
+        will appear here.
+      </p>
+    </div>
+  </div>);
+}
+function _OldSubmittalTab_REMOVED({job,apiFetch,fmtD,d,docRequirements,setDocRequirements,refDocs,setRefDocs,showAddDoc,setShowAddDoc,docForm,setDocForm,docSaving,handleCreateDoc,handleUploadFile,uploading}){
   const{token:authToken}=useAuth();
   const[subTab,setSubTab]=useState("builder");
   const[packages,setPackages]=useState(null);

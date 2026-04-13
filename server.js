@@ -101,14 +101,15 @@ app.use(require('./routes/bids')({ ...deps, initGenesisSteps: _initGenesisSteps 
 app.use(require('./routes/genesis')({ ...deps, initGenesisSteps: _initGenesisSteps }));
 app.use(require('./routes/materials')(deps));
 app.use(require('./routes/tm-tickets')(deps));
-app.use(require('./routes/submittals')(deps));
+// Old submittal routes removed — replaced by pipeline-spec submittal engine (Phase C)
+// app.use(require('./routes/submittals')(deps));
+// app.use(require('./routes/submittal-docs')(deps));
+// app.use(require('./routes/submittal-coworker')(deps));
 app.use(require('./routes/temp-po')(deps));
 app.use(require('./routes/grades')(deps));
 app.use(require('./routes/sov-config')(deps));
 app.use(require('./routes/product-specs')(deps));
 app.use(require('./routes/logistics')(deps));
-app.use(require('./routes/submittal-docs')(deps));
-app.use(require('./routes/submittal-coworker')(deps));
 app.use(require('./routes/change-orders')(deps));
 
 // ── COMMS HUB + EMAIL INTELLIGENCE ──
