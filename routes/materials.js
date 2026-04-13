@@ -695,6 +695,34 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
 
   // ═══════════════════════════════════════════════════════════
   // ═══════════════════════════════════════════════════════════
+  // SUBMITTAL ELIGIBLE ITEMS — for a job's budget
+  // ═══════════════════════════════════════════════════════════
+
+  // GET /api/jobs/:jobId/submittal-items — budget items that need submittals
+  router.get('/api/jobs/:jobId/submittal-items', requireAuth, (req, res) => {
+    try {
+      const jobId = parseInt(req.params.jobId);
+      // Get worksheet items and join with catalog to check needs_submittal
+      const items = db.prepare(`
+        SELECT w.id, w.description, w.plexxis_item_code, w.cost_code, w.expense_type, w.qty, w.unit, w.extended_cost,
+               mc.id as catalog_id, mc.canonical_name, mc.division, mc.category, mc.needs_submittal,
+               mc.manufacturer_system, mc.default_vendor, mc.submittal_name
+        FROM job_worksheet_items w
+        LEFT JOIN material_catalog mc ON w.plexxis_item_code = mc.plexxis_item_code AND mc.active = 1
+        WHERE w.job_id = ?
+        ORDER BY mc.division, mc.sort_order, w.description
+      `).all(jobId);
+
+      const eligible = items.filter(i => i.needs_submittal === 1);
+      const divisions = [...new Set(eligible.map(i => i.division).filter(Boolean))].sort();
+
+      res.json({ items: eligible, all_items: items.length, eligible_count: eligible.length, divisions });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════
   // JOB MANUFACTURER SYSTEMS — Pipeline Spec C2
   // PM selects which system to use per division per job
   // ═══════════════════════════════════════════════════════════
