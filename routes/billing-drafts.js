@@ -200,6 +200,57 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
     }
   });
 
+  // ── Revise approved draft — creates new revision linked to original ──
+  router.post('/api/billing-drafts/:draftId/revise', requireAuth, (req, res) => {
+    const draftId = parseInt(req.params.draftId);
+    const original = stmts.getBillingDraftById.get(draftId);
+    if (!original) return res.status(404).json({ error: 'Draft not found' });
+    if (original.status !== 'approved' && original.status !== 'rejected') {
+      return res.status(400).json({ error: 'Only approved or rejected drafts can be revised' });
+    }
+
+    try {
+      // Create new draft as revision
+      const result = stmts.createBillingDraft.run({
+        job_id: original.job_id,
+        job_number: original.job_number,
+        cycle_month: original.cycle_month,
+        cycle_year: original.cycle_year,
+        status: 'draft',
+        notes: 'Revision of draft #' + draftId + (req.body.notes ? ' — ' + req.body.notes : ''),
+        submitted_by: req.user.id
+      });
+      const newDraftId = result.lastInsertRowid;
+
+      // Copy lines from original
+      const originalLines = stmts.getBillingDraftLines.all(draftId);
+      for (const l of originalLines) {
+        stmts.insertBillingDraftLine.run({
+          draft_id: newDraftId,
+          sov_line_ref: l.sov_line_ref,
+          description: l.description,
+          scheduled_value: l.scheduled_value,
+          previous_billed: l.previous_billed,
+          current_pct: l.current_pct,
+          current_amount: l.current_amount,
+          stored_materials: l.stored_materials,
+          total_completed: l.total_completed,
+          balance_to_finish: l.balance_to_finish,
+          sort_order: l.sort_order
+        });
+      }
+
+      const totalProposed = originalLines.reduce(function(s, l) { return s + (l.current_amount || 0); }, 0);
+      stmts.updateBillingDraftTotal.run({ id: newDraftId, total: totalProposed });
+
+      const newDraft = stmts.getBillingDraftById.get(newDraftId);
+      const newLines = stmts.getBillingDraftLines.all(newDraftId);
+      res.json({ draft: newDraft, lines: newLines });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
   // ── Admin: Get all pending drafts ──
   router.get('/api/billing-drafts-pending', requireAuth, (req, res) => {
     try {

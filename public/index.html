@@ -4545,6 +4545,103 @@ function UserManagementView({apiFetch,user}){
 }
 
 // ═══════════════════════════════════════════
+// MANUFACTURERS ADMIN VIEW
+// ═══════════════════════════════════════════
+function ManufacturersAdminView({apiFetch}){
+  var _m=useState([]);var mfrs=_m[0];var setMfrs=_m[1];
+  var _l=useState(true);var loading=_l[0];var setLoading=_l[1];
+  var _show=useState(false);var showAdd=_show[0];var setShowAdd=_show[1];
+  var _sav=useState(false);var saving=_sav[0];var setSaving=_sav[1];
+  var _err=useState("");var error=_err[0];var setError=_err[1];
+  var _eId=useState(null);var editId=_eId[0];var setEditId=_eId[1];
+  var emptyForm={name:"",contact_name:"",contact_email:"",contact_phone:"",lead_time_days:7,ships_to_sky:true,payment_terms:"Net 30",notes:""};
+  var _f=useState(emptyForm);var form=_f[0];var setForm=_f[1];
+  var _ef=useState(emptyForm);var editForm=_ef[0];var setEditForm=_ef[1];
+
+  function load(){setLoading(true);apiFetch('/api/manufacturers').then(function(r){setMfrs(r.manufacturers||r||[])}).catch(function(e){setError(e.message)}).finally(function(){setLoading(false)})}
+  useEffect(function(){load()},[]);
+
+  function handleAdd(){
+    if(!form.name.trim()){setError("Name required");return}
+    setSaving(true);setError("");
+    apiFetch('/api/manufacturers',{method:'POST',body:JSON.stringify({name:form.name,contact_name:form.contact_name||null,contact_email:form.contact_email||null,contact_phone:form.contact_phone||null,lead_time_days:Number(form.lead_time_days)||7,ships_to_sky:form.ships_to_sky?1:0,payment_terms:form.payment_terms||null,notes:form.notes||null,active:1})})
+      .then(function(){setForm(emptyForm);setShowAdd(false);load()}).catch(function(e){setError(e.message)}).finally(function(){setSaving(false)});
+  }
+  function handleEdit(m){
+    setSaving(true);setError("");
+    apiFetch('/api/manufacturers/'+m.id,{method:'PATCH',body:JSON.stringify({name:editForm.name,contact_name:editForm.contact_name||null,contact_email:editForm.contact_email||null,contact_phone:editForm.contact_phone||null,lead_time_days:Number(editForm.lead_time_days)||7,ships_to_sky:editForm.ships_to_sky?1:0,payment_terms:editForm.payment_terms||null,notes:editForm.notes||null,active:1})})
+      .then(function(){setEditId(null);load()}).catch(function(e){setError(e.message)}).finally(function(){setSaving(false)});
+  }
+  function handleDelete(id){
+    if(!confirm("Deactivate this manufacturer?"))return;
+    apiFetch('/api/manufacturers/'+id,{method:'DELETE'}).then(function(){load()}).catch(function(e){setError(e.message)});
+  }
+
+  var S={inp:{width:"100%",padding:"6px 8px",borderRadius:5,border:"1px solid #2a3040",fontSize:12,boxSizing:"border-box",background:"#1a1f2e",color:"#e0e0e0"},lbl:{fontSize:12,fontWeight:600,color:"#94a3b8",textTransform:"uppercase",marginBottom:2}};
+
+  return React.createElement('div',null,
+    React.createElement('div',{style:{display:"flex",alignItems:"center",gap:12,marginBottom:16}},
+      React.createElement('div',null,
+        React.createElement('h2',{style:{fontSize:18,fontWeight:700,marginBottom:2}},'Manufacturers'),
+        React.createElement('div',{style:{fontSize:12,color:"#94a3b8"}},'Manage manufacturer contacts, lead times & shipping')
+      ),
+      React.createElement('div',{style:{flex:1}}),
+      React.createElement('button',{onClick:function(){setShowAdd(!showAdd);setError("")},style:{padding:"7px 16px",borderRadius:6,border:"none",background:showAdd?"#6b7280":"#00d4ff",color:"white",fontSize:12,fontWeight:600,cursor:"pointer"}},showAdd?"Cancel":"+ Add Manufacturer")
+    ),
+    error&&React.createElement('div',{style:{padding:"8px 12px",borderRadius:6,backgroundColor:"#2a1215",border:"1px solid #7f1d1d",color:"#ff3366",fontSize:12,marginBottom:12}},error),
+    showAdd&&React.createElement('div',{style:{backgroundColor:"#1e293b",borderRadius:8,padding:16,marginBottom:16,border:"1px solid #1e3a5f"}},
+      React.createElement('div',{style:{fontSize:13,fontWeight:700,marginBottom:12}},'New Manufacturer'),
+      React.createElement('div',{style:{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10,marginBottom:10}},
+        React.createElement('div',null,React.createElement('div',{style:S.lbl},'Name'),React.createElement('input',{value:form.name,onChange:function(e){setForm(Object.assign({},form,{name:e.target.value}))},placeholder:"e.g. Masterwall",style:S.inp})),
+        React.createElement('div',null,React.createElement('div',{style:S.lbl},'Contact Name'),React.createElement('input',{value:form.contact_name,onChange:function(e){setForm(Object.assign({},form,{contact_name:e.target.value}))},style:S.inp})),
+        React.createElement('div',null,React.createElement('div',{style:S.lbl},'Contact Email'),React.createElement('input',{value:form.contact_email,onChange:function(e){setForm(Object.assign({},form,{contact_email:e.target.value}))},style:S.inp})),
+        React.createElement('div',null,React.createElement('div',{style:S.lbl},'Contact Phone'),React.createElement('input',{value:form.contact_phone,onChange:function(e){setForm(Object.assign({},form,{contact_phone:e.target.value}))},style:S.inp})),
+        React.createElement('div',null,React.createElement('div',{style:S.lbl},'Lead Time (days)'),React.createElement('input',{type:"number",value:form.lead_time_days,onChange:function(e){setForm(Object.assign({},form,{lead_time_days:e.target.value}))},style:S.inp})),
+        React.createElement('div',null,React.createElement('div',{style:S.lbl},'Ships to Sky'),React.createElement('select',{value:form.ships_to_sky?"yes":"no",onChange:function(e){setForm(Object.assign({},form,{ships_to_sky:e.target.value==="yes"}))},style:S.inp},React.createElement('option',{value:"yes"},'Yes'),React.createElement('option',{value:"no"},'No'))),
+        React.createElement('div',null,React.createElement('div',{style:S.lbl},'Payment Terms'),React.createElement('input',{value:form.payment_terms,onChange:function(e){setForm(Object.assign({},form,{payment_terms:e.target.value}))},style:S.inp}))
+      ),
+      React.createElement('button',{onClick:handleAdd,disabled:saving,style:{padding:"8px 20px",borderRadius:6,border:"none",background:"#00ff88",color:"#0f172a",fontSize:12,fontWeight:600,cursor:"pointer",opacity:saving?0.7:1}},saving?"Creating...":"Create Manufacturer")
+    ),
+    loading?React.createElement('div',{style:{padding:40,textAlign:"center",color:"#94a3b8"}},'Loading...'):
+    React.createElement('div',{style:{backgroundColor:"#1a1f2e",borderRadius:10,overflow:"hidden",border:"1px solid #2a3040"}},
+      React.createElement('div',{style:{display:"grid",gridTemplateColumns:"2fr 1.5fr 1.5fr 1.2fr 0.7fr 0.7fr 1fr 1fr",padding:"10px 14px",backgroundColor:"#2a3040",fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",letterSpacing:"0.04em"}},
+        React.createElement('div',null,'Name'),React.createElement('div',null,'Contact'),React.createElement('div',null,'Email'),React.createElement('div',null,'Phone'),React.createElement('div',null,'Lead Time'),React.createElement('div',null,'Sky'),React.createElement('div',null,'Terms'),React.createElement('div',null,'Actions')
+      ),
+      mfrs.map(function(m,i){
+        var isEditing=editId===m.id;
+        return React.createElement('div',{key:m.id},
+          React.createElement('div',{style:{display:"grid",gridTemplateColumns:"2fr 1.5fr 1.5fr 1.2fr 0.7fr 0.7fr 1fr 1fr",padding:"10px 14px",borderBottom:"1px solid #2a3040",alignItems:"center",color:"#e8eaed",backgroundColor:i%2===0?"#1a1f2e":"#1f1f23",fontSize:12}},
+            React.createElement('div',{style:{fontWeight:600}},m.name),
+            React.createElement('div',{style:{color:"#94a3b8"}},m.contact_name||'-'),
+            React.createElement('div',{style:{color:"#94a3b8",fontSize:11}},m.contact_email||'-'),
+            React.createElement('div',{style:{color:"#94a3b8",fontSize:11}},m.contact_phone||'-'),
+            React.createElement('div',{style:{color:"#00d4ff",fontWeight:600}},m.lead_time_days+'d'),
+            React.createElement('div',null,React.createElement('span',{style:{fontSize:11,fontWeight:700,padding:"2px 6px",borderRadius:4,background:m.ships_to_sky?"#0a2615":"#2a2006",color:m.ships_to_sky?"#00ff88":"#ffaa00"}},m.ships_to_sky?"Y":"N")),
+            React.createElement('div',{style:{color:"#94a3b8",fontSize:11}},m.payment_terms||'-'),
+            React.createElement('div',{style:{display:"flex",gap:6}},
+              React.createElement('button',{onClick:function(){setEditId(isEditing?null:m.id);setEditForm({name:m.name,contact_name:m.contact_name||"",contact_email:m.contact_email||"",contact_phone:m.contact_phone||"",lead_time_days:m.lead_time_days||7,ships_to_sky:!!m.ships_to_sky,payment_terms:m.payment_terms||"",notes:m.notes||""})},style:{fontSize:11,padding:"3px 8px",borderRadius:4,border:"1px solid #3d4555",background:"#1a1f2e",cursor:"pointer",color:"#e8eaed",fontWeight:600}},isEditing?"Cancel":"Edit"),
+              React.createElement('button',{onClick:function(){handleDelete(m.id)},style:{fontSize:11,padding:"3px 8px",borderRadius:4,border:"1px solid #7f1d1d",background:"#2a1215",cursor:"pointer",color:"#ff3366",fontWeight:600}},'Del')
+            )
+          ),
+          isEditing&&React.createElement('div',{style:{padding:"12px 14px",backgroundColor:"#1e293b",borderBottom:"1px solid #bae6fd"}},
+            React.createElement('div',{style:{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:10,marginBottom:8}},
+              React.createElement('div',null,React.createElement('div',{style:S.lbl},'Name'),React.createElement('input',{value:editForm.name,onChange:function(e){setEditForm(Object.assign({},editForm,{name:e.target.value}))},style:S.inp})),
+              React.createElement('div',null,React.createElement('div',{style:S.lbl},'Contact'),React.createElement('input',{value:editForm.contact_name,onChange:function(e){setEditForm(Object.assign({},editForm,{contact_name:e.target.value}))},style:S.inp})),
+              React.createElement('div',null,React.createElement('div',{style:S.lbl},'Email'),React.createElement('input',{value:editForm.contact_email,onChange:function(e){setEditForm(Object.assign({},editForm,{contact_email:e.target.value}))},style:S.inp})),
+              React.createElement('div',null,React.createElement('div',{style:S.lbl},'Phone'),React.createElement('input',{value:editForm.contact_phone,onChange:function(e){setEditForm(Object.assign({},editForm,{contact_phone:e.target.value}))},style:S.inp})),
+              React.createElement('div',null,React.createElement('div',{style:S.lbl},'Lead Time'),React.createElement('input',{type:"number",value:editForm.lead_time_days,onChange:function(e){setEditForm(Object.assign({},editForm,{lead_time_days:e.target.value}))},style:S.inp})),
+              React.createElement('div',null,React.createElement('div',{style:S.lbl},'Ships to Sky'),React.createElement('select',{value:editForm.ships_to_sky?"yes":"no",onChange:function(e){setEditForm(Object.assign({},editForm,{ships_to_sky:e.target.value==="yes"}))},style:S.inp},React.createElement('option',{value:"yes"},'Yes'),React.createElement('option',{value:"no"},'No'))),
+              React.createElement('div',null,React.createElement('div',{style:S.lbl},'Payment Terms'),React.createElement('input',{value:editForm.payment_terms,onChange:function(e){setEditForm(Object.assign({},editForm,{payment_terms:e.target.value}))},style:S.inp}))
+            ),
+            React.createElement('button',{onClick:function(){handleEdit(m)},disabled:saving,style:{padding:"6px 16px",borderRadius:5,border:"none",background:"#00d4ff",color:"white",fontSize:12,fontWeight:600,cursor:"pointer",opacity:saving?0.7:1}},saving?"Saving...":"Save Changes")
+          )
+        );
+      })
+    )
+  );
+}
+
+// ═══════════════════════════════════════════
 // MATERIAL PIPELINE VIEW
 // ═══════════════════════════════════════════
 function PipelineView({apiFetch,user,jobs,refreshJobs}){
@@ -4981,6 +5078,8 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
   const[newItem,setNewItem]=useState({description:'',qty:'',unit:'EA',unit_cost:'',cost_code:''});
   const[creatingPO,setCreatingPO]=useState(false);
   const[newPO,setNewPO]=useState({vendor_name:'',items:[{description:'',qty:'',unit:'EA',unit_cost:''}]});
+  const[poCatalog,setPoCatalog]=useState([]);
+  useEffect(function(){apiFetch('/api/materials/catalog').then(function(r){setPoCatalog(r.items||[])}).catch(function(){})},[]);
   const canEditPO=user&&(user.role==='admin'||user.role==='pm');
   const[jobInvoices,setJobInvoices]=useState([]);
   const loadJobInvoices=()=>{if(job&&job.job_number)apiFetch('/api/jobs/'+job.job_number+'/invoices').then(function(data){setJobInvoices(Array.isArray(data)?data:[])}).catch(function(){setJobInvoices([])})};
@@ -5141,8 +5240,9 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
           <input value={newPO.vendor_name} onChange={function(e){setNewPO(Object.assign({},newPO,{vendor_name:e.target.value}))}} placeholder="Enter vendor name..." style={{padding:"8px 12px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:6,color:"#e8eaed",width:"100%",boxSizing:"border-box"}}/>
         </div>
         <div style={{fontSize:12,color:"#94a3b8",marginBottom:8}}>Line Items</div>
+        <datalist id="po-catalog-items">{poCatalog.map(function(c,i){return React.createElement('option',{key:c.id||i,value:c.canonical_name},(c.division||'')+' \u2014 '+c.canonical_name)})}</datalist>
         {newPO.items.map(function(item,idx){return React.createElement('div',{key:idx,style:{display:"grid",gridTemplateColumns:"2fr 1fr 1fr 1fr 30px",gap:8,marginBottom:6}},
-          React.createElement('input',{value:item.description,onChange:function(e){var items=newPO.items.slice();items[idx]=Object.assign({},items[idx],{description:e.target.value});setNewPO(Object.assign({},newPO,{items:items}))},placeholder:"Description",style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}),
+          React.createElement('input',{list:"po-catalog-items",value:item.description,onChange:function(e){var val=e.target.value;var items=newPO.items.slice();var match=poCatalog.find(function(c){return c.canonical_name===val});if(match){items[idx]=Object.assign({},items[idx],{description:val,unit:match.uom||items[idx].unit,unit_cost:match.default_unit_cost||items[idx].unit_cost})}else{items[idx]=Object.assign({},items[idx],{description:val})}setNewPO(Object.assign({},newPO,{items:items}))},placeholder:"Search catalog or type description...",style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}),
           React.createElement('input',{value:item.qty,onChange:function(e){var items=newPO.items.slice();items[idx]=Object.assign({},items[idx],{qty:e.target.value});setNewPO(Object.assign({},newPO,{items:items}))},placeholder:"Qty",type:"number",style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}),
           React.createElement('input',{value:item.unit,onChange:function(e){var items=newPO.items.slice();items[idx]=Object.assign({},items[idx],{unit:e.target.value});setNewPO(Object.assign({},newPO,{items:items}))},placeholder:"Unit",style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}),
           React.createElement('input',{value:item.unit_cost,onChange:function(e){var items=newPO.items.slice();items[idx]=Object.assign({},items[idx],{unit_cost:e.target.value});setNewPO(Object.assign({},newPO,{items:items}))},placeholder:"Unit Cost",type:"number",step:"0.01",style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}),
@@ -6644,7 +6744,7 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
           <div style={{fontSize:12,color:"#94a3b8",marginTop:2}}>MAT: {matItems.length} ({fmtCur(matTotal)}) | SUB: {subItems.length} ({fmtCur(subTotal)}) | EQUIP: {equipItems.length} ({fmtCur(equipTotal)}) | Grand Total: {fmtCur(matTotal+subTotal+equipTotal)}</div>
         </div>
         <div style={{display:"flex",gap:8}}>
-          {matItems.length>0&&<button onClick={handleGenerateShells} disabled={generating} style={{padding:"6px 14px",borderRadius:6,border:"none",background:d.color,color:"#000",fontSize:12,fontWeight:700,cursor:"pointer",opacity:generating?0.5:1}}>{generating?"Generating...":"Generate POs by Vendor"}</button>}
+          {matItems.length>0&&<button onClick={handleGenerateShells} disabled={generating} style={{padding:"6px 14px",borderRadius:6,border:"none",background:d.color,color:"#000",fontSize:12,fontWeight:700,cursor:"pointer",opacity:generating?0.5:1}}>{generating?"Generating...":"Generate POs"}</button>}
         </div>
       </div>
       <div style={{marginBottom:8}}>
@@ -6774,7 +6874,7 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
       </div>}
 
       {!showQuickPO&&(!pos||pos.length===0)?<div style={{background:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040",padding:40,textAlign:"center"}}>
-        <div style={{fontSize:13,color:"#94a3b8",marginBottom:16}}>No POs yet. Use "Generate POs by Vendor" on Material Lines or "+ Create PO" above.</div>
+        <div style={{fontSize:13,color:"#94a3b8",marginBottom:16}}>No POs yet. Use "Generate POs" on Material Lines or "+ Create PO" above.</div>
       </div>:null}
       {pos&&pos.length>0&&
       pos.map(po=>{
@@ -7401,6 +7501,7 @@ function _OldSubmittalTab_REMOVED({job,apiFetch,fmtD,d,docRequirements,setDocReq
               <option value="draft">Draft</option><option value="review">In Review</option><option value="approved">Approved</option><option value="submitted">Submitted to GC</option><option value="rejected">Rejected</option>
             </select>
             <button onClick={()=>{const a=document.createElement('a');a.href='/api/submittals/package/'+viewPkg.id+'/pdf?token='+encodeURIComponent(authToken);a.setAttribute('download','');document.body.appendChild(a);a.click();document.body.removeChild(a)}} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #2563eb, #7c3aed)",color:"white",fontSize:12,fontWeight:700,cursor:"pointer",display:"flex",alignItems:"center",gap:4}}>PDF</button>
+            <button onClick={()=>{var email=prompt('Enter GC email address to send submittal:');if(!email)return;var cc=prompt('CC email (optional):');apiFetch('/api/submittals/package/'+viewPkg.id+'/send',{method:'POST',body:JSON.stringify({to_email:email,cc_email:cc||null})}).then(function(r){if(r.success){alert(r.message||'Submittal sent and status updated to Submitted');apiFetch('/api/submittals/'+job.id).then(function(p){setPackages(p||[])});setViewPkg(Object.assign({},viewPkg,{status:'submitted'}))}else{alert(r.error||'Send failed')}}).catch(function(e){alert(e.message)})}} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #00ff88, #00d4ff)",color:"#0f172a",fontSize:12,fontWeight:700,cursor:"pointer"}}>Send Submittal</button>
           </div>
         </div>
 
@@ -8528,7 +8629,8 @@ function BillingDraftPanel({job,apiFetch,d,user}){
         canEdit&&React.createElement('button',{onClick:saveDraft,disabled:saving,style:{padding:'8px 16px',borderRadius:6,border:'1px solid #2563eb',background:'#0a1628',color:'#00d4ff',fontSize:12,fontWeight:700,cursor:'pointer'}},saving?'Saving...':'Save Draft'),
         canEdit&&React.createElement('button',{onClick:submitDraft,style:{padding:'8px 16px',borderRadius:6,border:'none',background:'linear-gradient(135deg, #00ff88, #00d4ff)',color:'#0f172a',fontSize:12,fontWeight:700,cursor:'pointer'}},'Submit for Review'),
         isAdmin&&activeDraft.status==='submitted'&&React.createElement('button',{onClick:approveDraft,style:{padding:'8px 16px',borderRadius:6,border:'none',background:'#00ff88',color:'#0f172a',fontSize:12,fontWeight:700,cursor:'pointer'}},'Approve'),
-        isAdmin&&activeDraft.status==='submitted'&&React.createElement('button',{onClick:rejectDraft,style:{padding:'8px 16px',borderRadius:6,border:'1px solid #7f1d1d',background:'transparent',color:'#ff3366',fontSize:12,fontWeight:700,cursor:'pointer'}},'Reject')
+        isAdmin&&activeDraft.status==='submitted'&&React.createElement('button',{onClick:rejectDraft,style:{padding:'8px 16px',borderRadius:6,border:'1px solid #7f1d1d',background:'transparent',color:'#ff3366',fontSize:12,fontWeight:700,cursor:'pointer'}},'Reject'),
+        activeDraft.status==='approved'&&React.createElement('button',{onClick:function(){if(!confirm('Create a new revision of this approved draft? The original will be preserved.'))return;apiFetch('/api/billing-drafts/'+activeDraft.id+'/revise',{method:'POST',body:JSON.stringify({})}).then(function(r){setActiveDraft(r.draft);setLines(r.lines||[]);loadDrafts()}).catch(function(e){alert(e.message)})},style:{padding:'8px 16px',borderRadius:6,border:'1px solid #2563eb',background:'#0a1628',color:'#00d4ff',fontSize:12,fontWeight:700,cursor:'pointer'}},'Revise')
       )
     )
   );
@@ -11806,6 +11908,7 @@ function Dashboard(){
     ["logistics","Sky Logistics"],["locker","JRE Locker Room"],
     ...(user&&(user.role==='admin'||user.role==='office')?[["catalog","Material Catalog"]]:[]),
     ...(user&&(user.role==='admin'||user.role==='office')?[["users","Users"]]:[]),
+    ...(user&&(user.role==='admin'||user.role==='office')?[["manufacturers","Manufacturers"]]:[]),
     ...(user&&user.role==='admin'?[["archive","Archive"]]:[]),
   ];
 
@@ -11901,6 +12004,7 @@ function Dashboard(){
       {view==="bids"&&<BidCalendarView apiFetch={apiFetch} user={user} refData={refData} setView={setView} onOpenPortal={(job)=>{setPortalJob(job);setPortalInitialTab("setup");setView("dashboard");}}/>}
       {view==="users"&&user&&(user.role==='admin'||user.role==='office')&&<UserManagementView apiFetch={apiFetch} user={user}/>}
       {view==="catalog"&&user&&(user.role==='admin'||user.role==='office')&&<MaterialCatalogView apiFetch={apiFetch} user={user}/>}
+      {view==="manufacturers"&&user&&(user.role==='admin'||user.role==='office')&&<ManufacturersAdminView apiFetch={apiFetch}/>}
       {view==="archive"&&user&&user.role==='admin'&&<ArchiveView jobs={jobs} apiFetch={apiFetch} onRestore={refreshJobs}/>}
       {view==="ceo"&&user&&user.role==='admin'&&<CEODashboard apiFetch={apiFetch} user={user}/>}
       {/* Financials consolidated into CEO Portal */}
@@ -13141,6 +13245,13 @@ function ReceivingStatusPanel({job,apiFetch}){
   var _r=useState([]),receipts=_r[0],setReceipts=_r[1];
   var _l=useState(true),loading=_l[0],setLoading=_l[1];
   var _rs=useState(null),recStatus=_rs[0],setRecStatus=_rs[1];
+  var _show=useState(false),showReceive=_show[0],setShowReceive=_show[1];
+  var _recItems=useState([]),recItems=_recItems[0],setRecItems=_recItems[1];
+  var _recDate=useState(new Date().toISOString().split('T')[0]),recDate=_recDate[0],setRecDate=_recDate[1];
+  var _recLoc=useState('Sky Building Supply'),recLoc=_recLoc[0],setRecLoc=_recLoc[1];
+  var _recNotes=useState(''),recNotes=_recNotes[0],setRecNotes=_recNotes[1];
+  var _saving=useState(false),saving=_saving[0],setSaving=_saving[1];
+  var _selPO=useState(null),selPO=_selPO[0],setSelPO=_selPO[1];
 
   function load(){
     setLoading(true);
@@ -13150,6 +13261,28 @@ function ReceivingStatusPanel({job,apiFetch}){
     ]).then(function(r){setReceipts(r[0]||[]);setRecStatus(r[1]||[]);setLoading(false)}).catch(function(){setLoading(false)});
   }
   useEffect(function(){load()},[job.id]);
+
+  function openReceiveForm(){
+    if(!recStatus||recStatus.length===0)return;
+    var poId=recStatus[0].po_id;
+    setSelPO(poId);
+    setRecItems(recStatus.filter(function(s){return s.po_id===poId&&!s.fully_received}).map(function(s){return{item_id:s.item_id,temp_po_item_id:s.item_id,description:s.description,ordered_qty:s.ordered_qty,received_qty:0,remaining:s.remaining_qty,unit:s.unit||'EA'}}));
+    setShowReceive(true);
+  }
+
+  function receiveAll(){
+    setRecItems(recItems.map(function(ri){return Object.assign({},ri,{received_qty:ri.remaining})}));
+  }
+
+  function submitReceipt(){
+    var filtered=recItems.filter(function(ri){return ri.received_qty>0});
+    if(filtered.length===0){alert('Enter at least one received quantity');return}
+    setSaving(true);
+    apiFetch('/api/jobs/'+job.id+'/po-receipts',{method:'POST',body:JSON.stringify({
+      temp_po_id:selPO,received_date:recDate,storage_location:recLoc,notes:recNotes||null,
+      items:filtered.map(function(ri){return{temp_po_item_id:ri.temp_po_item_id,description:ri.description,ordered_qty:ri.ordered_qty,received_qty:ri.received_qty,unit:ri.unit}})
+    })}).then(function(){setShowReceive(false);load()}).catch(function(e){alert(e.message)}).finally(function(){setSaving(false)});
+  }
 
   if(loading)return React.createElement('div',{style:{padding:20,textAlign:'center',color:'#94a3b8',fontSize:12}},'Loading receipts...');
   if(!recStatus||recStatus.length===0)return null;
@@ -13161,7 +13294,10 @@ function ReceivingStatusPanel({job,apiFetch}){
   return React.createElement('div',{style:{background:'#1a1f2e',borderRadius:10,border:'1px solid #2a3040',padding:20,marginTop:16}},
     React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:14}},
       React.createElement('h3',{style:{fontSize:14,fontWeight:700,color:'#e8eaed',margin:0}},'Material Receiving'),
-      React.createElement('div',{style:{fontSize:12,color:'#94a3b8'}},Math.round(totalReceived/totalOrdered*100)+'% received ('+totalReceived+' / '+totalOrdered+')')
+      React.createElement('div',{style:{display:'flex',gap:8,alignItems:'center'}},
+        React.createElement('div',{style:{fontSize:12,color:'#94a3b8'}},Math.round(totalReceived/totalOrdered*100)+'% received ('+totalReceived+' / '+totalOrdered+')'),
+        !showReceive&&React.createElement('button',{onClick:openReceiveForm,style:{padding:'6px 14px',borderRadius:6,border:'none',background:'linear-gradient(135deg, #00ff88, #00d4ff)',color:'#0f172a',fontSize:12,fontWeight:700,cursor:'pointer'}},'Receive Material')
+      )
     ),
     React.createElement('table',{style:{width:'100%',borderCollapse:'collapse',fontSize:12}},
       React.createElement('thead',null,
@@ -13180,10 +13316,31 @@ function ReceivingStatusPanel({job,apiFetch}){
           React.createElement('td',{style:{textAlign:'center',padding:'6px 8px',color:'#00d4ff',fontWeight:600}},s.received_qty),
           React.createElement('td',{style:{textAlign:'center',padding:'6px 8px',color:s.remaining_qty>0?'#ffaa00':'#00ff88'}},s.remaining_qty),
           React.createElement('td',{style:{textAlign:'center',padding:'6px 8px'}},
-            React.createElement('span',{style:{fontSize:11,fontWeight:700,padding:'2px 6px',borderRadius:4,background:s.fully_received?'#0a2615':'#2a2006',color:s.fully_received?'#00ff88':'#ffaa00'}},s.fully_received?'RECEIVED':'PARTIAL')
+            React.createElement('span',{style:{fontSize:11,fontWeight:700,padding:'2px 6px',borderRadius:4,background:s.fully_received?'#0a2615':s.received_qty>0?'#2a2006':'#2a1215',color:s.fully_received?'#00ff88':s.received_qty>0?'#ffaa00':'#ff3366'}},s.fully_received?'RECEIVED':s.received_qty>0?'PARTIAL':'NOT RECEIVED')
           )
         )})
       )
+    ),
+    showReceive&&React.createElement('div',{style:{marginTop:16,padding:16,border:'1px solid #1e3a5f',borderRadius:8,background:'#0f1420'}},
+      React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12}},
+        React.createElement('h4',{style:{fontSize:13,fontWeight:700,color:'#00d4ff',margin:0}},'Receive Material'),
+        React.createElement('div',{style:{display:'flex',gap:8}},
+          React.createElement('button',{onClick:receiveAll,style:{padding:'4px 10px',fontSize:11,borderRadius:4,border:'1px solid #166534',background:'#0a2615',color:'#00ff88',cursor:'pointer',fontWeight:600}},'Receive All'),
+          React.createElement('button',{onClick:function(){setShowReceive(false)},style:{padding:'4px 10px',fontSize:11,borderRadius:4,border:'1px solid #3d4555',background:'transparent',color:'#94a3b8',cursor:'pointer'}},'Cancel')
+        )
+      ),
+      React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:10,marginBottom:12}},
+        React.createElement('div',null,React.createElement('div',{style:{fontSize:11,color:'#94a3b8',marginBottom:2}},'Date Received'),React.createElement('input',{type:'date',value:recDate,onChange:function(e){setRecDate(e.target.value)},style:{padding:'5px 8px',fontSize:12,background:'#1a1f2e',border:'1px solid #2a3040',borderRadius:4,color:'#e8eaed',width:'100%',boxSizing:'border-box'}})),
+        React.createElement('div',null,React.createElement('div',{style:{fontSize:11,color:'#94a3b8',marginBottom:2}},'Storage Location'),React.createElement('input',{value:recLoc,onChange:function(e){setRecLoc(e.target.value)},style:{padding:'5px 8px',fontSize:12,background:'#1a1f2e',border:'1px solid #2a3040',borderRadius:4,color:'#e8eaed',width:'100%',boxSizing:'border-box'}})),
+        React.createElement('div',null,React.createElement('div',{style:{fontSize:11,color:'#94a3b8',marginBottom:2}},'Notes'),React.createElement('input',{value:recNotes,onChange:function(e){setRecNotes(e.target.value)},placeholder:'Optional notes',style:{padding:'5px 8px',fontSize:12,background:'#1a1f2e',border:'1px solid #2a3040',borderRadius:4,color:'#e8eaed',width:'100%',boxSizing:'border-box'}}))
+      ),
+      recItems.map(function(ri,i){return React.createElement('div',{key:i,style:{display:'grid',gridTemplateColumns:'2fr 0.7fr 0.7fr 0.7fr',gap:8,marginBottom:4,alignItems:'center'}},
+        React.createElement('div',{style:{fontSize:12,color:'#e8eaed',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},ri.description),
+        React.createElement('div',{style:{fontSize:11,color:'#94a3b8',textAlign:'center'}},'Rem: '+ri.remaining),
+        React.createElement('input',{type:'number',value:ri.received_qty||'',min:0,max:ri.remaining,onChange:function(e){var items=recItems.slice();items[i]=Object.assign({},items[i],{received_qty:Math.min(Number(e.target.value)||0,ri.remaining)});setRecItems(items)},placeholder:'Qty',style:{padding:'4px 6px',fontSize:12,background:'#1a1f2e',border:'1px solid #2a3040',borderRadius:4,color:'#e8eaed',textAlign:'center'}}),
+        React.createElement('div',{style:{fontSize:10,color:'#94a3b8'}},ri.unit)
+      )}),
+      React.createElement('button',{onClick:submitReceipt,disabled:saving,style:{marginTop:10,padding:'8px 20px',borderRadius:6,border:'none',background:'linear-gradient(135deg, #00ff88, #00d4ff)',color:'#0f172a',fontSize:12,fontWeight:700,cursor:'pointer',opacity:saving?0.7:1}},saving?'Saving...':'Submit Receipt')
     ),
     receipts.length>0?React.createElement('div',{style:{marginTop:16}},
       React.createElement('div',{style:{fontSize:12,fontWeight:600,color:'#5a6a7a',textTransform:'uppercase',marginBottom:8}},'Receipt History'),
@@ -13205,22 +13362,71 @@ function ReceivingStatusPanel({job,apiFetch}){
 function MaterialSignoutPanel({job,apiFetch}){
   var _s=useState([]),signouts=_s[0],setSignouts=_s[1];
   var _l=useState(true),loading=_l[0],setLoading=_l[1];
+  var _show=useState(false),showForm=_show[0],setShowForm=_show[1];
+  var _saving=useState(false),saving=_saving[0],setSaving=_saving[1];
+  var _recStatus=useState([]),recStatus=_recStatus[0],setRecStatus=_recStatus[1];
+  var _soItems=useState([]),soItems=_soItems[0],setSOItems=_soItems[1];
+  var _method=useState('JRE truck'),method=_method[0],setMethod=_method[1];
+  var _dest=useState(job.location||''),dest=_dest[0],setDest=_dest[1];
+  var _soDate=useState(new Date().toISOString().split('T')[0]),soDate=_soDate[0],setSODate=_soDate[1];
+  var _soNotes=useState(''),soNotes=_soNotes[0],setSONotes=_soNotes[1];
 
   function load(){
     setLoading(true);
-    apiFetch('/api/jobs/'+job.id+'/signouts').then(function(s){setSignouts(s||[]);setLoading(false)}).catch(function(){setLoading(false)});
+    Promise.all([
+      apiFetch('/api/jobs/'+job.id+'/signouts'),
+      apiFetch('/api/jobs/'+job.id+'/receiving-status').catch(function(){return[]})
+    ]).then(function(r){setSignouts(r[0]||[]);setRecStatus(r[1]||[]);setLoading(false)}).catch(function(){setLoading(false)});
   }
   useEffect(function(){load()},[job.id]);
+
+  function openSignoutForm(){
+    var available=recStatus.filter(function(s){return s.received_qty>0});
+    setSOItems(available.map(function(s){return{description:s.description,unit:s.unit||'EA',available:s.received_qty,qty:0,cost_code:null,plexxis_item_code:null}}));
+    setShowForm(true);
+  }
+
+  function submitSignout(){
+    var filtered=soItems.filter(function(i){return i.qty>0});
+    if(filtered.length===0){alert('Enter qty for at least one item');return}
+    setSaving(true);
+    apiFetch('/api/jobs/'+job.id+'/signouts',{method:'POST',body:JSON.stringify({
+      signout_date:soDate,destination:dest,delivery_method:method,notes:soNotes||null,
+      items:filtered.map(function(i){return{description:i.description,qty:i.qty,unit:i.unit,cost_code:i.cost_code,plexxis_item_code:i.plexxis_item_code}})
+    })}).then(function(){setShowForm(false);load()}).catch(function(e){alert(e.message)}).finally(function(){setSaving(false)});
+  }
 
   if(loading)return React.createElement('div',{style:{padding:20,textAlign:'center',color:'#94a3b8',fontSize:12}},'Loading signouts...');
 
   return React.createElement('div',{style:{background:'#1a1f2e',borderRadius:10,border:'1px solid #2a3040',padding:20,marginTop:16}},
     React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:14}},
       React.createElement('h3',{style:{fontSize:14,fontWeight:700,color:'#e8eaed',margin:0}},'Material Signouts'),
-      React.createElement('span',{style:{fontSize:12,color:'#94a3b8'}},signouts.length+' signouts')
+      React.createElement('div',{style:{display:'flex',gap:8,alignItems:'center'}},
+        React.createElement('span',{style:{fontSize:12,color:'#94a3b8'}},signouts.length+' signouts'),
+        !showForm&&React.createElement('button',{onClick:openSignoutForm,style:{padding:'6px 14px',borderRadius:6,border:'none',background:'linear-gradient(135deg, #00d4ff, #2563eb)',color:'white',fontSize:12,fontWeight:700,cursor:'pointer'}},'Sign Out Material')
+      )
     ),
-
-    signouts.length===0?React.createElement('div',{style:{padding:20,textAlign:'center',color:'#94a3b8',fontSize:12}},'No signouts yet — material will appear here when signed out from Sky'):
+    showForm&&React.createElement('div',{style:{padding:16,border:'1px solid #1e3a5f',borderRadius:8,background:'#0f1420',marginBottom:14}},
+      React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12}},
+        React.createElement('h4',{style:{fontSize:13,fontWeight:700,color:'#00d4ff',margin:0}},'Sign Out Material'),
+        React.createElement('button',{onClick:function(){setShowForm(false)},style:{padding:'4px 10px',fontSize:11,borderRadius:4,border:'1px solid #3d4555',background:'transparent',color:'#94a3b8',cursor:'pointer'}},'Cancel')
+      ),
+      React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr 1fr 1fr',gap:10,marginBottom:12}},
+        React.createElement('div',null,React.createElement('div',{style:{fontSize:11,color:'#94a3b8',marginBottom:2}},'Date'),React.createElement('input',{type:'date',value:soDate,onChange:function(e){setSODate(e.target.value)},style:{padding:'5px 8px',fontSize:12,background:'#1a1f2e',border:'1px solid #2a3040',borderRadius:4,color:'#e8eaed',width:'100%',boxSizing:'border-box'}})),
+        React.createElement('div',null,React.createElement('div',{style:{fontSize:11,color:'#94a3b8',marginBottom:2}},'Delivery Method'),React.createElement('select',{value:method,onChange:function(e){setMethod(e.target.value)},style:{padding:'5px 8px',fontSize:12,background:'#1a1f2e',border:'1px solid #2a3040',borderRadius:4,color:'#e8eaed',width:'100%',boxSizing:'border-box'}},React.createElement('option',{value:'JRE truck'},'JRE Truck'),React.createElement('option',{value:'Moffett'},'Moffett'),React.createElement('option',{value:'pickup'},'Pickup'),React.createElement('option',{value:'vendor direct'},'Vendor Direct'))),
+        React.createElement('div',null,React.createElement('div',{style:{fontSize:11,color:'#94a3b8',marginBottom:2}},'Destination'),React.createElement('input',{value:dest,onChange:function(e){setDest(e.target.value)},placeholder:'Job site address',style:{padding:'5px 8px',fontSize:12,background:'#1a1f2e',border:'1px solid #2a3040',borderRadius:4,color:'#e8eaed',width:'100%',boxSizing:'border-box'}})),
+        React.createElement('div',null,React.createElement('div',{style:{fontSize:11,color:'#94a3b8',marginBottom:2}},'Notes'),React.createElement('input',{value:soNotes,onChange:function(e){setSONotes(e.target.value)},placeholder:'Optional',style:{padding:'5px 8px',fontSize:12,background:'#1a1f2e',border:'1px solid #2a3040',borderRadius:4,color:'#e8eaed',width:'100%',boxSizing:'border-box'}}))
+      ),
+      soItems.length===0?React.createElement('div',{style:{fontSize:12,color:'#94a3b8',textAlign:'center',padding:12}},'No received items available to sign out'):
+      soItems.map(function(si,i){return React.createElement('div',{key:i,style:{display:'grid',gridTemplateColumns:'2fr 0.7fr 0.7fr 0.7fr',gap:8,marginBottom:4,alignItems:'center'}},
+        React.createElement('div',{style:{fontSize:12,color:'#e8eaed',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},si.description),
+        React.createElement('div',{style:{fontSize:11,color:'#94a3b8',textAlign:'center'}},'Avail: '+si.available),
+        React.createElement('input',{type:'number',value:si.qty||'',min:0,max:si.available,onChange:function(e){var items=soItems.slice();items[i]=Object.assign({},items[i],{qty:Math.min(Number(e.target.value)||0,si.available)});setSOItems(items)},placeholder:'Qty',style:{padding:'4px 6px',fontSize:12,background:'#1a1f2e',border:'1px solid #2a3040',borderRadius:4,color:'#e8eaed',textAlign:'center'}}),
+        React.createElement('div',{style:{fontSize:10,color:'#94a3b8'}},si.unit)
+      )}),
+      React.createElement('button',{onClick:submitSignout,disabled:saving,style:{marginTop:10,padding:'8px 20px',borderRadius:6,border:'none',background:'linear-gradient(135deg, #00d4ff, #2563eb)',color:'white',fontSize:12,fontWeight:700,cursor:'pointer',opacity:saving?0.7:1}},saving?'Saving...':'Submit Signout')
+    ),
+    signouts.length===0&&!showForm?React.createElement('div',{style:{padding:20,textAlign:'center',color:'#94a3b8',fontSize:12}},'No signouts yet — material will appear here when signed out from Sky'):
     React.createElement('div',{style:{display:'flex',flexDirection:'column',gap:6}},
       signouts.map(function(s){
         var totalQty=(s.items||[]).reduce(function(sum,i){return sum+i.qty},0);

@@ -256,6 +256,27 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
             console.error('Plexxis PO push failed:', err.message);
           }
         }
+
+        // Create Sky Logistics notification if PO is routed through Sky
+        try {
+          const job = stmts.getJobById.get(jobId);
+          const poItems = stmts.getTempPOItems.all(po.id);
+          const itemCount = poItems.length;
+          const totalAmt = poItems.reduce(function(s, i) { return s + ((i.qty || 0) * (i.unit_cost || 0)); }, 0);
+          const vendorLabel = po.vendor_name || 'Unknown';
+          const mfr = po.manufacturer || '';
+          stmts.insertNotification.run({
+            user_id: 'erin',
+            type: 'po_approved',
+            title: 'PO Approved — ' + vendorLabel + (job ? ' for ' + (job.job_number || job.name) : ''),
+            message: 'PO-' + (job ? job.job_number + '-' : '') + String(po.id).padStart(3, '0') + ' approved — ' + itemCount + ' items, $' + Math.round(totalAmt).toLocaleString() + (mfr ? ' — Manufacturer: ' + mfr : '') + '. Awaiting Sky order.',
+            job_id: jobId,
+            reference_id: po.id,
+            reference_type: 'po'
+          });
+        } catch (notifErr) {
+          console.warn('[TempPO] Notification create failed:', notifErr.message);
+        }
       } else {
         stmts.updateTempPOStatus.run(status, po.id);
 
@@ -667,6 +688,15 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
   router.get('/api/worksheet/:jobId/items', requireAuth, (req, res) => {
     try {
       const items = stmts.getWorksheetItems.all(parseInt(req.params.jobId));
+      // Enrich with default_vendor from material_catalog by plexxis_item_code
+      for (const item of items) {
+        if (item.plexxis_item_code) {
+          const cat = stmts.getMaterialCatalogByCode.get(item.plexxis_item_code);
+          if (cat && cat.default_vendor) {
+            item._defaultVendor = cat.default_vendor;
+          }
+        }
+      }
       res.json(items);
     } catch (e) { res.status(500).json({ error: safeError(e) }); }
   });
