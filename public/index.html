@@ -5092,28 +5092,7 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
 
     {/* ── PURCHASE ORDERS SUB-TAB ── */}
     {finSubTab==="pos"&&<div style={{display:"flex",flexDirection:"column",gap:16}}>
-      {/* PO Summary Bar */}
-      {pos&&pos.length>0&&<div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:8}}>
-        {[
-          ["Total POs",pos.length,"#e8eaed"],
-          ["Draft",pos.filter(function(p){return p.status==='draft'}).length,"#71717a"],
-          ["Pending",pos.filter(function(p){return p.status==='pending_submittal'||p.status==='submitted'}).length,"#ffaa00"],
-          ["Approved",pos.filter(function(p){return p.status==='approved'||p.status==='ordered'}).length,"#00ff88"],
-        ].map(function(r){return React.createElement('div',{key:r[0],style:{padding:12,borderRadius:6,backgroundColor:"#0f0f10",border:"1px solid #2a3040",textAlign:"center"}},
-          React.createElement('div',{style:{fontSize:20,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:r[2]}},r[1]),
-          React.createElement('div',{style:{fontSize:11,color:"#94a3b8",marginTop:2}},r[0])
-        )})}
-      </div>}
-      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
-        <div style={{padding:12,borderRadius:6,backgroundColor:"#0f0f10",border:"1px solid #2a3040",textAlign:"center"}}>
-          <div style={{fontSize:18,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:d.color}}>{fmtCur(pos?pos.reduce(function(s,p){return s+(p.total||0)},0):0)}</div>
-          <div style={{fontSize:11,color:"#94a3b8",marginTop:2}}>Total PO Value</div>
-        </div>
-        <div style={{padding:12,borderRadius:6,backgroundColor:"#0f0f10",border:"1px solid #2a3040",textAlign:"center"}}>
-          <div style={{fontSize:18,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:"#00ff88"}}>{fmtCur(pos?pos.filter(function(p){return p.status==='approved'||p.status==='ordered'}).reduce(function(s,p){return s+(p.total||0)},0):0)}</div>
-          <div style={{fontSize:11,color:"#94a3b8",marginTop:2}}>Approved Value</div>
-        </div>
-      </div>
+      {/* PO Summary cards moved to Materials → Purchase Orders sub-tab */}
 
       {/* Stale PO warning for completed jobs */}
       {['done','complete','closed','demobilized','archived'].includes(job.status)&&pos&&pos.length>0&&pos.some(function(p){return p.status!=='closed'&&p.status!=='cancelled'})&&<div style={{padding:"10px 14px",borderRadius:6,backgroundColor:"#2a2006",border:"1px solid #854d0e",color:"#ffaa00",fontSize:12,fontWeight:600}}>
@@ -6643,7 +6622,7 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
     </datalist>
     {/* Sub-tabs */}
     <div style={{display:"flex",gap:0}}>
-      {[{id:"materials",label:"Material Lines ("+matItems.length+")"},{id:"pos",label:"Purchase Orders"+(poCount?" ("+poCount+")":"")},{id:"signout",label:"Sign Out"},{id:"buyout",label:"Budget Buyout"},{id:"qtytrack",label:"Qty Tracking"}].map(function(t){return<button key={t.id} onClick={function(){setMatSubTab(t.id)}} style={{padding:"8px 16px",fontSize:12,fontWeight:matSubTab===t.id?700:500,color:matSubTab===t.id?d.color:"#94a3b8",borderBottom:matSubTab===t.id?"2px solid "+d.color:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>})}
+      {[{id:"materials",label:"Material Lines ("+matItems.length+")"},{id:"pos",label:"Purchase Orders"+(poCount?" ("+poCount+")":"")},{id:"signout",label:"Sign Out"},{id:"receiving",label:"Receiving"},{id:"buyout",label:"Budget Buyout"},{id:"qtytrack",label:"Qty Tracking"}].map(function(t){return<button key={t.id} onClick={function(){setMatSubTab(t.id)}} style={{padding:"8px 16px",fontSize:12,fontWeight:matSubTab===t.id?700:500,color:matSubTab===t.id?d.color:"#94a3b8",borderBottom:matSubTab===t.id?"2px solid "+d.color:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>})}
     </div>
 
     {/* ── MATERIAL LINES — Clean budget-style table ── */}
@@ -6715,9 +6694,28 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
     {/* ── PURCHASE ORDERS ── */}
     {matSubTab==="pos"&&<div style={{display:"flex",flexDirection:"column",gap:16}}>
       {/* + Create PO button */}
-      <div style={{display:"flex",justifyContent:"flex-end"}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+        <div style={{fontSize:14,fontWeight:700,color:"#e8eaed"}}>Purchase Orders</div>
         <button onClick={function(){setShowQuickPO(!showQuickPO)}} style={{padding:"6px 14px",borderRadius:6,border:"1px solid "+d.color,background:showQuickPO?d.color:"transparent",color:showQuickPO?"#0a1628":d.color,fontSize:12,fontWeight:700,cursor:"pointer"}}>{showQuickPO?"Cancel":"+ Create PO"}</button>
       </div>
+
+      {/* PO Summary Cards */}
+      {pos&&pos.length>0&&React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr 1fr 1fr 1fr 1fr',gap:8}},
+        [['Total',pos.length,'#e8eaed'],['Shell',pos.filter(function(p){return p.status==='shell'}).length,'#c4b5fd'],['Draft',pos.filter(function(p){return p.status==='draft'}).length,'#71717a'],['Pending',pos.filter(function(p){return p.status==='pending_submittal'}).length,'#ffaa00'],['Approved',pos.filter(function(p){return p.status==='approved'||p.status==='sent'}).length,'#00ff88'],['Closed',pos.filter(function(p){return p.status==='closed'||p.status==='received'}).length,'#3d4555']].map(function(r){return React.createElement('div',{key:r[0],style:{padding:8,borderRadius:6,backgroundColor:'#0f0f10',border:'1px solid #2a3040',textAlign:'center'}},
+          React.createElement('div',{style:{fontSize:18,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:r[2]}},r[1]),
+          React.createElement('div',{style:{fontSize:10,color:'#94a3b8',marginTop:1}},r[0])
+        )})
+      )}
+      {pos&&pos.length>0&&React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}},
+        React.createElement('div',{style:{padding:10,borderRadius:6,backgroundColor:'#0f0f10',border:'1px solid #2a3040',textAlign:'center'}},
+          React.createElement('div',{style:{fontSize:16,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:d.color}},fmtCur(pos.reduce(function(s,p){return s+(p.total||0)},0))),
+          React.createElement('div',{style:{fontSize:10,color:'#94a3b8',marginTop:1}},'Total PO Value')
+        ),
+        React.createElement('div',{style:{padding:10,borderRadius:6,backgroundColor:'#0f0f10',border:'1px solid #2a3040',textAlign:'center'}},
+          React.createElement('div',{style:{fontSize:16,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:'#00ff88'}},fmtCur(pos.filter(function(p){return p.status==='approved'||p.status==='sent'||p.status==='received'||p.status==='ordered'}).reduce(function(s,p){return s+(p.total||0)},0))),
+          React.createElement('div',{style:{fontSize:10,color:'#94a3b8',marginTop:1}},'Approved Value')
+        )
+      )}
 
       {/* Quick PO Form */}
       {showQuickPO&&<div style={{background:"#1a1f2e",borderRadius:10,border:"1px solid "+d.color,padding:16}}>
@@ -6840,6 +6838,9 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
     {matSubTab==="signout"&&React.createElement('div',{style:{display:'flex',flexDirection:'column',gap:16}},
       React.createElement(SignoutPanel,{jobId:job.id,jobLocation:job.location,apiFetch:apiFetch,onDone:function(){loadData();setMatSubTab("pos")}})
     )}
+
+    {/* ── RECEIVING SUB-TAB (moved from Financials) ── */}
+    {matSubTab==="receiving"&&React.createElement(ReceivingStatusPanel,{job:job,apiFetch:apiFetch})}
 
     {/* ── BUDGET BUYOUT SUB-TAB (P1 Item 4) ── */}
     {matSubTab==="buyout"&&<BudgetBuyoutPanel job={job} apiFetch={apiFetch} d={d} vendors={vendors} onPOCreated={function(){loadData();setMatSubTab("pos")}}/>}
@@ -8789,7 +8790,7 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
         </div>}
         <FinancialsTab job={job} apiFetch={apiFetch} fmtD={fmtD} d={d} user={user}/>
         {job.job_number&&<BillingDraftPanel job={job} apiFetch={apiFetch} d={d} user={user}/>}
-        {React.createElement(ReceivingStatusPanel,{job:job,apiFetch:apiFetch})}
+        {/* ReceivingStatusPanel moved to Materials → Receiving sub-tab */}
       </div>}
 
       {tab==="materials"&&<div>
