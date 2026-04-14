@@ -751,6 +751,15 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
     res.json(stmts.getVendorInvoiceById.get(invoice.id));
   });
 
+  // ── POST /api/invoices/:id/hold — PM puts invoice on hold ──
+  router.post('/api/invoices/:id/hold', requireAuth, (req, res) => {
+    const invoice = stmts.getVendorInvoiceById.get(parseInt(req.params.id));
+    if (!invoice) return res.status(404).json({ error: 'Invoice not found' });
+    const { notes } = req.body;
+    stmts.updateVendorInvoiceStatus.run({ id: invoice.id, status: 'on_hold', notes: notes || 'Placed on hold by ' + req.user.display_name });
+    res.json(stmts.getVendorInvoiceById.get(invoice.id));
+  });
+
   // ── DELETE /api/invoices/:id — Delete invoice (admin/office only) ──
   router.delete('/api/invoices/:id', requireAuth, requireOffice, (req, res) => {
     const invoice = stmts.getVendorInvoiceById.get(req.params.id);

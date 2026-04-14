@@ -313,8 +313,11 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
           }
         }
 
-        // Notify Sky (Erin) — DB notification + email (fire-and-forget)
-        notifySkyPOApproved(po, jobId);
+        // Notify Sky (Erin) if PO is routed through Sky — DB notification + email (fire-and-forget)
+        var vendorLower = (po.vendor_name || '').toLowerCase();
+        if (vendorLower.indexOf('sky') >= 0 || po.ship_to === 'Sky Building Supply') {
+          notifySkyPOApproved(po, jobId);
+        }
       } else {
         stmts.updateTempPOStatus.run(status, po.id);
 
