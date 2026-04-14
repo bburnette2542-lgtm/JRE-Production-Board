@@ -5079,7 +5079,7 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
   const[creatingPO,setCreatingPO]=useState(false);
   const[newPO,setNewPO]=useState({vendor_name:'',items:[{description:'',qty:'',unit:'EA',unit_cost:''}]});
   const[poCatalog,setPoCatalog]=useState([]);
-  useEffect(function(){apiFetch('/api/materials/catalog').then(function(r){setPoCatalog(r.items||[])}).catch(function(){})},[]);
+  useEffect(function(){apiFetch('/api/jobs/'+job.id+'/catalog-budget-context').then(function(r){setPoCatalog(Array.isArray(r)?r:[])}).catch(function(){apiFetch('/api/materials/catalog').then(function(r){setPoCatalog(r.items||[])}).catch(function(){})})},[job.id]);
   const canEditPO=user&&(user.role==='admin'||user.role==='pm');
   const[jobInvoices,setJobInvoices]=useState([]);
   const loadJobInvoices=()=>{if(job&&job.job_number)apiFetch('/api/jobs/'+job.job_number+'/invoices').then(function(data){setJobInvoices(Array.isArray(data)?data:[])}).catch(function(){setJobInvoices([])})};
@@ -5103,7 +5103,7 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
       if(pFin)setPlexxisFin(pFin);
       if(jInvoices)setJobInvoices(Array.isArray(jInvoices)?jInvoices:[]);
       if(details){
-        const latest=(details||[]).filter(d=>!d.latest_rev_pb_detail_id||d.pb_detail_id===d.latest_rev_pb_detail_id);
+        const latest=(details||[]).filter(d=>!d.latest_rev_pb_detail_id||String(d.pb_detail_id)==String(d.latest_rev_pb_detail_id));
         setSovData(latest);
       }
       if(contracts)setSovContracts(contracts);
@@ -5136,7 +5136,7 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
   return<div style={{display:"flex",flexDirection:"column",gap:16}}>
     {/* Sub-tabs */}
     <div style={{display:"flex",gap:0}}>
-      {[{id:"summary",label:"Summary"},{id:"sov_config",label:"SOV Config"},{id:"sov",label:"Schedule of Values"}].map(t=><button key={t.id} onClick={()=>setFinSubTab(t.id)} style={{padding:"8px 16px",fontSize:12,fontWeight:finSubTab===t.id?700:500,color:finSubTab===t.id?d.color:"#94a3b8",borderBottom:finSubTab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>)}
+      {[{id:"summary",label:"Summary"},{id:"sov",label:"Schedule of Values"},{id:"invoices",label:"Invoices"+(jobInvoices&&jobInvoices.filter(function(i){return i.status==='assigned'}).length>0?' ('+jobInvoices.filter(function(i){return i.status==='assigned'}).length+')':'')}].map(t=><button key={t.id} onClick={()=>setFinSubTab(t.id)} style={{padding:"8px 16px",fontSize:12,fontWeight:finSubTab===t.id?700:500,color:finSubTab===t.id?d.color:"#94a3b8",borderBottom:finSubTab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>)}
     </div>
 
     {finSubTab==="summary"&&<div>
@@ -5240,9 +5240,9 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
           <input value={newPO.vendor_name} onChange={function(e){setNewPO(Object.assign({},newPO,{vendor_name:e.target.value}))}} placeholder="Enter vendor name..." style={{padding:"8px 12px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:6,color:"#e8eaed",width:"100%",boxSizing:"border-box"}}/>
         </div>
         <div style={{fontSize:12,color:"#94a3b8",marginBottom:8}}>Line Items</div>
-        <datalist id="po-catalog-items">{poCatalog.map(function(c,i){return React.createElement('option',{key:c.id||i,value:c.canonical_name},(c.division||'')+' \u2014 '+c.canonical_name)})}</datalist>
+        <datalist id="po-catalog-items">{poCatalog.map(function(c,i){var ctx=c.budget_qty>0?c.canonical_name+' ('+c.uom+') \u2014 Budget: '+c.budget_qty+' | Ordered: '+c.ordered_qty+' | Remaining: '+c.remaining_qty:(c.division||'')+' \u2014 '+c.canonical_name;return React.createElement('option',{key:c.id||i,value:c.canonical_name},ctx)})}</datalist>
         {newPO.items.map(function(item,idx){return React.createElement('div',{key:idx,style:{display:"grid",gridTemplateColumns:"2fr 1fr 1fr 1fr 30px",gap:8,marginBottom:6}},
-          React.createElement('input',{list:"po-catalog-items",value:item.description,onChange:function(e){var val=e.target.value;var items=newPO.items.slice();var match=poCatalog.find(function(c){return c.canonical_name===val});if(match){items[idx]=Object.assign({},items[idx],{description:val,unit:match.uom||items[idx].unit,unit_cost:match.default_unit_cost||items[idx].unit_cost})}else{items[idx]=Object.assign({},items[idx],{description:val})}setNewPO(Object.assign({},newPO,{items:items}))},placeholder:"Search catalog or type description...",style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}),
+          React.createElement('input',{list:"po-catalog-items",value:item.description,onChange:function(e){var val=e.target.value;var items=newPO.items.slice();var match=poCatalog.find(function(c){return c.canonical_name===val});if(match){items[idx]=Object.assign({},items[idx],{description:val,unit:match.uom||items[idx].unit,unit_cost:match.default_unit_cost||items[idx].unit_cost,qty:match.remaining_qty>0?String(match.remaining_qty):items[idx].qty})}else{items[idx]=Object.assign({},items[idx],{description:val})}setNewPO(Object.assign({},newPO,{items:items}))},placeholder:"Search catalog or type custom description...",style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}),
           React.createElement('input',{value:item.qty,onChange:function(e){var items=newPO.items.slice();items[idx]=Object.assign({},items[idx],{qty:e.target.value});setNewPO(Object.assign({},newPO,{items:items}))},placeholder:"Qty",type:"number",style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}),
           React.createElement('input',{value:item.unit,onChange:function(e){var items=newPO.items.slice();items[idx]=Object.assign({},items[idx],{unit:e.target.value});setNewPO(Object.assign({},newPO,{items:items}))},placeholder:"Unit",style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}),
           React.createElement('input',{value:item.unit_cost,onChange:function(e){var items=newPO.items.slice();items[idx]=Object.assign({},items[idx],{unit_cost:e.target.value});setNewPO(Object.assign({},newPO,{items:items}))},placeholder:"Unit Cost",type:"number",step:"0.01",style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}),
@@ -5334,8 +5334,6 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
       })}
     </div>}
 
-    {finSubTab==="sov_config"&&<SOVConfigPanel job={job} apiFetch={apiFetch} d={d} fmtCur={fmtCur} contractValue={cv||originalCv} />}
-
     {finSubTab==="sov"&&<div>
       <div style={{background:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040",padding:24}}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
@@ -5400,10 +5398,11 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
                   const invoiced=Number(line.invoice_amount||0);
                   const stored=Number(line.stored_materials||0);
                   const outstanding=Number(line.outstanding_amount||0);
-                  const pctComplete=scheduled>0?((invoiced+stored)/scheduled*100):0;
-                  const prevBilling=invoiced; // cumulative
-                  const thisPeriod=Number(line.current_amount||0);
-                  const retainage=Number(line.holdback_amount||0);
+                  const pctComplete=Number(line.invoice_percent||0);
+                  const totalCompleted=invoiced+stored;
+                  const prevBilling=invoiced;
+                  const thisPeriod=null; // Not derivable from single-revision data
+                  const retainage=Number(line.holdback_amount||line.hold_back_amount||0);
                   const balanceToFinish=outstanding;
                   const isEdit=sovEditing===i;
                   return<tr key={line.pb_detail_id||i} style={{borderBottom:"1px solid #1f1f23",backgroundColor:isEdit?"#1e1b4b08":"transparent"}}>
@@ -5411,9 +5410,9 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
                     <td style={{padding:"8px 6px",color:"#e8eaed",fontWeight:600,textAlign:"left",maxWidth:200,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{line.description||line.code||'Line '+(i+1)}</td>
                     <td style={{padding:"8px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",color:"#e8eaed"}}>{fmtCur(scheduled)}</td>
                     <td style={{padding:"8px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",color:"#94a3b8"}}>{fmtCur(prevBilling)}</td>
-                    <td style={{padding:"8px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",color:thisPeriod>0?"#00d4ff":"#3d4555"}}>{fmtCur(thisPeriod)}</td>
+                    <td style={{padding:"8px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",color:"#3d4555"}}>{"\u2014"}</td>
                     <td style={{padding:"8px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",color:stored>0?"#bf5af2":"#3d4555"}}>{fmtCur(stored)}</td>
-                    <td style={{padding:"8px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#e8eaed"}}>{fmtCur(invoiced+stored)}</td>
+                    <td style={{padding:"8px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#e8eaed"}}>{fmtCur(totalCompleted)}</td>
                     <td style={{padding:"8px 6px",textAlign:"right"}}>
                       <span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:pctComplete>=100?"#00ff88":pctComplete>=50?"#ffaa00":"#94a3b8"}}>{pctComplete.toFixed(1)}%</span>
                     </td>
@@ -5426,16 +5425,15 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
                 {(()=>{
                   const totScheduled=sovData.reduce((s,l)=>s+(Number(l.total_subcontract)||0),0);
                   const totInvoiced=sovData.reduce((s,l)=>s+(Number(l.invoice_amount)||0),0);
-                  const totThisPeriod=sovData.reduce((s,l)=>s+(Number(l.current_amount)||0),0);
                   const totStored=sovData.reduce((s,l)=>s+(Number(l.stored_materials)||0),0);
                   const totOutstanding=sovData.reduce((s,l)=>s+(Number(l.outstanding_amount)||0),0);
-                  const totRetainage=sovData.reduce((s,l)=>s+(Number(l.holdback_amount)||0),0);
+                  const totRetainage=sovData.reduce((s,l)=>s+(Number(l.holdback_amount||l.hold_back_amount)||0),0);
                   const totPct=totScheduled>0?((totInvoiced+totStored)/totScheduled*100):0;
                   return<tr style={{borderTop:"2px solid #3d4555"}}>
                     <td colSpan={2} style={{padding:"10px 6px",fontSize:12,fontWeight:700,color:"#94a3b8"}}>TOTALS</td>
                     <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:d.color}}>{fmtCur(totScheduled)}</td>
                     <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#94a3b8"}}>{fmtCur(totInvoiced)}</td>
-                    <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#00d4ff"}}>{fmtCur(totThisPeriod)}</td>
+                    <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#3d4555"}}>{"\u2014"}</td>
                     <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#bf5af2"}}>{fmtCur(totStored)}</td>
                     <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#e8eaed"}}>{fmtCur(totInvoiced+totStored)}</td>
                     <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:totPct>=100?"#00ff88":"#ffaa00"}}>{totPct.toFixed(1)}%</td>
@@ -5468,6 +5466,50 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
           })()}
         </div>}
       </div>
+
+    {/* ── INVOICES SUB-TAB ── */}
+    {finSubTab==="invoices"&&<div>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+        <div>
+          <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",margin:0}}>Invoices</h3>
+          <div style={{fontSize:12,color:"#94a3b8",marginTop:4}}>Vendor invoices matched to this job</div>
+        </div>
+      </div>
+      {!jobInvoices||jobInvoices.length===0?<div style={{padding:30,textAlign:"center",color:"#94a3b8",fontSize:12}}>No invoices assigned to this job yet.</div>:
+      <div style={{overflowX:"auto"}}>
+        <table style={{width:"100%",borderCollapse:"collapse",fontSize:12,minWidth:700}}>
+          <thead>
+            <tr style={{borderBottom:"2px solid #2a3040"}}>
+              {["Status","Vendor","Invoice #","Date","Amount","Matched PO","Actions"].map(function(h){return React.createElement('th',{key:h,style:{padding:"8px 10px",textAlign:h==="Amount"?"right":"left",fontSize:12,fontWeight:700,color:"#94a3b8",textTransform:"uppercase"}},h)})}
+            </tr>
+          </thead>
+          <tbody>
+            {jobInvoices.map(function(inv){
+              var isPushed=inv.status==='pushed';var isAssigned=inv.status==='assigned';
+              return React.createElement('tr',{key:inv.id,style:{borderBottom:"1px solid #1f1f23"}},
+                React.createElement('td',{style:{padding:"8px 10px"}},
+                  React.createElement('span',{style:{fontSize:11,fontWeight:700,padding:"2px 6px",borderRadius:4,backgroundColor:isPushed?"#064e3b":isAssigned?"#1e1b4b":"#2a2006",color:isPushed?"#34d399":isAssigned?"#bf5af2":"#ffaa00",textTransform:"uppercase"}},inv.status)
+                ),
+                React.createElement('td',{style:{padding:"8px 10px",color:"#e8eaed",fontWeight:600}},inv.vendor_name),
+                React.createElement('td',{style:{padding:"8px 10px",color:"#94a3b8",fontFamily:"'IBM Plex Mono',monospace"}},inv.invoice_number||'-'),
+                React.createElement('td',{style:{padding:"8px 10px",color:"#94a3b8"}},inv.invoice_date||'-'),
+                React.createElement('td',{style:{padding:"8px 10px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#00ff88"}},fmtCur(inv.amount)),
+                React.createElement('td',{style:{padding:"8px 10px",color:"#94a3b8",fontSize:11}},inv.po_reference||inv.matched_po||'-'),
+                React.createElement('td',{style:{padding:"8px 10px"}},
+                  React.createElement('div',{style:{display:"flex",gap:4,flexWrap:"wrap"}},
+                    inv.file_name?React.createElement('button',{onClick:function(){var tk=localStorage.getItem("jre_token");fetch("/api/invoices/"+inv.id+"/pdf",{headers:{Authorization:"Bearer "+tk}}).then(function(r){if(!r.ok)throw new Error("No PDF");return r.blob()}).then(function(b){var url=URL.createObjectURL(b);window.open(url,'_blank')}).catch(function(e){alert(e.message)})},style:{padding:"3px 8px",fontSize:11,borderRadius:4,border:"1px solid #5b21b6",background:"#1e1b4b",color:"#bf5af2",cursor:"pointer"}},'View PDF'):null,
+                    isAssigned?React.createElement('button',{onClick:function(){if(!confirm("Approve invoice from "+inv.vendor_name+" for "+fmtCur(inv.amount)+"?"))return;apiFetch("/api/invoices/"+inv.id+"/pm-approve",{method:"POST",body:JSON.stringify({job_number:job.job_number})}).then(function(r){if(r.success){alert("Approved"+(r.po_reference?" \u2014 PO: "+r.po_reference:""));loadJobInvoices()}else{alert(r.error||"Failed")}}).catch(function(e){alert(e.message)})},style:{padding:"3px 8px",fontSize:11,borderRadius:4,border:"none",background:"#064e3b",color:"#34d399",fontWeight:600,cursor:"pointer"}},'Approve'):null,
+                    isAssigned?React.createElement('button',{onClick:function(){var reason=prompt("Rejection reason:");if(!reason)return;apiFetch("/api/invoices/"+inv.id+"/reject",{method:"POST",body:JSON.stringify({reason:reason})}).then(function(){loadJobInvoices()}).catch(function(e){alert(e.message)})},style:{padding:"3px 8px",fontSize:11,borderRadius:4,border:"1px solid #7f1d1d",background:"#2a1215",color:"#ff3366",cursor:"pointer"}},'Reject'):null,
+                    isPushed?React.createElement('span',{style:{fontSize:10,color:"#34d399"}},"AP Bill: "+(inv.ap_bill_id||'')+(inv.po_reference?" | PO: "+inv.po_reference:"")):null
+                  )
+                )
+              );
+            })}
+          </tbody>
+        </table>
+      </div>}
+    </div>}
+
     </div>}
   </div>;
 }
@@ -7159,7 +7201,7 @@ function SubmittalTab({job,apiFetch}){
     var jobSys=jobSystems.find(function(s){return s.division===div});
     var divItems=eligibleItems.filter(function(i){return i.division===div});
     var specMap={'EIFS':'07.20.00','STONE':'04.72.00','MASONRY':'04.20.00','STUCCO':'09.24.00','SEALANT':'07.92.00','WRB':'07.26.00'};
-    var title=div+' Submittal'+(jobSys?' \u2014 '+jobSys.system_name:'');
+    var title=jobSys?(jobSys.manufacturer||div)+' \u2014 '+jobSys.system_name:div+' Submittal';
     var docIds=selectedDocs[div]||[];
 
     // Build items: eligible budget items + any unmatched docs as extra items
@@ -7327,8 +7369,8 @@ function SubmittalTab({job,apiFetch}){
       return(<div key={div} style={{marginBottom:14,border:'1px solid #2a3040',borderRadius:8,background:'#1a1f2e',padding:14}}>
         <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}>
           <div style={{display:'flex',alignItems:'center',gap:8}}>
-            <span style={{fontSize:14,fontWeight:700,color:'#e5e7eb'}}>{div}</span>
-            <span style={{fontSize:11,color:'#4a5a6a'}}>Spec {specMap[div]||div} | {divItems.length} items</span>
+            <span style={{fontSize:14,fontWeight:700,color:'#e5e7eb'}}>{jobSys?(jobSys.manufacturer||div)+' \u2014 '+jobSys.system_name:div}</span>
+            <span style={{fontSize:11,color:'#4a5a6a'}}>Spec {specMap[div]||div} | {divItems.length} items{jobSys?' | '+jobSys.manufacturer:''}</span>
             {divPkgs.length>0&&<span style={{fontSize:10,padding:'1px 6px',borderRadius:8,background:'#22c55e22',color:'#22c55e'}}>{divPkgs.length} package{divPkgs.length>1?'s':''}</span>}
           </div>
         </div>
@@ -7361,7 +7403,7 @@ function SubmittalTab({job,apiFetch}){
           </table>
         </div>
 
-        {divItems.length>0&&<button onClick={function(){generatePackage(div)}} style={{padding:'6px 16px',borderRadius:6,border:'none',background:'#c4b5fd',color:'#0a1628',fontSize:12,fontWeight:700,cursor:'pointer'}}>Generate Submittal \u2014 {div}</button>}
+        {divItems.length>0&&<button onClick={function(){generatePackage(div)}} style={{padding:'6px 16px',borderRadius:6,border:'none',background:'#c4b5fd',color:'#0a1628',fontSize:12,fontWeight:700,cursor:'pointer'}}>Generate Submittal \u2014 {jobSys?(jobSys.manufacturer||div):div}</button>}
       </div>);
     })}
 
@@ -8528,7 +8570,7 @@ function BillingDraftPanel({job,apiFetch,d,user}){
 
   var submitDraft=function(){
     if(!activeDraft)return;
-    if(!confirm('Submit this billing draft for review? Brian will be able to see it.'))return;
+    if(!confirm('Submit this billing request for review? Brian will be notified.'))return;
     saveDraft();
     setTimeout(function(){
       apiFetch('/api/billing-drafts/'+activeDraft.id+'/submit',{method:'POST'})
@@ -8560,13 +8602,13 @@ function BillingDraftPanel({job,apiFetch,d,user}){
 
   return React.createElement('div',{style:{background:'#1a1f2e',borderRadius:10,border:'1px solid #2a3040',padding:20,marginTop:16}},
     React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:16}},
-      React.createElement('h3',{style:{fontSize:15,fontWeight:700,color:'#e8eaed',margin:0}},'Billing Drafts'),
-      !activeDraft&&React.createElement('button',{onClick:createDraft,disabled:loading,style:{padding:'8px 16px',borderRadius:6,border:'none',background:'linear-gradient(135deg, #00ff88, #00d4ff)',color:'#0f172a',fontSize:12,fontWeight:700,cursor:'pointer'}},loading?'Loading SOV...':'+ New Billing Draft')
+      React.createElement('h3',{style:{fontSize:15,fontWeight:700,color:'#e8eaed',margin:0}},'Billing Requests'),
+      !activeDraft&&React.createElement('button',{onClick:createDraft,disabled:loading,style:{padding:'8px 16px',borderRadius:6,border:'none',background:'linear-gradient(135deg, #00ff88, #00d4ff)',color:'#0f172a',fontSize:12,fontWeight:700,cursor:'pointer'}},loading?'Loading SOV...':'+ Request Billing')
     ),
 
     // Draft list (when no active draft)
     !activeDraft&&React.createElement('div',null,
-      drafts.length===0?React.createElement('div',{style:{padding:20,textAlign:'center',color:'#94a3b8',fontSize:13}},'No billing drafts yet. Click "New Billing Draft" to load SOV lines from Plexxis.'):
+      drafts.length===0?React.createElement('div',{style:{padding:20,textAlign:'center',color:'#94a3b8',fontSize:13}},'No billing requests yet. Click "+ Request Billing" to load SOV lines from Plexxis.'):
       drafts.map(function(dr){return React.createElement('div',{key:dr.id,onClick:function(){openDraft(dr.id)},style:{display:'flex',justifyContent:'space-between',padding:'10px 14px',borderRadius:6,border:'1px solid #2a3040',marginBottom:6,cursor:'pointer',background:'#0f1420'}},
         React.createElement('div',null,
           React.createElement('span',{style:{fontSize:12,fontWeight:700,color:statusColors[dr.status]||'#94a3b8',textTransform:'uppercase',marginRight:8}},dr.status),
@@ -8628,9 +8670,9 @@ function BillingDraftPanel({job,apiFetch,d,user}){
       React.createElement('div',{style:{display:'flex',gap:8,marginTop:12}},
         canEdit&&React.createElement('button',{onClick:saveDraft,disabled:saving,style:{padding:'8px 16px',borderRadius:6,border:'1px solid #2563eb',background:'#0a1628',color:'#00d4ff',fontSize:12,fontWeight:700,cursor:'pointer'}},saving?'Saving...':'Save Draft'),
         canEdit&&React.createElement('button',{onClick:submitDraft,style:{padding:'8px 16px',borderRadius:6,border:'none',background:'linear-gradient(135deg, #00ff88, #00d4ff)',color:'#0f172a',fontSize:12,fontWeight:700,cursor:'pointer'}},'Submit for Review'),
-        isAdmin&&activeDraft.status==='submitted'&&React.createElement('button',{onClick:approveDraft,style:{padding:'8px 16px',borderRadius:6,border:'none',background:'#00ff88',color:'#0f172a',fontSize:12,fontWeight:700,cursor:'pointer'}},'Approve'),
+        isAdmin&&activeDraft.status==='submitted'&&React.createElement('button',{onClick:approveDraft,style:{padding:'8px 16px',borderRadius:6,border:'none',background:'#00ff88',color:'#0f172a',fontSize:12,fontWeight:700,cursor:'pointer'}},'Mark as Billed'),
         isAdmin&&activeDraft.status==='submitted'&&React.createElement('button',{onClick:rejectDraft,style:{padding:'8px 16px',borderRadius:6,border:'1px solid #7f1d1d',background:'transparent',color:'#ff3366',fontSize:12,fontWeight:700,cursor:'pointer'}},'Reject'),
-        activeDraft.status==='approved'&&React.createElement('button',{onClick:function(){if(!confirm('Create a new revision of this approved draft? The original will be preserved.'))return;apiFetch('/api/billing-drafts/'+activeDraft.id+'/revise',{method:'POST',body:JSON.stringify({})}).then(function(r){setActiveDraft(r.draft);setLines(r.lines||[]);loadDrafts()}).catch(function(e){alert(e.message)})},style:{padding:'8px 16px',borderRadius:6,border:'1px solid #2563eb',background:'#0a1628',color:'#00d4ff',fontSize:12,fontWeight:700,cursor:'pointer'}},'Revise')
+        (activeDraft.status==='approved'||activeDraft.status==='rejected')&&React.createElement('button',{onClick:function(){if(!confirm('Create a new revision? The original will be preserved.'))return;apiFetch('/api/billing-drafts/'+activeDraft.id+'/revise',{method:'POST',body:JSON.stringify({})}).then(function(r){setActiveDraft(r.draft);setLines(r.lines||[]);loadDrafts()}).catch(function(e){alert(e.message)})},style:{padding:'8px 16px',borderRadius:6,border:'1px solid #2563eb',background:'#0a1628',color:'#00d4ff',fontSize:12,fontWeight:700,cursor:'pointer'}},'Revise')
       )
     )
   );
@@ -13362,86 +13404,57 @@ function ReceivingStatusPanel({job,apiFetch}){
 function MaterialSignoutPanel({job,apiFetch}){
   var _s=useState([]),signouts=_s[0],setSignouts=_s[1];
   var _l=useState(true),loading=_l[0],setLoading=_l[1];
-  var _show=useState(false),showForm=_show[0],setShowForm=_show[1];
-  var _saving=useState(false),saving=_saving[0],setSaving=_saving[1];
-  var _recStatus=useState([]),recStatus=_recStatus[0],setRecStatus=_recStatus[1];
-  var _soItems=useState([]),soItems=_soItems[0],setSOItems=_soItems[1];
-  var _method=useState('JRE truck'),method=_method[0],setMethod=_method[1];
-  var _dest=useState(job.location||''),dest=_dest[0],setDest=_dest[1];
-  var _soDate=useState(new Date().toISOString().split('T')[0]),soDate=_soDate[0],setSODate=_soDate[1];
-  var _soNotes=useState(''),soNotes=_soNotes[0],setSONotes=_soNotes[1];
 
   function load(){
     setLoading(true);
-    Promise.all([
-      apiFetch('/api/jobs/'+job.id+'/signouts'),
-      apiFetch('/api/jobs/'+job.id+'/receiving-status').catch(function(){return[]})
-    ]).then(function(r){setSignouts(r[0]||[]);setRecStatus(r[1]||[]);setLoading(false)}).catch(function(){setLoading(false)});
+    apiFetch('/api/jobs/'+job.id+'/signouts').then(function(r){setSignouts(r||[]);setLoading(false)}).catch(function(){setLoading(false)});
   }
   useEffect(function(){load()},[job.id]);
-
-  function openSignoutForm(){
-    var available=recStatus.filter(function(s){return s.received_qty>0});
-    setSOItems(available.map(function(s){return{description:s.description,unit:s.unit||'EA',available:s.received_qty,qty:0,cost_code:null,plexxis_item_code:null}}));
-    setShowForm(true);
-  }
-
-  function submitSignout(){
-    var filtered=soItems.filter(function(i){return i.qty>0});
-    if(filtered.length===0){alert('Enter qty for at least one item');return}
-    setSaving(true);
-    apiFetch('/api/jobs/'+job.id+'/signouts',{method:'POST',body:JSON.stringify({
-      signout_date:soDate,destination:dest,delivery_method:method,notes:soNotes||null,
-      items:filtered.map(function(i){return{description:i.description,qty:i.qty,unit:i.unit,cost_code:i.cost_code,plexxis_item_code:i.plexxis_item_code}})
-    })}).then(function(){setShowForm(false);load()}).catch(function(e){alert(e.message)}).finally(function(){setSaving(false)});
-  }
 
   if(loading)return React.createElement('div',{style:{padding:20,textAlign:'center',color:'#94a3b8',fontSize:12}},'Loading signouts...');
 
   return React.createElement('div',{style:{background:'#1a1f2e',borderRadius:10,border:'1px solid #2a3040',padding:20,marginTop:16}},
     React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:14}},
       React.createElement('h3',{style:{fontSize:14,fontWeight:700,color:'#e8eaed',margin:0}},'Material Signouts'),
-      React.createElement('div',{style:{display:'flex',gap:8,alignItems:'center'}},
-        React.createElement('span',{style:{fontSize:12,color:'#94a3b8'}},signouts.length+' signouts'),
-        !showForm&&React.createElement('button',{onClick:openSignoutForm,style:{padding:'6px 14px',borderRadius:6,border:'none',background:'linear-gradient(135deg, #00d4ff, #2563eb)',color:'white',fontSize:12,fontWeight:700,cursor:'pointer'}},'Sign Out Material')
+      React.createElement('span',{style:{fontSize:12,color:'#94a3b8'}},signouts.length+' signouts')
+    ),
+    signouts.length===0?React.createElement('div',{style:{padding:20,textAlign:'center',color:'#94a3b8',fontSize:12}},'No material signouts recorded for this job.'):
+    React.createElement('table',{style:{width:'100%',borderCollapse:'collapse',fontSize:12}},
+      React.createElement('thead',null,
+        React.createElement('tr',{style:{borderBottom:'1px solid #2a3040'}},
+          React.createElement('th',{style:{textAlign:'left',padding:'6px 8px',color:'#5a6a7a',fontWeight:600}},'Date'),
+          React.createElement('th',{style:{textAlign:'left',padding:'6px 8px',color:'#5a6a7a',fontWeight:600}},'Material'),
+          React.createElement('th',{style:{textAlign:'center',padding:'6px 8px',color:'#5a6a7a',fontWeight:600,width:60}},'Qty'),
+          React.createElement('th',{style:{textAlign:'left',padding:'6px 8px',color:'#5a6a7a',fontWeight:600}},'Signed Out By'),
+          React.createElement('th',{style:{textAlign:'left',padding:'6px 8px',color:'#5a6a7a',fontWeight:600}},'Delivery Method'),
+          React.createElement('th',{style:{textAlign:'left',padding:'6px 8px',color:'#5a6a7a',fontWeight:600}},'Destination')
+        )
+      ),
+      React.createElement('tbody',null,
+        signouts.reduce(function(rows,s){
+          (s.items||[]).forEach(function(item){
+            rows.push(React.createElement('tr',{key:s.id+'-'+item.id,style:{borderBottom:'1px solid #1e293b'}},
+              React.createElement('td',{style:{padding:'6px 8px',color:'#e8eaed',fontFamily:"'IBM Plex Mono',monospace",whiteSpace:'nowrap'}},s.signout_date),
+              React.createElement('td',{style:{padding:'6px 8px',color:'#e8eaed'}},item.description),
+              React.createElement('td',{style:{textAlign:'center',padding:'6px 8px',color:'#00d4ff',fontWeight:600}},item.qty+(item.unit?' '+item.unit:'')),
+              React.createElement('td',{style:{padding:'6px 8px',color:'#94a3b8'}},s.signed_out_by||'-'),
+              React.createElement('td',{style:{padding:'6px 8px',color:'#94a3b8'}},s.delivery_method||'-'),
+              React.createElement('td',{style:{padding:'6px 8px',color:'#94a3b8'}},s.destination||'-')
+            ));
+          });
+          if((s.items||[]).length===0){
+            rows.push(React.createElement('tr',{key:s.id,style:{borderBottom:'1px solid #1e293b'}},
+              React.createElement('td',{style:{padding:'6px 8px',color:'#e8eaed',fontFamily:"'IBM Plex Mono',monospace"}},s.signout_date),
+              React.createElement('td',{style:{padding:'6px 8px',color:'#94a3b8',fontStyle:'italic'}},'(no items recorded)'),
+              React.createElement('td',{style:{padding:'6px 8px'}},''),
+              React.createElement('td',{style:{padding:'6px 8px',color:'#94a3b8'}},s.signed_out_by||'-'),
+              React.createElement('td',{style:{padding:'6px 8px',color:'#94a3b8'}},s.delivery_method||'-'),
+              React.createElement('td',{style:{padding:'6px 8px',color:'#94a3b8'}},s.destination||'-')
+            ));
+          }
+          return rows;
+        },[])
       )
-    ),
-    showForm&&React.createElement('div',{style:{padding:16,border:'1px solid #1e3a5f',borderRadius:8,background:'#0f1420',marginBottom:14}},
-      React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12}},
-        React.createElement('h4',{style:{fontSize:13,fontWeight:700,color:'#00d4ff',margin:0}},'Sign Out Material'),
-        React.createElement('button',{onClick:function(){setShowForm(false)},style:{padding:'4px 10px',fontSize:11,borderRadius:4,border:'1px solid #3d4555',background:'transparent',color:'#94a3b8',cursor:'pointer'}},'Cancel')
-      ),
-      React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr 1fr 1fr',gap:10,marginBottom:12}},
-        React.createElement('div',null,React.createElement('div',{style:{fontSize:11,color:'#94a3b8',marginBottom:2}},'Date'),React.createElement('input',{type:'date',value:soDate,onChange:function(e){setSODate(e.target.value)},style:{padding:'5px 8px',fontSize:12,background:'#1a1f2e',border:'1px solid #2a3040',borderRadius:4,color:'#e8eaed',width:'100%',boxSizing:'border-box'}})),
-        React.createElement('div',null,React.createElement('div',{style:{fontSize:11,color:'#94a3b8',marginBottom:2}},'Delivery Method'),React.createElement('select',{value:method,onChange:function(e){setMethod(e.target.value)},style:{padding:'5px 8px',fontSize:12,background:'#1a1f2e',border:'1px solid #2a3040',borderRadius:4,color:'#e8eaed',width:'100%',boxSizing:'border-box'}},React.createElement('option',{value:'JRE truck'},'JRE Truck'),React.createElement('option',{value:'Moffett'},'Moffett'),React.createElement('option',{value:'pickup'},'Pickup'),React.createElement('option',{value:'vendor direct'},'Vendor Direct'))),
-        React.createElement('div',null,React.createElement('div',{style:{fontSize:11,color:'#94a3b8',marginBottom:2}},'Destination'),React.createElement('input',{value:dest,onChange:function(e){setDest(e.target.value)},placeholder:'Job site address',style:{padding:'5px 8px',fontSize:12,background:'#1a1f2e',border:'1px solid #2a3040',borderRadius:4,color:'#e8eaed',width:'100%',boxSizing:'border-box'}})),
-        React.createElement('div',null,React.createElement('div',{style:{fontSize:11,color:'#94a3b8',marginBottom:2}},'Notes'),React.createElement('input',{value:soNotes,onChange:function(e){setSONotes(e.target.value)},placeholder:'Optional',style:{padding:'5px 8px',fontSize:12,background:'#1a1f2e',border:'1px solid #2a3040',borderRadius:4,color:'#e8eaed',width:'100%',boxSizing:'border-box'}}))
-      ),
-      soItems.length===0?React.createElement('div',{style:{fontSize:12,color:'#94a3b8',textAlign:'center',padding:12}},'No received items available to sign out'):
-      soItems.map(function(si,i){return React.createElement('div',{key:i,style:{display:'grid',gridTemplateColumns:'2fr 0.7fr 0.7fr 0.7fr',gap:8,marginBottom:4,alignItems:'center'}},
-        React.createElement('div',{style:{fontSize:12,color:'#e8eaed',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},si.description),
-        React.createElement('div',{style:{fontSize:11,color:'#94a3b8',textAlign:'center'}},'Avail: '+si.available),
-        React.createElement('input',{type:'number',value:si.qty||'',min:0,max:si.available,onChange:function(e){var items=soItems.slice();items[i]=Object.assign({},items[i],{qty:Math.min(Number(e.target.value)||0,si.available)});setSOItems(items)},placeholder:'Qty',style:{padding:'4px 6px',fontSize:12,background:'#1a1f2e',border:'1px solid #2a3040',borderRadius:4,color:'#e8eaed',textAlign:'center'}}),
-        React.createElement('div',{style:{fontSize:10,color:'#94a3b8'}},si.unit)
-      )}),
-      React.createElement('button',{onClick:submitSignout,disabled:saving,style:{marginTop:10,padding:'8px 20px',borderRadius:6,border:'none',background:'linear-gradient(135deg, #00d4ff, #2563eb)',color:'white',fontSize:12,fontWeight:700,cursor:'pointer',opacity:saving?0.7:1}},saving?'Saving...':'Submit Signout')
-    ),
-    signouts.length===0&&!showForm?React.createElement('div',{style:{padding:20,textAlign:'center',color:'#94a3b8',fontSize:12}},'No signouts yet — material will appear here when signed out from Sky'):
-    React.createElement('div',{style:{display:'flex',flexDirection:'column',gap:6}},
-      signouts.map(function(s){
-        var totalQty=(s.items||[]).reduce(function(sum,i){return sum+i.qty},0);
-        return React.createElement('div',{key:s.id,style:{padding:'10px 12px',borderRadius:6,border:'1px solid #2a3040',borderLeft:'3px solid '+(s.status==='posted'?'#00ff88':s.status==='signed_out'?'#00d4ff':'#ffaa00')}},
-          React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center'}},
-            React.createElement('div',null,
-              React.createElement('div',{style:{fontSize:13,fontWeight:600,color:'#e8eaed'}},'Signout #'+s.id+' — '+s.signout_date),
-              React.createElement('div',{style:{fontSize:11,color:'#94a3b8',marginTop:2}},
-                [s.delivery_method,s.destination,'By: '+s.signed_out_by,(s.items||[]).length+' items ('+totalQty+' units)'].filter(Boolean).join(' · ')
-              )
-            ),
-            React.createElement('span',{style:{fontSize:11,fontWeight:700,padding:'2px 8px',borderRadius:4,background:s.status==='posted'?'#0a2615':'#162a4a',color:s.status==='posted'?'#00ff88':'#00d4ff'}},s.status.toUpperCase())
-          )
-        );
-      })
     )
   );
 }
