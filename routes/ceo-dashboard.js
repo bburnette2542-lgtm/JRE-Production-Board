@@ -547,6 +547,21 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
         return false;
       });
 
+      // ── Normalize PM names (Plexxis sometimes returns last-name-only) ──
+      const allPmNames = activeRows.map(r => r.pm).filter(Boolean);
+      const pmNormMap = {};
+      for (const name of allPmNames) {
+        const parts = name.trim().split(/\s+/);
+        if (parts.length === 1) {
+          // Single-word name — find a longer name ending with this last name
+          const full = allPmNames.find(n => n.trim().split(/\s+/).length > 1 && n.trim().split(/\s+/).pop().toLowerCase() === parts[0].toLowerCase());
+          if (full) pmNormMap[name] = full;
+        }
+      }
+      for (const row of activeRows) {
+        if (row.pm && pmNormMap[row.pm]) row.pm = pmNormMap[row.pm];
+      }
+
       // ── Group by PM ──
       const pmGroups = {};
       for (const row of activeRows) {

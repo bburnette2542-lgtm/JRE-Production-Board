@@ -71,6 +71,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
         submittal_name: submittal_name || null,
         submittal_type: submittal_type || null,
         needs_submittal: needs_submittal != null ? (needs_submittal ? 1 : 0) : 1,
+        default_manufacturer: req.body.default_manufacturer || null,
       });
       res.json({ ok: true });
     } catch (err) {
@@ -108,6 +109,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
         submittal_name: req.body.submittal_name !== undefined ? req.body.submittal_name : existing.submittal_name,
         submittal_type: req.body.submittal_type !== undefined ? req.body.submittal_type : existing.submittal_type,
         needs_submittal: req.body.needs_submittal !== undefined ? (req.body.needs_submittal ? 1 : 0) : existing.needs_submittal,
+        default_manufacturer: req.body.default_manufacturer !== undefined ? req.body.default_manufacturer : existing.default_manufacturer,
       };
       stmts.updateMaterialCatalog.run(updated);
       res.json({ ok: true, item: stmts.getMaterialCatalogById.get(id) });
