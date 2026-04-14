@@ -3,6 +3,62 @@ const router = express.Router();
 
 module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
 
+  // ── Notify Erin (Sky) when a PO is approved — DB notification + email ──
+  // Built as standalone function so Phase E can swap email → queue entry
+  function notifySkyPOApproved(po, jobId) {
+    try {
+      const job = stmts.getJobById.get(jobId);
+      const poItems = stmts.getTempPOItems.all(po.id);
+      const itemCount = poItems.length;
+      const totalAmt = poItems.reduce(function(s, i) { return s + ((i.qty || 0) * (i.unit_cost || 0)); }, 0);
+      const vendorLabel = po.vendor_name || 'Unknown';
+      const mfr = po.manufacturer || '';
+      const poRef = 'PO-' + (job ? job.job_number + '-' : '') + String(po.id).padStart(3, '0');
+      const subject = 'PO Approved \u2014 ' + (job ? job.name : 'Job') + ' \u2014 ' + poRef;
+      const linesSummary = poItems.map(function(i) {
+        return '  - ' + (i.description || 'Item') + ': ' + (i.qty || 0) + ' ' + (i.unit || 'EA') + ' @ $' + Number(i.unit_cost || 0).toFixed(2) + ' = $' + Math.round((i.qty || 0) * (i.unit_cost || 0)).toLocaleString();
+      }).join('\n');
+      const body = 'PO Approved and ready for Sky processing.\n\n' +
+        'Job: ' + (job ? job.name + ' (' + (job.job_number || '') + ')' : 'Unknown') + '\n' +
+        'PO Reference: ' + poRef + '\n' +
+        'Vendor: ' + vendorLabel + (mfr ? '\nManufacturer: ' + mfr : '') + '\n' +
+        'Items: ' + itemCount + ' | Total: $' + Math.round(totalAmt).toLocaleString() + '\n\n' +
+        'Line Items:\n' + linesSummary + '\n\n' +
+        'PM: ' + (job ? job.pm || '' : '') + '\n' +
+        (po.specs_notes ? 'Notes: ' + po.specs_notes + '\n' : '');
+
+      // DB notification
+      stmts.insertNotification.run({
+        user_id: 'erin', type: 'po_approved', title: subject,
+        message: body, job_id: jobId, reference_id: po.id, reference_type: 'po'
+      });
+
+      // Email — fire and forget, don't block PO approval
+      (async function() {
+        try {
+          const erinPhone = stmts.getTeamPhoneByUsername ? stmts.getTeamPhoneByUsername.get('erin') : null;
+          const toEmail = (erinPhone && erinPhone.email) || process.env.SKY_NOTIFY_EMAIL || 'erin@skybuildingsupply.com';
+          const nodemailer = require('nodemailer');
+          const transporter = nodemailer.createTransport({
+            host: process.env.SMTP_HOST || 'smtp.office365.com',
+            port: parseInt(process.env.SMTP_PORT || '587'),
+            secure: false,
+            auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+          });
+          await transporter.sendMail({
+            from: process.env.SMTP_FROM || process.env.SMTP_USER || 'portal@jreexteriors.com',
+            to: toEmail, subject: subject, text: body,
+          });
+          console.log('[Sky Notify] Email sent to', toEmail, 'for', poRef);
+        } catch (emailErr) {
+          console.warn('[Sky Notify] Email failed (non-blocking):', emailErr.message);
+        }
+      })();
+    } catch (err) {
+      console.warn('[Sky Notify] Notification failed:', err.message);
+    }
+  }
+
   // ═══════════════════════════════════════════════════════════
   // TEMP PURCHASE ORDERS — Material specs → vendor-grouped POs
   // ═══════════════════════════════════════════════════════════
@@ -257,26 +313,8 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
           }
         }
 
-        // Create Sky Logistics notification if PO is routed through Sky
-        try {
-          const job = stmts.getJobById.get(jobId);
-          const poItems = stmts.getTempPOItems.all(po.id);
-          const itemCount = poItems.length;
-          const totalAmt = poItems.reduce(function(s, i) { return s + ((i.qty || 0) * (i.unit_cost || 0)); }, 0);
-          const vendorLabel = po.vendor_name || 'Unknown';
-          const mfr = po.manufacturer || '';
-          stmts.insertNotification.run({
-            user_id: 'erin',
-            type: 'po_approved',
-            title: 'PO Approved — ' + vendorLabel + (job ? ' for ' + (job.job_number || job.name) : ''),
-            message: 'PO-' + (job ? job.job_number + '-' : '') + String(po.id).padStart(3, '0') + ' approved — ' + itemCount + ' items, $' + Math.round(totalAmt).toLocaleString() + (mfr ? ' — Manufacturer: ' + mfr : '') + '. Awaiting Sky order.',
-            job_id: jobId,
-            reference_id: po.id,
-            reference_type: 'po'
-          });
-        } catch (notifErr) {
-          console.warn('[TempPO] Notification create failed:', notifErr.message);
-        }
+        // Notify Sky (Erin) — DB notification + email (fire-and-forget)
+        notifySkyPOApproved(po, jobId);
       } else {
         stmts.updateTempPOStatus.run(status, po.id);
 
@@ -699,6 +737,56 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       }
       res.json(items);
     } catch (e) { res.status(500).json({ error: safeError(e) }); }
+  });
+
+  // GET /api/jobs/:jobId/catalog-budget-context — catalog items with budget/ordered/remaining for PO dropdown
+  router.get('/api/jobs/:jobId/catalog-budget-context', requireAuth, (req, res) => {
+    try {
+      const jobId = parseInt(req.params.jobId);
+      const catalog = stmts.getMaterialCatalog.all();
+      const wsItems = stmts.getWorksheetItems.all(jobId).filter(w => w.expense_type === 'M' || w.expense_type === 'Material');
+      const pos = stmts.getTempPOsByJob.all(jobId);
+
+      // Build budget map: catalog_id or plexxis_item_code → qty
+      const budgetByCode = {};
+      for (const w of wsItems) {
+        const key = w.plexxis_item_code || w.description;
+        budgetByCode[key] = (budgetByCode[key] || 0) + (w.qty || 0);
+      }
+
+      // Build ordered map: description → qty (from PO items)
+      const orderedByDesc = {};
+      for (const po of pos) {
+        const items = stmts.getTempPOItems.all(po.id);
+        for (const item of items) {
+          const key = item.description || '';
+          orderedByDesc[key] = (orderedByDesc[key] || 0) + (item.qty || 0);
+        }
+      }
+
+      const result = catalog.map(c => {
+        const budgetQty = budgetByCode[c.plexxis_item_code] || budgetByCode[c.canonical_name] || 0;
+        const orderedQty = orderedByDesc[c.canonical_name] || 0;
+        return {
+          id: c.id,
+          canonical_name: c.canonical_name,
+          division: c.division,
+          category: c.category,
+          uom: c.uom,
+          cost_code: c.cost_code,
+          default_unit_cost: c.default_unit_cost,
+          default_vendor: c.default_vendor,
+          default_manufacturer: c.default_manufacturer,
+          budget_qty: budgetQty,
+          ordered_qty: orderedQty,
+          remaining_qty: Math.max(0, budgetQty - orderedQty),
+        };
+      });
+
+      res.json(result);
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
   });
 
   // ═══════════════════════════════════════════════════════════
