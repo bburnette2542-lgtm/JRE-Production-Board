@@ -402,6 +402,101 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
     }
   });
 
+  // POST /api/submittals/package/:id/send — Email submittal PDF to GC and update status
+  router.post('/api/submittals/package/:id/send', requireAuth, async (req, res) => {
+    try {
+      const pkgId = parseInt(req.params.id);
+      const pkg = stmts.getSubmittalPackageById.get(pkgId);
+      if (!pkg) return res.status(404).json({ error: 'Package not found' });
+
+      const { to_email, cc_email, message } = req.body;
+      if (!to_email) return res.status(400).json({ error: 'Recipient email (to_email) required' });
+
+      const job = stmts.getJobById.get(pkg.job_id);
+      const subject = 'Submittal ' + (pkg.submittal_number || '#' + pkg.id) + ' — ' + (pkg.title || '') + ' — ' + (job ? job.name : '');
+
+      // Generate PDF in memory
+      const PDFDocument = require('pdfkit');
+      const doc = new PDFDocument({ margin: 50 });
+      const chunks = [];
+      doc.on('data', c => chunks.push(c));
+      const pdfReady = new Promise(resolve => doc.on('end', resolve));
+
+      doc.font('Helvetica-Bold').fontSize(16).text('Submittal Package', { align: 'center' });
+      doc.moveDown(0.5);
+      doc.fontSize(12).text(pkg.title || '', { align: 'center' });
+      doc.moveDown(1);
+      doc.font('Helvetica').fontSize(10);
+      if (pkg.submittal_number) doc.text('Submittal #: ' + pkg.submittal_number);
+      if (pkg.spec_section) doc.text('Spec Section: ' + pkg.spec_section);
+      if (job) doc.text('Project: ' + job.name);
+      doc.text('Date: ' + new Date().toISOString().split('T')[0]);
+      doc.text('Prepared by: James River Exteriors');
+      doc.moveDown(1);
+
+      // Cover sheet
+      let coverSheet = pkg.cover_sheet;
+      if (typeof coverSheet === 'string') try { coverSheet = JSON.parse(coverSheet); } catch(e) { coverSheet = {}; }
+      if (coverSheet && coverSheet.description) {
+        doc.font('Helvetica-Bold').text('Description:');
+        doc.font('Helvetica').text(coverSheet.description);
+        doc.moveDown(1);
+      }
+
+      // Product data
+      let products = pkg.product_data;
+      if (typeof products === 'string') try { products = JSON.parse(products); } catch(e) { products = []; }
+      if (products && products.length > 0) {
+        doc.font('Helvetica-Bold').text('Products:');
+        products.forEach(p => {
+          doc.font('Helvetica').text('- ' + (p.product_name || p.name || 'Item') + (p.manufacturer ? ' (' + p.manufacturer + ')' : ''));
+        });
+      }
+
+      doc.end();
+      await pdfReady;
+      const pdfBuffer = Buffer.concat(chunks);
+
+      // Try to send email
+      try {
+        const nodemailer = require('nodemailer');
+        const transporter = nodemailer.createTransport({
+          host: process.env.SMTP_HOST || 'smtp.office365.com',
+          port: parseInt(process.env.SMTP_PORT || '587'),
+          secure: false,
+          auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+        });
+
+        await transporter.sendMail({
+          from: process.env.SMTP_FROM || process.env.SMTP_USER || 'portal@jreexteriors.com',
+          to: to_email,
+          cc: cc_email || undefined,
+          subject,
+          text: message || 'Please find attached submittal package ' + (pkg.submittal_number || '#' + pkg.id) + ' for ' + (job ? job.name : 'this project') + '.\n\nPrepared by James River Exteriors.',
+          attachments: [{
+            filename: 'Submittal_' + (pkg.submittal_number || pkg.id) + '.pdf',
+            content: pdfBuffer,
+            contentType: 'application/pdf',
+          }],
+        });
+
+        // Update status to submitted with sent date
+        stmts.updateSubmittalPackageStatus.run('submitted', pkgId);
+        db.prepare("UPDATE submittal_packages SET submitted_at=datetime('now'), submitted_to=? WHERE id=?").run(to_email, pkgId);
+
+        res.json({ success: true, message: 'Submittal emailed to ' + to_email });
+      } catch (emailErr) {
+        // Email not configured — still update status
+        stmts.updateSubmittalPackageStatus.run('submitted', pkgId);
+        db.prepare("UPDATE submittal_packages SET submitted_at=datetime('now'), submitted_to=? WHERE id=?").run(to_email, pkgId);
+        res.json({ success: true, email_error: 'SMTP not configured — status updated but email not sent. PDF available for manual download.', pdf_base64: pdfBuffer.toString('base64') });
+      }
+    } catch (e) {
+      console.error('[Submittals] Send error:', e.message);
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
   // ═══════════════════════════════════════════════════════════
   // SUBMITTAL LIBRARY — aggregated from Plexxis + server + uploads
   // ═══════════════════════════════════════════════════════════
