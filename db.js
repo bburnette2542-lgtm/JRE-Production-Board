@@ -679,6 +679,7 @@ addCol('material_catalog','default_manufacturer','TEXT'); // 1 = generates submi
 try{addCol('temp_po_items','product_spec_id','INTEGER')}catch(e){}  // links back to product_specs
 try{addCol('temp_po_items','pm_notes','TEXT')}catch(e){}             // PM notes copied from product_specs
 try{addCol('temp_po_items','vendor','TEXT')}catch(e){}               // vendor copied from product_specs
+try{addCol('temp_po_items','specs_notes','TEXT')}catch(e){}          // product specs/notes (color, texture, part#)
 addCol('temp_purchase_orders','closed_at','TEXT');                    // timestamp when PO was closed
 // Billing-Driven Procurement — new PO fields
 addCol('temp_purchase_orders','ship_to',"TEXT DEFAULT 'Sky Building Supply'");
@@ -687,6 +688,7 @@ addCol('temp_purchase_orders','is_sky_routed','INTEGER DEFAULT 1');
 addCol('temp_purchase_orders','manufacturer','TEXT');
 addCol('temp_purchase_orders','billing_target_date','TEXT');
 addCol('temp_purchase_orders','order_by_date','TEXT');
+addCol('temp_purchase_orders','sent_at','TEXT');
 
 // Migrate old status values to new scheme
 db.exec(`UPDATE jobs SET status = 'demobilized' WHERE status = 'demobilizing'`);

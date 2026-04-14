@@ -187,7 +187,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
     try {
       const jobId = parseInt(req.params.jobId);
       const { status, po_id } = req.body;
-      const validStatuses = ['draft', 'pending_submittal', 'submitted', 'approved', 'ordered'];
+      const validStatuses = ['shell', 'draft', 'pending_submittal', 'submitted', 'approved', 'sent', 'acknowledged', 'shipped', 'received', 'ordered', 'closed'];
       if (!validStatuses.includes(status)) return res.status(400).json({ error: 'Invalid status' });
 
       // Find the PO — by po_id if provided, otherwise first PO for job
@@ -198,6 +198,11 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
         po = stmts.getTempPO.get(jobId);
       }
       if (!po) return res.status(404).json({ error: 'No temp PO found' });
+
+      // Record sent_at timestamp
+      if (status === 'sent') {
+        db.prepare("UPDATE temp_purchase_orders SET sent_at=datetime('now') WHERE id=?").run(po.id);
+      }
 
       if (status === 'approved') {
         stmts.updateTempPOApproved.run(po.id);
@@ -285,81 +290,108 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
 
       const doc = new PDFDocument({ size: 'LETTER', margin: 50 });
       res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `inline; filename="PO-${job?.job_number || 'DRAFT'}-${po.id}.pdf"`);
+      res.setHeader('Content-Disposition', 'inline; filename="PO-' + (job ? job.job_number : 'DRAFT') + '-' + po.id + '.pdf"');
       doc.pipe(res);
 
-      // Header
-      doc.fontSize(18).font('Helvetica-Bold').text('JAMES RIVER EXTERIORS', { align: 'center' });
-      doc.fontSize(10).font('Helvetica').text('Specialty Exterior Contractor', { align: 'center' });
-      doc.moveDown(0.5);
-      doc.fontSize(14).font('Helvetica-Bold').text('PURCHASE ORDER', { align: 'center' });
-      doc.moveDown(1);
+      // ── HEADER ──
+      doc.fontSize(16).font('Helvetica-Bold').text('JAMES RIVER EXTERIORS', 50, 50);
+      doc.fontSize(9).font('Helvetica').text('Specialty Exterior Contractor', 50, 68);
+      doc.fontSize(13).font('Helvetica-Bold').text('PURCHASE ORDER', 50, 85);
+      doc.moveTo(50, 102).lineTo(562, 102).strokeColor('#003366').lineWidth(1.5).stroke();
 
-      // PO Info
-      doc.fontSize(10).font('Helvetica-Bold');
-      const poNum = `PO-${job?.job_number || 'DRAFT'}-${String(po.id).padStart(3, '0')}`;
-      doc.text(`PO Number: ${poNum}`, 50, doc.y);
-      doc.font('Helvetica').text(`Date: ${new Date().toLocaleDateString('en-US')}`);
-      doc.text(`Status: ${(po.status || 'draft').toUpperCase()}`);
-      doc.moveDown(0.5);
+      // ── TWO-COLUMN INFO ──
+      var ly = 112;
+      var rx = 330;
 
-      // Job + Vendor Info
-      const infoY = doc.y;
-      doc.font('Helvetica-Bold').text('JOB:', 50, infoY);
-      doc.font('Helvetica').text(job?.name || 'N/A', 50, doc.y);
-      doc.text(`Job #: ${job?.job_number || 'N/A'}`);
-      doc.text(`PM: ${job?.pm || 'N/A'}`);
-      doc.text(`Location: ${job?.location || 'N/A'}`);
+      // Left column: PO info + Job info
+      doc.fontSize(9).font('Helvetica-Bold').fillColor('#003366');
+      doc.text('PO Number:', 50, ly);
+      doc.font('Helvetica').fillColor('#000000');
+      var poNum = 'PO-' + (job ? job.job_number : 'DRAFT') + '-' + String(po.id).padStart(3, '0');
+      doc.text(poNum, 120, ly);
+      ly += 14;
+      doc.font('Helvetica-Bold').fillColor('#003366').text('Date:', 50, ly);
+      doc.font('Helvetica').fillColor('#000000').text(new Date().toLocaleDateString('en-US'), 120, ly);
+      ly += 14;
+      doc.font('Helvetica-Bold').fillColor('#003366').text('Status:', 50, ly);
+      doc.font('Helvetica').fillColor('#000000').text((po.status || 'draft').toUpperCase(), 120, ly);
+      ly += 20;
+      doc.font('Helvetica-Bold').fillColor('#003366').text('JOB:', 50, ly);
+      ly += 14;
+      doc.font('Helvetica').fillColor('#000000');
+      doc.text(job ? job.name : 'N/A', 50, ly); ly += 12;
+      doc.text('Job #: ' + (job ? job.job_number : 'N/A'), 50, ly); ly += 12;
+      doc.text('PM: ' + (job ? job.pm : 'N/A'), 50, ly); ly += 12;
+      doc.text('Location: ' + (job ? job.location || '' : ''), 50, ly);
 
-      doc.font('Helvetica-Bold').text('VENDOR:', 320, infoY);
-      doc.font('Helvetica').text(po.vendor_name || 'To Be Determined', 320, infoY + 14);
-      doc.moveDown(1.5);
+      // Right column: Vendor + Ship-to + Manufacturer
+      var ry = 112;
+      doc.font('Helvetica-Bold').fillColor('#003366').text('VENDOR:', rx, ry); ry += 14;
+      doc.font('Helvetica').fillColor('#000000');
+      doc.text(po.vendor_name || 'To Be Determined', rx, ry); ry += 12;
+      if (po.ship_to) { doc.text(po.ship_to_address || '', rx, ry); ry += 12; }
+      ry += 8;
+      if (po.manufacturer) {
+        doc.font('Helvetica-Bold').fillColor('#003366').text('MANUFACTURER:', rx, ry); ry += 14;
+        doc.font('Helvetica').fillColor('#000000').text(po.manufacturer, rx, ry); ry += 12;
+      }
+      if (po.ship_to && po.ship_to !== po.vendor_name) {
+        ry += 4;
+        doc.font('Helvetica-Bold').fillColor('#003366').text('SHIP TO:', rx, ry); ry += 14;
+        doc.font('Helvetica').fillColor('#000000').text(po.ship_to, rx, ry); ry += 12;
+        if (po.ship_to_address) doc.text(po.ship_to_address, rx, ry);
+      }
 
-      // Line items table
-      const tableTop = doc.y;
-      doc.font('Helvetica-Bold').fontSize(8);
-      doc.text('#', 50, tableTop, { width: 25 });
-      doc.text('DESCRIPTION', 75, tableTop, { width: 200 });
-      doc.text('QTY', 280, tableTop, { width: 50, align: 'right' });
-      doc.text('UNIT', 335, tableTop, { width: 40 });
-      doc.text('UNIT COST', 380, tableTop, { width: 70, align: 'right' });
+      // ── LINE ITEMS TABLE ──
+      var tableTop = Math.max(ly, ry) + 20;
+      doc.moveTo(50, tableTop).lineTo(562, tableTop).strokeColor('#003366').lineWidth(0.5).stroke();
+      tableTop += 4;
+      doc.font('Helvetica-Bold').fontSize(8).fillColor('#003366');
+      doc.text('#', 50, tableTop, { width: 20 });
+      doc.text('DESCRIPTION', 72, tableTop, { width: 210 });
+      doc.text('QTY', 285, tableTop, { width: 45, align: 'right' });
+      doc.text('UNIT', 335, tableTop, { width: 35 });
+      doc.text('UNIT COST', 375, tableTop, { width: 75, align: 'right' });
       doc.text('EXTENDED', 455, tableTop, { width: 80, align: 'right' });
+      doc.moveTo(50, tableTop + 12).lineTo(562, tableTop + 12).strokeColor('#333').lineWidth(0.5).stroke();
 
-      doc.moveTo(50, tableTop + 12).lineTo(540, tableTop + 12).stroke();
-      let y = tableTop + 18;
-      doc.font('Helvetica').fontSize(9);
+      var y = tableTop + 18;
+      doc.fillColor('#000000');
 
-      items.forEach((item, i) => {
+      items.forEach(function(item, i) {
         if (y > 700) { doc.addPage(); y = 50; }
-        doc.text(String(i + 1), 50, y, { width: 25 });
-        doc.text(item.description || '', 75, y, { width: 200 });
-        doc.text(item.qty != null ? String(item.qty) : '', 280, y, { width: 50, align: 'right' });
-        doc.text(item.unit || '', 335, y, { width: 40 });
-        doc.text(item.unit_cost != null ? `$${Number(item.unit_cost).toFixed(2)}` : '', 380, y, { width: 70, align: 'right' });
-        doc.text(`$${Number((item.qty || 0) * (item.unit_cost || 0)).toLocaleString()}`, 455, y, { width: 80, align: 'right' });
+        doc.font('Helvetica').fontSize(9);
+        doc.text(String(i + 1), 50, y, { width: 20 });
+        doc.text(item.description || '', 72, y, { width: 210 });
+        doc.text(item.qty != null ? String(item.qty) : '', 285, y, { width: 45, align: 'right' });
+        doc.text(item.unit || '', 335, y, { width: 35 });
+        doc.text(item.unit_cost != null ? '$' + Number(item.unit_cost).toFixed(2) : '', 375, y, { width: 75, align: 'right' });
+        doc.text('$' + Number((item.qty || 0) * (item.unit_cost || 0)).toLocaleString(), 455, y, { width: 80, align: 'right' });
 
-        // PM Notes below description
-        if (item.pm_notes) {
-          y += 14;
-          doc.fontSize(8).fillColor('#666666').text(`Notes: ${item.pm_notes}`, 75, y, { width: 460 });
-          doc.fillColor('#000000').fontSize(9);
+        // Specs/Notes below description in italic gray
+        if (item.specs_notes || item.pm_notes) {
+          y += 13;
+          doc.fontSize(8).font('Helvetica-Oblique').fillColor('#666666');
+          doc.text(item.specs_notes || item.pm_notes, 82, y, { width: 450 });
+          doc.fillColor('#000000').font('Helvetica').fontSize(9);
         }
-        y += 18;
+        y += 16;
       });
 
-      // Total
-      doc.moveTo(380, y).lineTo(540, y).stroke();
+      // ── TOTAL ──
+      doc.moveTo(375, y).lineTo(540, y).strokeColor('#003366').lineWidth(0.5).stroke();
       y += 6;
-      doc.font('Helvetica-Bold').fontSize(11);
-      doc.text('TOTAL:', 380, y, { width: 70, align: 'right' });
-      doc.text(`$${Number(po.total || 0).toLocaleString()}`, 455, y, { width: 80, align: 'right' });
+      doc.font('Helvetica-Bold').fontSize(11).fillColor('#003366');
+      doc.text('TOTAL:', 375, y, { width: 75, align: 'right' });
+      doc.fillColor('#000000');
+      doc.text('$' + Number(po.total || 0).toLocaleString(), 455, y, { width: 80, align: 'right' });
 
-      // Footer
-      y += 40;
-      if (y > 680) { doc.addPage(); y = 50; }
+      // ── FOOTER ──
+      y += 35;
+      if (y > 700) { doc.addPage(); y = 50; }
       doc.font('Helvetica').fontSize(8).fillColor('#999999');
       doc.text('This purchase order is subject to the terms and conditions of the project contract.', 50, y);
-      doc.text(`Generated by JRE Production Portal on ${new Date().toLocaleDateString('en-US')}`, 50, y + 12);
+      doc.text('Generated by JRE Production Portal on ' + new Date().toLocaleDateString('en-US'), 50, y + 12);
 
       doc.end();
     } catch (e) {
@@ -476,7 +508,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
     try {
       const po = stmts.getTempPOById.get(parseInt(req.params.poId));
       if (!po) return res.status(404).json({ error: 'PO not found' });
-      if (!['draft', 'pending_submittal'].includes(po.status)) {
+      if (!['shell', 'draft', 'pending_submittal'].includes(po.status)) {
         return res.status(400).json({ error: 'Cannot edit PO in ' + po.status + ' status' });
       }
       const { vendor_name } = req.body;
@@ -494,7 +526,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       const itemId = parseInt(req.params.itemId);
       const po = stmts.getTempPOById.get(poId);
       if (!po) return res.status(404).json({ error: 'PO not found' });
-      if (!['draft', 'pending_submittal'].includes(po.status)) {
+      if (!['shell', 'draft', 'pending_submittal'].includes(po.status)) {
         return res.status(400).json({ error: 'Cannot edit PO in ' + po.status + ' status' });
       }
       // Get existing item to merge with updates
@@ -514,6 +546,10 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
         vendor: b.vendor !== undefined ? b.vendor : existing.vendor,
         pm_notes: b.pm_notes !== undefined ? b.pm_notes : existing.pm_notes,
       });
+      // Update specs_notes separately (column may not be in prepared statement)
+      if (b.specs_notes !== undefined) {
+        db.prepare('UPDATE temp_po_items SET specs_notes=? WHERE id=?').run(b.specs_notes, itemId);
+      }
       // Recalculate PO total
       const allItems = stmts.getTempPOItems.all(poId);
       const newTotal = allItems.reduce(function(sum, it) { return sum + ((it.qty || 0) * (it.unit_cost || 0)); }, 0);
@@ -530,7 +566,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       const poId = parseInt(req.params.poId);
       const po = stmts.getTempPOById.get(poId);
       if (!po) return res.status(404).json({ error: 'PO not found' });
-      if (!['draft', 'pending_submittal'].includes(po.status)) {
+      if (!['shell', 'draft', 'pending_submittal'].includes(po.status)) {
         return res.status(400).json({ error: 'Cannot edit PO in ' + po.status + ' status' });
       }
       const item = req.body;
@@ -568,7 +604,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       const itemId = parseInt(req.params.itemId);
       const po = stmts.getTempPOById.get(poId);
       if (!po) return res.status(404).json({ error: 'PO not found' });
-      if (!['draft', 'pending_submittal'].includes(po.status)) {
+      if (!['shell', 'draft', 'pending_submittal'].includes(po.status)) {
         return res.status(400).json({ error: 'Cannot edit PO in ' + po.status + ' status' });
       }
       stmts.deleteTempPOItem.run(itemId, poId);

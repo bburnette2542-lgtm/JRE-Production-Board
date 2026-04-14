@@ -6721,15 +6721,20 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
           </div>
           {/* PO Items — shown only when expanded */}
           {expandedPO===po.id&&<div style={{padding:"0 20px"}}>
-            {(po.items||[]).map((item,i)=><div key={i} style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",padding:"10px 0",borderBottom:i<(po.items||[]).length-1?"1px solid #1f1f23":"none"}}>
-              <div style={{flex:1}}>
-                <div style={{fontSize:12,color:"#94a3b8"}}>{item.description}</div>
-                {item.pm_notes&&<div style={{fontSize:12,color:"#e8eaed",marginTop:2,fontStyle:"italic"}}>{item.pm_notes}</div>}
+            {(po.items||[]).map((item,i)=><div key={item.id||i} style={{padding:"8px 0",borderBottom:i<(po.items||[]).length-1?"1px solid #1f1f23":"none"}}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                <div style={{display:"flex",alignItems:"center",gap:8,flex:1}}>
+                  <span style={{fontSize:11,color:"#4a5a6a",width:20}}>{i+1}</span>
+                  <span style={{fontSize:12,color:"#e8eaed"}}>{item.description}</span>
+                </div>
+                <div style={{display:"flex",gap:12,alignItems:"center"}}>
+                  <span style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",color:"#94a3b8"}}>{item.qty||""} {item.unit||""}</span>
+                  <span style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",color:"#94a3b8",width:65,textAlign:"right"}}>{item.unit_cost?"$"+Number(item.unit_cost).toFixed(2):""}</span>
+                  <span style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#e8eaed",width:75,textAlign:"right"}}>{fmtCur((item.qty||0)*(item.unit_cost||0))}</span>
+                </div>
               </div>
-              <div style={{display:"flex",gap:16,alignItems:"center",marginLeft:16}}>
-                <span style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",color:"#94a3b8"}}>{item.qty||"—"} {item.unit||""}</span>
-                <span style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",color:"#94a3b8"}}>{item.unit_cost?"$"+Number(item.unit_cost).toFixed(2):"—"}</span>
-                <span style={{fontSize:12,fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#e8eaed",minWidth:70,textAlign:"right"}}>{fmtCur((item.qty||0)*(item.unit_cost||0))}</span>
+              <div style={{marginLeft:28,marginTop:2}}>
+                <input defaultValue={item.specs_notes||""} onBlur={function(e){if(e.target.value!==(item.specs_notes||""))apiFetch('/api/temp-po/'+job.id+'/'+po.id+'/items/'+item.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({specs_notes:e.target.value})}).then(loadData)}} placeholder="Specs/notes: color, texture, part #..." style={{width:"100%",padding:"3px 6px",fontSize:11,fontStyle:"italic",background:"transparent",border:"1px solid transparent",borderRadius:3,color:"#c4b5fd",boxSizing:"border-box"}} onFocus={function(e){e.target.style.borderColor="#2a3040";e.target.style.background="#111827"}} />
               </div>
             </div>)}
           </div>}
@@ -6748,7 +6753,7 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
             {po.status==='approved'&&!isSkyRouted&&<button onClick={()=>{const to=prompt('Vendor email address:');if(!to)return;apiFetch('/api/temp-po/'+job.id+'/'+po.id+'/email',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to,subject:'Purchase Order — '+job.name})}).then(r=>{if(r.success){alert('PO emailed to '+to);handlePOStatus(po.id,'sent')}else if(r.pdf_base64){alert('Email not configured. Downloading PDF instead.');const a=document.createElement('a');a.href='data:application/pdf;base64,'+r.pdf_base64;a.download=r.filename;a.click()}else alert(r.error||'Failed')}).catch(e=>alert(e.message))}} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #2563eb, #00d4ff)",color:"white",fontSize:12,fontWeight:700,cursor:"pointer"}}>Send PO to Vendor</button>}
             {po.status==='approved'&&<button onClick={()=>handlePOStatus(po.id,'draft')} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #7f1d1d",background:"transparent",color:"#ff3366",fontSize:12,fontWeight:700,cursor:"pointer"}}>Reject — Revise</button>}
             {/* Sent → Received */}
-            {po.status==='sent'&&<div style={{padding:"6px 14px",borderRadius:6,background:isSkyRouted?"#1a1a0e":"#0a1628",border:"1px solid "+(isSkyRouted?"#fbbf2444":"#2563eb44"),color:isSkyRouted?"#fbbf24":"#60a5fa",fontSize:12,fontWeight:600}}>{isSkyRouted?"Sent — Ships to Sky":"Sent to "+vendorLabel}</div>}
+            {po.status==='sent'&&<div style={{padding:"6px 14px",borderRadius:6,background:isSkyRouted?"#1a1a0e":"#0a1628",border:"1px solid "+(isSkyRouted?"#fbbf2444":"#2563eb44"),color:isSkyRouted?"#fbbf24":"#60a5fa",fontSize:12,fontWeight:600}}>{isSkyRouted?"Sent to Sky":"Sent to "+vendorLabel}{po.sent_at?" on "+new Date(po.sent_at).toLocaleDateString():""}</div>}
             {(po.status==='sent'||po.status==='approved'||po.status==='ordered')&&<button onClick={function(e){e.stopPropagation();setShowReceive(showReceive===po.id?null:po.id)}} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #00d4ff",background:"transparent",color:"#00d4ff",fontSize:12,fontWeight:700,cursor:"pointer"}}>Receive Material</button>}
             {po.status==='closed'&&<div style={{padding:"6px 14px",borderRadius:6,background:"#1a1f2e",border:"1px solid #3d4555",color:"#3d4555",fontSize:12,fontWeight:600}}>Closed</div>}
             <div style={{marginLeft:"auto",display:"flex",gap:6}}>
