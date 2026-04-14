@@ -5077,9 +5077,7 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
   const[addingItemTo,setAddingItemTo]=useState(null); // poId to add item to
   const[newItem,setNewItem]=useState({description:'',qty:'',unit:'EA',unit_cost:'',cost_code:''});
   const[creatingPO,setCreatingPO]=useState(false);
-  const[newPO,setNewPO]=useState({vendor_name:'',items:[{description:'',qty:'',unit:'EA',unit_cost:''}]});
-  const[poCatalog,setPoCatalog]=useState([]);
-  useEffect(function(){apiFetch('/api/jobs/'+job.id+'/catalog-budget-context').then(function(r){setPoCatalog(Array.isArray(r)?r:[])}).catch(function(){apiFetch('/api/materials/catalog').then(function(r){setPoCatalog(r.items||[])}).catch(function(){})})},[job.id]);
+  const[newPO,setNewPO]=useState({vendor_name:'',items:[]});
   const canEditPO=user&&(user.role==='admin'||user.role==='pm');
   const[jobInvoices,setJobInvoices]=useState([]);
   const loadJobInvoices=()=>{if(job&&job.job_number)apiFetch('/api/jobs/'+job.job_number+'/invoices').then(function(data){setJobInvoices(Array.isArray(data)?data:[])}).catch(function(){setJobInvoices([])})};
@@ -5229,32 +5227,32 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
       {/* Create PO Button */}
       {canEditPO&&!creatingPO&&<button onClick={function(){setCreatingPO(true)}} style={{padding:"10px 16px",borderRadius:8,border:"1px dashed #3d4555",background:"transparent",color:d.color,fontSize:13,fontWeight:700,cursor:"pointer",textAlign:"center"}}>+ Create New Purchase Order</button>}
 
-      {/* Create PO Form */}
+      {/* Create PO Form — Scope Form style */}
       {creatingPO&&<div style={{background:"#1a1f2e",borderRadius:10,border:"1px solid "+d.color+"44",padding:20}}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
           <h4 style={{fontSize:14,fontWeight:700,color:"#e8eaed",margin:0}}>New Purchase Order</h4>
-          <button onClick={function(){setCreatingPO(false);setNewPO({vendor_name:'',items:[{description:'',qty:'',unit:'EA',unit_cost:''}]})}} style={{background:"none",border:"none",color:"#94a3b8",cursor:"pointer",fontSize:16}}>x</button>
+          <button onClick={function(){setCreatingPO(false);setNewPO({vendor_name:'',items:[]})}} style={{background:"none",border:"none",color:"#94a3b8",cursor:"pointer",fontSize:16}}>x</button>
         </div>
         <div style={{marginBottom:12}}>
           <label style={{fontSize:12,color:"#94a3b8",display:"block",marginBottom:4}}>Vendor Name</label>
           <input value={newPO.vendor_name} onChange={function(e){setNewPO(Object.assign({},newPO,{vendor_name:e.target.value}))}} placeholder="Enter vendor name..." style={{padding:"8px 12px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:6,color:"#e8eaed",width:"100%",boxSizing:"border-box"}}/>
         </div>
-        <div style={{fontSize:12,color:"#94a3b8",marginBottom:8}}>Line Items</div>
-        <datalist id="po-catalog-items">{poCatalog.map(function(c,i){var ctx=c.budget_qty>0?c.canonical_name+' ('+c.uom+') \u2014 Budget: '+c.budget_qty+' | Ordered: '+c.ordered_qty+' | Remaining: '+c.remaining_qty:(c.division||'')+' \u2014 '+c.canonical_name;return React.createElement('option',{key:c.id||i,value:c.canonical_name},ctx)})}</datalist>
-        {newPO.items.map(function(item,idx){return React.createElement('div',{key:idx,style:{display:"grid",gridTemplateColumns:"2fr 1fr 1fr 1fr 30px",gap:8,marginBottom:6}},
-          React.createElement('input',{list:"po-catalog-items",value:item.description,onChange:function(e){var val=e.target.value;var items=newPO.items.slice();var match=poCatalog.find(function(c){return c.canonical_name===val});if(match){items[idx]=Object.assign({},items[idx],{description:val,unit:match.uom||items[idx].unit,unit_cost:match.default_unit_cost||items[idx].unit_cost,qty:match.remaining_qty>0?String(match.remaining_qty):items[idx].qty})}else{items[idx]=Object.assign({},items[idx],{description:val})}setNewPO(Object.assign({},newPO,{items:items}))},placeholder:"Search catalog or type custom description...",style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}),
-          React.createElement('input',{value:item.qty,onChange:function(e){var items=newPO.items.slice();items[idx]=Object.assign({},items[idx],{qty:e.target.value});setNewPO(Object.assign({},newPO,{items:items}))},placeholder:"Qty",type:"number",style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}),
-          React.createElement('input',{value:item.unit,onChange:function(e){var items=newPO.items.slice();items[idx]=Object.assign({},items[idx],{unit:e.target.value});setNewPO(Object.assign({},newPO,{items:items}))},placeholder:"Unit",style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}),
-          React.createElement('input',{value:item.unit_cost,onChange:function(e){var items=newPO.items.slice();items[idx]=Object.assign({},items[idx],{unit_cost:e.target.value});setNewPO(Object.assign({},newPO,{items:items}))},placeholder:"Unit Cost",type:"number",step:"0.01",style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}),
-          newPO.items.length>1?React.createElement('button',{onClick:function(){var items=newPO.items.filter(function(_,i){return i!==idx});setNewPO(Object.assign({},newPO,{items:items}))},style:{background:"none",border:"none",color:"#ff3366",cursor:"pointer",fontSize:14}},"x"):React.createElement('div',null)
-        )})}
-        <div style={{display:"flex",gap:8,marginTop:8}}>
-          <button onClick={function(){setNewPO(Object.assign({},newPO,{items:newPO.items.concat([{description:'',qty:'',unit:'EA',unit_cost:''}])}))}} style={{padding:"4px 10px",fontSize:12,borderRadius:4,background:"none",border:"1px solid #3d4555",color:"#94a3b8",cursor:"pointer"}}>+ Add Line</button>
+        {React.createElement(CatalogItemPicker,{jobId:job.id,apiFetch:apiFetch,onAddItem:function(item){setNewPO(Object.assign({},newPO,{items:newPO.items.concat([item])}))}})}
+        {newPO.items.length>0&&<div style={{marginTop:8}}>
+          <div style={{fontSize:12,color:"#94a3b8",marginBottom:4}}>Items ({newPO.items.length})</div>
+          {newPO.items.map(function(item,idx){return React.createElement('div',{key:idx,style:{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"4px 8px",borderBottom:"1px solid #1e293b",fontSize:11}},
+            React.createElement('span',{style:{color:"#e8eaed",flex:1}},item.description),
+            React.createElement('span',{style:{color:"#94a3b8",width:50,textAlign:"right"}},item.qty||'-'),
+            React.createElement('span',{style:{color:"#67e8f9",width:40,textAlign:"center",fontFamily:"monospace"}},item.unit),
+            React.createElement('button',{onClick:function(){var items=newPO.items.slice();items.splice(idx,1);setNewPO(Object.assign({},newPO,{items:items}))},style:{background:"none",border:"none",color:"#ef4444",cursor:"pointer",fontSize:10}},"x")
+          )})}
+        </div>}
+        <div style={{display:"flex",justifyContent:"flex-end",marginTop:12}}>
           <button onClick={function(){
             if(!newPO.vendor_name.trim()){alert('Vendor name required');return}
-            if(!newPO.items.some(function(i){return i.description.trim()})){alert('At least one item needed');return}
-            var items=newPO.items.filter(function(i){return i.description.trim()}).map(function(i){return{description:i.description,qty:Number(i.qty)||0,unit:i.unit||'EA',unit_cost:Number(i.unit_cost)||0}});
-            apiFetch('/api/temp-po/'+job.id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({vendor_name:newPO.vendor_name,items:items})}).then(function(){loadPOs();setCreatingPO(false);setNewPO({vendor_name:'',items:[{description:'',qty:'',unit:'EA',unit_cost:''}]})}).catch(function(e){alert(e.message||'Failed')})
+            if(newPO.items.length===0){alert('Add at least one item');return}
+            var items=newPO.items.map(function(i){return{description:i.description,qty:Number(i.qty)||0,unit:i.unit||'EA',unit_cost:Number(i.unit_cost)||0}});
+            apiFetch('/api/temp-po/'+job.id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({vendor_name:newPO.vendor_name,items:items})}).then(function(){loadPOs();setCreatingPO(false);setNewPO({vendor_name:'',items:[]})}).catch(function(e){alert(e.message||'Failed')})
           }} style={{padding:"6px 14px",fontSize:12,borderRadius:6,border:"none",background:d.color,color:"#000",fontWeight:700,cursor:"pointer"}}>Create PO</button>
         </div>
       </div>}
@@ -5606,11 +5604,13 @@ function ChangeOrdersTab({job,apiFetch,d}){
       // New CO form
       showForm&&React.createElement('div',{style:{background:"#0f0f10",border:"1px solid #2a3040",borderRadius:8,padding:16,marginBottom:16}},
         React.createElement('div',{style:{fontSize:13,fontWeight:700,color:"#e8eaed",marginBottom:12}},'New Change Order'),
+        React.createElement(CatalogItemPicker,{jobId:job.id,apiFetch:apiFetch,onAddItem:function(item){setForm(Object.assign({},form,{description:form.description?(form.description+', '+item.description):item.description}))}}),
         React.createElement('div',{style:{display:"grid",gridTemplateColumns:"2fr 1fr 1fr",gap:8,marginBottom:8}},
-          React.createElement('div',null,React.createElement('div',{style:{fontSize:12,color:"#94a3b8"}},'Description *'),React.createElement('input',{value:form.description,onChange:function(e){setForm(Object.assign({},form,{description:e.target.value}))},placeholder:'e.g. Additional EIFS scope',style:inputStyle})),
+          React.createElement('div',null,React.createElement('div',{style:{fontSize:12,color:"#94a3b8"}},'Description *'),React.createElement('input',{value:form.description,onChange:function(e){setForm(Object.assign({},form,{description:e.target.value}))},placeholder:'e.g. Additional EIFS scope (or pick from catalog above)',style:inputStyle})),
           React.createElement('div',null,React.createElement('div',{style:{fontSize:12,color:"#94a3b8"}},'Budget (JRE Cost)'),React.createElement('input',{type:'number',value:form.budget_amount,onChange:function(e){setForm(Object.assign({},form,{budget_amount:parseFloat(e.target.value)||0}))},style:Object.assign({},inputStyle,{textAlign:"right",fontFamily:"'IBM Plex Mono',monospace"})})),
           React.createElement('div',null,React.createElement('div',{style:{fontSize:12,color:"#94a3b8"}},'Charge (Client)'),React.createElement('input',{type:'number',value:form.charge_amount,onChange:function(e){setForm(Object.assign({},form,{charge_amount:parseFloat(e.target.value)||0}))},style:Object.assign({},inputStyle,{textAlign:"right",fontFamily:"'IBM Plex Mono',monospace"})}))
         ),
+        form.budget_amount>0&&form.charge_amount>0&&React.createElement('div',{style:{fontSize:11,color:'#94a3b8',marginBottom:8}},'Markup: '+(form.charge_amount/form.budget_amount*100).toFixed(0)+'% ($'+(form.charge_amount-form.budget_amount).toLocaleString()+' margin)'),
         React.createElement('button',{onClick:handleCreate,disabled:saving||!form.description,style:{padding:"6px 14px",borderRadius:4,background:d.color,color:"#000",fontSize:12,fontWeight:700,border:"none",cursor:"pointer"}},saving?"Creating...":"Create CO")
       ),
 
@@ -5857,7 +5857,7 @@ function LogisticsTab({job,apiFetch,d}){
   return el('div',{style:{display:'flex',flexDirection:'column',gap:16}},
     // Sub-tabs
     el('div',{style:{display:'flex',gap:0}},
-      ...['deliveries','receiving','signout','scaffolding','equipment','qtytrack'].map(t=>el('button',{key:t,onClick:()=>setSubTab(t),style:btnStyle(subTab===t)},{deliveries:'Deliveries',receiving:'Receiving',signout:'Sign Out',scaffolding:'Scaffolding',equipment:'Equipment',qtytrack:'Qty Tracking'}[t]||t))
+      ...['deliveries','scaffolding','equipment','qtytrack'].map(t=>el('button',{key:t,onClick:()=>setSubTab(t),style:btnStyle(subTab===t)},{deliveries:'Deliveries',scaffolding:'Scaffolding',equipment:'Equipment',qtytrack:'Qty Tracking'}[t]||t))
     ),
 
     loading?el('div',{style:{padding:30,textAlign:'center',color:'#71717a',fontSize:12}},'Loading...'):null,
@@ -5965,12 +5965,6 @@ function LogisticsTab({job,apiFetch,d}){
         )},
       ])
     ),
-
-    // ── RECEIVING (moved from Materials/Financials) ──
-    subTab==='receiving'&&React.createElement(ReceivingStatusPanel,{job:job,apiFetch:apiFetch}),
-
-    // ── SIGN OUT (read-only history) ──
-    subTab==='signout'&&React.createElement(MaterialSignoutPanel,{job:job,apiFetch:apiFetch}),
 
     // ── QTY TRACKING (moved from Materials) ──
     subTab==='qtytrack'&&React.createElement(QuantityTrackingPanel,{job:job,apiFetch:apiFetch,d:d}),
@@ -6680,6 +6674,87 @@ function QuantityTrackingPanel({job,apiFetch,d}){
   );
 }
 
+// ═══════════════════════════════════════════
+// CATALOG ITEM PICKER — Scope Form-style division + product selector
+// Reusable: used by PO builder and CO builder
+// ═══════════════════════════════════════════
+function CatalogItemPicker({jobId,apiFetch,onAddItem}){
+  var DIVISIONS=['EIFS','STONE','MASONRY','SIDING','SEALANT','WRB','STUCCO','WATERPROOFING'];
+  var _div=useState(null),selDiv=_div[0],setSelDiv=_div[1];
+  var _items=useState([]),catItems=_items[0],setCatItems=_items[1];
+  var _loading=useState(false),loading=_loading[0],setLoading=_loading[1];
+  var _custom=useState(false),showCustom=_custom[0],setShowCustom=_custom[1];
+  var _customDesc=useState(''),customDesc=_customDesc[0],setCustomDesc=_customDesc[1];
+
+  function pickDivision(div){
+    setSelDiv(div);setLoading(true);
+    apiFetch('/api/jobs/'+jobId+'/catalog-budget-context').then(function(r){
+      var all=Array.isArray(r)?r:[];
+      setCatItems(all.filter(function(c){return c.division===div}));
+      setLoading(false);
+    }).catch(function(){
+      apiFetch('/api/materials/catalog?division='+encodeURIComponent(div)).then(function(r){
+        setCatItems((r.items||[]).map(function(c){return Object.assign({},c,{budget_qty:0,ordered_qty:0,remaining_qty:0})}));
+        setLoading(false);
+      }).catch(function(){setLoading(false)});
+    });
+  }
+
+  function selectItem(item){
+    onAddItem({
+      description:item.canonical_name,
+      qty:item.remaining_qty>0?String(item.remaining_qty):'',
+      unit:item.uom||'EA',
+      unit_cost:item.default_unit_cost||'',
+      cost_code:item.cost_code||'',
+      specs_notes:''
+    });
+  }
+
+  function addCustom(){
+    if(!customDesc.trim())return;
+    onAddItem({description:customDesc.trim(),qty:'',unit:'EA',unit_cost:'',cost_code:'',specs_notes:''});
+    setCustomDesc('');setShowCustom(false);
+  }
+
+  var categories=catItems.length>0?[].concat.apply([],[].concat(new Set(catItems.map(function(c){return c.category||'Other'})).values?Array.from(new Set(catItems.map(function(c){return c.category||'Other'}))):['Other']):[];
+  // Deduplicate categories
+  var catSet={};catItems.forEach(function(c){catSet[c.category||'Other']=true});categories=Object.keys(catSet);
+
+  return React.createElement('div',{style:{border:'1px solid #2a3040',borderRadius:8,background:'#0a1628',padding:12,marginBottom:10}},
+    React.createElement('div',{style:{fontSize:12,fontWeight:700,color:'#00d4ff',marginBottom:8}},'Add Items from Catalog'),
+    React.createElement('div',{style:{display:'flex',gap:4,flexWrap:'wrap',marginBottom:10}},
+      DIVISIONS.map(function(div){return React.createElement('button',{key:div,onClick:function(){pickDivision(div)},style:{padding:'4px 10px',borderRadius:4,border:'1px solid '+(selDiv===div?'#00d4ff':'#2a3040'),background:selDiv===div?'#00d4ff22':'transparent',color:selDiv===div?'#00d4ff':'#94a3b8',fontSize:11,fontWeight:600,cursor:'pointer'}},div)}),
+      React.createElement('button',{key:'custom',onClick:function(){setShowCustom(!showCustom);setSelDiv(null)},style:{padding:'4px 10px',borderRadius:4,border:'1px solid '+(showCustom?'#ffaa00':'#2a3040'),background:showCustom?'#ffaa0022':'transparent',color:showCustom?'#ffaa00':'#94a3b8',fontSize:11,fontWeight:600,cursor:'pointer'}},'Custom Item')
+    ),
+    showCustom&&React.createElement('div',{style:{display:'flex',gap:6,marginBottom:8}},
+      React.createElement('input',{value:customDesc,onChange:function(e){setCustomDesc(e.target.value)},onKeyDown:function(e){if(e.key==='Enter')addCustom()},placeholder:'Type custom item description...',style:{flex:1,padding:'5px 8px',fontSize:12,background:'#1a1f2e',border:'1px solid #2a3040',borderRadius:4,color:'#e8eaed'}}),
+      React.createElement('button',{onClick:addCustom,style:{padding:'5px 12px',borderRadius:4,border:'none',background:'#ffaa00',color:'#0a1628',fontSize:11,fontWeight:700,cursor:'pointer'}},'Add')
+    ),
+    selDiv&&loading&&React.createElement('div',{style:{padding:8,fontSize:11,color:'#94a3b8'}},'Loading '+selDiv+'...'),
+    selDiv&&!loading&&catItems.length>0&&React.createElement('div',{style:{maxHeight:200,overflowY:'auto',border:'1px solid #1e293b',borderRadius:4}},
+      categories.map(function(cat){
+        var items=catItems.filter(function(c){return(c.category||'Other')===cat});
+        return React.createElement('div',{key:cat},
+          React.createElement('div',{style:{padding:'3px 8px',fontSize:10,fontWeight:700,color:'#5a6a7a',background:'#0F172A',textTransform:'uppercase',position:'sticky',top:0}},cat),
+          items.map(function(item){
+            var dimmed=item.budget_qty>0&&item.remaining_qty<=0;
+            return React.createElement('div',{key:item.id,onClick:function(){selectItem(item)},style:{padding:'4px 8px',fontSize:11,cursor:'pointer',display:'flex',justifyContent:'space-between',alignItems:'center',borderBottom:'1px solid #1e293b',opacity:dimmed?0.5:1,background:'#1a1f2e'}},
+              React.createElement('div',{style:{color:'#e8eaed'}},item.canonical_name),
+              React.createElement('div',{style:{display:'flex',gap:8,alignItems:'center'}},
+                React.createElement('span',{style:{fontSize:10,color:'#67e8f9',fontFamily:'monospace'}},item.uom||'EA'),
+                item.budget_qty>0?React.createElement('span',{style:{fontSize:10,color:item.remaining_qty>0?'#00ff88':'#ff3366',fontFamily:'monospace'}},'B:'+item.budget_qty+' O:'+item.ordered_qty+' R:'+item.remaining_qty):
+                React.createElement('span',{style:{fontSize:10,color:'#4a5a6a'}},'No budget line')
+              )
+            );
+          })
+        );
+      })
+    ),
+    selDiv&&!loading&&catItems.length===0&&React.createElement('div',{style:{padding:8,fontSize:11,color:'#4a5a6a'}},'No catalog items for '+selDiv)
+  );
+}
+
 function MaterialsTab({job,apiFetch,fmtD,d}){
   const[wsItems,setWsItems]=useState([]);
   const[pos,setPos]=useState(null);
@@ -6889,7 +6964,8 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
             <input value={quickShipTo} onChange={function(e){setQuickShipTo(e.target.value)}} style={{padding:"5px 8px",borderRadius:5,border:"1px solid #2a3040",fontSize:12,background:"#111827",color:"#e5e7eb",width:200}}/>
           </div>
         </div>
-        <div style={{fontSize:12,fontWeight:600,color:"#94a3b8",marginBottom:4}}>Line Items</div>
+        {React.createElement(CatalogItemPicker,{jobId:job.id,apiFetch:apiFetch,onAddItem:function(item){setQuickLines(quickLines.concat([item]))}})}
+        <div style={{fontSize:12,fontWeight:600,color:"#94a3b8",marginBottom:4}}>PO Line Items ({quickLines.filter(function(l){return l.description}).length})</div>
         <div style={{border:"1px solid #2a3040",borderRadius:6,overflow:"hidden",marginBottom:8}}>
           <table style={{width:"100%",borderCollapse:"collapse",fontSize:11}}>
             <thead><tr style={{background:"#0F172A"}}>
@@ -6900,20 +6976,21 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
               <th style={{padding:"5px 6px",textAlign:"left",color:"#94a3b8",width:150}}>Specs/Notes</th>
               <th style={{width:25}}></th>
             </tr></thead>
-            <tbody>{quickLines.map(function(line,i){
+            <tbody>{quickLines.filter(function(l){return l.description}).length===0?React.createElement('tr',null,React.createElement('td',{colSpan:6,style:{padding:12,textAlign:'center',color:'#4a5a6a',fontSize:11}},'Select items from the catalog above or add a custom item')):
+            quickLines.map(function(line,i){
+              if(!line.description)return null;
               return React.createElement('tr',{key:i,style:{borderTop:i?"1px solid #1e2330":"none"}},
-                React.createElement('td',{style:{padding:"3px 4px"}},React.createElement('input',{value:line.description,onChange:function(e){var nl=quickLines.slice();nl[i]=Object.assign({},nl[i],{description:e.target.value});setQuickLines(nl)},placeholder:"Item description",style:{width:"100%",padding:"3px 6px",fontSize:11,background:"#111827",border:"1px solid #2a3040",borderRadius:3,color:"#e5e7eb",boxSizing:"border-box"}})),
+                React.createElement('td',{style:{padding:"3px 4px",color:'#e8eaed',fontSize:11,maxWidth:180,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},line.description),
                 React.createElement('td',{style:{padding:"3px 4px"}},React.createElement('input',{type:"number",value:line.qty,onChange:function(e){var nl=quickLines.slice();nl[i]=Object.assign({},nl[i],{qty:e.target.value});setQuickLines(nl)},style:{width:"100%",padding:"3px 4px",fontSize:11,background:"#111827",border:"1px solid #2a3040",borderRadius:3,color:"#e5e7eb",textAlign:"right",boxSizing:"border-box"}})),
                 React.createElement('td',{style:{padding:"3px 4px"}},React.createElement('input',{value:line.unit,onChange:function(e){var nl=quickLines.slice();nl[i]=Object.assign({},nl[i],{unit:e.target.value});setQuickLines(nl)},style:{width:"100%",padding:"3px 4px",fontSize:11,background:"#111827",border:"1px solid #2a3040",borderRadius:3,color:"#e5e7eb",boxSizing:"border-box"}})),
                 React.createElement('td',{style:{padding:"3px 4px"}},React.createElement('input',{type:"number",step:"0.01",value:line.unit_cost,onChange:function(e){var nl=quickLines.slice();nl[i]=Object.assign({},nl[i],{unit_cost:e.target.value});setQuickLines(nl)},style:{width:"100%",padding:"3px 4px",fontSize:11,background:"#111827",border:"1px solid #2a3040",borderRadius:3,color:"#e5e7eb",textAlign:"right",boxSizing:"border-box"}})),
                 React.createElement('td',{style:{padding:"3px 4px"}},React.createElement('input',{value:line.specs_notes||"",onChange:function(e){var nl=quickLines.slice();nl[i]=Object.assign({},nl[i],{specs_notes:e.target.value});setQuickLines(nl)},placeholder:"Color, size...",style:{width:"100%",padding:"3px 4px",fontSize:11,background:"#111827",border:"1px solid #2a3040",borderRadius:3,color:"#c4b5fd",fontStyle:"italic",boxSizing:"border-box"}})),
-                React.createElement('td',{style:{padding:"3px 2px"}},quickLines.length>1?React.createElement('button',{onClick:function(){var nl=quickLines.slice();nl.splice(i,1);setQuickLines(nl)},style:{fontSize:10,border:"none",background:"none",color:"#ef4444",cursor:"pointer"}},"x"):null)
+                React.createElement('td',{style:{padding:"3px 2px"}},React.createElement('button',{onClick:function(){var nl=quickLines.slice();nl.splice(i,1);setQuickLines(nl)},style:{fontSize:10,border:"none",background:"none",color:"#ef4444",cursor:"pointer"}},"x"))
               );
             })}</tbody>
           </table>
         </div>
-        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-          <button onClick={function(){setQuickLines(quickLines.concat([{description:"",qty:"",unit:"EA",unit_cost:"",specs_notes:""}]))}} style={{fontSize:11,padding:"3px 10px",border:"1px dashed #2a3040",borderRadius:4,background:"none",color:"#94a3b8",cursor:"pointer"}}>+ Add Line</button>
+        <div style={{display:"flex",justifyContent:"flex-end",alignItems:"center"}}>
           <button onClick={saveQuickPO} style={{padding:"6px 16px",borderRadius:6,border:"none",background:d.color,color:"#0a1628",fontSize:12,fontWeight:700,cursor:"pointer"}}>Save PO as Draft</button>
         </div>
       </div>}
