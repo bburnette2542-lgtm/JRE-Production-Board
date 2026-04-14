@@ -6759,6 +6759,12 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
   var[quickVendor,setQuickVendor]=useState('Sky Building Supply');
   var[quickShipTo,setQuickShipTo]=useState('Sky Building Supply');
   var[quickLines,setQuickLines]=useState([{description:'',qty:'',unit:'EA',unit_cost:'',specs_notes:''}]);
+  var[qCatalog,setQCatalog]=useState([]);
+  var[qDropIdx,setQDropIdx]=useState(null);
+  var[qSearch,setQSearch]=useState('');
+  useEffect(function(){
+    apiFetch('/api/jobs/'+job.id+'/catalog-budget-context').then(function(r){setQCatalog(Array.isArray(r)?r:[])}).catch(function(){apiFetch('/api/materials/catalog').then(function(r){setQCatalog((r.items||r||[]).map(function(c){return Object.assign({},c,{budget_qty:0,ordered_qty:0,remaining_qty:0})}))}).catch(function(){})});
+  },[job.id]);
   useEffect(function(){
     apiFetch('/api/manufacturers').then(function(r){setMfrList(r.manufacturers||[])}).catch(function(){setMfrList([])});
     apiFetch('/api/plexxis/vendors').then(function(v){setVendors(Array.isArray(v)?v:[])}).catch(function(){setVendors([])});
@@ -6960,7 +6966,33 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
             </tr></thead>
             <tbody>{quickLines.map(function(line,i){
               return React.createElement('tr',{key:i,style:{borderTop:i?"1px solid #1e2330":"none"}},
-                React.createElement('td',{style:{padding:"3px 4px"}},React.createElement('input',{value:line.description,onChange:function(e){var nl=quickLines.slice();nl[i]=Object.assign({},nl[i],{description:e.target.value});setQuickLines(nl)},placeholder:"Item description",style:{width:"100%",padding:"3px 6px",fontSize:11,background:"#111827",border:"1px solid #2a3040",borderRadius:3,color:"#e5e7eb",boxSizing:"border-box"}})),
+                React.createElement('td',{style:{padding:"3px 4px",position:"relative"}},
+                  React.createElement('input',{value:qDropIdx===i?qSearch:line.description,
+                    onFocus:function(){setQDropIdx(i);setQSearch(line.description)},
+                    onBlur:function(){setTimeout(function(){setQDropIdx(null)},200)},
+                    onChange:function(e){setQSearch(e.target.value);setQDropIdx(i);var nl=quickLines.slice();nl[i]=Object.assign({},nl[i],{description:e.target.value});setQuickLines(nl)},
+                    placeholder:"Search catalog or type custom...",autoComplete:"off",
+                    style:{width:"100%",padding:"3px 6px",fontSize:11,background:"#111827",border:"1px solid "+(qDropIdx===i?"#00d4ff":"#2a3040"),borderRadius:3,color:"#e5e7eb",boxSizing:"border-box"}}),
+                  qDropIdx===i&&React.createElement('div',{style:{position:"absolute",top:"100%",left:0,right:0,zIndex:999,maxHeight:240,overflowY:"auto",background:"#141820",border:"1px solid #00d4ff44",borderRadius:"0 0 6px 6px",boxShadow:"0 8px 24px rgba(0,0,0,0.6)"}},
+                    (function(){
+                      var sv=(qSearch||'').toLowerCase();
+                      var filtered=qCatalog.filter(function(c){if(!sv||sv.length<1)return true;return(c.canonical_name||'').toLowerCase().indexOf(sv)>=0||(c.division||'').toLowerCase().indexOf(sv)>=0});
+                      var groups={};filtered.forEach(function(c){var dv=c.division||'Other';if(!groups[dv])groups[dv]=[];groups[dv].push(c)});
+                      var divs=Object.keys(groups).sort();
+                      if(filtered.length===0)return React.createElement('div',{style:{padding:"8px 10px",fontSize:11,color:"#5a6a7a"}},'No matches');
+                      return [].concat(divs.map(function(dv){return React.createElement('div',{key:dv},
+                        React.createElement('div',{style:{padding:"3px 8px",fontSize:9,fontWeight:700,color:"#00d4ff",textTransform:"uppercase",background:"#0a1628",borderBottom:"1px solid #1a2030",position:"sticky",top:0}},dv),
+                        groups[dv].map(function(c){var hb=c.budget_qty>0;var rem=c.remaining_qty||0;return React.createElement('div',{key:c.id||c.canonical_name,
+                          onMouseDown:function(e){e.preventDefault()},
+                          onClick:function(){var nl=quickLines.slice();nl[i]=Object.assign({},nl[i],{description:c.canonical_name,unit:c.uom||nl[i].unit,unit_cost:c.default_unit_cost||nl[i].unit_cost,qty:rem>0?String(rem):nl[i].qty});setQuickLines(nl);setQDropIdx(null);setQSearch('')},
+                          style:{padding:"4px 8px",cursor:"pointer",borderBottom:"1px solid #1a2030",display:"flex",justifyContent:"space-between",alignItems:"center",opacity:hb&&rem<=0?0.5:1}},
+                          React.createElement('span',{style:{fontSize:11,color:"#e8eaed",fontWeight:600}},c.canonical_name),
+                          React.createElement('span',{style:{fontSize:10,color:hb?"#94a3b8":"#5a6a7a",fontFamily:"'IBM Plex Mono',monospace",whiteSpace:"nowrap",marginLeft:8}},hb?'B:'+c.budget_qty+' O:'+c.ordered_qty+' R:'+rem+' '+c.uom:'No budget'))})
+                      )}),
+                      [React.createElement('div',{key:'_custom',onMouseDown:function(e){e.preventDefault()},onClick:function(){setQDropIdx(null);setQSearch('')},style:{padding:"4px 8px",cursor:"pointer",borderTop:"1px solid #2a3040",fontSize:11,color:"#ffaa00",fontStyle:"italic"}},'Use custom description')])
+                    })()
+                  )
+                ),
                 React.createElement('td',{style:{padding:"3px 4px"}},React.createElement('input',{type:"number",value:line.qty,onChange:function(e){var nl=quickLines.slice();nl[i]=Object.assign({},nl[i],{qty:e.target.value});setQuickLines(nl)},style:{width:"100%",padding:"3px 4px",fontSize:11,background:"#111827",border:"1px solid #2a3040",borderRadius:3,color:"#e5e7eb",textAlign:"right",boxSizing:"border-box"}})),
                 React.createElement('td',{style:{padding:"3px 4px"}},React.createElement('input',{value:line.unit,onChange:function(e){var nl=quickLines.slice();nl[i]=Object.assign({},nl[i],{unit:e.target.value});setQuickLines(nl)},style:{width:"100%",padding:"3px 4px",fontSize:11,background:"#111827",border:"1px solid #2a3040",borderRadius:3,color:"#e5e7eb",boxSizing:"border-box"}})),
                 React.createElement('td',{style:{padding:"3px 4px"}},React.createElement('input',{type:"number",step:"0.01",value:line.unit_cost,onChange:function(e){var nl=quickLines.slice();nl[i]=Object.assign({},nl[i],{unit_cost:e.target.value});setQuickLines(nl)},style:{width:"100%",padding:"3px 4px",fontSize:11,background:"#111827",border:"1px solid #2a3040",borderRadius:3,color:"#e5e7eb",textAlign:"right",boxSizing:"border-box"}})),
