@@ -5079,6 +5079,8 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
   const[creatingPO,setCreatingPO]=useState(false);
   const[newPO,setNewPO]=useState({vendor_name:'',items:[{description:'',qty:'',unit:'EA',unit_cost:''}]});
   const[poCatalog,setPoCatalog]=useState([]);
+  const[catDropIdx,setCatDropIdx]=useState(null);
+  const[catSearch,setCatSearch]=useState('');
   useEffect(function(){apiFetch('/api/jobs/'+job.id+'/catalog-budget-context').then(function(r){setPoCatalog(Array.isArray(r)?r:[])}).catch(function(){apiFetch('/api/materials/catalog').then(function(r){setPoCatalog(r.items||[])}).catch(function(){})})},[job.id]);
   const canEditPO=user&&(user.role==='admin'||user.role==='pm');
   const[jobInvoices,setJobInvoices]=useState([]);
@@ -5240,14 +5242,70 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
           <input value={newPO.vendor_name} onChange={function(e){setNewPO(Object.assign({},newPO,{vendor_name:e.target.value}))}} placeholder="Enter vendor name..." style={{padding:"8px 12px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:6,color:"#e8eaed",width:"100%",boxSizing:"border-box"}}/>
         </div>
         <div style={{fontSize:12,color:"#94a3b8",marginBottom:8}}>Line Items</div>
-        <datalist id="po-catalog-items">{poCatalog.map(function(c,i){var ctx=c.budget_qty>0?c.canonical_name+' ('+c.uom+') \u2014 Budget: '+c.budget_qty+' | Ordered: '+c.ordered_qty+' | Remaining: '+c.remaining_qty:(c.division||'')+' \u2014 '+c.canonical_name;return React.createElement('option',{key:c.id||i,value:c.canonical_name},ctx)})}</datalist>
-        {newPO.items.map(function(item,idx){return React.createElement('div',{key:idx,style:{display:"grid",gridTemplateColumns:"2fr 1fr 1fr 1fr 30px",gap:8,marginBottom:6}},
-          React.createElement('input',{list:"po-catalog-items",value:item.description,onChange:function(e){var val=e.target.value;var items=newPO.items.slice();var match=poCatalog.find(function(c){return c.canonical_name===val});if(match){items[idx]=Object.assign({},items[idx],{description:val,unit:match.uom||items[idx].unit,unit_cost:match.default_unit_cost||items[idx].unit_cost,qty:match.remaining_qty>0?String(match.remaining_qty):items[idx].qty})}else{items[idx]=Object.assign({},items[idx],{description:val})}setNewPO(Object.assign({},newPO,{items:items}))},placeholder:"Search catalog or type custom description...",style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}),
-          React.createElement('input',{value:item.qty,onChange:function(e){var items=newPO.items.slice();items[idx]=Object.assign({},items[idx],{qty:e.target.value});setNewPO(Object.assign({},newPO,{items:items}))},placeholder:"Qty",type:"number",style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}),
-          React.createElement('input',{value:item.unit,onChange:function(e){var items=newPO.items.slice();items[idx]=Object.assign({},items[idx],{unit:e.target.value});setNewPO(Object.assign({},newPO,{items:items}))},placeholder:"Unit",style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}),
-          React.createElement('input',{value:item.unit_cost,onChange:function(e){var items=newPO.items.slice();items[idx]=Object.assign({},items[idx],{unit_cost:e.target.value});setNewPO(Object.assign({},newPO,{items:items}))},placeholder:"Unit Cost",type:"number",step:"0.01",style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}),
-          newPO.items.length>1?React.createElement('button',{onClick:function(){var items=newPO.items.filter(function(_,i){return i!==idx});setNewPO(Object.assign({},newPO,{items:items}))},style:{background:"none",border:"none",color:"#ff3366",cursor:"pointer",fontSize:14}},"x"):React.createElement('div',null)
-        )})}
+        {newPO.items.map(function(item,idx){
+          var isOpen=catDropIdx===idx;
+          var searchVal=isOpen?catSearch:item.description;
+          var filtered=poCatalog.filter(function(c){
+            if(!searchVal||searchVal.length<1)return true;
+            var s=searchVal.toLowerCase();
+            return(c.canonical_name||'').toLowerCase().indexOf(s)>=0||(c.division||'').toLowerCase().indexOf(s)>=0;
+          });
+          // Group by division
+          var groups={};
+          filtered.forEach(function(c){var div=c.division||'Other';if(!groups[div])groups[div]=[];groups[div].push(c)});
+          var divOrder=Object.keys(groups).sort();
+
+          return React.createElement('div',{key:idx,style:{marginBottom:10}},
+            React.createElement('div',{style:{display:"grid",gridTemplateColumns:"2fr 1fr 1fr 1fr 30px",gap:8}},
+              React.createElement('div',{style:{position:"relative"}},
+                React.createElement('input',{
+                  value:searchVal,
+                  onFocus:function(){setCatDropIdx(idx);setCatSearch(item.description)},
+                  onBlur:function(){setTimeout(function(){setCatDropIdx(null)},200)},
+                  onChange:function(e){setCatSearch(e.target.value);setCatDropIdx(idx);
+                    var items=newPO.items.slice();items[idx]=Object.assign({},items[idx],{description:e.target.value});setNewPO(Object.assign({},newPO,{items:items}))},
+                  placeholder:"Search catalog or type custom...",
+                  autoComplete:"off",
+                  style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid "+(isOpen?"#00d4ff":"#2a3040"),borderRadius:4,color:"#e8eaed",width:"100%",boxSizing:"border-box"}}),
+                isOpen&&React.createElement('div',{style:{position:"absolute",top:"100%",left:0,right:0,zIndex:999,maxHeight:280,overflowY:"auto",background:"#141820",border:"1px solid #00d4ff44",borderRadius:"0 0 6px 6px",boxShadow:"0 8px 24px rgba(0,0,0,0.5)"}},
+                  filtered.length===0?React.createElement('div',{style:{padding:"10px 12px",fontSize:12,color:"#5a6a7a"}},'No matches — type to use custom description'):
+                  divOrder.map(function(div){return React.createElement('div',{key:div},
+                    React.createElement('div',{style:{padding:"4px 10px",fontSize:10,fontWeight:700,color:"#00d4ff",textTransform:"uppercase",background:"#0a1628",borderBottom:"1px solid #1a2030",position:"sticky",top:0}},div),
+                    groups[div].map(function(c){
+                      var hasBudget=c.budget_qty>0;
+                      var remaining=c.remaining_qty||0;
+                      return React.createElement('div',{key:c.id||c.canonical_name,
+                        onClick:function(){
+                          var items=newPO.items.slice();
+                          items[idx]=Object.assign({},items[idx],{
+                            description:c.canonical_name,
+                            unit:c.uom||items[idx].unit,
+                            unit_cost:c.default_unit_cost||items[idx].unit_cost,
+                            qty:remaining>0?String(remaining):items[idx].qty
+                          });
+                          setNewPO(Object.assign({},newPO,{items:items}));
+                          setCatDropIdx(null);setCatSearch('');
+                        },
+                        onMouseDown:function(e){e.preventDefault()},
+                        style:{padding:"6px 10px",cursor:"pointer",borderBottom:"1px solid #1a2030",display:"flex",justifyContent:"space-between",alignItems:"center",opacity:hasBudget&&remaining<=0?0.5:1}},
+                        React.createElement('span',{style:{fontSize:12,color:"#e8eaed",fontWeight:600}},c.canonical_name),
+                        React.createElement('span',{style:{fontSize:11,color:hasBudget?"#94a3b8":"#5a6a7a",fontFamily:"'IBM Plex Mono',monospace",whiteSpace:"nowrap",marginLeft:12}},
+                          hasBudget?'B:'+c.budget_qty+' O:'+c.ordered_qty+' R:'+remaining+' '+c.uom:'No budget')
+                      )})
+                  )}),
+                  React.createElement('div',{
+                    onClick:function(){setCatDropIdx(null);setCatSearch('')},
+                    onMouseDown:function(e){e.preventDefault()},
+                    style:{padding:"6px 10px",cursor:"pointer",borderTop:"1px solid #2a3040",fontSize:12,color:"#ffaa00",fontStyle:"italic"}},
+                    'Use "'+((isOpen?catSearch:item.description)||'')+'" as custom item')
+                )
+              ),
+              React.createElement('input',{value:item.qty,onChange:function(e){var items=newPO.items.slice();items[idx]=Object.assign({},items[idx],{qty:e.target.value});setNewPO(Object.assign({},newPO,{items:items}))},placeholder:"Qty",type:"number",style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}),
+              React.createElement('input',{value:item.unit,onChange:function(e){var items=newPO.items.slice();items[idx]=Object.assign({},items[idx],{unit:e.target.value});setNewPO(Object.assign({},newPO,{items:items}))},placeholder:"Unit",style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}),
+              React.createElement('input',{value:item.unit_cost,onChange:function(e){var items=newPO.items.slice();items[idx]=Object.assign({},items[idx],{unit_cost:e.target.value});setNewPO(Object.assign({},newPO,{items:items}))},placeholder:"Unit Cost",type:"number",step:"0.01",style:{padding:"6px 8px",fontSize:12,background:"#0f0f10",border:"1px solid #2a3040",borderRadius:4,color:"#e8eaed"}}),
+              newPO.items.length>1?React.createElement('button',{onClick:function(){var items=newPO.items.filter(function(_,i){return i!==idx});setNewPO(Object.assign({},newPO,{items:items}))},style:{background:"none",border:"none",color:"#ff3366",cursor:"pointer",fontSize:14}},"x"):React.createElement('div',null)
+            )
+          )})}
         <div style={{display:"flex",gap:8,marginTop:8}}>
           <button onClick={function(){setNewPO(Object.assign({},newPO,{items:newPO.items.concat([{description:'',qty:'',unit:'EA',unit_cost:''}])}))}} style={{padding:"4px 10px",fontSize:12,borderRadius:4,background:"none",border:"1px solid #3d4555",color:"#94a3b8",cursor:"pointer"}}>+ Add Line</button>
           <button onClick={function(){
