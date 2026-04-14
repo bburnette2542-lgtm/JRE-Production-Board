@@ -98,10 +98,14 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       return res.status(400).json({ error: 'Cannot edit a ' + draft.status + ' draft' });
     }
 
-    const { lines } = req.body;
+    const { lines, notes } = req.body;
     if (!lines || !Array.isArray(lines)) return res.status(400).json({ error: 'Lines array required' });
 
     try {
+      // Save notes if provided
+      if (notes !== undefined) {
+        db.prepare("UPDATE billing_drafts SET notes=?, updated_at=datetime('now') WHERE id=?").run(notes, draftId);
+      }
       // Delete existing lines and re-insert
       stmts.deleteBillingDraftLines.run(draftId);
       let totalProposed = 0;
