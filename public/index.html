@@ -10958,6 +10958,7 @@ function MaterialCatalogView({apiFetch,user}){
   const[seeding,setSeeding]=useState(false);
   const[newItem,setNewItem]=useState({canonical_name:'',plexxis_item_code:'',expense_type:'M',cost_code:'',uom:'EA',cost_uom:'',division:'',category:'',item_dimension:'',notes:''});
   const[pushPreview,setPushPreview]=useState(null);
+  const[vendorList,setVendorList]=useState([]);
   const[showSystems,setShowSystems]=useState(false);
   const[systems,setSystems]=useState([]);
   const[editSys,setEditSys]=useState(null);
@@ -10972,7 +10973,7 @@ function MaterialCatalogView({apiFetch,user}){
   const[docMfrFilter,setDocMfrFilter]=useState('All');
   const[docMfrs,setDocMfrs]=useState([]);
 
-  useEffect(function(){loadCatalog();},[]);
+  useEffect(function(){loadCatalog();apiFetch('/api/manufacturers').then(function(r){setVendorList((r.manufacturers||[]).map(function(m){return m.name}))}).catch(function(){});},[]);
 
   async function loadCatalog(){
     setLoading(true);
@@ -11141,7 +11142,7 @@ function MaterialCatalogView({apiFetch,user}){
 
   const typeColor={M:'#00d4ff',L:'#fbbf24',S:'#a78bfa',E:'#fb923c'};
   const typeLabel={M:'MAT',L:'LAB',S:'SUB',E:'EQUIP'};
-  const vendorSuggestions=['Sky Building Supply','Manufacturer','Pecora','Geocel','Prosoco','Tremco','Sika','Bostik','Henry','GCP Applied Technologies','Carlisle','Metal Alliance','Nichiha','Boral','Provia','Masterwall','Dryvit','Knightwall'];
+  const vendorSuggestions=vendorList;
   const filtered=items;
   const S={inp:{fontSize:12,padding:'4px 8px',border:'1px solid #2a3040',borderRadius:4,background:'#111827',color:'#e5e7eb',width:'100%'}};
 
