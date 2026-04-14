@@ -6718,9 +6718,7 @@ function CatalogItemPicker({jobId,apiFetch,onAddItem}){
     setCustomDesc('');setShowCustom(false);
   }
 
-  var categories=catItems.length>0?[].concat.apply([],[].concat(new Set(catItems.map(function(c){return c.category||'Other'})).values?Array.from(new Set(catItems.map(function(c){return c.category||'Other'}))):['Other']):[];
-  // Deduplicate categories
-  var catSet={};catItems.forEach(function(c){catSet[c.category||'Other']=true});categories=Object.keys(catSet);
+  var catSet={};catItems.forEach(function(c){catSet[c.category||'Other']=true});var categories=Object.keys(catSet);
 
   return React.createElement('div',{style:{border:'1px solid #2a3040',borderRadius:8,background:'#0a1628',padding:12,marginBottom:10}},
     React.createElement('div',{style:{fontSize:12,fontWeight:700,color:'#00d4ff',marginBottom:8}},'Add Items from Catalog'),
