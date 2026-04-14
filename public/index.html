@@ -5395,13 +5395,12 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
               <tbody>
                 {sovData.map((line,i)=>{
                   const scheduled=Number(line.total_subcontract||0);
-                  const invoiced=Number(line.invoice_amount||0);
+                  const prevBilling=Number(line.previous_invoiced||0);
+                  const thisPeriod=Number(line.invoice_amount||0);
                   const stored=Number(line.stored_materials||0);
+                  const totalCompleted=Number(line.total_approved||0);
                   const outstanding=Number(line.outstanding_amount||0);
                   const pctComplete=Number(line.invoice_percent||0);
-                  const totalCompleted=invoiced+stored;
-                  const prevBilling=invoiced;
-                  const thisPeriod=null; // Not derivable from single-revision data
                   const retainage=Number(line.holdback_amount||line.hold_back_amount||0);
                   const balanceToFinish=outstanding;
                   const isEdit=sovEditing===i;
@@ -5410,7 +5409,7 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
                     <td style={{padding:"8px 6px",color:"#e8eaed",fontWeight:600,textAlign:"left",maxWidth:200,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{line.description||line.code||'Line '+(i+1)}</td>
                     <td style={{padding:"8px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",color:"#e8eaed"}}>{fmtCur(scheduled)}</td>
                     <td style={{padding:"8px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",color:"#94a3b8"}}>{fmtCur(prevBilling)}</td>
-                    <td style={{padding:"8px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",color:"#3d4555"}}>{"\u2014"}</td>
+                    <td style={{padding:"8px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",color:thisPeriod>0?"#00ff88":"#3d4555"}}>{fmtCur(thisPeriod)}</td>
                     <td style={{padding:"8px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",color:stored>0?"#bf5af2":"#3d4555"}}>{fmtCur(stored)}</td>
                     <td style={{padding:"8px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,color:"#e8eaed"}}>{fmtCur(totalCompleted)}</td>
                     <td style={{padding:"8px 6px",textAlign:"right"}}>
@@ -5424,18 +5423,20 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
               <tfoot>
                 {(()=>{
                   const totScheduled=sovData.reduce((s,l)=>s+(Number(l.total_subcontract)||0),0);
-                  const totInvoiced=sovData.reduce((s,l)=>s+(Number(l.invoice_amount)||0),0);
+                  const totPrevious=sovData.reduce((s,l)=>s+(Number(l.previous_invoiced)||0),0);
+                  const totThisPeriod=sovData.reduce((s,l)=>s+(Number(l.invoice_amount)||0),0);
                   const totStored=sovData.reduce((s,l)=>s+(Number(l.stored_materials)||0),0);
+                  const totCompleted=sovData.reduce((s,l)=>s+(Number(l.total_approved)||0),0);
                   const totOutstanding=sovData.reduce((s,l)=>s+(Number(l.outstanding_amount)||0),0);
                   const totRetainage=sovData.reduce((s,l)=>s+(Number(l.holdback_amount||l.hold_back_amount)||0),0);
-                  const totPct=totScheduled>0?((totInvoiced+totStored)/totScheduled*100):0;
+                  const totPct=totScheduled>0?(totCompleted/totScheduled*100):0;
                   return<tr style={{borderTop:"2px solid #3d4555"}}>
                     <td colSpan={2} style={{padding:"10px 6px",fontSize:12,fontWeight:700,color:"#94a3b8"}}>TOTALS</td>
                     <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:d.color}}>{fmtCur(totScheduled)}</td>
-                    <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#94a3b8"}}>{fmtCur(totInvoiced)}</td>
-                    <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#3d4555"}}>{"\u2014"}</td>
+                    <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#94a3b8"}}>{fmtCur(totPrevious)}</td>
+                    <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:totThisPeriod>0?"#00ff88":"#3d4555"}}>{fmtCur(totThisPeriod)}</td>
                     <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#bf5af2"}}>{fmtCur(totStored)}</td>
-                    <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#e8eaed"}}>{fmtCur(totInvoiced+totStored)}</td>
+                    <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#e8eaed"}}>{fmtCur(totCompleted)}</td>
                     <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:totPct>=100?"#00ff88":"#ffaa00"}}>{totPct.toFixed(1)}%</td>
                     <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#ffaa00"}}>{fmtCur(totOutstanding)}</td>
                     <td style={{padding:"10px 6px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#ff6b00"}}>{fmtCur(totRetainage)}</td>
@@ -5964,10 +5965,8 @@ function LogisticsTab({job,apiFetch,d}){
     // ── RECEIVING (moved from Materials/Financials) ──
     subTab==='receiving'&&React.createElement(ReceivingStatusPanel,{job:job,apiFetch:apiFetch}),
 
-    // ── SIGN OUT (moved from Materials) ──
-    subTab==='signout'&&React.createElement('div',{style:{display:'flex',flexDirection:'column',gap:16}},
-      React.createElement(SignoutPanel,{jobId:job.id,jobLocation:job.location,apiFetch:apiFetch,onDone:function(){load()}})
-    ),
+    // ── SIGN OUT (read-only history) ──
+    subTab==='signout'&&React.createElement(MaterialSignoutPanel,{job:job,apiFetch:apiFetch}),
 
     // ── QTY TRACKING (moved from Materials) ──
     subTab==='qtytrack'&&React.createElement(QuantityTrackingPanel,{job:job,apiFetch:apiFetch,d:d}),
@@ -6987,10 +6986,8 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
       })}
     </div>}
 
-    {/* ── SIGNOUT SUB-TAB ── */}
-    {matSubTab==="signout"&&React.createElement('div',{style:{display:'flex',flexDirection:'column',gap:16}},
-      React.createElement(SignoutPanel,{jobId:job.id,jobLocation:job.location,apiFetch:apiFetch,onDone:function(){loadData();setMatSubTab("pos")}})
-    )}
+    {/* ── SIGNOUT SUB-TAB (read-only history) ── */}
+    {matSubTab==="signout"&&React.createElement(MaterialSignoutPanel,{job:job,apiFetch:apiFetch})}
 
     {/* ── RECEIVING SUB-TAB (moved from Financials) ── */}
     {matSubTab==="receiving"&&React.createElement(ReceivingStatusPanel,{job:job,apiFetch:apiFetch})}
