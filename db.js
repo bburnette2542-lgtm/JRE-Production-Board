@@ -494,6 +494,24 @@ db.exec(`
   );
 
   -- ═══════════════════════════════════════════
+  -- NOTIFICATIONS (AP Bridge + general)
+  -- ═══════════════════════════════════════════
+
+  CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT,
+    type TEXT,
+    title TEXT,
+    message TEXT,
+    job_id INTEGER,
+    reference_id INTEGER,
+    reference_type TEXT,
+    read INTEGER DEFAULT 0,
+    actioned INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+
+  -- ═══════════════════════════════════════════
   -- MANUFACTURERS (Billing-Driven Procurement)
   -- ═══════════════════════════════════════════
 
@@ -756,6 +774,11 @@ addCol('vendor_invoices', 'assigned_to_job', 'TEXT');              // JRE job nu
 addCol('vendor_invoices', 'assigned_by', 'INTEGER');               // user who assigned
 addCol('vendor_invoices', 'assigned_at', 'TEXT');                  // when assigned
 addCol('vendor_invoices', 'cost_code', 'TEXT');                    // PM can set cost code before push
+// AP Bridge: PM approval fields on vendor invoices
+addCol('vendor_invoices', 'pm_approved', 'INTEGER');               // 1 = approved, 0 = disputed
+addCol('vendor_invoices', 'pm_approved_by', 'TEXT');
+addCol('vendor_invoices', 'pm_approved_at', 'TEXT');
+addCol('vendor_invoices', 'pm_dispute_notes', 'TEXT');
 
 // ── Billing Drafts (P1 Sprint Item 5) ──
 db.exec(`
@@ -1893,6 +1916,13 @@ const stmts = {
   updateJobSystem: db.prepare('UPDATE job_manufacturer_systems SET system_id=@system_id, selected_by=@selected_by, selected_at=datetime(\'now\') WHERE id=@id'),
   deleteJobSystem: db.prepare('DELETE FROM job_manufacturer_systems WHERE id = ?'),
   deleteJobSystemByJobDiv: db.prepare('DELETE FROM job_manufacturer_systems WHERE job_id = ? AND division = ?'),
+
+  // ═══ NOTIFICATIONS ═══
+  getNotificationsForUser: db.prepare('SELECT * FROM notifications WHERE (user_id = ? OR user_id = \'all\') AND actioned = 0 ORDER BY created_at DESC LIMIT 50'),
+  getUnreadCount: db.prepare("SELECT COUNT(*) as c FROM notifications WHERE (user_id = ? OR user_id = 'all') AND read = 0"),
+  insertNotification: db.prepare('INSERT INTO notifications (user_id, type, title, message, job_id, reference_id, reference_type) VALUES (@user_id, @type, @title, @message, @job_id, @reference_id, @reference_type)'),
+  markNotificationRead: db.prepare('UPDATE notifications SET read = 1 WHERE id = ?'),
+  markNotificationActioned: db.prepare('UPDATE notifications SET actioned = 1 WHERE id = ?'),
 
   // ═══ MANUFACTURERS ═══
   getManufacturers: db.prepare('SELECT * FROM manufacturers WHERE active = 1 ORDER BY name'),

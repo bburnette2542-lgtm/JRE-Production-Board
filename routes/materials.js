@@ -771,6 +771,55 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
 
   // ═══════════════════════════════════════════════════════════
   // ═══════════════════════════════════════════════════════════
+  // NOTIFICATIONS — AP Bridge + general
+  // ═══════════════════════════════════════════════════════════
+
+  router.get('/api/notifications', requireAuth, (req, res) => {
+    try {
+      const userId = req.user ? req.user.username || req.user.display_name : 'all';
+      const notifications = stmts.getNotificationsForUser.all(userId);
+      const unread = stmts.getUnreadCount.get(userId).c;
+      res.json({ notifications, unread });
+    } catch (err) { res.status(500).json({ error: safeError(err) }); }
+  });
+
+  router.patch('/api/notifications/:id/read', requireAuth, (req, res) => {
+    try { stmts.markNotificationRead.run(parseInt(req.params.id)); res.json({ ok: true }); }
+    catch (err) { res.status(500).json({ error: safeError(err) }); }
+  });
+
+  router.patch('/api/notifications/:id/action', requireAuth, (req, res) => {
+    try { stmts.markNotificationActioned.run(parseInt(req.params.id)); res.json({ ok: true }); }
+    catch (err) { res.status(500).json({ error: safeError(err) }); }
+  });
+
+  // POST /api/invoices/:invoiceId/approve — PM approves matched invoice
+  router.post('/api/invoices/:invoiceId/approve', requireAuth, (req, res) => {
+    try {
+      const invoiceId = parseInt(req.params.invoiceId);
+      db.prepare("UPDATE vendor_invoices SET pm_approved = 1, pm_approved_by = ?, pm_approved_at = datetime('now') WHERE id = ?")
+        .run(req.user ? req.user.display_name || req.user.username : 'admin', invoiceId);
+      // Mark any related notifications as actioned
+      db.prepare("UPDATE notifications SET actioned = 1 WHERE reference_id = ? AND reference_type = 'invoice'")
+        .run(invoiceId);
+      res.json({ ok: true });
+    } catch (err) { res.status(500).json({ error: safeError(err) }); }
+  });
+
+  // POST /api/invoices/:invoiceId/dispute — PM disputes matched invoice
+  router.post('/api/invoices/:invoiceId/dispute', requireAuth, (req, res) => {
+    try {
+      const invoiceId = parseInt(req.params.invoiceId);
+      const { notes } = req.body;
+      db.prepare("UPDATE vendor_invoices SET pm_approved = 0, pm_dispute_notes = ?, pm_approved_by = ?, pm_approved_at = datetime('now') WHERE id = ?")
+        .run(notes || '', req.user ? req.user.display_name || req.user.username : 'admin', invoiceId);
+      db.prepare("UPDATE notifications SET actioned = 1 WHERE reference_id = ? AND reference_type = 'invoice'")
+        .run(invoiceId);
+      res.json({ ok: true });
+    } catch (err) { res.status(500).json({ error: safeError(err) }); }
+  });
+
+  // ═══════════════════════════════════════════════════════════
   // MANUFACTURERS — CRUD (Billing-Driven Procurement)
   // ═══════════════════════════════════════════════════════════
 
