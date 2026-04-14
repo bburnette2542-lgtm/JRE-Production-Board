@@ -127,6 +127,10 @@ app.use(require('./routes/pl-report')(deps));
 app.use(require('./routes/ap-invoices')(deps));
 app.use(require('./routes/billing-drafts')(deps));
 
+// ── PHASE E + F: SKY LOGISTICS + BILLING ENGINE ──
+app.use(require('./routes/sky-logistics')(deps));
+app.use(require('./routes/billing-engine')(deps));
+
 // ── P3 SPRINT: OPERATIONS + FIELD ──
 app.use(require('./routes/material-photos')(deps));
 app.use(require('./routes/po-receipts')({ ...deps, getPlexxis }));

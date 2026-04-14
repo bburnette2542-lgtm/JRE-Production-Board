@@ -152,7 +152,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
     } catch (e) { res.status(500).json({ error: safeError(e) }); }
   });
 
-  // POST /api/temp-po/:jobId/generate-from-specs — Auto-generate POs grouped by vendor
+  // POST /api/temp-po/:jobId/generate-from-specs — Auto-generate POs grouped by manufacturer
   router.post('/api/temp-po/:jobId/generate-from-specs', requireAuth, (req, res) => {
     try {
       const jobId = parseInt(req.params.jobId);
@@ -168,12 +168,32 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       const wsLookup = {};
       for (const w of wsItems) { wsLookup[w.id] = w; }
 
-      // Group specs by vendor
+      // Try to use job's manufacturer system for grouping, fall back to vendor
+      var jobSystems = [];
+      try { jobSystems = stmts.getJobSystems ? stmts.getJobSystems.all(jobId) : []; } catch (e) { /* ignore */ }
+      var mfrLookup = {};
+      for (var js of jobSystems) {
+        if (js.manufacturer) mfrLookup[js.division] = js.manufacturer;
+      }
+
+      // Also look up default_manufacturer from material_catalog for each spec
+      var catalogLookup = {};
+      try {
+        var allCatalog = stmts.getMaterialCatalog.all();
+        for (var cat of allCatalog) {
+          if (cat.canonical_name) catalogLookup[cat.canonical_name.toLowerCase()] = cat;
+        }
+      } catch (e) { /* ignore */ }
+
+      // Group specs by manufacturer (preferred) or vendor (fallback)
       const groups = {};
       for (const spec of specs) {
-        const vendor = spec.vendor || 'General';
-        if (!groups[vendor]) groups[vendor] = [];
-        groups[vendor].push(spec);
+        var ws = spec.worksheet_item_id ? wsLookup[spec.worksheet_item_id] : null;
+        var catEntry = ws ? catalogLookup[(ws.description || '').toLowerCase()] : null;
+        // Priority: spec.brand > job manufacturer system > catalog default_manufacturer > spec.vendor > 'General'
+        var groupKey = spec.brand || (ws && mfrLookup[ws.division || '']) || (catEntry && catEntry.default_manufacturer) || spec.vendor || 'General';
+        if (!groups[groupKey]) groups[groupKey] = [];
+        groups[groupKey].push(spec);
       }
 
       // Delete existing auto-generated POs for this job (regenerate fresh)
@@ -313,9 +333,10 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
           }
         }
 
-        // Notify Sky (Erin) if PO is routed through Sky — DB notification + email (fire-and-forget)
-        var vendorLower = (po.vendor_name || '').toLowerCase();
-        if (vendorLower.indexOf('sky') >= 0 || po.ship_to === 'Sky Building Supply') {
+        // Fix 9: Notify Sky (Erin) on ALL approved POs — most material routes through Sky
+        // Notify unless destination explicitly says "job_site" with vendor_delivery method (direct ship)
+        var isDirect = (po.delivery_method === 'vendor_delivery' && po.destination === 'job_site');
+        if (!isDirect) {
           notifySkyPOApproved(po, jobId);
         }
       } else {
@@ -565,16 +586,32 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
   // PO ITEM EDITING (ADJUST) — only draft/pending_submittal
   // ═══════════════════════════════════════════════════════════
 
-  // PATCH /api/temp-po/:jobId/:poId — Update PO header (vendor_name)
+  // PATCH /api/temp-po/:jobId/:poId — Update PO header (vendor_name + delivery fields E1)
   router.patch('/api/temp-po/:jobId/:poId', requireAuth, (req, res) => {
     try {
       const po = stmts.getTempPOById.get(parseInt(req.params.poId));
       if (!po) return res.status(404).json({ error: 'PO not found' });
-      if (!['shell', 'draft', 'pending_submittal'].includes(po.status)) {
+      if (!['shell', 'draft', 'pending_submittal', 'submitted', 'approved'].includes(po.status)) {
         return res.status(400).json({ error: 'Cannot edit PO in ' + po.status + ' status' });
       }
-      const { vendor_name } = req.body;
-      if (vendor_name !== undefined) stmts.updateTempPOVendor.run(vendor_name, po.id);
+      const b = req.body;
+      if (b.vendor_name !== undefined) stmts.updateTempPOVendor.run(b.vendor_name, po.id);
+
+      // E1: Delivery scheduling fields
+      var deliveryFields = ['target_delivery_date', 'delivery_method', 'destination', 'destination_other', 'manufacturer', 'ship_to', 'ship_to_address', 'specs_notes'];
+      var sets = [];
+      var vals = [];
+      for (var f of deliveryFields) {
+        if (b[f] !== undefined) {
+          sets.push(f + ' = ?');
+          vals.push(b[f]);
+        }
+      }
+      if (sets.length > 0) {
+        vals.push(po.id);
+        db.prepare("UPDATE temp_purchase_orders SET " + sets.join(', ') + ", updated_at = datetime('now') WHERE id = ?").run.apply(null, vals);
+      }
+
       const updated = stmts.getTempPOById.get(po.id);
       updated.items = stmts.getTempPOItems.all(updated.id);
       res.json(updated);

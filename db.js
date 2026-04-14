@@ -914,6 +914,22 @@ addCol('submittal_packages','response_notes','TEXT');
 addCol('submittal_packages','cover_sheet_data','TEXT');        // JSON with all cover sheet fields
 addCol('submittal_packages','created_by','TEXT');
 
+// Phase E: Delivery scheduling fields on POs
+addCol('temp_purchase_orders','target_delivery_date','TEXT');
+addCol('temp_purchase_orders','delivery_method','TEXT');       // vendor_delivery, sky_pickup, moffett, jre_truck
+addCol('temp_purchase_orders','destination','TEXT');            // sky_building_supply, job_site, other
+addCol('temp_purchase_orders','destination_other','TEXT');      // free text for 'other'
+addCol('temp_purchase_orders','manufacturer','TEXT');           // manufacturer name
+addCol('temp_purchase_orders','ship_to','TEXT');                // ship-to location
+addCol('temp_purchase_orders','ship_to_address','TEXT');
+addCol('temp_purchase_orders','sent_at','TEXT');
+addCol('temp_purchase_orders','specs_notes','TEXT');
+
+// Phase F: Billing draft revision support
+addCol('billing_drafts','revision_number','INTEGER DEFAULT 1');
+addCol('billing_drafts','parent_draft_id','INTEGER');
+addCol('billing_drafts','total_proposed','REAL DEFAULT 0');
+
 // ═══════════════════════════════════════════
 // SOV CONFIG — Strategic billing line editor
 // ═══════════════════════════════════════════
@@ -1623,6 +1639,135 @@ db.exec(`
     last_verified       TEXT,
     created_at          TEXT DEFAULT (datetime('now')),
     updated_at          TEXT DEFAULT (datetime('now'))
+  );
+
+  -- ═══════════════════════════════════════════
+  -- PHASE E: SKY LOGISTICS ENGINE
+  -- ═══════════════════════════════════════════
+
+  CREATE TABLE IF NOT EXISTS sky_purchase_orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    manufacturer_id INTEGER,
+    manufacturer_name TEXT,
+    order_date TEXT,
+    estimated_delivery_date TEXT,
+    actual_delivery_date TEXT,
+    freight_cost REAL,
+    freight_method TEXT,
+    total_amount REAL DEFAULT 0,
+    status TEXT DEFAULT 'draft',
+    released_by TEXT,
+    released_at TEXT,
+    notes TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS sky_purchase_order_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sky_po_id INTEGER NOT NULL,
+    job_po_id INTEGER,
+    job_po_item_id INTEGER,
+    job_id INTEGER,
+    job_number TEXT,
+    catalog_id INTEGER,
+    description TEXT,
+    specs_notes TEXT,
+    qty REAL,
+    unit TEXT,
+    unit_cost REAL,
+    extended REAL,
+    sky_zone TEXT,
+    received_qty REAL DEFAULT 0,
+    received_date TEXT,
+    received_by TEXT,
+    status TEXT DEFAULT 'pending',
+    FOREIGN KEY (sky_po_id) REFERENCES sky_purchase_orders(id)
+  );
+
+  CREATE TABLE IF NOT EXISTS sky_inventory (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    catalog_id INTEGER,
+    plexxis_item_code TEXT,
+    description TEXT,
+    job_id INTEGER,
+    job_number TEXT,
+    sky_zone TEXT,
+    qty_on_hand REAL DEFAULT 0,
+    qty_signed_out REAL DEFAULT 0,
+    qty_remaining REAL DEFAULT 0,
+    received_date TEXT,
+    sky_po_id INTEGER,
+    unit_cost REAL,
+    total_value REAL,
+    status TEXT DEFAULT 'stored',
+    last_updated TEXT DEFAULT (datetime('now')),
+    FOREIGN KEY (catalog_id) REFERENCES material_catalog(id)
+  );
+
+  CREATE TABLE IF NOT EXISTS sky_zones (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    zone_code TEXT NOT NULL UNIQUE,
+    zone_name TEXT,
+    default_division TEXT,
+    max_capacity_sqft REAL,
+    current_utilization_pct REAL DEFAULT 0,
+    location_notes TEXT,
+    active INTEGER DEFAULT 1
+  );
+
+  CREATE TABLE IF NOT EXISTS delivery_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL,
+    job_number TEXT,
+    requested_by TEXT,
+    delivery_date TEXT,
+    delivery_method TEXT,
+    destination TEXT,
+    status TEXT DEFAULT 'pending',
+    notes TEXT,
+    assigned_driver TEXT,
+    dispatched_at TEXT,
+    delivered_at TEXT,
+    delivered_by TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS delivery_request_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    delivery_request_id INTEGER NOT NULL,
+    sky_inventory_id INTEGER,
+    description TEXT,
+    qty REAL,
+    unit TEXT,
+    FOREIGN KEY (delivery_request_id) REFERENCES delivery_requests(id)
+  );
+
+  -- ═══════════════════════════════════════════
+  -- PHASE F: BILLING ENGINE ENHANCEMENTS
+  -- ═══════════════════════════════════════════
+
+  CREATE TABLE IF NOT EXISTS sov_cost_code_map (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL,
+    sov_line_id INTEGER NOT NULL,
+    cost_code_prefix TEXT NOT NULL,
+    created_at TEXT DEFAULT (datetime('now')),
+    UNIQUE(job_id, sov_line_id, cost_code_prefix)
+  );
+
+  CREATE TABLE IF NOT EXISTS billing_targets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL,
+    sov_line_id INTEGER,
+    target_month INTEGER,
+    target_year INTEGER,
+    target_amount REAL,
+    status TEXT DEFAULT 'pending',
+    triggered_by TEXT,
+    triggered_at TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
   );
 `);
 
@@ -2359,6 +2504,61 @@ const stmts = {
   getBillingDraftLines: db.prepare("SELECT * FROM billing_draft_lines WHERE draft_id = ? ORDER BY sort_order"),
   deleteBillingDraftLines: db.prepare("DELETE FROM billing_draft_lines WHERE draft_id = ?"),
 
+  // ═══ PHASE E: SKY LOGISTICS ═══
+
+  // Sky Purchase Orders
+  insertSkyPO: db.prepare(`INSERT INTO sky_purchase_orders (manufacturer_id, manufacturer_name, order_date, estimated_delivery_date, freight_cost, freight_method, total_amount, status, released_by, notes) VALUES (@manufacturer_id, @manufacturer_name, @order_date, @estimated_delivery_date, @freight_cost, @freight_method, @total_amount, @status, @released_by, @notes)`),
+  getSkyPOById: db.prepare('SELECT * FROM sky_purchase_orders WHERE id = ?'),
+  getAllSkyPOs: db.prepare('SELECT * FROM sky_purchase_orders ORDER BY created_at DESC'),
+  getSkyPOsByStatus: db.prepare('SELECT * FROM sky_purchase_orders WHERE status = ? ORDER BY created_at DESC'),
+  updateSkyPOStatus: db.prepare("UPDATE sky_purchase_orders SET status=@status, updated_at=datetime('now') WHERE id=@id"),
+  updateSkyPOReleased: db.prepare("UPDATE sky_purchase_orders SET status='released', released_by=@released_by, released_at=datetime('now'), updated_at=datetime('now') WHERE id=@id"),
+  updateSkyPODelivered: db.prepare("UPDATE sky_purchase_orders SET status='received', actual_delivery_date=@actual_delivery_date, updated_at=datetime('now') WHERE id=@id"),
+
+  // Sky PO Items
+  insertSkyPOItem: db.prepare(`INSERT INTO sky_purchase_order_items (sky_po_id, job_po_id, job_po_item_id, job_id, job_number, catalog_id, description, specs_notes, qty, unit, unit_cost, extended, sky_zone, status) VALUES (@sky_po_id, @job_po_id, @job_po_item_id, @job_id, @job_number, @catalog_id, @description, @specs_notes, @qty, @unit, @unit_cost, @extended, @sky_zone, @status)`),
+  getSkyPOItems: db.prepare('SELECT * FROM sky_purchase_order_items WHERE sky_po_id = ? ORDER BY id'),
+  updateSkyPOItemReceived: db.prepare("UPDATE sky_purchase_order_items SET received_qty=@received_qty, received_date=@received_date, received_by=@received_by, status='received' WHERE id=@id"),
+
+  // Sky Inventory
+  insertSkyInventory: db.prepare(`INSERT INTO sky_inventory (catalog_id, plexxis_item_code, description, job_id, job_number, sky_zone, qty_on_hand, qty_remaining, received_date, sky_po_id, unit_cost, total_value, status) VALUES (@catalog_id, @plexxis_item_code, @description, @job_id, @job_number, @sky_zone, @qty_on_hand, @qty_remaining, @received_date, @sky_po_id, @unit_cost, @total_value, @status)`),
+  getSkyInventoryByJob: db.prepare('SELECT * FROM sky_inventory WHERE job_id = ? AND qty_remaining > 0 ORDER BY description'),
+  getAllSkyInventory: db.prepare('SELECT * FROM sky_inventory WHERE qty_remaining > 0 ORDER BY sky_zone, description'),
+  getSkyInventoryByZone: db.prepare('SELECT * FROM sky_inventory WHERE sky_zone = ? AND qty_remaining > 0 ORDER BY description'),
+  updateSkyInventorySignout: db.prepare("UPDATE sky_inventory SET qty_signed_out = qty_signed_out + @qty, qty_remaining = qty_remaining - @qty, status = CASE WHEN qty_remaining - @qty <= 0 THEN 'fully_signed_out' ELSE 'partially_signed_out' END, last_updated = datetime('now') WHERE id = @id"),
+  getSkyInventorySummary: db.prepare(`SELECT sky_zone, COUNT(*) as item_count, SUM(qty_remaining) as total_qty, SUM(total_value * (qty_remaining / CASE WHEN qty_on_hand > 0 THEN qty_on_hand ELSE 1 END)) as zone_value FROM sky_inventory WHERE qty_remaining > 0 GROUP BY sky_zone ORDER BY sky_zone`),
+
+  // Sky Zones
+  getSkyZones: db.prepare('SELECT * FROM sky_zones WHERE active = 1 ORDER BY zone_code'),
+  getSkyZoneByCode: db.prepare('SELECT * FROM sky_zones WHERE zone_code = ?'),
+  updateSkyZoneUtilization: db.prepare("UPDATE sky_zones SET current_utilization_pct = ? WHERE zone_code = ?"),
+
+  // Delivery Requests
+  insertDeliveryRequest: db.prepare(`INSERT INTO delivery_requests (job_id, job_number, requested_by, delivery_date, delivery_method, destination, status, notes) VALUES (@job_id, @job_number, @requested_by, @delivery_date, @delivery_method, @destination, @status, @notes)`),
+  getDeliveryRequestsByJob: db.prepare('SELECT * FROM delivery_requests WHERE job_id = ? ORDER BY delivery_date DESC'),
+  getAllPendingDeliveryRequests: db.prepare("SELECT dr.*, j.name as job_name FROM delivery_requests dr JOIN jobs j ON dr.job_id = j.id WHERE dr.status IN ('pending','scheduled','dispatched') ORDER BY dr.delivery_date ASC"),
+  getDeliveryRequestById: db.prepare('SELECT * FROM delivery_requests WHERE id = ?'),
+  updateDeliveryRequestStatus: db.prepare("UPDATE delivery_requests SET status=@status, assigned_driver=@assigned_driver, dispatched_at=@dispatched_at, delivered_at=@delivered_at, delivered_by=@delivered_by, updated_at=datetime('now') WHERE id=@id"),
+  insertDeliveryRequestItem: db.prepare('INSERT INTO delivery_request_items (delivery_request_id, sky_inventory_id, description, qty, unit) VALUES (@delivery_request_id, @sky_inventory_id, @description, @qty, @unit)'),
+  getDeliveryRequestItems: db.prepare('SELECT * FROM delivery_request_items WHERE delivery_request_id = ? ORDER BY id'),
+
+  // ═══ PHASE F: BILLING ENGINE ═══
+
+  // SOV Cost Code Mapping
+  insertSovCostCodeMap: db.prepare('INSERT OR IGNORE INTO sov_cost_code_map (job_id, sov_line_id, cost_code_prefix) VALUES (@job_id, @sov_line_id, @cost_code_prefix)'),
+  getSovCostCodeMap: db.prepare('SELECT * FROM sov_cost_code_map WHERE job_id = ? ORDER BY sov_line_id'),
+  getSovCostCodeMapByLine: db.prepare('SELECT * FROM sov_cost_code_map WHERE job_id = ? AND sov_line_id = ?'),
+  deleteSovCostCodeMap: db.prepare('DELETE FROM sov_cost_code_map WHERE id = ?'),
+  deleteSovCostCodeMapByLine: db.prepare('DELETE FROM sov_cost_code_map WHERE job_id = ? AND sov_line_id = ?'),
+
+  // Billing Targets
+  insertBillingTarget: db.prepare('INSERT INTO billing_targets (job_id, sov_line_id, target_month, target_year, target_amount, status, triggered_by, triggered_at) VALUES (@job_id, @sov_line_id, @target_month, @target_year, @target_amount, @status, @triggered_by, @triggered_at)'),
+  getBillingTargetsByJob: db.prepare('SELECT * FROM billing_targets WHERE job_id = ? ORDER BY target_year, target_month'),
+  updateBillingTargetStatus: db.prepare("UPDATE billing_targets SET status = ? WHERE id = ?"),
+
+  // Team phone lookup helper (for Sky notifications)
+  getTeamPhoneByUsername: db.prepare('SELECT * FROM team_phones WHERE username = ?'),
+
 };
 
 // ═══════════════════════════════════════════════════════════
@@ -2666,6 +2866,48 @@ const stmts = {
   } catch (e) {
     console.warn('  Default manufacturer seed skipped:', e.message);
   }
+})();
+
+// ═══════════════════════════════════════════════════════════
+// PHASE E: SEED SKY ZONES + MANUFACTURERS
+// ═══════════════════════════════════════════════════════════
+(function seedSkyZones() {
+  try {
+    var count = db.prepare('SELECT COUNT(*) as c FROM sky_zones').get().c;
+    if (count > 0) return;
+    var zones = [
+      { code: 'Z1', name: 'EIFS Storage', div: 'EIFS', sqft: 2000 },
+      { code: 'Z2', name: 'Stone Yard', div: 'STONE', sqft: 3000 },
+      { code: 'Z3', name: 'Siding / Panels', div: 'SIDING', sqft: 1500 },
+      { code: 'Z4', name: 'Masonry', div: 'MASONRY', sqft: 2000 },
+      { code: 'Z5', name: 'General / Overflow', div: null, sqft: 1000 },
+      { code: 'Z6', name: 'Equipment Staging', div: null, sqft: 800 },
+      { code: 'Z7', name: 'Loading Dock', div: null, sqft: 500 },
+    ];
+    var insert = db.prepare('INSERT INTO sky_zones (zone_code, zone_name, default_division, max_capacity_sqft) VALUES (?,?,?,?)');
+    for (var z of zones) insert.run(z.code, z.name, z.div, z.sqft);
+    console.log('  Sky zones seeded:', zones.length);
+  } catch (e) { console.warn('  Sky zones seed skipped:', e.message); }
+})();
+
+(function seedManufacturers() {
+  try {
+    var count = db.prepare('SELECT COUNT(*) as c FROM manufacturers').get().c;
+    if (count > 0) return;
+    var mfrs = [
+      { name: 'Masterwall', lead: 7, sky: 1, terms: 'Net 30' },
+      { name: 'Provia', lead: 10, sky: 1, terms: 'Net 30' },
+      { name: 'Metal Alliance', lead: 5, sky: 1, terms: 'Net 30' },
+      { name: 'Nichiha', lead: 14, sky: 1, terms: 'Net 30' },
+      { name: 'Knightwall', lead: 21, sky: 1, terms: 'Net 30' },
+      { name: 'Boral', lead: 10, sky: 1, terms: 'Net 30' },
+      { name: 'Pecora', lead: 5, sky: 0, terms: 'Net 30' },
+      { name: 'Sky Building Supply', lead: 1, sky: 0, terms: 'Net 30' },
+    ];
+    var insert = db.prepare('INSERT INTO manufacturers (name, lead_time_days, ships_to_sky, payment_terms, active) VALUES (?,?,?,?,1)');
+    for (var m of mfrs) insert.run(m.name, m.lead, m.sky, m.terms);
+    console.log('  Manufacturers seeded:', mfrs.length);
+  } catch (e) { console.warn('  Manufacturers seed skipped:', e.message); }
 })();
 
 module.exports = { db, stmts };

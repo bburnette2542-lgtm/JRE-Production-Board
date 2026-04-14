@@ -1756,22 +1756,34 @@ Job context: ${jobName}`;
       ).all(jobId);
 
       // 3. Build tracking map: group by worksheet item
-      const tracking = [];
+      // Track which PO items have been claimed so they aren't double-counted
+      var claimedPOItems = {};
+      var tracking = [];
       for (const ws of wsItems) {
-        // Find PO items linked to this worksheet item
-        const linkedPOs = poItems.filter(function(pi) {
+        // Find PO items linked to this worksheet item — strict matching to avoid inflated totals
+        var linkedPOs = poItems.filter(function(pi) {
+          // Skip if already claimed by another worksheet item
+          if (claimedPOItems[pi.id]) return false;
           // Primary: direct link via worksheet_item_id
-          if (pi.worksheet_item_id === ws.id) return true;
-          // Fallback: match by cost_code + fuzzy description
-          if (pi.cost_code === ws.cost_code) {
-            var wsDesc = (ws.description || '').toLowerCase();
-            var poDesc = (pi.description || '').toLowerCase();
-            // Check if descriptions share significant words
-            var wsWords = wsDesc.split(/[\s\-–,]+/).filter(function(w) { return w.length > 3; });
-            return wsWords.some(function(w) { return poDesc.indexOf(w) >= 0; });
+          if (pi.worksheet_item_id && pi.worksheet_item_id === ws.id) return true;
+          // Secondary: match by plexxis_item_code if both have one
+          if (ws.plexxis_item_code && pi.cost_code === ws.plexxis_item_code) return true;
+          // Tertiary: exact description match (case-insensitive)
+          var wsDesc = (ws.description || '').toLowerCase().trim();
+          var poDesc = (pi.description || '').toLowerCase().trim();
+          if (wsDesc && poDesc && wsDesc === poDesc) return true;
+          // Quaternary: cost_code match + strong description overlap (majority of words must match)
+          if (pi.cost_code && pi.cost_code === ws.cost_code && wsDesc && poDesc) {
+            var wsWords = wsDesc.split(/[\s\-\u2013,\/()]+/).filter(function(w) { return w.length > 2; });
+            if (wsWords.length === 0) return false;
+            var matchCount = wsWords.filter(function(w) { return poDesc.indexOf(w) >= 0; }).length;
+            // Require at least 60% of words to match to avoid false positives
+            return matchCount >= Math.max(2, Math.ceil(wsWords.length * 0.6));
           }
           return false;
         });
+        // Mark matched PO items as claimed
+        linkedPOs.forEach(function(pi) { claimedPOItems[pi.id] = true; });
 
         var orderedQty = linkedPOs.reduce(function(sum, pi) { return sum + (pi.qty || 0); }, 0);
         var orderedCost = linkedPOs.reduce(function(sum, pi) { return sum + (pi.extended_cost || 0); }, 0);

@@ -164,5 +164,82 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
     }
   });
 
+  // Fix 6: GET /api/jobs/:jobId/available-for-signout — what's received but not signed out
+  router.get('/api/jobs/:jobId/available-for-signout', requireAuth, (req, res) => {
+    try {
+      var jobId = parseInt(req.params.jobId);
+      // Get all PO items and received quantities
+      var pos = stmts.getTempPOsByJob.all(jobId);
+      var available = [];
+
+      for (var po of pos) {
+        var items = stmts.getTempPOItems.all(po.id);
+        var receivedRows = stmts.getReceivedQtyByPOItem.all(po.id);
+        var receivedMap = {};
+        for (var r of receivedRows) receivedMap[r.temp_po_item_id] = r.total_received || 0;
+
+        // Get signed out quantities
+        var signoutQtyMap = {};
+        var signouts = stmts.getSignoutsByJob.all(jobId);
+        for (var so of signouts) {
+          var soItems = stmts.getSignoutItems.all(so.id);
+          for (var si of soItems) {
+            var key = (si.description || '').toLowerCase();
+            signoutQtyMap[key] = (signoutQtyMap[key] || 0) + (si.qty || 0);
+          }
+        }
+
+        for (var item of items) {
+          var orderedQty = item.qty || 0;
+          var receivedQty = receivedMap[item.id] || 0;
+          var signedOutQty = signoutQtyMap[(item.description || '').toLowerCase()] || 0;
+          var remainingAtSky = Math.max(0, receivedQty - signedOutQty);
+
+          if (remainingAtSky > 0) {
+            available.push({
+              po_id: po.id,
+              po_item_id: item.id,
+              vendor: po.vendor_name,
+              description: item.description,
+              cost_code: item.cost_code,
+              plexxis_item_code: item.cost_code,
+              unit: item.unit,
+              ordered_qty: orderedQty,
+              received_qty: receivedQty,
+              signed_out_qty: signedOutQty,
+              available_at_sky: remainingAtSky,
+            });
+          }
+        }
+      }
+
+      // Also check sky_inventory if available
+      try {
+        var skyInv = stmts.getSkyInventoryByJob.all(jobId);
+        for (var inv of skyInv) {
+          if (inv.qty_remaining > 0) {
+            // Avoid duplicates by checking if already in available list
+            var alreadyListed = available.some(function(a) {
+              return (a.description || '').toLowerCase() === (inv.description || '').toLowerCase();
+            });
+            if (!alreadyListed) {
+              available.push({
+                sky_inventory_id: inv.id,
+                description: inv.description,
+                unit: 'EA',
+                available_at_sky: inv.qty_remaining,
+                sky_zone: inv.sky_zone,
+              });
+            }
+          }
+        }
+      } catch (e) { /* sky_inventory may not be populated */ }
+
+      res.json(available);
+    } catch (e) {
+      res.status(500).json({ error: safeError(e) });
+    }
+  });
+
   return router;
 };
