@@ -5037,7 +5037,7 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
   return<div style={{display:"flex",flexDirection:"column",gap:16}}>
     {/* Sub-tabs */}
     <div style={{display:"flex",gap:0}}>
-      {[{id:"summary",label:"Summary"},{id:"pos",label:"Purchase Orders"+(pos&&pos.length>0?" ("+pos.length+")":"")},{id:"sov_config",label:"SOV Config"},{id:"sov",label:"Schedule of Values"}].map(t=><button key={t.id} onClick={()=>setFinSubTab(t.id)} style={{padding:"8px 16px",fontSize:12,fontWeight:finSubTab===t.id?700:500,color:finSubTab===t.id?d.color:"#94a3b8",borderBottom:finSubTab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>)}
+      {[{id:"summary",label:"Summary"},{id:"sov_config",label:"SOV Config"},{id:"sov",label:"Schedule of Values"}].map(t=><button key={t.id} onClick={()=>setFinSubTab(t.id)} style={{padding:"8px 16px",fontSize:12,fontWeight:finSubTab===t.id?700:500,color:finSubTab===t.id?d.color:"#94a3b8",borderBottom:finSubTab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>)}
     </div>
 
     {finSubTab==="summary"&&<div>
@@ -5710,7 +5710,7 @@ function LogisticsTab({job,apiFetch,d}){
   return el('div',{style:{display:'flex',flexDirection:'column',gap:16}},
     // Sub-tabs
     el('div',{style:{display:'flex',gap:0}},
-      ...['deliveries','laydown','scaffolding','equipment'].map(t=>el('button',{key:t,onClick:()=>setSubTab(t),style:btnStyle(subTab===t)},t.charAt(0).toUpperCase()+t.slice(1)))
+      ...['deliveries','receiving','signout','scaffolding','equipment','qtytrack'].map(t=>el('button',{key:t,onClick:()=>setSubTab(t),style:btnStyle(subTab===t)},{deliveries:'Deliveries',receiving:'Receiving',signout:'Sign Out',scaffolding:'Scaffolding',equipment:'Equipment',qtytrack:'Qty Tracking'}[t]||t))
     ),
 
     loading?el('div',{style:{padding:30,textAlign:'center',color:'#71717a',fontSize:12}},'Loading...'):null,
@@ -5818,6 +5818,17 @@ function LogisticsTab({job,apiFetch,d}){
         )},
       ])
     ),
+
+    // ── RECEIVING (moved from Materials/Financials) ──
+    subTab==='receiving'&&React.createElement(ReceivingStatusPanel,{job:job,apiFetch:apiFetch}),
+
+    // ── SIGN OUT (moved from Materials) ──
+    subTab==='signout'&&React.createElement('div',{style:{display:'flex',flexDirection:'column',gap:16}},
+      React.createElement(SignoutPanel,{jobId:job.id,jobLocation:job.location,apiFetch:apiFetch,onDone:function(){load()}})
+    ),
+
+    // ── QTY TRACKING (moved from Materials) ──
+    subTab==='qtytrack'&&React.createElement(QuantityTrackingPanel,{job:job,apiFetch:apiFetch,d:d}),
   );
 }
 
@@ -6622,7 +6633,7 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
     </datalist>
     {/* Sub-tabs */}
     <div style={{display:"flex",gap:0}}>
-      {[{id:"materials",label:"Material Lines ("+matItems.length+")"},{id:"pos",label:"Purchase Orders"+(poCount?" ("+poCount+")":"")},{id:"signout",label:"Sign Out"},{id:"receiving",label:"Receiving"},{id:"buyout",label:"Budget Buyout"},{id:"qtytrack",label:"Qty Tracking"}].map(function(t){return<button key={t.id} onClick={function(){setMatSubTab(t.id)}} style={{padding:"8px 16px",fontSize:12,fontWeight:matSubTab===t.id?700:500,color:matSubTab===t.id?d.color:"#94a3b8",borderBottom:matSubTab===t.id?"2px solid "+d.color:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>})}
+      {[{id:"materials",label:"Material Lines ("+matItems.length+")"},{id:"pos",label:"Purchase Orders"+(poCount?" ("+poCount+")":"")}].map(function(t){return<button key={t.id} onClick={function(){setMatSubTab(t.id)}} style={{padding:"8px 16px",fontSize:12,fontWeight:matSubTab===t.id?700:500,color:matSubTab===t.id?d.color:"#94a3b8",borderBottom:matSubTab===t.id?"2px solid "+d.color:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>})}
     </div>
 
     {/* ── MATERIAL LINES — Clean budget-style table ── */}
@@ -6643,7 +6654,7 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
       wsItems.length===0?<div style={{padding:30,textAlign:"center",color:"#94a3b8",fontSize:13}}>No budget items. Upload a budget to see material lines.</div>:
       <div>
         {/* Vendor datalist */}
-        <datalist id="vendor-suggest">{mfrList.map(function(m){return React.createElement('option',{key:m.id,value:m.name})})}</datalist>
+        <datalist id="vendor-suggest">{vendors.map(function(v,i){return React.createElement('option',{key:v.vendor_code||v.code||i,value:v.vendor_name||v.name||v})})}</datalist>
         {[{label:'Materials',items:matItems,type:'M',color:'#00d4ff'},{label:'Subcontractor',items:subItems,type:'S',color:'#a78bfa'},{label:'Equipment',items:equipItems,type:'E',color:'#fb923c'}].map(function(section){
           if(section.items.length===0)return null;
           var filtered=section.items.filter(function(w){if(!matFilter)return true;var q=matFilter.toLowerCase();return(w.description||'').toLowerCase().indexOf(q)>=0||(w.cost_code||'').toLowerCase().indexOf(q)>=0||(w.category||'').toLowerCase().indexOf(q)>=0});
@@ -6725,7 +6736,7 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
             <div style={{fontSize:11,color:"#94a3b8",marginBottom:2}}>Vendor *</div>
             {React.createElement('select',{value:quickVendor,onChange:function(e){setQuickVendor(e.target.value)},style:{padding:"5px 8px",borderRadius:5,border:"1px solid #2a3040",fontSize:12,background:"#111827",color:"#e5e7eb",minWidth:180}},
               React.createElement('option',{value:''},'Select vendor...'),
-              mfrList.map(function(m){return React.createElement('option',{key:m.id,value:m.name},m.name)})
+              vendors.map(function(v,i){return React.createElement('option',{key:v.vendor_code||v.code||i,value:v.vendor_name||v.name||v},v.vendor_name||v.name||v)})
             )}
           </div>
           <div>
@@ -10973,7 +10984,7 @@ function MaterialCatalogView({apiFetch,user}){
   const[docMfrFilter,setDocMfrFilter]=useState('All');
   const[docMfrs,setDocMfrs]=useState([]);
 
-  useEffect(function(){loadCatalog();apiFetch('/api/manufacturers').then(function(r){setVendorList((r.manufacturers||[]).map(function(m){return m.name}))}).catch(function(){});},[]);
+  useEffect(function(){loadCatalog();apiFetch('/api/plexxis/vendors').then(function(v){setVendorList(Array.isArray(v)?v.map(function(x){return x.name||x.vendor_name||x}):[]); }).catch(function(){setVendorList([])});},[]);
 
   async function loadCatalog(){
     setLoading(true);
