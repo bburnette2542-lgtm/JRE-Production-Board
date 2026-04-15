@@ -778,6 +778,7 @@ Job context: ${jobName}`;
       const insertMany = db.transaction((rows) => {
         for (const item of rows) {
           if (item.extended_cost == null || isNaN(item.extended_cost)) continue;
+          if (!item.worksheet_name) item.worksheet_name = null;
           stmts.insertWorksheetItem.run({ job_id: jobId, ...item });
         }
       });
@@ -1332,7 +1333,7 @@ Job context: ${jobName}`;
     const job = stmts.getJobById.get(jobId);
     if (!job) return res.status(404).json({ error: 'Job not found' });
 
-    const { lines, mode, division: requestDivision } = req.body;
+    const { lines, mode, division: requestDivision, worksheet_name } = req.body;
     if (!lines || !Array.isArray(lines)) return res.status(400).json({ error: 'lines array required' });
 
     try {
@@ -1427,6 +1428,7 @@ Job context: ${jobName}`;
             item_dimension: item.itemDimension || null,
             subsection: item.subsection || null,
             sort_order: sort++,
+            worksheet_name: worksheet_name || null,
           };
         });
 
@@ -1537,6 +1539,7 @@ Job context: ${jobName}`;
         item_dimension: itemDimension || null,
         subsection: subsection || null,
         sort_order: sortOrder,
+        worksheet_name: worksheet_name || null,
       });
 
       const items = stmts.getWorksheetItems.all(jobId);
@@ -1665,7 +1668,7 @@ Job context: ${jobName}`;
     const job = stmts.getJobById.get(jobId);
     if (!job) return res.status(404).json({ error: 'Job not found' });
 
-    const { division, lines, mode } = req.body;
+    const { division, lines, mode, worksheet_name } = req.body;
     // division: the scope division for cost code lookup (e.g. 'Siding & Trim')
     // lines: [{description, qty, unit, unitCost, expenseType, plexxisItemCode, notes}]
     // mode: 'replace' (clear all for this job) | 'replace-scope' (clear only this division) | 'append'
@@ -1742,6 +1745,7 @@ Job context: ${jobName}`;
           item_dimension: null,
           subsection: null,
           sort_order: sort++,
+          worksheet_name: worksheet_name || null,
         });
       }
 
@@ -1757,6 +1761,7 @@ Job context: ${jobName}`;
           cost_code: codes.material, tab: 'MAT', expense_type: 'Material',
           cost_uom: null, labor_hours: null, plexxis_item_code: null,
           item_dimension: null, subsection: null, sort_order: sort++,
+          worksheet_name: worksheet_name || null,
         });
       }
       if (!hasMisc) {
@@ -1767,6 +1772,7 @@ Job context: ${jobName}`;
           cost_code: codes.material, tab: 'MAT', expense_type: 'Material',
           cost_uom: null, labor_hours: null, plexxis_item_code: null,
           item_dimension: null, subsection: null, sort_order: sort++,
+          worksheet_name: worksheet_name || null,
         });
       }
 

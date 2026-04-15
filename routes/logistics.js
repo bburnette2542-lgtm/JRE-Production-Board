@@ -306,7 +306,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth }) {
       const warehouse_utilization = storage.length > 0 ? storage.reduce((s, l) => s + (l.current_utilization || 0), 0) / storage.length : 0;
 
       // Fishbowl sync
-      const lastSync = db.prepare(`SELECT MAX(completed_at) as last FROM sync_logs WHERE status='success'`).get();
+      const lastSync = db.prepare(`SELECT MAX(completed_at) as last FROM fb_sync_log WHERE status='completed'`).get();
       const sync_status = lastSync && lastSync.last ? 'connected' : 'awaiting_first_sync';
 
       // Urgent jobs
