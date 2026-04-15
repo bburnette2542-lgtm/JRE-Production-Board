@@ -73,9 +73,14 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
 
       // Auto-detect mappings by division if none exist
       if (allMappings.length === 0 && sovLines.length > 0) {
+        // Division-to-cost-code mapping from Plexxis DataVerse reference
         var divisionCodeMap = {
-          'eifs': '07.20', 'stone': '04.72', 'siding': '07.46', 'stucco': '07.24',
-          'masonry': '04.20', 'sealant': '07.92', 'wrb': '07.26', 'waterproofing': '07.10',
+          'eifs': '07.20', 'stone': '04.72', 'manufactured stone': '04.72', 'natural stone': '04.40',
+          'siding': '07.46', 'stucco': '07.24', 'masonry': '04.20', 'unit masonry': '04.20',
+          'cast stone': '04.70', 'sealant': '07.92', 'joint sealant': '07.92',
+          'waterproofing': '07.10', 'wrb': '07.26', 'sheet metal': '07.60', 'flashing': '07.60',
+          'exterior trim': '06.60', 'trim': '06.60', 'rough carpentry': '06.10',
+          'column cover': '06.40',
         };
         for (var sl of sovLines) {
           var desc = (sl.description || '').toLowerCase();
@@ -186,6 +191,8 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
         if (plexxisBvaData && prefixes.length > 0) {
           for (var bva of plexxisBvaData) {
             if (!bva.cost_code) continue;
+            // Filter out burden lines (overhead allocation — would double-count)
+            if (bva.is_burden) continue;
             var isMat = (bva.expense_type || '').toLowerCase().indexOf('material') >= 0 || (bva.cost_code || '').endsWith('.02');
             if (!isMat) continue;
             var bvaMatches = prefixes.some(function(p) { return bva.cost_code.indexOf(p) === 0; });
