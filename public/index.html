@@ -3965,13 +3965,33 @@ function LogisticsHubView({apiFetch,user,refreshJobs}){
   var[delivLoading,setDelivLoading]=useState(false);
   var[storageData,setStorageData]=useState(null);
   var[storageLoading,setStorageLoading]=useState(false);
+  var[skyDash,setSkyDash]=useState(null);
+  var[skyDashLoading,setSkyDashLoading]=useState(false);
+  var[buildMfr,setBuildMfr]=useState(null);
+  var[buildSelected,setBuildSelected]=useState({});
+  var[buildSubmitting,setBuildSubmitting]=useState(false);
+  var[buildResult,setBuildResult]=useState(null);
+  var[skyOrders,setSkyOrders]=useState([]);
+  var[skyOrdersLoading,setSkyOrdersLoading]=useState(false);
+  var[receivingPO,setReceivingPO]=useState(null);
+  var[receiveQtys,setReceiveQtys]=useState({});
+  var[receiveSubmitting,setReceiveSubmitting]=useState(false);
 
-  // Load command center data
+  // Load command center data + Sky dashboard
   useEffect(function(){
     if(subTab==='command'){
-      setCommandLoading(true);
+      setCommandLoading(true);setSkyDashLoading(true);
       apiFetch('/api/logistics/command-summary').then(function(d){setCommandData(d);setCommandLoading(false)}).catch(function(){setCommandLoading(false)});
       apiFetch('/api/logistics/ai/suggestions').then(function(d){setSuggestions(d||[])}).catch(function(){});
+      apiFetch('/api/sky/dashboard').then(function(d){setSkyDash(d);setSkyDashLoading(false)}).catch(function(){setSkyDashLoading(false)});
+    }
+    if(subTab==='ordering'){
+      setSkyDashLoading(true);
+      apiFetch('/api/sky/dashboard').then(function(d){setSkyDash(d);setSkyDashLoading(false)}).catch(function(){setSkyDashLoading(false)});
+    }
+    if(subTab==='inventory'){
+      setSkyOrdersLoading(true);
+      apiFetch('/api/sky/orders?status=released').then(function(d){setSkyOrders(d||[]);setSkyOrdersLoading(false)}).catch(function(){setSkyOrdersLoading(false)});
     }
   },[subTab]);
 
@@ -4113,16 +4133,238 @@ function LogisticsHubView({apiFetch,user,refreshJobs}){
               React.createElement('strong',{style:{color:'#ff3366'}},u.name),' — ',u.reason
             )}):
             React.createElement('div',{style:{fontSize:12,color:'#5a6a7a',fontStyle:'italic'}},'All clear — no urgent actions')
-        )
+        ),
+
+        // ═══ SKY DASHBOARD SECTIONS ═══
+        skyDash?React.createElement('div',{style:{marginTop:20}},
+
+          // Sky KPI Row
+          React.createElement('div',{style:{display:'grid',gridTemplateColumns:mob?'repeat(2,1fr)':'repeat(5,1fr)',gap:10,marginBottom:20}},
+            [
+              {label:'Pending POs',value:skyDash.pending_order_count||0,color:'#ffaa00',bg:'#2a2006',border:'#713f12'},
+              {label:'Inventory Value',value:'$'+Math.round(skyDash.total_inventory_value||0).toLocaleString(),color:'#00d4ff',bg:'#0a1628',border:'#1e3a5f'},
+              {label:'Incoming Trucks',value:(skyDash.incoming||[]).length,color:'#bf5af2',bg:'#1e1b4b',border:'#3a1a5a'},
+              {label:'Outbound Requests',value:(skyDash.outbound||[]).length,color:'#00ff88',bg:'#0a2615',border:'#14532d'},
+              {label:'Sky Capacity',value:skyDash.total_capacity_pct+'%',color:skyDash.total_capacity_pct>85?'#ff3366':skyDash.total_capacity_pct>60?'#ffaa00':'#00ff88',bg:'#1a1f2e',border:'#2a3040'}
+            ].map(function(c){return React.createElement('div',{key:c.label,style:{padding:mob?'12px 14px':'16px 18px',borderRadius:10,backgroundColor:c.bg,border:'1px solid '+c.border}},
+              React.createElement('div',{style:{fontSize:11,fontWeight:700,color:'#94a3b8',textTransform:'uppercase',letterSpacing:'0.06em',marginBottom:6}},c.label),
+              React.createElement('div',{style:{fontSize:28,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:c.color}},c.value)
+            )})
+          ),
+
+          // Pending Orders by Manufacturer
+          (skyDash.pending_orders||[]).length>0?React.createElement('div',{style:{marginBottom:20}},
+            React.createElement('div',{style:{fontSize:14,fontWeight:700,color:'#ffaa00',fontFamily:"'Space Grotesk',sans-serif",letterSpacing:'0.04em',marginBottom:12}},'PENDING POs — NEED ORDERING'),
+            (skyDash.pending_orders||[]).map(function(mfg){
+              return React.createElement('div',{key:mfg.manufacturer,style:{background:'#1a1f2e',borderRadius:10,border:'1px solid #2a3040',padding:16,marginBottom:10}},
+                React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}},
+                  React.createElement('div',{style:{fontSize:14,fontWeight:700,color:'#e8eaed'}},mfg.manufacturer),
+                  React.createElement('div',{style:{display:'flex',gap:12,fontSize:12}},
+                    React.createElement('span',{style:{color:'#94a3b8'}},mfg.jobs.length+' job'+(mfg.jobs.length!==1?'s':'')),
+                    React.createElement('span',{style:{color:'#00d4ff',fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}},'$'+Math.round(mfg.total_amount||0).toLocaleString())
+                  )
+                ),
+                mfg.jobs.map(function(j){
+                  return React.createElement('div',{key:j.po_id,style:{padding:'6px 10px',borderRadius:6,border:'1px solid #2a3040',backgroundColor:'#0f172a',marginBottom:4,display:'flex',justifyContent:'space-between',fontSize:12}},
+                    React.createElement('span',{style:{color:'#cbd5e1'}},j.job_name+(j.job_number?' ('+j.job_number+')':'')),
+                    React.createElement('span',{style:{color:'#94a3b8',fontFamily:"'IBM Plex Mono',monospace"}},'$'+Math.round(j.total||0).toLocaleString()+' ('+j.item_count+' items)')
+                  );
+                })
+              );
+            })
+          ):null,
+
+          // Sky Inventory by Zone
+          (skyDash.inventory||[]).length>0?React.createElement('div',{style:{marginBottom:20}},
+            React.createElement('div',{style:{fontSize:14,fontWeight:700,color:'#00d4ff',fontFamily:"'Space Grotesk',sans-serif",letterSpacing:'0.04em',marginBottom:12}},'SKY INVENTORY'),
+            React.createElement('div',{style:{display:'grid',gridTemplateColumns:mob?'1fr':'repeat(3,1fr)',gap:10}},
+              (skyDash.inventory||[]).map(function(z){
+                var pct=z.current_utilization_pct||0;
+                var barColor=pct>85?'#ff3366':pct>60?'#ffaa00':'#00ff88';
+                return React.createElement('div',{key:z.zone_code,style:{background:'#1a1f2e',borderRadius:8,border:'1px solid #2a3040',padding:14}},
+                  React.createElement('div',{style:{display:'flex',justifyContent:'space-between',marginBottom:6}},
+                    React.createElement('span',{style:{fontSize:12,fontWeight:700,color:'#e8eaed'}},z.zone_name),
+                    React.createElement('span',{style:{fontSize:11,color:'#94a3b8'}},z.item_count+' items')
+                  ),
+                  React.createElement('div',{style:{height:6,borderRadius:3,backgroundColor:'#2a3040',marginBottom:6}},
+                    React.createElement('div',{style:{height:6,borderRadius:3,backgroundColor:barColor,width:Math.min(pct,100)+'%',transition:'width 0.3s'}})
+                  ),
+                  React.createElement('div',{style:{display:'flex',justifyContent:'space-between',fontSize:11}},
+                    React.createElement('span',{style:{color:barColor}},pct+'% utilized'),
+                    React.createElement('span',{style:{color:'#94a3b8',fontFamily:"'IBM Plex Mono',monospace"}},'$'+z.zone_value.toLocaleString())
+                  )
+                );
+              })
+            )
+          ):null,
+
+          // Incoming Trucks
+          (skyDash.incoming||[]).length>0?React.createElement('div',{style:{marginBottom:20}},
+            React.createElement('div',{style:{fontSize:14,fontWeight:700,color:'#bf5af2',fontFamily:"'Space Grotesk',sans-serif",letterSpacing:'0.04em',marginBottom:12}},'INCOMING — IN TRANSIT'),
+            (skyDash.incoming||[]).map(function(inc){
+              return React.createElement('div',{key:inc.id,style:{padding:'10px 14px',borderRadius:8,border:'1px solid #3a1a5a',backgroundColor:'#1e1b4b',marginBottom:6,display:'flex',justifyContent:'space-between',alignItems:'center'}},
+                React.createElement('div',null,
+                  React.createElement('div',{style:{fontSize:13,fontWeight:600,color:'#e8eaed'}},inc.manufacturer_name+' truck'),
+                  React.createElement('div',{style:{fontSize:11,color:'#94a3b8'}},inc.item_count+' items, '+inc.job_count+' job(s)')
+                ),
+                React.createElement('div',{style:{textAlign:'right'}},
+                  React.createElement('div',{style:{fontSize:12,fontWeight:700,color:'#bf5af2',fontFamily:"'IBM Plex Mono',monospace"}},'ETA '+(inc.estimated_delivery_date||'TBD')),
+                  React.createElement('div',{style:{fontSize:12,fontWeight:700,color:'#00d4ff',fontFamily:"'IBM Plex Mono',monospace"}},'$'+Math.round(inc.total_amount||0).toLocaleString())
+                )
+              );
+            })
+          ):null,
+
+          // Outbound Deliveries
+          (skyDash.outbound||[]).length>0?React.createElement('div',{style:{marginBottom:20}},
+            React.createElement('div',{style:{fontSize:14,fontWeight:700,color:'#00ff88',fontFamily:"'Space Grotesk',sans-serif",letterSpacing:'0.04em',marginBottom:12}},'OUTBOUND — PM REQUESTED DELIVERIES'),
+            (skyDash.outbound||[]).map(function(dr){
+              var stColors={pending:'#ffaa00',scheduled:'#00d4ff',dispatched:'#bf5af2',delivered:'#00ff88'};
+              return React.createElement('div',{key:dr.id,style:{padding:'10px 14px',borderRadius:8,border:'1px solid #14532d',backgroundColor:'#0a2615',marginBottom:6,display:'flex',justifyContent:'space-between',alignItems:'center'}},
+                React.createElement('div',null,
+                  React.createElement('div',{style:{fontSize:13,fontWeight:600,color:'#e8eaed'}},dr.job_name||'Job'),
+                  React.createElement('div',{style:{fontSize:11,color:'#94a3b8'}},(dr.delivery_method||'truck')+' to '+(dr.destination||'job site'))
+                ),
+                React.createElement('div',{style:{textAlign:'right'}},
+                  React.createElement('div',{style:{fontSize:12,fontWeight:700,color:'#00ff88',fontFamily:"'IBM Plex Mono',monospace"}},dr.delivery_date||'TBD'),
+                  React.createElement('span',{style:{fontSize:10,fontWeight:700,padding:'2px 6px',borderRadius:3,backgroundColor:(stColors[dr.status]||'#94a3b8')+'22',color:stColors[dr.status]||'#94a3b8',textTransform:'uppercase'}},dr.status)
+                )
+              );
+            })
+          ):null
+
+        ):skyDashLoading?React.createElement('div',{style:{padding:20,textAlign:'center',color:'#94a3b8',marginTop:20}},'Loading Sky dashboard...'):null
       )
 
     // ═══ ORDERING QUEUE ═══
     ):subTab==='ordering'?React.createElement('div',null,
-      React.createElement(SkyQueueView,{apiFetch:apiFetch,user:user,refreshJobs:refreshJobs})
+      React.createElement(SkyQueueView,{apiFetch:apiFetch,user:user,refreshJobs:refreshJobs}),
+
+      // ── BUILD TRUCK ORDER (Phase E) ──
+      React.createElement('div',{style:{marginTop:24}},
+        React.createElement('div',{style:{fontSize:16,fontWeight:700,color:'#00d4ff',fontFamily:"'Space Grotesk',sans-serif",letterSpacing:'0.04em',marginBottom:12}},'BUILD TRUCK ORDER'),
+        React.createElement('div',{style:{fontSize:12,color:'#94a3b8',marginBottom:16}},'Combine approved PO items across jobs into one manufacturer truck order.'),
+
+        buildResult?React.createElement('div',{style:{background:'#0a2615',border:'1px solid #14532d',borderRadius:10,padding:20,marginBottom:16}},
+          React.createElement('div',{style:{fontSize:14,fontWeight:700,color:'#00ff88',marginBottom:8}},'Sky PO Created'),
+          React.createElement('div',{style:{fontSize:12,color:'#cbd5e1',marginBottom:4}},'Manufacturer: '+(buildResult.manufacturer_name||'')),
+          React.createElement('div',{style:{fontSize:12,color:'#cbd5e1',marginBottom:4}},'Items: '+(buildResult.items?buildResult.items.length:0)+' | Total: $'+Math.round(buildResult.total_amount||0).toLocaleString()),
+          React.createElement('div',{style:{fontSize:12,color:'#cbd5e1',marginBottom:12}},'Status: '+(buildResult.status||'draft')),
+          buildResult.status==='draft'?React.createElement('button',{onClick:function(){
+            apiFetch('/api/sky/orders/'+buildResult.id+'/release',{method:'POST',body:'{}'}).then(function(d){setBuildResult(d);}).catch(function(e){alert('Release failed: '+e.message)});
+          },style:{padding:'8px 18px',borderRadius:6,border:'none',background:'linear-gradient(135deg,#00ff88,#00d4ff)',color:'#0f172a',fontSize:12,fontWeight:700,cursor:'pointer'}},'Release to Manufacturer'):
+          React.createElement('div',{style:{fontSize:12,color:'#00ff88',fontWeight:600}},'Released — ETA: '+(buildResult.estimated_delivery_date||'TBD')),
+          React.createElement('button',{onClick:function(){setBuildResult(null);setBuildSelected({});setBuildMfr(null)},style:{marginTop:10,padding:'6px 14px',borderRadius:5,border:'1px solid #2a3040',background:'transparent',color:'#94a3b8',fontSize:11,cursor:'pointer'}},'Build Another')
+        ):
+
+        // Manufacturer selection + items
+        skyDash&&(skyDash.pending_orders||[]).length>0?React.createElement('div',null,
+          // Manufacturer filter
+          React.createElement('div',{style:{marginBottom:12}},
+            React.createElement('select',{value:buildMfr||'',onChange:function(e){setBuildMfr(e.target.value||null);setBuildSelected({})},style:{padding:'8px 14px',borderRadius:6,border:'1px solid #2a3040',background:'#1a1f2e',color:'#e8eaed',fontSize:13,minWidth:220}},
+              React.createElement('option',{value:''},'— Select Manufacturer —'),
+              (skyDash.pending_orders||[]).map(function(m){return React.createElement('option',{key:m.manufacturer,value:m.manufacturer},m.manufacturer+' ('+m.jobs.length+' jobs, $'+Math.round(m.total_amount).toLocaleString()+')')})
+            )
+          ),
+
+          // Items for selected manufacturer
+          buildMfr?(function(){
+            var mfg=(skyDash.pending_orders||[]).find(function(m){return m.manufacturer===buildMfr});
+            if(!mfg)return null;
+            var allItems=[];
+            mfg.jobs.forEach(function(j){
+              // Each job's items — we show PO-level info since we have it
+              allItems.push({po_id:j.po_id,job_id:j.job_id,job_name:j.job_name,job_number:j.job_number,total:j.total,item_count:j.item_count});
+            });
+            var selectedCount=Object.keys(buildSelected).filter(function(k){return buildSelected[k]}).length;
+            var selectedTotal=allItems.filter(function(it){return buildSelected[it.po_id]}).reduce(function(s,it){return s+(it.total||0)},0);
+
+            return React.createElement('div',null,
+              React.createElement('div',{style:{fontSize:12,color:'#94a3b8',marginBottom:8}},allItems.length+' PO(s) from '+mfg.manufacturer+' — select which to include:'),
+              allItems.map(function(it){
+                var checked=!!buildSelected[it.po_id];
+                return React.createElement('div',{key:it.po_id,onClick:function(){setBuildSelected(function(prev){var n=Object.assign({},prev);n[it.po_id]=!n[it.po_id];return n})},style:{padding:'10px 14px',borderRadius:8,border:checked?'1px solid #00d4ff':'1px solid #2a3040',backgroundColor:checked?'#00d4ff08':'#1a1f2e',marginBottom:6,cursor:'pointer',display:'flex',justifyContent:'space-between',alignItems:'center'}},
+                  React.createElement('div',{style:{display:'flex',alignItems:'center',gap:10}},
+                    React.createElement('div',{style:{width:18,height:18,borderRadius:4,border:checked?'2px solid #00d4ff':'2px solid #3d4555',background:checked?'#00d4ff':'transparent',display:'flex',alignItems:'center',justifyContent:'center',fontSize:12,color:'#0f172a',fontWeight:700}},checked?'v':''),
+                    React.createElement('div',null,
+                      React.createElement('div',{style:{fontSize:13,fontWeight:600,color:'#e8eaed'}},it.job_name),
+                      React.createElement('div',{style:{fontSize:11,color:'#94a3b8'}},it.job_number||'')
+                    )
+                  ),
+                  React.createElement('div',{style:{textAlign:'right'}},
+                    React.createElement('div',{style:{fontSize:13,fontWeight:700,color:'#00d4ff',fontFamily:"'IBM Plex Mono',monospace"}},'$'+Math.round(it.total||0).toLocaleString()),
+                    React.createElement('div',{style:{fontSize:11,color:'#94a3b8'}},it.item_count+' items')
+                  )
+                );
+              }),
+              selectedCount>0?React.createElement('div',{style:{marginTop:12,display:'flex',alignItems:'center',gap:12}},
+                React.createElement('button',{disabled:buildSubmitting,onClick:function(){
+                  setBuildSubmitting(true);
+                  var items=allItems.filter(function(it){return buildSelected[it.po_id]}).map(function(it){
+                    return {job_po_id:it.po_id,job_id:it.job_id,job_number:it.job_number,description:buildMfr+' order for '+it.job_name,qty:it.item_count,unit:'LOT',unit_cost:it.total/Math.max(it.item_count,1),sky_zone:'Z1'};
+                  });
+                  apiFetch('/api/sky/build-order',{method:'POST',body:JSON.stringify({manufacturer_name:buildMfr,items:items})}).then(function(d){
+                    setBuildResult(d);setBuildSubmitting(false);
+                  }).catch(function(e){alert('Failed: '+e.message);setBuildSubmitting(false)});
+                },style:{padding:'10px 22px',borderRadius:6,border:'none',background:'linear-gradient(135deg,#00ff88,#00d4ff)',color:'#0f172a',fontSize:13,fontWeight:700,cursor:buildSubmitting?'wait':'pointer',opacity:buildSubmitting?0.6:1}},buildSubmitting?'Building...':'Build '+buildMfr+' Truck Order'),
+                React.createElement('span',{style:{fontSize:12,color:'#94a3b8'}},selectedCount+' PO(s) selected — $'+Math.round(selectedTotal).toLocaleString())
+              ):null
+            );
+          })():null
+        ):React.createElement('div',{style:{padding:20,textAlign:'center',color:'#5a6a7a',fontSize:12,fontStyle:'italic',background:'#1a1f2e',borderRadius:8,border:'1px solid #2a3040'}},'No pending approved POs to build orders from')
+      )
     )
 
     // ═══ INVENTORY ═══
     :subTab==='inventory'?React.createElement('div',null,
+      // Sky Receiving section
+      React.createElement('div',{style:{marginBottom:24}},
+        React.createElement('div',{style:{fontSize:14,fontWeight:700,color:'#bf5af2',fontFamily:"'Space Grotesk',sans-serif",letterSpacing:'0.04em',marginBottom:12}},'SKY RECEIVING — RELEASED ORDERS'),
+        skyOrdersLoading?React.createElement('div',{style:{padding:20,textAlign:'center',color:'#94a3b8'}},'Loading...'):
+        skyOrders.length===0?React.createElement('div',{style:{padding:16,textAlign:'center',color:'#5a6a7a',fontSize:12,fontStyle:'italic',background:'#1a1f2e',borderRadius:8,border:'1px solid #2a3040'}},'No released Sky POs awaiting receiving'):
+        skyOrders.map(function(spo){
+          var isExpanded=receivingPO&&receivingPO.id===spo.id;
+          return React.createElement('div',{key:spo.id,style:{background:'#1a1f2e',borderRadius:10,border:isExpanded?'1px solid #bf5af2':'1px solid #2a3040',padding:14,marginBottom:8}},
+            React.createElement('div',{onClick:function(){
+              if(isExpanded){setReceivingPO(null);setReceiveQtys({});return}
+              apiFetch('/api/sky/orders/'+spo.id).then(function(d){setReceivingPO(d);var q={};(d.items||[]).forEach(function(it){q[it.id]=it.qty||0});setReceiveQtys(q)}).catch(function(){});
+            },style:{display:'flex',justifyContent:'space-between',alignItems:'center',cursor:'pointer'}},
+              React.createElement('div',null,
+                React.createElement('div',{style:{fontSize:14,fontWeight:600,color:'#e8eaed'}},spo.manufacturer_name+' Order #'+spo.id),
+                React.createElement('div',{style:{fontSize:11,color:'#94a3b8'}},'ETA: '+(spo.estimated_delivery_date||'TBD')+' | Items: '+(spo.items?spo.items.length:'?'))
+              ),
+              React.createElement('div',{style:{fontSize:13,fontWeight:700,color:'#bf5af2',fontFamily:"'IBM Plex Mono',monospace"}},'$'+Math.round(spo.total_amount||0).toLocaleString())
+            ),
+            isExpanded&&receivingPO?React.createElement('div',{style:{marginTop:12,borderTop:'1px solid #2a3040',paddingTop:12}},
+              (receivingPO.items||[]).map(function(it){
+                return React.createElement('div',{key:it.id,style:{display:'grid',gridTemplateColumns:'1fr 100px 80px',gap:10,alignItems:'center',marginBottom:8,padding:'6px 10px',borderRadius:6,background:'#0f172a'}},
+                  React.createElement('div',null,
+                    React.createElement('div',{style:{fontSize:12,fontWeight:600,color:'#e8eaed'}},it.description),
+                    React.createElement('div',{style:{fontSize:11,color:'#94a3b8'}},(it.job_number||'')+' | Zone: '+(it.sky_zone||'Z5'))
+                  ),
+                  React.createElement('div',{style:{fontSize:12,color:'#94a3b8',textAlign:'center'}},'Ordered: '+(it.qty||0)+' '+(it.unit||'')),
+                  React.createElement('input',{type:'number',value:receiveQtys[it.id]||'',onChange:function(e){setReceiveQtys(function(prev){var n=Object.assign({},prev);n[it.id]=parseFloat(e.target.value)||0;return n})},style:{padding:'6px 8px',borderRadius:4,border:'1px solid #2a3040',background:'#1a1f2e',color:'#e8eaed',fontSize:12,width:'100%',textAlign:'center'}})
+                );
+              }),
+              React.createElement('div',{style:{display:'flex',gap:8,marginTop:10}},
+                React.createElement('button',{onClick:function(){
+                  // Receive All — set all qtys to ordered
+                  var q={};(receivingPO.items||[]).forEach(function(it){q[it.id]=it.qty||0});setReceiveQtys(q);
+                },style:{padding:'6px 14px',borderRadius:5,border:'1px solid #2a3040',background:'transparent',color:'#94a3b8',fontSize:11,fontWeight:600,cursor:'pointer'}},'Receive All'),
+                React.createElement('button',{disabled:receiveSubmitting,onClick:function(){
+                  setReceiveSubmitting(true);
+                  var items=(receivingPO.items||[]).filter(function(it){return(receiveQtys[it.id]||0)>0}).map(function(it){return{sky_po_item_id:it.id,received_qty:receiveQtys[it.id]||0,sky_zone:it.sky_zone||'Z5'}});
+                  if(items.length===0){alert('Enter quantities to receive');setReceiveSubmitting(false);return}
+                  apiFetch('/api/sky/orders/'+receivingPO.id+'/receive',{method:'POST',body:JSON.stringify({items:items})}).then(function(){
+                    setReceiveSubmitting(false);setReceivingPO(null);setReceiveQtys({});
+                    apiFetch('/api/sky/orders?status=released').then(function(d){setSkyOrders(d||[])}).catch(function(){});
+                  }).catch(function(e){alert('Receive failed: '+e.message);setReceiveSubmitting(false)});
+                },style:{padding:'8px 18px',borderRadius:6,border:'none',background:'linear-gradient(135deg,#bf5af2,#00d4ff)',color:'#fff',fontSize:12,fontWeight:700,cursor:receiveSubmitting?'wait':'pointer',opacity:receiveSubmitting?0.6:1}},receiveSubmitting?'Receiving...':'Confirm Receipt')
+              )
+            ):null
+          );
+        })
+      ),
       React.createElement(InventoryView,{apiFetch:apiFetch,user:user})
     )
 
@@ -5082,6 +5324,17 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
   const[jobInvoices,setJobInvoices]=useState([]);
   const loadJobInvoices=()=>{if(job&&job.job_number)apiFetch('/api/jobs/'+job.job_number+'/invoices').then(function(data){setJobInvoices(Array.isArray(data)?data:[])}).catch(function(){setJobInvoices([])})};
 
+  // Phase F: Billing Engine state
+  const[sovMapData,setSovMapData]=useState(null);
+  const[sovMapLoading,setSovMapLoading]=useState(false);
+  const[sovConfigLines,setSovConfigLines]=useState([]);
+  const[optimizerData,setOptimizerData]=useState(null);
+  const[optimizerLoading,setOptimizerLoading]=useState(false);
+  const[triggerResult,setTriggerResult]=useState(null);
+
+  const loadSovMap=()=>{setSovMapLoading(true);Promise.all([apiFetch('/api/billing-engine/'+job.id+'/sov-map').catch(function(){return{mappings:[],available_cost_codes:[]}}),apiFetch('/api/sov-config/'+job.id).catch(function(){return{lines:[]}})]).then(function(r){setSovMapData(r[0]);setSovConfigLines(r[1].lines||[]);setSovMapLoading(false)}).catch(function(){setSovMapLoading(false)})};
+  const loadOptimizer=()=>{setOptimizerLoading(true);apiFetch('/api/billing-engine/'+job.id+'/optimizer').then(function(d){setOptimizerData(d);setOptimizerLoading(false)}).catch(function(){setOptimizerLoading(false)})};
+
   const loadPOs=()=>{apiFetch('/api/temp-po/'+job.id).then(function(data){setPos(Array.isArray(data)?data:data?[data]:null)}).catch(function(){setPos(null)})};
   useEffect(()=>{
     Promise.all([
@@ -5134,7 +5387,7 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
   return<div style={{display:"flex",flexDirection:"column",gap:16}}>
     {/* Sub-tabs */}
     <div style={{display:"flex",gap:0}}>
-      {[{id:"summary",label:"Summary"},{id:"sov",label:"Schedule of Values"},{id:"invoices",label:"Invoices"+(jobInvoices&&jobInvoices.filter(function(i){return i.status==='assigned'}).length>0?' ('+jobInvoices.filter(function(i){return i.status==='assigned'}).length+')':'')}].map(t=><button key={t.id} onClick={()=>setFinSubTab(t.id)} style={{padding:"8px 16px",fontSize:12,fontWeight:finSubTab===t.id?700:500,color:finSubTab===t.id?d.color:"#94a3b8",borderBottom:finSubTab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>)}
+      {[{id:"summary",label:"Summary"},{id:"sov",label:"Schedule of Values"},{id:"invoices",label:"Invoices"+(jobInvoices&&jobInvoices.filter(function(i){return i.status==='assigned'}).length>0?' ('+jobInvoices.filter(function(i){return i.status==='assigned'}).length+')':'')},{id:"billing_setup",label:"Billing Setup"},{id:"optimizer",label:"Billing Optimizer"}].map(t=><button key={t.id} onClick={()=>{setFinSubTab(t.id);if(t.id==='billing_setup')loadSovMap();if(t.id==='optimizer')loadOptimizer()}} style={{padding:"8px 16px",fontSize:12,fontWeight:finSubTab===t.id?700:500,color:finSubTab===t.id?d.color:"#94a3b8",borderBottom:finSubTab===t.id?`2px solid ${d.color}`:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>)}
     </div>
 
     {finSubTab==="summary"&&<div>
@@ -5511,6 +5764,124 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
             })}
           </tbody>
         </table>
+      </div>}
+    </div>}
+
+    </div>}
+
+    {/* ── BILLING SETUP SUB-TAB (F1/F2) ── */}
+    {finSubTab==="billing_setup"&&<div>
+      <div style={{background:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040",padding:20}}>
+        <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",marginBottom:4}}>SOV-to-Cost-Code Mapping</h3>
+        <div style={{fontSize:12,color:"#94a3b8",marginBottom:16}}>Assign cost code prefixes to each SOV line for billing analysis</div>
+        {sovMapLoading?<div style={{padding:20,textAlign:"center",color:"#94a3b8"}}>Loading...</div>:
+        sovConfigLines.length===0?<div style={{padding:20,textAlign:"center",color:"#5a6a7a",fontSize:12}}>No SOV config lines yet. Go to the SOV Config panel to create billing lines first.</div>:
+        <div>
+          <table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
+            <thead>
+              <tr style={{borderBottom:"2px solid #2a3040"}}>
+                {["#","SOV Line","Mapped Cost Codes","Add"].map(function(h){return <th key={h} style={{padding:"8px 10px",textAlign:"left",fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase"}}>{h}</th>})}
+              </tr>
+            </thead>
+            <tbody>
+              {sovConfigLines.map(function(sl){
+                var lineMaps=sovMapData&&sovMapData.mappings?sovMapData.mappings.filter(function(m){return m.sov_line_id===sl.id}):[];
+                return <tr key={sl.id} style={{borderBottom:"1px solid #1f1f23"}}>
+                  <td style={{padding:"8px 10px",color:"#94a3b8",fontFamily:"'IBM Plex Mono',monospace"}}>{sl.line_number}</td>
+                  <td style={{padding:"8px 10px",color:"#e8eaed",fontWeight:600}}>{sl.description}</td>
+                  <td style={{padding:"8px 10px"}}>
+                    <div style={{display:"flex",gap:4,flexWrap:"wrap"}}>
+                      {lineMaps.map(function(m){
+                        return <span key={m.id} style={{display:"inline-flex",alignItems:"center",gap:4,padding:"2px 8px",borderRadius:4,background:"#0a1628",border:"1px solid #1e3a5f",color:"#00d4ff",fontSize:11,fontFamily:"'IBM Plex Mono',monospace"}}>
+                          {m.cost_code_prefix}
+                          <span onClick={function(){apiFetch('/api/billing-engine/'+job.id+'/sov-map/'+m.id,{method:'DELETE'}).then(function(){loadSovMap()}).catch(function(e){alert(e.message)})}} style={{cursor:"pointer",color:"#ff3366",fontWeight:700,marginLeft:2}}>x</span>
+                        </span>
+                      })}
+                      {lineMaps.length===0&&<span style={{color:"#5a6a7a",fontStyle:"italic"}}>No codes mapped</span>}
+                    </div>
+                  </td>
+                  <td style={{padding:"8px 10px"}}>
+                    <select onChange={function(e){if(!e.target.value)return;apiFetch('/api/billing-engine/'+job.id+'/sov-map',{method:'POST',body:JSON.stringify({sov_line_id:sl.id,cost_code_prefix:e.target.value})}).then(function(){loadSovMap()}).catch(function(er){alert(er.message)});e.target.value=''}} style={{padding:"4px 8px",borderRadius:4,border:"1px solid #2a3040",background:"#0f172a",color:"#e8eaed",fontSize:11}}>
+                      <option value="">+ Add...</option>
+                      {sovMapData&&sovMapData.available_cost_codes?sovMapData.available_cost_codes.map(function(cc){return <option key={cc.prefix} value={cc.prefix}>{cc.prefix} ({cc.count} items)</option>}):null}
+                    </select>
+                  </td>
+                </tr>
+              })}
+            </tbody>
+          </table>
+        </div>}
+      </div>
+    </div>}
+
+    {/* ── BILLING OPTIMIZER SUB-TAB (F3/F4/F5) ── */}
+    {finSubTab==="optimizer"&&<div>
+      {optimizerLoading?<div style={{padding:40,textAlign:"center",color:"#94a3b8"}}>Loading optimizer...</div>:
+      !optimizerData||!optimizerData.lines||optimizerData.lines.length===0?
+      <div style={{padding:30,textAlign:"center",color:"#5a6a7a",fontSize:12}}>No SOV lines configured. Set up Billing Setup first, then run the optimizer.</div>:
+      <div>
+        {/* Summary KPI */}
+        <div style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:10,marginBottom:20}}>
+          {[
+            ["Available",fmtCur(optimizerData.summary.total_available),"#00d4ff"],
+            ["Cost to Bring In",fmtCur(optimizerData.summary.total_cost),"#ffaa00"],
+            ["Spread",fmtCur(optimizerData.summary.total_spread),optimizerData.summary.total_spread>=0?"#00ff88":"#ff3366"],
+            ["Ready",optimizerData.summary.ready_count+"/"+optimizerData.lines.length,"#00ff88"],
+            ["Target",optimizerData.summary.target_month||"—","#bf5af2"],
+          ].map(function(c){return <div key={c[0]} style={{padding:16,borderRadius:8,border:"1px solid #2a3040",backgroundColor:"#1a1f2e",textAlign:"center"}}>
+            <div style={{fontSize:11,fontWeight:600,color:"#94a3b8",textTransform:"uppercase",marginBottom:6}}>{c[0]}</div>
+            <div style={{fontSize:20,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:c[2]}}>{c[1]}</div>
+          </div>})}
+        </div>
+
+        {/* Optimizer Table */}
+        <div style={{overflowX:"auto"}}>
+          <table style={{width:"100%",borderCollapse:"collapse",fontSize:12,minWidth:900}}>
+            <thead>
+              <tr style={{borderBottom:"2px solid #2a3040"}}>
+                {["SOV Line","Scheduled","Prev Billed","Available","Cost","Spread","Gates","Action"].map(function(h){return <th key={h} style={{padding:"8px 10px",textAlign:["Scheduled","Prev Billed","Available","Cost","Spread"].includes(h)?"right":"left",fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase"}}>{h}</th>})}
+              </tr>
+            </thead>
+            <tbody>
+              {optimizerData.lines.map(function(ln){
+                var spreadColor=ln.spread>0?"#00ff88":ln.spread<0?"#ff3366":"#94a3b8";
+                var g=ln.gates||{};
+                return <tr key={ln.sov_line_id} style={{borderBottom:"1px solid #1f1f23"}}>
+                  <td style={{padding:"8px 10px",color:"#e8eaed",fontWeight:600,maxWidth:200}}>{ln.description}</td>
+                  <td style={{padding:"8px 10px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",color:"#94a3b8"}}>{fmtCur(ln.scheduled)}</td>
+                  <td style={{padding:"8px 10px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",color:"#94a3b8"}}>{fmtCur(ln.previous_billed)}</td>
+                  <td style={{padding:"8px 10px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",color:"#00d4ff",fontWeight:600}}>{fmtCur(ln.available)}</td>
+                  <td style={{padding:"8px 10px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",color:"#ffaa00"}}>{fmtCur(ln.cost_to_bring_in)}</td>
+                  <td style={{padding:"8px 10px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:spreadColor}}>{fmtCur(ln.spread)}</td>
+                  <td style={{padding:"8px 10px"}}>
+                    <div style={{display:"flex",gap:4}} title={"Material: "+(g.has_material?"Yes":"No")+", Photos: "+(g.has_photos?"Yes":"No")+", COI: "+(g.has_coi?"Yes":"No")+", Submittal: "+(g.has_submittal?"Yes":"No")}>
+                      {[{k:"has_material",l:"M"},{k:"has_photos",l:"P"},{k:"has_coi",l:"C"},{k:"has_submittal",l:"S"}].map(function(gate){
+                        var pass=g[gate.k];
+                        return <span key={gate.k} style={{width:20,height:20,borderRadius:10,display:"inline-flex",alignItems:"center",justifyContent:"center",fontSize:9,fontWeight:700,backgroundColor:pass?"#00ff8822":"#ff336622",color:pass?"#00ff88":"#ff3366",border:"1px solid "+(pass?"#00ff8844":"#ff336644")}}>{gate.l}</span>
+                      })}
+                    </div>
+                  </td>
+                  <td style={{padding:"8px 10px"}}>
+                    {g.all_pass&&ln.spread>0?
+                      <button onClick={function(){if(!confirm("Pull trigger for "+ln.description+"?\n\nThis will create a draft PO, request COI, and set billing target."))return;apiFetch('/api/billing-engine/'+job.id+'/pull-trigger',{method:'POST',body:JSON.stringify({sov_line_id:ln.sov_line_id})}).then(function(r){setTriggerResult(r);loadOptimizer()}).catch(function(e){alert(e.message)})}} style={{padding:"6px 14px",borderRadius:5,border:"none",background:"linear-gradient(135deg,#00ff88,#00d4ff)",color:"#0f172a",fontSize:11,fontWeight:700,cursor:"pointer"}}>Pull Trigger</button>:
+                      <span style={{fontSize:11,color:"#94a3b8"}}>{ln.recommendation||""}</span>
+                    }
+                  </td>
+                </tr>
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Trigger result */}
+        {triggerResult&&<div style={{marginTop:16,padding:16,borderRadius:8,border:"1px solid #14532d",backgroundColor:"#0a2615"}}>
+          <div style={{fontSize:13,fontWeight:700,color:"#00ff88",marginBottom:8}}>Pull Trigger Activated</div>
+          {triggerResult.actions_taken&&triggerResult.actions_taken.map(function(a,i){return <div key={i} style={{fontSize:12,color:"#cbd5e1",marginBottom:4}}>{"- "+a}</div>})}
+          <button onClick={function(){setTriggerResult(null)}} style={{marginTop:8,padding:"4px 10px",borderRadius:4,border:"1px solid #2a3040",background:"transparent",color:"#94a3b8",fontSize:11,cursor:"pointer"}}>Dismiss</button>
+        </div>}
+
+        {/* Cutoff info */}
+        <div style={{marginTop:12,fontSize:11,color:"#5a6a7a",textAlign:"right"}}>Billing cutoff: {optimizerData.summary.billing_cutoff||"—"}</div>
       </div>}
     </div>}
 
@@ -7037,6 +7408,35 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
                 <input defaultValue={item.specs_notes||""} onBlur={function(e){if(e.target.value!==(item.specs_notes||""))apiFetch('/api/temp-po/'+job.id+'/'+po.id+'/items/'+item.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({specs_notes:e.target.value})}).then(loadData)}} placeholder="Specs/notes: color, texture, part #..." style={{width:"100%",padding:"3px 6px",fontSize:11,fontStyle:"italic",background:"transparent",border:"1px solid transparent",borderRadius:3,color:"#c4b5fd",boxSizing:"border-box"}} onFocus={function(e){e.target.style.borderColor="#2a3040";e.target.style.background="#111827"}} />
               </div>
             </div>)}
+          </div>}
+          {/* E1: Delivery Scheduling */}
+          {expandedPO===po.id&&<div style={{padding:"10px 20px",borderTop:"1px solid #2a3040",background:"#0f172a"}}>
+            <div style={{fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",letterSpacing:"0.04em",marginBottom:8}}>Delivery Scheduling</div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10}}>
+              <div>
+                <div style={{fontSize:10,color:"#5a6a7a",marginBottom:2}}>Target Delivery Date</div>
+                <input type="date" defaultValue={po.target_delivery_date||""} onBlur={function(e){if(e.target.value!==(po.target_delivery_date||""))apiFetch('/api/temp-po/'+job.id+'/'+po.id,{method:'PATCH',body:JSON.stringify({target_delivery_date:e.target.value})}).then(loadData)}} style={{width:"100%",padding:"5px 8px",borderRadius:4,border:"1px solid #2a3040",background:"#1a1f2e",color:"#e8eaed",fontSize:12}} />
+              </div>
+              <div>
+                <div style={{fontSize:10,color:"#5a6a7a",marginBottom:2}}>Delivery Method</div>
+                <select defaultValue={po.delivery_method||""} onChange={function(e){apiFetch('/api/temp-po/'+job.id+'/'+po.id,{method:'PATCH',body:JSON.stringify({delivery_method:e.target.value})}).then(loadData)}} style={{width:"100%",padding:"5px 8px",borderRadius:4,border:"1px solid #2a3040",background:"#1a1f2e",color:"#e8eaed",fontSize:12}}>
+                  <option value="">Select...</option>
+                  <option value="vendor_delivery">Vendor Delivery</option>
+                  <option value="sky_pickup">Sky Pickup</option>
+                  <option value="moffett">Moffett</option>
+                  <option value="jre_truck">JRE Truck</option>
+                </select>
+              </div>
+              <div>
+                <div style={{fontSize:10,color:"#5a6a7a",marginBottom:2}}>Destination</div>
+                <select defaultValue={po.destination||""} onChange={function(e){apiFetch('/api/temp-po/'+job.id+'/'+po.id,{method:'PATCH',body:JSON.stringify({destination:e.target.value})}).then(loadData)}} style={{width:"100%",padding:"5px 8px",borderRadius:4,border:"1px solid #2a3040",background:"#1a1f2e",color:"#e8eaed",fontSize:12}}>
+                  <option value="">Select...</option>
+                  <option value="sky_building_supply">Sky Building Supply</option>
+                  <option value="job_site">Job Site</option>
+                  <option value="other">Other</option>
+                </select>
+              </div>
+            </div>
           </div>}
           {/* PO Actions — D5/D6/D7 workflow */}
           {expandedPO===po.id&&<div style={{padding:"12px 20px",borderTop:"1px solid #2a3040",display:"flex",gap:8,flexWrap:"wrap"}}>
@@ -8687,12 +9087,17 @@ function BillingDraftPanel({job,apiFetch,d,user}){
     // Draft list (when no active draft)
     !activeDraft&&React.createElement('div',null,
       drafts.length===0?React.createElement('div',{style:{padding:20,textAlign:'center',color:'#94a3b8',fontSize:13}},'No billing requests yet. Click "+ Request Billing" to load SOV lines from Plexxis.'):
-      drafts.map(function(dr){return React.createElement('div',{key:dr.id,onClick:function(){openDraft(dr.id)},style:{display:'flex',justifyContent:'space-between',padding:'10px 14px',borderRadius:6,border:'1px solid #2a3040',marginBottom:6,cursor:'pointer',background:'#0f1420'}},
-        React.createElement('div',null,
+      drafts.map(function(dr){return React.createElement('div',{key:dr.id,style:{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'10px 14px',borderRadius:6,border:'1px solid #2a3040',marginBottom:6,background:'#0f1420'}},
+        React.createElement('div',{onClick:function(){openDraft(dr.id)},style:{flex:1,cursor:'pointer'}},
           React.createElement('span',{style:{fontSize:12,fontWeight:700,color:statusColors[dr.status]||'#94a3b8',textTransform:'uppercase',marginRight:8}},dr.status),
-          React.createElement('span',{style:{fontSize:12,color:'#e2e8f0'}},dr.cycle_month+'/'+dr.cycle_year)
+          React.createElement('span',{style:{fontSize:12,color:'#e2e8f0'}},dr.cycle_month+'/'+dr.cycle_year),
+          dr.revision_number&&dr.revision_number>1?React.createElement('span',{style:{fontSize:10,color:'#bf5af2',marginLeft:6,fontWeight:600}},'Rev '+dr.revision_number):null
         ),
-        React.createElement('span',{style:{fontSize:12,fontWeight:600,color:'#00ff88',fontFamily:"'IBM Plex Mono',monospace"}},fmt(dr.total_proposed))
+        React.createElement('div',{style:{display:'flex',alignItems:'center',gap:8}},
+          React.createElement('span',{style:{fontSize:12,fontWeight:600,color:'#00ff88',fontFamily:"'IBM Plex Mono',monospace",cursor:'pointer'},onClick:function(){openDraft(dr.id)}},fmt(dr.total_proposed)),
+          dr.status==='approved'?React.createElement('button',{onClick:function(e){e.stopPropagation();if(!confirm('Create a revision of this approved draft?'))return;apiFetch('/api/billing-engine/'+job.id+'/drafts/'+dr.id+'/revise',{method:'POST'}).then(function(r){loadDrafts();openDraft(r.draft.id)}).catch(function(er){alert(er.message)})},style:{padding:'4px 10px',borderRadius:4,border:'1px solid #bf5af2',background:'#1e1b4b',color:'#bf5af2',fontSize:11,fontWeight:600,cursor:'pointer'}},'Revise'):null,
+          (dr.status==='approved'||dr.status==='submitted')?React.createElement('button',{onClick:function(e){e.stopPropagation();var tk=localStorage.getItem("jre_token");fetch('/api/billing-engine/'+job.id+'/pay-app/'+dr.id+'/pdf',{headers:{Authorization:'Bearer '+tk}}).then(function(r){if(!r.ok)throw new Error('PDF generation failed');return r.blob()}).then(function(b){var url=URL.createObjectURL(b);var a=document.createElement('a');a.href=url;a.download='PayApp-'+(job.job_number||'DRAFT')+'-'+dr.id+'.pdf';a.click()}).catch(function(er){alert(er.message)})},style:{padding:'4px 10px',borderRadius:4,border:'1px solid #00d4ff',background:'#0a1628',color:'#00d4ff',fontSize:11,fontWeight:600,cursor:'pointer'}},'Pay App'):null
+        )
       )})
     ),
 
