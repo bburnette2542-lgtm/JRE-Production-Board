@@ -753,19 +753,26 @@ Job context: ${jobName}`;
   }
 
   // POST /api/genesis/:jobId/upload-pricing — Parse pricing module Excel, store line items
+  // Supports worksheet_name for multi-worksheet package jobs
   router.post('/api/genesis/:jobId/upload-pricing', requireAuth, (req, res) => {
     const jobId = parseInt(req.params.jobId);
     const job   = stmts.getJobById.get(jobId);
     if (!job) return res.status(404).json({ error: 'Job not found' });
 
-    const { file_data, file_name } = req.body;
+    const { file_data, file_name, worksheet_name } = req.body;
     if (!file_data) return res.status(400).json({ error: 'file_data required' });
 
     try {
       const { items, cost_codes, project_info, detected_division } = parsePricingModuleExcel(file_data, job.division);
 
-      // Clear existing worksheet items for this job
-      stmts.deleteWorksheetItems.run(jobId);
+      // If worksheet_name provided, only clear that worksheet; otherwise clear all
+      if (worksheet_name) {
+        stmts.deleteWorksheetItemsByName.run(jobId, worksheet_name);
+        // Tag all items with the worksheet name
+        for (var wi of items) { wi.worksheet_name = worksheet_name; }
+      } else {
+        stmts.deleteWorksheetItems.run(jobId);
+      }
 
       // Insert all line items
       const insertMany = db.transaction((rows) => {
@@ -804,12 +811,56 @@ Job context: ${jobName}`;
   });
 
   // GET /api/genesis/:jobId/worksheet — Return worksheet items + summary
+  // Optional ?worksheet_name=EIFS to filter by worksheet
   router.get('/api/genesis/:jobId/worksheet', requireAuth, (req, res) => {
     const jobId = parseInt(req.params.jobId);
-    res.json({
-      items:   stmts.getWorksheetItems.all(jobId),
-      summary: stmts.getWorksheetSummary.all(jobId),
-    });
+    var wsName = req.query.worksheet_name;
+    if (wsName) {
+      res.json({
+        items:   stmts.getWorksheetItemsByName.all(jobId, wsName),
+        summary: stmts.getWorksheetSummaryByName.all(wsName, jobId, wsName),
+        worksheet_name: wsName,
+      });
+    } else {
+      res.json({
+        items:   stmts.getWorksheetItems.all(jobId),
+        summary: stmts.getWorksheetSummary.all(jobId),
+      });
+    }
+  });
+
+  // GET /api/genesis/:jobId/worksheets — List all named worksheets for a job
+  router.get('/api/genesis/:jobId/worksheets', requireAuth, (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    try {
+      var names = stmts.getWorksheetNames.all(jobId).map(function(r) { return r.worksheet_name; });
+      var summaries = [];
+      for (var n of names) {
+        var items = stmts.getWorksheetItemsByName.all(jobId, n);
+        var total = items.reduce(function(s, i) { return s + (i.extended_cost || 0); }, 0);
+        summaries.push({ worksheet_name: n, line_count: items.length, total_cost: total });
+      }
+      // Also check if there are items with no worksheet_name (legacy/default)
+      var unnamed = db.prepare("SELECT COUNT(*) as c, SUM(extended_cost) as total FROM job_worksheet_items WHERE job_id = ? AND (worksheet_name IS NULL OR worksheet_name = '')").get(jobId);
+      if (unnamed && unnamed.c > 0) {
+        summaries.unshift({ worksheet_name: null, line_count: unnamed.c, total_cost: unnamed.total || 0, is_default: true });
+      }
+      var combinedTotal = summaries.reduce(function(s, ws) { return s + (ws.total_cost || 0); }, 0);
+      res.json({ worksheets: summaries, combined_total: combinedTotal });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
+  });
+
+  // DELETE /api/genesis/:jobId/worksheets/:name — Delete a specific named worksheet
+  router.delete('/api/genesis/:jobId/worksheets/:name', requireAuth, (req, res) => {
+    const jobId = parseInt(req.params.jobId);
+    try {
+      stmts.deleteWorksheetItemsByName.run(jobId, req.params.name);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: safeError(err) });
+    }
   });
 
   // POST /api/genesis/:jobId/push-to-plexxis — Push budget lines to Plexxis

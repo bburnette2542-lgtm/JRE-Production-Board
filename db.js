@@ -619,6 +619,9 @@ addCol('job_worksheet_items','plexxis_item_code','TEXT');
 addCol('job_worksheet_items','item_dimension','TEXT');
 addCol('job_worksheet_items','subsection','TEXT');
 
+// Multi-worksheet support for package jobs
+addCol('job_worksheet_items','worksheet_name','TEXT');
+
 // Job Performance Grade (Claude AI-powered)
 addCol('jobs','grade_score','INTEGER');           // 0-100
 addCol('jobs','grade_letter','TEXT');              // A+, A, B+, B, C+, C, D, F
@@ -1987,12 +1990,19 @@ const stmts = {
   markIntakePushed: db.prepare(`UPDATE genesis_intake SET plexxis_budget_id=@plexxis_budget_id, plexxis_contract_id=@plexxis_contract_id, pushed_at=datetime('now'), pushed_by=@pushed_by, status='pushed', updated_at=datetime('now') WHERE job_id=@job_id`),
 
   // ═══ JOB WORKSHEET ITEMS ═══
-  insertWorksheetItem: db.prepare(`INSERT INTO job_worksheet_items (job_id, source, category, description, qty, unit, unit_cost, extended_cost, cost_with_tax, cost_code, tab, expense_type, cost_uom, labor_hours, plexxis_item_code, item_dimension, subsection, sort_order)
-    VALUES (@job_id, @source, @category, @description, @qty, @unit, @unit_cost, @extended_cost, @cost_with_tax, @cost_code, @tab, @expense_type, @cost_uom, @labor_hours, @plexxis_item_code, @item_dimension, @subsection, @sort_order)`),
+  insertWorksheetItem: db.prepare(`INSERT INTO job_worksheet_items (job_id, source, category, description, qty, unit, unit_cost, extended_cost, cost_with_tax, cost_code, tab, expense_type, cost_uom, labor_hours, plexxis_item_code, item_dimension, subsection, sort_order, worksheet_name)
+    VALUES (@job_id, @source, @category, @description, @qty, @unit, @unit_cost, @extended_cost, @cost_with_tax, @cost_code, @tab, @expense_type, @cost_uom, @labor_hours, @plexxis_item_code, @item_dimension, @subsection, @sort_order, @worksheet_name)`),
   getWorksheetItems: db.prepare('SELECT * FROM job_worksheet_items WHERE job_id = ? ORDER BY sort_order, id'),
   deleteWorksheetItems: db.prepare('DELETE FROM job_worksheet_items WHERE job_id = ?'),
   getWorksheetSummary: db.prepare(`SELECT cost_code, tab, expense_type, COUNT(*) as line_count, SUM(extended_cost) as total_cost, SUM(COALESCE(cost_with_tax, extended_cost)) as total_with_tax FROM job_worksheet_items WHERE job_id = ? GROUP BY cost_code, tab ORDER BY cost_code, tab`),
   getWorksheetOverview: db.prepare(`SELECT w.job_id, j.name as job_name, j.division, j.pm, j.status, j.job_number, b.event_id as bid_event_id, b.result as bid_result, COUNT(*) as line_count, SUM(w.extended_cost) as total_cost, MAX(w.created_at) as last_updated FROM job_worksheet_items w JOIN jobs j ON w.job_id=j.id LEFT JOIN bids b ON b.linked_job_id=j.id GROUP BY w.job_id ORDER BY MAX(w.created_at) DESC`),
+
+  // Multi-worksheet support
+  getWorksheetItemsByName: db.prepare('SELECT * FROM job_worksheet_items WHERE job_id = ? AND worksheet_name = ? ORDER BY sort_order, id'),
+  deleteWorksheetItemsByName: db.prepare('DELETE FROM job_worksheet_items WHERE job_id = ? AND worksheet_name = ?'),
+  getWorksheetNames: db.prepare("SELECT DISTINCT worksheet_name FROM job_worksheet_items WHERE job_id = ? AND worksheet_name IS NOT NULL ORDER BY worksheet_name"),
+  getWorksheetSummaryByName: db.prepare(`SELECT worksheet_name, cost_code, tab, expense_type, COUNT(*) as line_count, SUM(extended_cost) as total_cost, SUM(COALESCE(cost_with_tax, extended_cost)) as total_with_tax FROM job_worksheet_items WHERE job_id = ? AND worksheet_name = ? GROUP BY cost_code, tab ORDER BY cost_code, tab`),
+  getWorksheetNamesSummary: db.prepare(`SELECT worksheet_name, COUNT(*) as line_count, SUM(extended_cost) as total_cost FROM job_worksheet_items WHERE job_id = ? AND worksheet_name IS NOT NULL GROUP BY worksheet_name ORDER BY worksheet_name`),
 
   // ═══ MATERIAL CATALOG ═══
   getMaterialCatalog: db.prepare('SELECT * FROM material_catalog WHERE active = 1 ORDER BY division, sort_order, canonical_name'),
