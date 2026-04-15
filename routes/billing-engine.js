@@ -63,12 +63,62 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
   // F3: PULL-FORWARD OPTIMIZER
   // ═══════════════════════════════════════════════════════════
 
-  router.get('/api/billing-engine/:jobId/optimizer', requireAuth, (req, res) => {
+  router.get('/api/billing-engine/:jobId/optimizer', requireAuth, async (req, res) => {
     try {
       var jobId = parseInt(req.params.jobId);
+      var job = stmts.getJobById.get(jobId);
       var sovLines = stmts.getSovConfigLines.all(jobId);
       var allMappings = stmts.getSovCostCodeMap.all(jobId);
       var wsItems = stmts.getWorksheetItems.all(jobId);
+
+      // Auto-detect mappings by division if none exist
+      if (allMappings.length === 0 && sovLines.length > 0) {
+        // Division-to-cost-code mapping from Plexxis DataVerse reference
+        var divisionCodeMap = {
+          'eifs': '07.20', 'stone': '04.72', 'manufactured stone': '04.72', 'natural stone': '04.40',
+          'siding': '07.46', 'stucco': '07.24', 'masonry': '04.20', 'unit masonry': '04.20',
+          'cast stone': '04.70', 'sealant': '07.92', 'joint sealant': '07.92',
+          'waterproofing': '07.10', 'wrb': '07.26', 'sheet metal': '07.60', 'flashing': '07.60',
+          'exterior trim': '06.60', 'trim': '06.60', 'rough carpentry': '06.10',
+          'column cover': '06.40',
+        };
+        for (var sl of sovLines) {
+          var desc = (sl.description || '').toLowerCase();
+          for (var div in divisionCodeMap) {
+            if (desc.indexOf(div) >= 0) {
+              try {
+                stmts.insertSovCostCodeMap.run({ job_id: jobId, sov_line_id: sl.id, cost_code_prefix: divisionCodeMap[div] });
+              } catch (e) { /* duplicate OK */ }
+              break;
+            }
+          }
+          // Also check the SOV line's code field
+          if (sl.code) {
+            var prefix = sl.code.substring(0, 5);
+            try {
+              stmts.insertSovCostCodeMap.run({ job_id: jobId, sov_line_id: sl.id, cost_code_prefix: prefix });
+            } catch (e) { /* duplicate OK */ }
+          }
+        }
+        allMappings = stmts.getSovCostCodeMap.all(jobId);
+      }
+
+      // Pull live Plexxis data if available
+      var plexxis = getPlexxis();
+      var plexxisSovData = null;
+      var plexxisBvaData = null;
+      if (plexxis && job && job.job_number) {
+        try {
+          var sovDetails = await plexxis.getJobProgressBillingDetails(job.job_number);
+          // Dedup: only latest revision
+          plexxisSovData = (sovDetails || []).filter(function(d) {
+            return !d.latest_rev_pb_detail_id || String(d.pb_detail_id) === String(d.latest_rev_pb_detail_id);
+          });
+        } catch (e) { console.warn('[Optimizer] SOV fetch failed:', e.message); }
+        try {
+          plexxisBvaData = await plexxis.getJobBudgetVsActual(job.job_number);
+        } catch (e) { console.warn('[Optimizer] BVA fetch failed:', e.message); }
+      }
 
       // Gate checks
       var photoCount = 0;
@@ -112,18 +162,53 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
         var lineMappings = allMappings.filter(function(m) { return m.sov_line_id === sov.id; });
         var prefixes = lineMappings.map(function(m) { return m.cost_code_prefix; });
 
-        // Scheduled value from SOV line
+        // ── SOV side: what can we bill? ──
+        // Try Plexxis SOV data first, fall back to local SOV config
         var scheduled = sov.contract_amount || 0;
-        var previousBilled = sov.actual_cost_ref || 0; // Best approximation from local data
+        var previousBilled = 0;
+        if (plexxisSovData && prefixes.length > 0) {
+          // Match Plexxis SOV lines to this config line via description or cost code
+          var sovDesc = (sov.description || '').toLowerCase();
+          for (var pd of plexxisSovData) {
+            var pdDesc = (pd.description || '').toLowerCase();
+            if (pdDesc.indexOf(sovDesc) >= 0 || sovDesc.indexOf(pdDesc) >= 0 || (sov.code && pd.contract_ref === sov.code)) {
+              scheduled = pd.total_subcontract || scheduled;
+              previousBilled = (pd.total_subcontract || 0) - (pd.outstanding_amount || 0);
+              break;
+            }
+          }
+        } else {
+          previousBilled = sov.actual_cost_ref || 0;
+        }
         var available = scheduled - previousBilled;
 
-        // Cost to bring in — sum worksheet items matching mapped cost code prefixes
+        // ── Cost side: what does it cost us? ──
+        // Try Plexxis BVA (actual posted + committed), fall back to local worksheet
         var costToBringIn = 0;
-        if (prefixes.length > 0) {
+        var budgetRevised = 0;
+        var actualPosted = 0;
+        var actualCommitted = 0;
+        if (plexxisBvaData && prefixes.length > 0) {
+          for (var bva of plexxisBvaData) {
+            if (!bva.cost_code) continue;
+            // Filter out burden lines (overhead allocation — would double-count)
+            if (bva.is_burden) continue;
+            var isMat = (bva.expense_type || '').toLowerCase().indexOf('material') >= 0 || (bva.cost_code || '').endsWith('.02');
+            if (!isMat) continue;
+            var bvaMatches = prefixes.some(function(p) { return bva.cost_code.indexOf(p) === 0; });
+            if (bvaMatches) {
+              budgetRevised += (bva.cost_budget_revised || bva.cost_budget_original || 0);
+              actualPosted += (bva.cost_actual_posted || 0);
+              actualCommitted += (bva.cost_actual_committed || 0);
+            }
+          }
+          costToBringIn = actualPosted + actualCommitted;
+        } else if (prefixes.length > 0) {
+          // Fallback: local worksheet budget
           for (var ws of wsItems) {
             if (!ws.cost_code) continue;
-            var matches = prefixes.some(function(p) { return ws.cost_code.indexOf(p) === 0; });
-            if (matches) costToBringIn += (ws.extended_cost || 0);
+            var wsMatches = prefixes.some(function(p) { return ws.cost_code.indexOf(p) === 0; });
+            if (wsMatches) costToBringIn += (ws.extended_cost || 0);
           }
         }
 
@@ -164,6 +249,10 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
           available: available,
           cost_to_bring_in: costToBringIn,
           spread: spread,
+          budget_revised: budgetRevised,
+          actual_posted: actualPosted,
+          actual_committed: actualCommitted,
+          data_source: plexxisBvaData ? 'plexxis' : 'local',
           mapped_prefixes: prefixes,
           gates: {
             has_material: hasMaterialAtSky,
