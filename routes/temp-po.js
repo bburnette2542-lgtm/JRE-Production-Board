@@ -261,6 +261,11 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       }
 
       if (status === 'approved') {
+        // Record who confirmed material approval
+        var confirmedBy = req.body.confirmed_by || req.user.display_name;
+        db.prepare("UPDATE temp_purchase_orders SET material_confirmed_by=?, material_confirmed_at=datetime('now') WHERE id=?")
+          .run(confirmedBy, po.id);
+
         stmts.updateTempPOApproved.run(po.id);
 
         db.prepare('UPDATE jobs SET material_status = ?, submittal_approved_date = datetime(\'now\'), updated_at = datetime(\'now\') WHERE id = ?')

@@ -927,6 +927,8 @@ addCol('temp_purchase_orders','ship_to','TEXT');                // ship-to locat
 addCol('temp_purchase_orders','ship_to_address','TEXT');
 addCol('temp_purchase_orders','sent_at','TEXT');
 addCol('temp_purchase_orders','specs_notes','TEXT');
+addCol('temp_purchase_orders','material_confirmed_by','TEXT');
+addCol('temp_purchase_orders','material_confirmed_at','TEXT');
 
 // Phase F: Billing draft revision support
 addCol('billing_drafts','revision_number','INTEGER DEFAULT 1');

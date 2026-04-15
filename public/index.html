@@ -73,22 +73,24 @@ const CHANEY_ALERT={color:"#ff0000",bg:"#2a0a0a",border:"#7f1d1d"};
 
 const MAT_STAGES={
   not_started:{label:"Not Started",color:"#94a3b8",bg:"#2a3040",short:"—",order:0},
-  submittals_pending:{label:"Submittals Pending",color:"#ffaa00",bg:"#2a2006",short:"Sub Pend",order:1},
-  submittals_sent:{label:"Submittals Sent",color:"#00d4ff",bg:"#1e293b",short:"Sub Sent",order:2},
-  approved:{label:"Approved",color:"#00ff88",bg:"#0a2615",short:"Approved",order:3},
-  queued:{label:"Queued at Sky",color:"#bf5af2",bg:"#1e1b4b",short:"Queued",order:4},
-  released:{label:"Released",color:"#00e5ff",bg:"#0c2d48",short:"Released",order:5},
-  ordered:{label:"Ordered",color:"#ff6b00",bg:"#3b1f06",short:"Ordered",order:6},
-  received:{label:"Received",color:"#00ff88",bg:"#0a2615",short:"Received",order:7},
-  staged:{label:"Staged",color:"#bf5af2",bg:"#1e1b4b",short:"Staged",order:8},
-  billed:{label:"Billed",color:"#94a3b8",bg:"#2a3040",short:"Billed",order:9},
+  in_progress:{label:"In Progress",color:"#ffaa00",bg:"#2a2006",short:"In Prog",order:1},
+  submittals_pending:{label:"In Progress",color:"#ffaa00",bg:"#2a2006",short:"In Prog",order:1},
+  submittals_sent:{label:"In Progress",color:"#ffaa00",bg:"#2a2006",short:"In Prog",order:1},
+  approved:{label:"Approved",color:"#00ff88",bg:"#0a2615",short:"Approved",order:2},
+  queued:{label:"Approved",color:"#00ff88",bg:"#0a2615",short:"Approved",order:2},
+  released:{label:"Approved",color:"#00ff88",bg:"#0a2615",short:"Approved",order:2},
+  ordered:{label:"Approved",color:"#00ff88",bg:"#0a2615",short:"Approved",order:2},
+  received:{label:"Complete",color:"#00d4ff",bg:"#0a1628",short:"Complete",order:3},
+  staged:{label:"Complete",color:"#00d4ff",bg:"#0a1628",short:"Complete",order:3},
+  billed:{label:"Billed",color:"#bf5af2",bg:"#1e1b4b",short:"Billed",order:4},
 };
-const MAT_PATHS={standard:{label:"Standard (Submittals)"},residential_stone:{label:"Residential Stone (PO)"},no_submittals:{label:"No Submittals Needed"}};
-const STANDARD_FLOW=["not_started","submittals_pending","submittals_sent","approved","queued","released","ordered","received","staged","billed"];
-const STONE_FLOW=["not_started","queued","released","ordered","received","staged","billed"];
-const NO_SUB_FLOW=["not_started","approved","queued","released","ordered","received","staged","billed"];
-function getNextStatus(current,path){const flow=path==='residential_stone'?STONE_FLOW:path==='no_submittals'?NO_SUB_FLOW:STANDARD_FLOW;const idx=flow.indexOf(current);return idx>=0&&idx<flow.length-1?flow[idx+1]:null;}
-function getPrevStatus(current,path){const flow=path==='residential_stone'?STONE_FLOW:path==='no_submittals'?NO_SUB_FLOW:STANDARD_FLOW;const idx=flow.indexOf(current);return idx>0?flow[idx-1]:null;}
+const MAT_PATHS={standard:{label:"Standard"},residential_stone:{label:"Residential Stone"},no_submittals:{label:"No Submittals Needed"}};
+const SIMPLE_FLOW=["not_started","in_progress","approved","received","billed"];
+const STANDARD_FLOW=SIMPLE_FLOW;
+const STONE_FLOW=SIMPLE_FLOW;
+const NO_SUB_FLOW=SIMPLE_FLOW;
+function getNextStatus(current,path){var flow=SIMPLE_FLOW;var mapped=current;if(current==='submittals_pending'||current==='submittals_sent')mapped='in_progress';if(current==='queued'||current==='released'||current==='ordered')mapped='approved';if(current==='staged')mapped='received';var idx=flow.indexOf(mapped);return idx>=0&&idx<flow.length-1?flow[idx+1]:null;}
+function getPrevStatus(current,path){var flow=SIMPLE_FLOW;var mapped=current;if(current==='submittals_pending'||current==='submittals_sent')mapped='in_progress';if(current==='queued'||current==='released'||current==='ordered')mapped='approved';if(current==='staged')mapped='received';var idx=flow.indexOf(mapped);return idx>0?flow[idx-1]:null;}
 
 // ── Project Phase Derivation ──
 const PHASE_LABELS={1:{name:"Setup & Preconstruction",short:"Setup",color:"#ffaa00",icon:"✓"},2:{name:"Procurement & Billing",short:"Procurement",color:"#00d4ff",icon:"◎"},3:{name:"Execution & Logistics",short:"Execution",color:"#00ff88",icon:"▶"}};
@@ -7483,10 +7485,11 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
             {/* Draft → Pending Approval */}
             {po.status==='draft'&&<button onClick={()=>handlePOStatus(po.id,'pending_submittal')} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #2563eb, #7c3aed)",color:"white",fontSize:12,fontWeight:700,cursor:"pointer"}}>Submit for Approval</button>}
             {/* Pending → Approved */}
-            {po.status==='pending_submittal'&&<button onClick={()=>handlePOStatus(po.id,'approved')} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #00ff88, #00d4ff)",color:"#0f0f10",fontSize:12,fontWeight:700,cursor:"pointer"}}>Approve</button>}
+            {po.status==='pending_submittal'&&<button onClick={function(){if(!confirm('ARE YOU SURE THIS MATERIAL IS APPROVED?\n\nBy clicking OK you confirm the material specifications on this PO have been approved. This will be logged.'))return;handlePOStatus(po.id,'approved')}} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #00ff88, #00d4ff)",color:"#0f0f10",fontSize:12,fontWeight:700,cursor:"pointer"}}>Approve</button>}
+            {po.material_confirmed_by&&<div style={{fontSize:10,color:"#00ff88",marginTop:2}}>Material confirmed by {po.material_confirmed_by}{po.material_confirmed_at?" on "+new Date(po.material_confirmed_at).toLocaleDateString():""}</div>}
             {po.status==='pending_submittal'&&<button onClick={()=>handlePOStatus(po.id,'draft')} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #3d4555",background:"transparent",color:"#94a3b8",fontSize:12,fontWeight:700,cursor:"pointer"}}>Back to Draft</button>}
             {/* D7: Approved → Send PO (Sky vs Vendor) */}
-            {po.status==='approved'&&isSkyRouted&&<button onClick={()=>handlePOStatus(po.id,'sent')} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"#fbbf24",color:"#0f0f10",fontSize:12,fontWeight:700,cursor:"pointer"}}>Mark Sent to Sky (Internal)</button>}
+            {/* Removed: Mark Sent to Sky — simplified flow */}
             {po.status==='approved'&&!isSkyRouted&&<button onClick={()=>{const to=prompt('Vendor email address:');if(!to)return;apiFetch('/api/temp-po/'+job.id+'/'+po.id+'/email',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to,subject:'Purchase Order — '+job.name})}).then(r=>{if(r.success){alert('PO emailed to '+to);handlePOStatus(po.id,'sent')}else if(r.pdf_base64){alert('Email not configured. Downloading PDF instead.');const a=document.createElement('a');a.href='data:application/pdf;base64,'+r.pdf_base64;a.download=r.filename;a.click()}else alert(r.error||'Failed')}).catch(e=>alert(e.message))}} style={{padding:"6px 14px",borderRadius:6,border:"none",background:"linear-gradient(135deg, #2563eb, #00d4ff)",color:"white",fontSize:12,fontWeight:700,cursor:"pointer"}}>Send PO to Vendor</button>}
             {po.status==='approved'&&<button onClick={()=>handlePOStatus(po.id,'draft')} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #7f1d1d",background:"transparent",color:"#ff3366",fontSize:12,fontWeight:700,cursor:"pointer"}}>Reject — Revise</button>}
             {/* Sent → Received */}
