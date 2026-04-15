@@ -152,7 +152,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
     } catch (e) { res.status(500).json({ error: safeError(e) }); }
   });
 
-  // POST /api/temp-po/:jobId/generate-from-specs — Auto-generate POs grouped by manufacturer
+  // POST /api/temp-po/:jobId/generate-from-specs — Auto-generate POs grouped by vendor
   router.post('/api/temp-po/:jobId/generate-from-specs', requireAuth, (req, res) => {
     try {
       const jobId = parseInt(req.params.jobId);
@@ -168,32 +168,12 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       const wsLookup = {};
       for (const w of wsItems) { wsLookup[w.id] = w; }
 
-      // Try to use job's manufacturer system for grouping, fall back to vendor
-      var jobSystems = [];
-      try { jobSystems = stmts.getJobSystems ? stmts.getJobSystems.all(jobId) : []; } catch (e) { /* ignore */ }
-      var mfrLookup = {};
-      for (var js of jobSystems) {
-        if (js.manufacturer) mfrLookup[js.division] = js.manufacturer;
-      }
-
-      // Also look up default_manufacturer from material_catalog for each spec
-      var catalogLookup = {};
-      try {
-        var allCatalog = stmts.getMaterialCatalog.all();
-        for (var cat of allCatalog) {
-          if (cat.canonical_name) catalogLookup[cat.canonical_name.toLowerCase()] = cat;
-        }
-      } catch (e) { /* ignore */ }
-
-      // Group specs by manufacturer (preferred) or vendor (fallback)
+      // Group specs by vendor
       const groups = {};
       for (const spec of specs) {
-        var ws = spec.worksheet_item_id ? wsLookup[spec.worksheet_item_id] : null;
-        var catEntry = ws ? catalogLookup[(ws.description || '').toLowerCase()] : null;
-        // Priority: spec.brand > job manufacturer system > catalog default_manufacturer > spec.vendor > 'General'
-        var groupKey = spec.brand || (ws && mfrLookup[ws.division || '']) || (catEntry && catEntry.default_manufacturer) || spec.vendor || 'General';
-        if (!groups[groupKey]) groups[groupKey] = [];
-        groups[groupKey].push(spec);
+        const vendor = spec.vendor || 'General';
+        if (!groups[vendor]) groups[vendor] = [];
+        groups[vendor].push(spec);
       }
 
       // Delete existing auto-generated POs for this job (regenerate fresh)

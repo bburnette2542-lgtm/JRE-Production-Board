@@ -45,14 +45,14 @@ I need help testing the Phase E/F features I just added to my JRE Production Boa
 - Bulk receive for full truck arrivals
 - Sign out shows available inventory
 - Sky notification on all approved POs
-- PO generation groups by manufacturer instead of vendor
+- PO generation groups by vendor (unchanged, as intended)
 - Billing draft revision support
 
 **My stack:** Node.js/Express, better-sqlite3, single-file React (in-browser Babel), deployed on Render.
 
 **I already ran the automated test script and all 26 API endpoints pass.** Now I need help with:
 
-1. **Testing in the browser** — I need to navigate through the UI and verify these features work visually. The frontend (index.html) hasn't been updated yet with UI components for the new Phase E/F features. Can you help me understand which existing UI elements should already show improvements (like the qty tracking fix, receiving status labels, manufacturer grouping on PO generation)?
+1. **Testing in the browser** — I need to navigate through the UI and verify these features work visually. The frontend (index.html) hasn't been updated yet with UI components for the new Phase E/F features. Can you help me understand which existing UI elements should already show improvements (like the qty tracking fix, receiving status labels)?
 
 2. **What still needs frontend work** — The backend APIs are complete, but the React frontend in index.html needs new components for:
    - Sky Logistics Command Center (new view or tab)

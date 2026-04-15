@@ -2,6 +2,7 @@
 
 ## Self-Improvement Loop
 - After ANY correction from the user: note the pattern so the same mistake isn't repeated
+- **POs are grouped by VENDOR, not manufacturer.** Do not change this. The "Generate POs" button groups by vendor. Manufacturer is a separate concept used by Sky for truck orders.
 - Spreadsheet formula knowledge is accumulated incrementally — never assume calc logic, always confirm against the actual Excel modules (EPS, Masonry, Siding)
 - When a pricing engine stub gets real formulas, document the source cells/ranges so future changes can be traced back
 
