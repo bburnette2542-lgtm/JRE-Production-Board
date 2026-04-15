@@ -1308,6 +1308,12 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
   const[worksheetFile,setWorksheetFile]=useState(null);
   const[uploadingPricing,setUploadingPricing]=useState(false);
   const[showPreview,setShowPreview]=useState(false);
+  // Multi-worksheet state (package jobs)
+  const[worksheetList,setWorksheetList]=useState([]);
+  const[activeWorksheet,setActiveWorksheet]=useState(null); // null = all/default, or 'EIFS', 'Stone', etc.
+  const[addingWorksheet,setAddingWorksheet]=useState(false);
+  const[newWorksheetName,setNewWorksheetName]=useState('');
+  const loadWorksheetList=()=>{apiFetch('/api/genesis/'+jobId+'/worksheets').then(function(r){setWorksheetList(r.worksheets||[])}).catch(function(){})};
   // Builder state
   const[builderMode,setBuilderMode]=useState(null); // null|'template'|'scratch'|'excel'
   const[templates,setTemplates]=useState(null);
@@ -1401,6 +1407,7 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
       if(r.docs)setDocs(r.docs);
       if(r.worksheet_items)setWorksheetItems(r.worksheet_items);
       if(r.worksheet_summary)setWorksheetSummary(r.worksheet_summary);
+      loadWorksheetList();
     }catch(e){console.error(e);}
   }
 
@@ -1478,7 +1485,7 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
     setPushing(false);
   }
 
-  async function uploadPricingFile(file){
+  async function uploadPricingFile(file, wsName){
     if(!file)return;
     setWorksheetFile(file.name);
     setUploadingPricing(true);
@@ -1486,7 +1493,9 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
     reader.onload=async(ev)=>{
       const base64=ev.target.result.split(',')[1];
       try{
-        const r=await apiFetch('/api/genesis/'+jobId+'/upload-pricing',{method:'POST',body:JSON.stringify({file_data:base64,file_name:file.name})});
+        var uploadBody={file_data:base64,file_name:file.name};
+        if(wsName)uploadBody.worksheet_name=wsName;
+        const r=await apiFetch('/api/genesis/'+jobId+'/upload-pricing',{method:'POST',body:JSON.stringify(uploadBody)});
         const r2=await apiFetch('/api/genesis/'+jobId+'/intake');
         setWorksheetItems(r2.worksheet_items||[]);
         setWorksheetSummary(r2.worksheet_summary||[]);
@@ -1501,6 +1510,7 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
             location: prev.location||(pi.address?(pi.address+(pi.city_state?', '+pi.city_state:'')):'')||'',
           }));
         }
+        loadWorksheetList();
       }catch(e){alert('Pricing parse failed: '+e.message);}
       setUploadingPricing(false);
     };
@@ -2265,7 +2275,7 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                             <div style={{fontSize:12,fontWeight:700,color:'#94a3b8'}}>Upload Excel</div>
                             <div style={{fontSize:12,color:'#6b7280'}}>JRE Pricing Module or any Excel with pricing data</div>
                           </div>
-                          <input id={'pricing-upload-'+jobId} type="file" accept=".xlsx,.xls" style={{display:'none'}} onChange={e=>{const f=e.target.files[0];if(f)uploadPricingFile(f);e.target.value='';}}/>
+                          <input id={'pricing-upload-'+jobId} type="file" accept=".xlsx,.xls" style={{display:'none'}} onChange={e=>{const f=e.target.files[0];if(f)uploadPricingFile(f,activeWorksheet);e.target.value='';}}/>
                         </div>
                         {/* Scope Form (web-based) */}
                         <button onClick={()=>{setBuilderMode('scope-form');loadScopeProducts();}} style={{display:'flex',alignItems:'center',gap:8,padding:'8px 12px',borderRadius:6,border:'1px solid #67e8f9',background:'#0a1628',cursor:'pointer',textAlign:'left'}}>
@@ -2289,11 +2299,39 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
 
                   {uploadingPricing&&<div style={{textAlign:'center',padding:'12px 0',fontSize:12,color:'#6b7280'}}>Parsing Excel…</div>}
 
+                  {/* ═══ MULTI-WORKSHEET TABS (Package Jobs) ═══ */}
+                  {worksheetList.length>1&&<div style={{marginBottom:12}}>
+                    <div style={{display:'flex',gap:4,flexWrap:'wrap',alignItems:'center',marginBottom:8}}>
+                      <button onClick={function(){setActiveWorksheet(null);apiFetch('/api/genesis/'+jobId+'/intake').then(function(r2){setWorksheetItems(r2.worksheet_items||[]);setWorksheetSummary(r2.worksheet_summary||[])}).catch(function(){})}} style={{padding:'5px 12px',borderRadius:5,border:activeWorksheet===null?'1px solid #00d4ff':'1px solid #2a3040',background:activeWorksheet===null?'#00d4ff12':'transparent',color:activeWorksheet===null?'#00d4ff':'#71717a',fontSize:11,fontWeight:600,cursor:'pointer'}}>All ({worksheetList.reduce(function(s,w){return s+w.line_count},0)} lines)</button>
+                      {worksheetList.filter(function(w){return w.worksheet_name}).map(function(ws){
+                        var isActive=activeWorksheet===ws.worksheet_name;
+                        return <button key={ws.worksheet_name} onClick={function(){setActiveWorksheet(ws.worksheet_name);apiFetch('/api/genesis/'+jobId+'/worksheet?worksheet_name='+encodeURIComponent(ws.worksheet_name)).then(function(r){setWorksheetItems(r.items||[]);setWorksheetSummary(r.summary||[])}).catch(function(){})}} style={{padding:'5px 12px',borderRadius:5,border:isActive?'1px solid #00ff88':'1px solid #2a3040',background:isActive?'#00ff8812':'transparent',color:isActive?'#00ff88':'#94a3b8',fontSize:11,fontWeight:600,cursor:'pointer'}}>{ws.worksheet_name} ({ws.line_count} lines — {'$'+Math.round(ws.total_cost||0).toLocaleString()})</button>
+                      })}
+                      {!addingWorksheet?<button onClick={function(){setAddingWorksheet(true)}} style={{padding:'5px 12px',borderRadius:5,border:'1px dashed #2a3040',background:'transparent',color:'#5a6a7a',fontSize:11,cursor:'pointer'}}>+ Add Worksheet</button>:
+                      <div style={{display:'flex',gap:4,alignItems:'center'}}>
+                        <input value={newWorksheetName} onChange={function(e){setNewWorksheetName(e.target.value)}} placeholder="Name (e.g. EIFS, Stone)" style={{padding:'4px 8px',borderRadius:4,border:'1px solid #2a3040',background:'#1a1f2e',color:'#e8eaed',fontSize:11,width:140}} onKeyDown={function(e){if(e.key==='Enter'&&newWorksheetName.trim()){setActiveWorksheet(newWorksheetName.trim());setAddingWorksheet(false);document.getElementById('pricing-upload-'+jobId).click();setNewWorksheetName('')}}}/>
+                        <button onClick={function(){if(!newWorksheetName.trim())return;setActiveWorksheet(newWorksheetName.trim());setAddingWorksheet(false);document.getElementById('pricing-upload-'+jobId).click();setNewWorksheetName('')}} style={{padding:'4px 8px',borderRadius:4,border:'none',background:'#00ff88',color:'#0f172a',fontSize:11,fontWeight:700,cursor:'pointer'}}>Upload</button>
+                        <button onClick={function(){setAddingWorksheet(false);setNewWorksheetName('')}} style={{padding:'4px 8px',borderRadius:4,border:'1px solid #2a3040',background:'transparent',color:'#94a3b8',fontSize:11,cursor:'pointer'}}>Cancel</button>
+                      </div>}
+                    </div>
+                    <div style={{fontSize:11,color:'#5a6a7a'}}>Combined total: {'$'+Math.round(worksheetList.reduce(function(s,w){return s+(w.total_cost||0)},0)).toLocaleString()}</div>
+                  </div>}
+
+                  {/* First upload for package job — offer naming */}
+                  {worksheetSummary.length>0&&worksheetList.length<=1&&worksheetList.every(function(w){return!w.worksheet_name})&&<div style={{marginBottom:8}}>
+                    <button onClick={function(){setAddingWorksheet(true)}} style={{padding:'4px 10px',borderRadius:4,border:'1px dashed #2a3040',background:'transparent',color:'#5a6a7a',fontSize:11,cursor:'pointer'}}>+ Add Another Worksheet (for package jobs)</button>
+                    {addingWorksheet&&<div style={{display:'flex',gap:4,alignItems:'center',marginTop:6}}>
+                      <input value={newWorksheetName} onChange={function(e){setNewWorksheetName(e.target.value)}} placeholder="Worksheet name (e.g. Stone, Siding)" style={{padding:'4px 8px',borderRadius:4,border:'1px solid #2a3040',background:'#1a1f2e',color:'#e8eaed',fontSize:11,width:180}} onKeyDown={function(e){if(e.key==='Enter'&&newWorksheetName.trim()){setActiveWorksheet(newWorksheetName.trim());setAddingWorksheet(false);document.getElementById('pricing-upload-'+jobId).click();setNewWorksheetName('')}}}/>
+                      <button onClick={function(){if(!newWorksheetName.trim())return;setActiveWorksheet(newWorksheetName.trim());setAddingWorksheet(false);document.getElementById('pricing-upload-'+jobId).click();setNewWorksheetName('')}} style={{padding:'4px 8px',borderRadius:4,border:'none',background:'#00ff88',color:'#0f172a',fontSize:11,fontWeight:700,cursor:'pointer'}}>Upload</button>
+                      <button onClick={function(){setAddingWorksheet(false);setNewWorksheetName('')}} style={{padding:'4px 8px',borderRadius:4,border:'1px solid #2a3040',background:'transparent',color:'#94a3b8',fontSize:11,cursor:'pointer'}}>Cancel</button>
+                    </div>}
+                  </div>}
+
                   {/* ═══ EXISTING LINES: Summary + Editable Detail ═══ */}
                   {worksheetSummary.length>0&&(
                     <div>
                       <div style={{fontSize:12,fontWeight:700,color:'#94a3b8',marginBottom:6}}>
-                        {worksheetFile||'Pricing Module'} — {worksheetItems.length} lines
+                        {activeWorksheet||worksheetFile||'Pricing Module'} — {worksheetItems.length} lines
                       </div>
                       <table style={{width:'100%',borderCollapse:'collapse',fontSize:12,marginBottom:8}}>
                         <thead>
@@ -2332,7 +2370,7 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                           Edit in Builder
                         </button>
                         <button onClick={()=>document.getElementById('pricing-upload-'+jobId).click()} style={{padding:'3px 10px',borderRadius:4,border:'1px solid #d1d5db',background:'#1a1f2e',fontSize:12,fontWeight:600,cursor:'pointer',color:'#6b7280'}}>
-                          Replace Excel
+                          {activeWorksheet?'Replace '+activeWorksheet+' Excel':'Replace Excel'}
                         </button>
                         <button onClick={async()=>{try{const resp=await fetch('/api/genesis/'+jobId+'/worksheet/export',{headers:{Authorization:'Bearer '+(localStorage.getItem('jre_token')||'')}});if(!resp.ok)throw new Error('Export failed');const blob=await resp.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');var cd=resp.headers.get('content-disposition')||'';var fn=cd.split('filename=')[1];a.href=url;a.download=fn?fn.replace(/"/g,''):'worksheet.xlsx';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);}catch(e){alert('Export failed: '+e.message);}}} style={{padding:'3px 10px',borderRadius:4,border:'1px solid #67e8f9',background:'#0a1628',fontSize:12,fontWeight:600,cursor:'pointer',color:'#00d4ff'}}>
                           Export .xlsx
@@ -2340,7 +2378,7 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
                         <button onClick={()=>{setBuilderMode('scope-form');loadScopeProducts();}} style={{padding:'3px 10px',borderRadius:4,border:'1px solid #67e8f9',background:'#0a1628',fontSize:12,fontWeight:600,cursor:'pointer',color:'#22d3ee'}}>
                           + Add Scope
                         </button>
-                        <input id={'pricing-upload-'+jobId} type="file" accept=".xlsx,.xls" style={{display:'none'}} onChange={e=>{const f=e.target.files[0];if(f)uploadPricingFile(f);e.target.value='';}}/>
+                        <input id={'pricing-upload-'+jobId} type="file" accept=".xlsx,.xls" style={{display:'none'}} onChange={e=>{const f=e.target.files[0];if(f)uploadPricingFile(f,activeWorksheet);e.target.value='';}}/>
                       </div>
 
                       {/* Editable line detail */}
