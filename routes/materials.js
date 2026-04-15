@@ -407,6 +407,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
             submittal_name: null,
             submittal_type: null,
             needs_submittal: 1,
+            default_manufacturer: null,
           });
           catalogCount++;
         }
