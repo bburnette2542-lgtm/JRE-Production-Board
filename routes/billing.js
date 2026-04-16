@@ -552,40 +552,87 @@ router.get('/api/billing/items/:id/sov-lines', requireAuth, (req, res) => {
 
 // ── SKY ORDERING QUEUE ──
 // Jobs at approved → received stages — Erin's daily ordering view
+// Sky Ordering Queue — PO-centric view of material flowing through Sky
+// Statuses: needs_order → ordered → received → delivered
 router.get('/api/sky/queue', requireAuth, (req, res) => {
   try {
-    const jobs = db.prepare(`
-      SELECT j.*, CAST((julianday(j.start_date) - julianday('now')) AS INTEGER) as days_to_start
-      FROM jobs j
-      WHERE j.material_status IN ('approved','queued','released','ordered','received')
+    // Get all POs that are in the Sky pipeline (approved or sent, routed through Sky)
+    const pos = db.prepare(`
+      SELECT tpo.id, tpo.job_id, tpo.vendor_name, tpo.manufacturer, tpo.total, tpo.status,
+             tpo.sky_status, tpo.target_delivery_date, tpo.created_at, tpo.approved_at,
+             tpo.sky_ordered_at, tpo.sky_received_at, tpo.sky_delivered_at,
+             tpo.is_sky_routed, tpo.material_confirmed_by,
+             j.name as job_name, j.job_number, j.division, j.pm, j.location,
+             j.start_date,
+             CAST((julianday(j.start_date) - julianday('now')) AS INTEGER) as days_to_start,
+             COUNT(tpi.id) as item_count,
+             GROUP_CONCAT(tpi.description, '||') as item_descriptions
+      FROM temp_purchase_orders tpo
+      JOIN jobs j ON tpo.job_id = j.id
+      LEFT JOIN temp_po_items tpi ON tpi.temp_po_id = tpo.id
+      WHERE tpo.status IN ('approved','sent','ordered')
         AND j.status IN ('active','pending','delayed','demobilizing')
-        AND j.division != 'Comm/Res Repairs'
-        AND j.parent_id IS NULL
-      ORDER BY j.start_date ASC, j.division
+      GROUP BY tpo.id
+      ORDER BY
+        CASE tpo.sky_status
+          WHEN 'needs_order' THEN 1
+          WHEN 'ordered' THEN 2
+          WHEN 'received' THEN 3
+          WHEN 'delivered' THEN 4
+          ELSE 0
+        END,
+        j.start_date ASC
     `).all();
 
-    const scopes = db.prepare(`
-      SELECT j.*, CAST((julianday(j.start_date) - julianday('now')) AS INTEGER) as days_to_start,
-        p.name as parent_name, p.job_number as parent_job_number
-      FROM jobs j JOIN jobs p ON j.parent_id = p.id
-      WHERE j.material_status IN ('approved','queued','released','ordered','received')
-        AND j.status IN ('active','pending','delayed','demobilizing')
-        AND j.division != 'Comm/Res Repairs'
-        AND j.parent_id IS NOT NULL
-      ORDER BY j.start_date ASC
-    `).all();
+    // Auto-assign sky_status for POs that don't have one yet
+    for (const po of pos) {
+      if (!po.sky_status) {
+        po.sky_status = 'needs_order';
+      }
+      // Parse item descriptions
+      po.items_preview = (po.item_descriptions || '').split('||').filter(function(d) { return d && d !== 'null'; }).slice(0, 6);
+      delete po.item_descriptions;
+    }
 
-    const allItems = [...jobs, ...scopes];
     res.json({
-      jobs: allItems,
+      pos: pos,
       summary: {
-        needs_order: allItems.filter(j => ['approved','queued'].includes(j.material_status)).length,
-        in_progress: allItems.filter(j => j.material_status === 'released').length,
-        ordered: allItems.filter(j => j.material_status === 'ordered').length,
-        received: allItems.filter(j => j.material_status === 'received').length,
-        urgent: allItems.filter(j => j.days_to_start !== null && j.days_to_start >= 0 && j.days_to_start < 12).length,
+        total: pos.length,
+        needs_order: pos.filter(function(p) { return !p.sky_status || p.sky_status === 'needs_order'; }).length,
+        ordered: pos.filter(function(p) { return p.sky_status === 'ordered'; }).length,
+        received: pos.filter(function(p) { return p.sky_status === 'received'; }).length,
+        delivered: pos.filter(function(p) { return p.sky_status === 'delivered'; }).length,
       }
     });
+  } catch (e) {
+    res.status(500).json({ error: safeError(e) });
+  }
+});
+
+// PATCH /api/sky/queue/:poId/status — Update Sky pipeline status for a PO
+router.patch('/api/sky/queue/:poId/status', requireAuth, (req, res) => {
+  try {
+    const poId = parseInt(req.params.poId);
+    const { sky_status } = req.body;
+    const valid = ['needs_order', 'ordered', 'received', 'delivered'];
+    if (!valid.includes(sky_status)) return res.status(400).json({ error: 'Invalid sky_status. Must be: ' + valid.join(', ') });
+
+    const po = db.prepare('SELECT * FROM temp_purchase_orders WHERE id = ?').get(poId);
+    if (!po) return res.status(404).json({ error: 'PO not found' });
+
+    // Set timestamp for the transition
+    const now = new Date().toISOString();
+    const updates = { sky_status };
+    if (sky_status === 'ordered') updates.sky_ordered_at = now;
+    if (sky_status === 'received') updates.sky_received_at = now;
+    if (sky_status === 'delivered') updates.sky_delivered_at = now;
+
+    const sets = Object.keys(updates).map(function(k) { return k + ' = ?'; }).join(', ');
+    const vals = Object.values(updates);
+    vals.push(poId);
+    db.prepare('UPDATE temp_purchase_orders SET ' + sets + ", updated_at = datetime('now') WHERE id = ?").run(...vals);
+
+    res.json({ ok: true, po_id: poId, sky_status });
   } catch (e) {
     res.status(500).json({ error: safeError(e) });
   }

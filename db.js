@@ -929,6 +929,10 @@ addCol('temp_purchase_orders','sent_at','TEXT');
 addCol('temp_purchase_orders','specs_notes','TEXT');
 addCol('temp_purchase_orders','material_confirmed_by','TEXT');
 addCol('temp_purchase_orders','material_confirmed_at','TEXT');
+addCol('temp_purchase_orders','sky_status','TEXT');              // needs_order|ordered|received|delivered
+addCol('temp_purchase_orders','sky_ordered_at','TEXT');
+addCol('temp_purchase_orders','sky_received_at','TEXT');
+addCol('temp_purchase_orders','sky_delivered_at','TEXT');
 
 // Phase F: Billing draft revision support
 addCol('billing_drafts','revision_number','INTEGER DEFAULT 1');
