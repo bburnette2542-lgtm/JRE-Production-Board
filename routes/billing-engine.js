@@ -72,6 +72,75 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
   });
 
   // ═══════════════════════════════════════════════════════════
+  // F1.5: AUTO-SYNC SOV LINES + COST CODES FROM PLEXXIS
+  // ═══════════════════════════════════════════════════════════
+
+  router.post('/api/billing-engine/:jobId/sync-from-plexxis', requireAuth, async (req, res) => {
+    try {
+      var jobId = parseInt(req.params.jobId);
+      var job = stmts.getJobById.get(jobId);
+      if (!job || !job.job_number) return res.status(400).json({ error: 'Job has no Plexxis number' });
+
+      var plexxis = getPlexxis();
+      if (!plexxis) return res.status(503).json({ error: 'Plexxis not configured' });
+
+      // 1. Fetch progress billing details (SOV lines)
+      var pbDetails = [];
+      try { pbDetails = await plexxis.getJobProgressBillingDetails(job.job_number); } catch(e) {}
+      var sovLines = (pbDetails || []).filter(function(d) {
+        return !d.latest_rev_pb_detail_id || String(d.pb_detail_id) === String(d.latest_rev_pb_detail_id);
+      });
+
+      if (sovLines.length === 0) return res.json({ error: 'No SOV lines in Plexxis', synced: 0 });
+
+      // 2. Fetch contract details (has cost codes)
+      var contractDetails = [];
+      try { contractDetails = await plexxis.getJobContractDetails(job.job_number); } catch(e) {}
+
+      // 3. Clear existing sov_config_lines for this job and recreate from Plexxis
+      stmts.deleteSovConfigLinesByJob.run(jobId);
+
+      var created = 0;
+      var mapped = 0;
+      for (var i = 0; i < sovLines.length; i++) {
+        var sl = sovLines[i];
+        var r = stmts.insertSovConfigLine.run({
+          job_id: jobId,
+          line_number: sl.seq || (i + 1),
+          description: sl.description || 'Line ' + (i + 1),
+          code: sl.code || null,
+          group_name: sl.group_name || null,
+          contract_amount: sl.total_subcontract || 0,
+          actual_cost_ref: (sl.total_subcontract || 0) - (sl.outstanding_amount || 0),
+          margin_pct: null,
+          notes: null,
+          created_by: 'Plexxis Sync',
+        });
+        var newLineId = r.lastInsertRowid;
+        created++;
+
+        // 4. Try to auto-map cost code from contract_details
+        var slDesc = (sl.description || '').toLowerCase().trim();
+        for (var cd of contractDetails) {
+          var cdDesc = (cd.description || '').toLowerCase().trim();
+          if (cdDesc === slDesc || cdDesc.indexOf(slDesc) >= 0 || slDesc.indexOf(cdDesc) >= 0) {
+            if (cd.cost_code) {
+              var prefix = cd.cost_code.substring(0, 5);
+              try {
+                stmts.insertSovCostCodeMap.run({ job_id: jobId, sov_line_id: newLineId, cost_code_prefix: prefix });
+                mapped++;
+              } catch(e) { /* duplicate OK */ }
+            }
+            break;
+          }
+        }
+      }
+
+      res.json({ ok: true, synced: created, mapped: mapped });
+    } catch (e) { res.status(500).json({ error: safeError(e) }); }
+  });
+
+  // ═══════════════════════════════════════════════════════════
   // F3: PULL-FORWARD OPTIMIZER
   // ═══════════════════════════════════════════════════════════
 
