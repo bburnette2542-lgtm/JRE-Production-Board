@@ -10,21 +10,41 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
   router.get('/api/sky/dashboard', requireAuth, (req, res) => {
     try {
       // 1. Pending POs — approved POs across all jobs, grouped by manufacturer
+      // Manufacturer comes from PO items' resolved_manufacturer, or the job's division mapped to a manufacturer
       var pendingPOs = db.prepare(`
         SELECT tpo.id as po_id, tpo.job_id, tpo.vendor_name, tpo.manufacturer, tpo.total, tpo.status,
-               tpo.target_delivery_date, j.name as job_name, j.job_number,
-               COUNT(tpi.id) as item_count
+               tpo.target_delivery_date, j.name as job_name, j.job_number, j.division,
+               COUNT(tpi.id) as item_count,
+               GROUP_CONCAT(DISTINCT tpi.resolved_manufacturer) as item_manufacturers
         FROM temp_purchase_orders tpo
         JOIN jobs j ON tpo.job_id = j.id
         LEFT JOIN temp_po_items tpi ON tpi.temp_po_id = tpo.id
         WHERE tpo.status = 'approved' AND j.status IN ('active','pending')
         GROUP BY tpo.id
-        ORDER BY tpo.manufacturer, j.name
+        ORDER BY j.name
       `).all();
+
+      // Division-to-manufacturer fallback mapping
+      var divMfrMap = {
+        'EIFS': 'Masterwall', 'Stucco': 'Masterwall', 'Stone': 'Provia',
+        'Manufactured Stone Veneer': 'Provia', 'Natural Stone Veneer': 'Provia',
+        'Siding': 'Nichiha', 'Siding & Trim': 'Nichiha',
+        'Masonry': 'Boral', 'Unit Masonry': 'Boral',
+        'Sheet Metal': 'Metal Alliance', 'Sheet Metal Flashing': 'Metal Alliance',
+      };
 
       var byManufacturer = {};
       for (var po of pendingPOs) {
-        var mfr = po.manufacturer || po.vendor_name || 'Unassigned';
+        // Determine manufacturer: PO header > PO items > division mapping > vendor
+        var mfr = po.manufacturer;
+        if (!mfr && po.item_manufacturers) {
+          // Use the most common manufacturer from PO items
+          var mfrList = po.item_manufacturers.split(',').filter(function(m) { return m && m !== 'null'; });
+          if (mfrList.length > 0) mfr = mfrList[0];
+        }
+        if (!mfr && po.division) mfr = divMfrMap[po.division] || null;
+        if (!mfr) mfr = po.vendor_name || 'Unassigned';
+
         if (!byManufacturer[mfr]) byManufacturer[mfr] = { manufacturer: mfr, jobs: [], total_amount: 0, total_items: 0 };
         byManufacturer[mfr].jobs.push({
           po_id: po.po_id, job_id: po.job_id, job_name: po.job_name, job_number: po.job_number,
