@@ -4145,6 +4145,11 @@ function LogisticsHubView({apiFetch,user,refreshJobs}){
             )})
           ),
 
+          // Admin: Reset Sky Data
+          user&&user.role==='admin'?React.createElement('div',{style:{display:'flex',justifyContent:'flex-end',marginBottom:12}},
+            React.createElement('button',{onClick:function(){if(!confirm('RESET ALL SKY DATA?\n\nThis will delete all Sky POs, inventory entries, and delivery requests. Job POs are NOT affected.\n\nThis cannot be undone.'))return;apiFetch('/api/sky/admin/reset',{method:'POST'}).then(function(r){alert('Sky data cleared: '+JSON.stringify(r.deleted));apiFetch('/api/sky/dashboard').then(function(d){setSkyDash(d)}).catch(function(){})}).catch(function(e){alert('Error: '+e.message)})},style:{padding:'6px 14px',borderRadius:6,border:'1px solid #7f1d1d',background:'transparent',color:'#ff3366',fontSize:11,fontWeight:600,cursor:'pointer'}},'Reset Sky Test Data')
+          ):null,
+
           // Pending Orders by Manufacturer
           (skyDash.pending_orders||[]).length>0?React.createElement('div',{style:{marginBottom:20}},
             React.createElement('div',{style:{fontSize:14,fontWeight:700,color:'#ffaa00',fontFamily:"'Space Grotesk',sans-serif",letterSpacing:'0.04em',marginBottom:12}},'PENDING POs — NEED ORDERING'),
@@ -4158,9 +4163,17 @@ function LogisticsHubView({apiFetch,user,refreshJobs}){
                   )
                 ),
                 mfg.jobs.map(function(j){
-                  return React.createElement('div',{key:j.po_id,style:{padding:'6px 10px',borderRadius:6,border:'1px solid #2a3040',backgroundColor:'#0f172a',marginBottom:4,display:'flex',justifyContent:'space-between',fontSize:12}},
-                    React.createElement('span',{style:{color:'#cbd5e1'}},j.job_name+(j.job_number?' ('+j.job_number+')':'')),
-                    React.createElement('span',{style:{color:'#94a3b8',fontFamily:"'IBM Plex Mono',monospace"}},'$'+Math.round(j.total||0).toLocaleString()+' ('+j.item_count+' items)')
+                  return React.createElement('div',{key:j.po_id,style:{padding:'8px 10px',borderRadius:6,border:'1px solid #2a3040',backgroundColor:'#0f172a',marginBottom:4}},
+                    React.createElement('div',{style:{display:'flex',justifyContent:'space-between',fontSize:12}},
+                      React.createElement('span',{style:{color:'#cbd5e1',fontWeight:600}},j.job_name+(j.job_number?' ('+j.job_number+')':'')),
+                      React.createElement('span',{style:{color:'#94a3b8',fontFamily:"'IBM Plex Mono',monospace"}},'$'+Math.round(j.total||0).toLocaleString()+' ('+j.item_count+' items)')
+                    ),
+                    (j.items_preview||[]).length>0?React.createElement('div',{style:{marginTop:4,paddingLeft:8,borderLeft:'2px solid #2a3040'}},
+                      (j.items_preview||[]).slice(0,5).map(function(desc,idx){
+                        return React.createElement('div',{key:idx,style:{fontSize:11,color:'#71717a',lineHeight:'1.4'}},desc);
+                      }),
+                      j.item_count>5?React.createElement('div',{style:{fontSize:10,color:'#4a5a6a',fontStyle:'italic'}},'+'+(j.item_count-5)+' more'):null
+                    ):null
                   );
                 })
               );
