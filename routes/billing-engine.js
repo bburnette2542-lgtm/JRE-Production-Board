@@ -235,20 +235,59 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
       var canMakeBilling = now <= orderByDate;
       var targetMonth = billingCutoff.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 
-      var lines = [];
-      var totalAvailable = 0, totalCost = 0, totalSpread = 0, readyCount = 0;
+      // ── Pre-compute cost bucket per unique prefix (avoid multiplying
+      //    the same bucket across every SOV line mapped to it) ──
+      // Prefer the uploaded portal budget (job_worksheet_items) for material
+      // cost — that's the estimator's number. Fall back to Plexxis BVA only
+      // when no worksheet is loaded.
+      var hasWorksheet = (wsItems && wsItems.length > 0);
+      var uniquePrefixes = {};
+      for (var mm of allMappings) uniquePrefixes[mm.cost_code_prefix] = true;
+      var costByPrefix = {}, budgetByPrefix = {}, postedByPrefix = {}, committedByPrefix = {};
+      for (var pfx in uniquePrefixes) {
+        var pCost = 0, pBudget = 0, pPosted = 0, pCommitted = 0;
+        if (hasWorksheet) {
+          // Local worksheet: filter to material lines only
+          for (var ws of wsItems) {
+            if (!ws.cost_code) continue;
+            if (ws.cost_code.indexOf(pfx) !== 0) continue;
+            var wsIsMat = (ws.expense_type || '').toLowerCase().indexOf('material') >= 0 ||
+                          (ws.cost_code || '').endsWith('.02') ||
+                          (ws.tab || '').toUpperCase() === 'MAT';
+            if (!wsIsMat) continue;
+            var wsCost = (ws.cost_with_tax != null ? ws.cost_with_tax : ws.extended_cost) || 0;
+            pCost += wsCost;
+            pBudget += wsCost;
+          }
+        } else if (plexxisBvaData) {
+          for (var bva of plexxisBvaData) {
+            if (!bva.cost_code || bva.is_burden) continue;
+            var isMat = (bva.expense_type || '').toLowerCase().indexOf('material') >= 0 || (bva.cost_code || '').endsWith('.02');
+            if (!isMat) continue;
+            if (bva.cost_code.indexOf(pfx) === 0) {
+              pBudget += (bva.cost_budget_revised || bva.cost_budget_original || 0);
+              pPosted += (bva.cost_actual_posted || 0);
+              pCommitted += (bva.cost_actual_committed || 0);
+            }
+          }
+          pCost = pPosted + pCommitted;
+        }
+        costByPrefix[pfx] = pCost;
+        budgetByPrefix[pfx] = pBudget;
+        postedByPrefix[pfx] = pPosted;
+        committedByPrefix[pfx] = pCommitted;
+      }
 
+      // ── Pass 1: compute scheduled/previousBilled per SOV line and
+      //    accumulate scheduled totals per prefix (for pro-rating) ──
+      var perLine = {};
+      var prefixScheduledTotal = {};
       for (var sov of sovLines) {
-        // Get mapped cost code prefixes
         var lineMappings = allMappings.filter(function(m) { return m.sov_line_id === sov.id; });
         var prefixes = lineMappings.map(function(m) { return m.cost_code_prefix; });
-
-        // ── SOV side: what can we bill? ──
-        // Try Plexxis SOV data first, fall back to local SOV config
         var scheduled = sov.contract_amount || 0;
         var previousBilled = 0;
         if (plexxisSovData && prefixes.length > 0) {
-          // Match Plexxis SOV lines to this config line via description or cost code
           var sovDesc = (sov.description || '').toLowerCase();
           for (var pd of plexxisSovData) {
             var pdDesc = (pd.description || '').toLowerCase();
@@ -261,36 +300,33 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
         } else {
           previousBilled = sov.actual_cost_ref || 0;
         }
+        perLine[sov.id] = { scheduled: scheduled, previousBilled: previousBilled, prefixes: prefixes };
+        for (var p of prefixes) {
+          prefixScheduledTotal[p] = (prefixScheduledTotal[p] || 0) + scheduled;
+        }
+      }
+
+      // ── Pass 2: build per-line output with pro-rated costs ──
+      var lines = [];
+      var totalAvailable = 0, totalCost = 0, totalSpread = 0, readyCount = 0;
+
+      for (var sov of sovLines) {
+        var info = perLine[sov.id];
+        var scheduled = info.scheduled;
+        var previousBilled = info.previousBilled;
+        var prefixes = info.prefixes;
         var available = scheduled - previousBilled;
 
-        // ── Cost side: what does it cost us? ──
-        // Try Plexxis BVA (actual posted + committed), fall back to local worksheet
-        var costToBringIn = 0;
-        var budgetRevised = 0;
-        var actualPosted = 0;
-        var actualCommitted = 0;
-        if (plexxisBvaData && prefixes.length > 0) {
-          for (var bva of plexxisBvaData) {
-            if (!bva.cost_code) continue;
-            // Filter out burden lines (overhead allocation — would double-count)
-            if (bva.is_burden) continue;
-            var isMat = (bva.expense_type || '').toLowerCase().indexOf('material') >= 0 || (bva.cost_code || '').endsWith('.02');
-            if (!isMat) continue;
-            var bvaMatches = prefixes.some(function(p) { return bva.cost_code.indexOf(p) === 0; });
-            if (bvaMatches) {
-              budgetRevised += (bva.cost_budget_revised || bva.cost_budget_original || 0);
-              actualPosted += (bva.cost_actual_posted || 0);
-              actualCommitted += (bva.cost_actual_committed || 0);
-            }
-          }
-          costToBringIn = actualPosted + actualCommitted;
-        } else if (prefixes.length > 0) {
-          // Fallback: local worksheet budget
-          for (var ws of wsItems) {
-            if (!ws.cost_code) continue;
-            var wsMatches = prefixes.some(function(p) { return ws.cost_code.indexOf(p) === 0; });
-            if (wsMatches) costToBringIn += (ws.extended_cost || 0);
-          }
+        // Pro-rate each mapped prefix's cost by this line's share of
+        // the scheduled total for that prefix
+        var costToBringIn = 0, budgetRevised = 0, actualPosted = 0, actualCommitted = 0;
+        for (var pfx2 of prefixes) {
+          var pTotal = prefixScheduledTotal[pfx2] || 0;
+          var share = pTotal > 0 ? (scheduled / pTotal) : 0;
+          costToBringIn += (costByPrefix[pfx2] || 0) * share;
+          budgetRevised += (budgetByPrefix[pfx2] || 0) * share;
+          actualPosted += (postedByPrefix[pfx2] || 0) * share;
+          actualCommitted += (committedByPrefix[pfx2] || 0) * share;
         }
 
         var spread = available - costToBringIn;
@@ -333,7 +369,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
           budget_revised: budgetRevised,
           actual_posted: actualPosted,
           actual_committed: actualCommitted,
-          data_source: plexxisBvaData ? 'plexxis' : 'local',
+          data_source: hasWorksheet ? 'local' : (plexxisBvaData ? 'plexxis' : 'none'),
           mapped_prefixes: prefixes,
           gates: {
             has_material: hasMaterialAtSky,
