@@ -203,7 +203,9 @@ router.post('/api/billing/cycles', requireAuth, async (req, res) => {
     const target_date = `${cycle_year}-${String(cycle_month).padStart(2,'0')}-19`;
     const aggPct = Math.min(100, Math.max(0, Number(aggressiveness))) / 100;
 
-    const allEligibleJobs = stmts.getBillableJobs.all();
+    // Source: jobs with contract value > $10K. Billing Optimizer confirmation
+    // (per PM, per cycle month) is the preferred source of totals when set.
+    const allEligibleJobs = stmts.getBillingEligibleJobs.all();
 
     // Deduplicate by job_number|division.
     // Key includes division so Package Project children (each a different trade on the same
@@ -246,8 +248,28 @@ router.post('/api/billing/cycles', requireAuth, async (req, res) => {
         let totalOutstanding = 0;
         let costToRelease = 0;
         let neverBilled = false;
+        let usedConfirmed = false;
 
-        if (job.job_number && plexxis) {
+        // PM confirmation trumps live Plexxis data — if the PM confirmed the
+        // Billing Optimizer for this cycle month, use their locked-in totals.
+        const confirmed = stmts.getOptimizerConfirmation.get(job.id, cycle_month, cycle_year);
+        if (confirmed) {
+          totalOutstanding = confirmed.total_available || 0;
+          costToRelease = confirmed.total_cost || 0;
+          usedConfirmed = true;
+          try {
+            const snap = confirmed.snapshot_json ? JSON.parse(confirmed.snapshot_json) : null;
+            if (snap && Array.isArray(snap.lines)) {
+              materialLines = snap.lines.map(l => ({
+                description: l.description,
+                contract_type: 'Material',
+                outstanding_amount: l.available || 0,
+              }));
+            }
+          } catch (e) { /* snapshot parse best-effort */ }
+        }
+
+        if (!usedConfirmed && job.job_number && plexxis) {
           try {
             // SOV lines → billable amount
             // CRITICAL: filter to latest revision only. /progress_billing_details returns one row
@@ -302,7 +324,7 @@ router.post('/api/billing/cycles', requireAuth, async (req, res) => {
         const marginAmount   = billableAmount   - costAmount;
         const marginPct      = billableAmount > 0 ? (marginAmount / billableAmount) * 100 : 0;
 
-        items.push({ job, materialLines, totalOutstanding, costToRelease, billableAmount, costAmount, marginAmount, marginPct, neverBilled });
+        items.push({ job, materialLines, totalOutstanding, costToRelease, billableAmount, costAmount, marginAmount, marginPct, neverBilled, usedConfirmed });
         totalBillable += billableAmount;
         totalCost     += costAmount;
         totalMargin   += marginAmount;
@@ -310,7 +332,10 @@ router.post('/api/billing/cycles', requireAuth, async (req, res) => {
     }
 
     // Insert job-level items and their SOV lines
-    for (const { job, materialLines, totalOutstanding, costToRelease, billableAmount, costAmount, marginAmount, marginPct, neverBilled } of items) {
+    for (const { job, materialLines, totalOutstanding, costToRelease, billableAmount, costAmount, marginAmount, marginPct, neverBilled, usedConfirmed } of items) {
+      const noteParts = [];
+      if (usedConfirmed) noteParts.push('\u2713 PM-confirmed optimizer snapshot');
+      if (neverBilled) noteParts.push('\u26a0\ufe0f No prior pay app in Plexxis \u2014 amounts from contract scheduled values');
       const itemResult = stmts.createBillingItem.run({
         cycle_id:        cycleId,
         job_id:          job.id,
@@ -325,7 +350,7 @@ router.post('/api/billing/cycles', requireAuth, async (req, res) => {
         margin_amount:   marginAmount,
         margin_pct:      marginPct,
         item_status:     'pending',
-        notes:           neverBilled ? '\u26a0\ufe0f No prior pay app in Plexxis \u2014 amounts from contract scheduled values' : null
+        notes:           noteParts.length ? noteParts.join(' \u00b7 ') : null
       });
       const itemId = itemResult.lastInsertRowid;
 

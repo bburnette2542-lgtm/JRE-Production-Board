@@ -438,6 +438,65 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
   });
 
   // ═══════════════════════════════════════════════════════════
+  // PM CONFIRMATION — Lock in Optimizer snapshot for a cycle month
+  // Source of truth for the Billing Generator
+  // ═══════════════════════════════════════════════════════════
+
+  function cycleKey(body) {
+    var now = new Date();
+    var m = parseInt(body && body.cycle_month) || (now.getDate() <= 20 ? now.getMonth() + 1 : now.getMonth() + 2);
+    var y = parseInt(body && body.cycle_year) || now.getFullYear();
+    if (m > 12) { m -= 12; y++; }
+    return { cycle_month: m, cycle_year: y };
+  }
+
+  router.post('/api/billing-engine/:jobId/confirm', requireAuth, (req, res) => {
+    try {
+      var jobId = parseInt(req.params.jobId);
+      var job = stmts.getJobById.get(jobId);
+      if (!job) return res.status(404).json({ error: 'Job not found' });
+      var ck = cycleKey(req.body);
+      var snap = req.body.snapshot || {};
+      var isAdmin = req.user.role === 'admin';
+      var override = !!req.body.admin_override && isAdmin;
+      if (req.body.admin_override && !isAdmin) return res.status(403).json({ error: 'Admin override requires admin role' });
+
+      stmts.upsertOptimizerConfirmation.run({
+        job_id: jobId,
+        cycle_month: ck.cycle_month,
+        cycle_year: ck.cycle_year,
+        total_available: snap.total_available || 0,
+        total_cost: snap.total_cost || 0,
+        total_spread: snap.total_spread || 0,
+        line_count: snap.line_count || 0,
+        confirmed_by: req.user.display_name || req.user.username,
+        admin_override: override ? 1 : 0,
+        override_reason: override ? (req.body.override_reason || null) : null,
+        snapshot_json: JSON.stringify(snap),
+      });
+      res.json({ ok: true, confirmation: stmts.getOptimizerConfirmation.get(jobId, ck.cycle_month, ck.cycle_year) });
+    } catch (e) { res.status(500).json({ error: safeError(e) }); }
+  });
+
+  router.delete('/api/billing-engine/:jobId/confirm', requireAuth, (req, res) => {
+    try {
+      var jobId = parseInt(req.params.jobId);
+      var ck = cycleKey(req.query);
+      stmts.deleteOptimizerConfirmation.run(jobId, ck.cycle_month, ck.cycle_year);
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: safeError(e) }); }
+  });
+
+  router.get('/api/billing-engine/:jobId/confirm', requireAuth, (req, res) => {
+    try {
+      var jobId = parseInt(req.params.jobId);
+      var ck = cycleKey(req.query);
+      var c = stmts.getOptimizerConfirmation.get(jobId, ck.cycle_month, ck.cycle_year);
+      res.json({ confirmation: c || null });
+    } catch (e) { res.status(500).json({ error: safeError(e) }); }
+  });
+
+  // ═══════════════════════════════════════════════════════════
   // F4: GATE CHECK DASHBOARD
   // ═══════════════════════════════════════════════════════════
 

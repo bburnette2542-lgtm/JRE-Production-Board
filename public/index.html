@@ -5466,10 +5466,11 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
   const[sovConfigLines,setSovConfigLines]=useState([]);
   const[optimizerData,setOptimizerData]=useState(null);
   const[optimizerLoading,setOptimizerLoading]=useState(false);
+  const[optimizerConfirm,setOptimizerConfirm]=useState(null);
   const[triggerResult,setTriggerResult]=useState(null);
 
   const loadSovMap=()=>{setSovMapLoading(true);Promise.all([apiFetch('/api/billing-engine/'+job.id+'/sov-map').catch(function(){return{mappings:[],available_cost_codes:[]}}),apiFetch('/api/sov-config/'+job.id).catch(function(){return{lines:[]}})]).then(function(r){setSovMapData(r[0]);var lines=r[1].lines||[];if(lines.length===0&&job.job_number){apiFetch('/api/billing-engine/'+job.id+'/sync-from-plexxis',{method:'POST'}).then(function(){return Promise.all([apiFetch('/api/billing-engine/'+job.id+'/sov-map').catch(function(){return{mappings:[],available_cost_codes:[]}}),apiFetch('/api/sov-config/'+job.id).catch(function(){return{lines:[]}})])}).then(function(r2){setSovMapData(r2[0]);setSovConfigLines(r2[1].lines||[]);setSovMapLoading(false)}).catch(function(){setSovMapLoading(false)})}else{setSovConfigLines(lines);setSovMapLoading(false)}}).catch(function(){setSovMapLoading(false)})};
-  const loadOptimizer=()=>{setOptimizerLoading(true);apiFetch('/api/billing-engine/'+job.id+'/optimizer').then(function(d){setOptimizerData(d);setOptimizerLoading(false)}).catch(function(){setOptimizerLoading(false)})};
+  const loadOptimizer=()=>{setOptimizerLoading(true);Promise.all([apiFetch('/api/billing-engine/'+job.id+'/optimizer'),apiFetch('/api/billing-engine/'+job.id+'/confirm').catch(function(){return{confirmation:null}})]).then(function(r){setOptimizerData(r[0]);setOptimizerConfirm(r[1]&&r[1].confirmation||null);setOptimizerLoading(false)}).catch(function(){setOptimizerLoading(false)})};
 
   const loadPOs=()=>{apiFetch('/api/temp-po/'+job.id).then(function(data){setPos(Array.isArray(data)?data:data?[data]:null)}).catch(function(){setPos(null)})};
   useEffect(()=>{
@@ -5999,6 +6000,21 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
       !optimizerData||!optimizerData.lines||optimizerData.lines.length===0?
       <div style={{padding:30,textAlign:"center",color:"#5a6a7a",fontSize:12}}>No SOV lines configured. Set up Billing Setup first, then run the optimizer.</div>:
       <div>
+        {/* PM Confirmation banner */}
+        <div style={{marginBottom:14,padding:"12px 16px",borderRadius:8,border:"1px solid "+(optimizerConfirm?"#00ff88":"#ffaa00"),background:optimizerConfirm?"rgba(0,255,136,0.08)":"rgba(255,170,0,0.08)",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+          <div>
+            <div style={{fontSize:13,fontWeight:700,color:optimizerConfirm?"#00ff88":"#ffaa00"}}>
+              {optimizerConfirm?("\u2713 Confirmed by "+optimizerConfirm.confirmed_by+" on "+(optimizerConfirm.confirmed_at||"").substring(0,10)):"Not confirmed \u2014 PM approval required before this feeds the Billing Generator"}
+            </div>
+            {optimizerConfirm&&optimizerConfirm.admin_override?<div style={{fontSize:11,color:"#ff3366",marginTop:2}}>Admin override: {optimizerConfirm.override_reason||"(no reason given)"}</div>:null}
+            <div style={{fontSize:11,color:"#94a3b8",marginTop:2}}>Cycle month: {optimizerData.summary.target_month||"—"}</div>
+          </div>
+          <div style={{display:"flex",gap:8}}>
+            {optimizerConfirm?<button onClick={function(){if(!confirm("Unlock this confirmation? The PM will need to re-confirm."))return;apiFetch('/api/billing-engine/'+job.id+'/confirm',{method:'DELETE'}).then(function(){loadOptimizer()}).catch(function(e){alert(e.message)})}} style={{padding:"7px 14px",borderRadius:6,border:"1px solid #ff3366",background:"transparent",color:"#ff3366",fontSize:11,fontWeight:700,cursor:"pointer"}}>Unlock</button>:null}
+            {user&&user.role==="admin"?<button onClick={function(){var reason=prompt("Admin override reason:");if(!reason)return;apiFetch('/api/billing-engine/'+job.id+'/confirm',{method:'POST',body:JSON.stringify({admin_override:true,override_reason:reason,snapshot:{total_available:optimizerData.summary.total_available,total_cost:optimizerData.summary.total_cost,total_spread:optimizerData.summary.total_spread,line_count:optimizerData.lines.length,lines:optimizerData.lines}})}).then(function(){loadOptimizer()}).catch(function(e){alert(e.message)})}} style={{padding:"7px 14px",borderRadius:6,border:"1px solid #ff3366",background:"transparent",color:"#ff3366",fontSize:11,fontWeight:700,cursor:"pointer"}}>Admin Override</button>:null}
+            <button onClick={function(){apiFetch('/api/billing-engine/'+job.id+'/confirm',{method:'POST',body:JSON.stringify({snapshot:{total_available:optimizerData.summary.total_available,total_cost:optimizerData.summary.total_cost,total_spread:optimizerData.summary.total_spread,line_count:optimizerData.lines.length,lines:optimizerData.lines}})}).then(function(){loadOptimizer()}).catch(function(e){alert(e.message)})}} style={{padding:"8px 16px",borderRadius:6,border:"none",background:optimizerConfirm?"#2a3040":"linear-gradient(135deg,#00ff88,#00d4ff)",color:optimizerConfirm?"#94a3b8":"#000",fontSize:12,fontWeight:700,cursor:"pointer"}}>{optimizerConfirm?"Re-confirm":"Confirm Optimizer"}</button>
+          </div>
+        </div>
         {/* Summary KPI */}
         <div style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:10,marginBottom:20}}>
           {[
