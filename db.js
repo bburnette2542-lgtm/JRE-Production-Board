@@ -622,6 +622,14 @@ addCol('job_worksheet_items','subsection','TEXT');
 // Multi-worksheet support for package jobs
 addCol('job_worksheet_items','worksheet_name','TEXT');
 
+// Genesis checklist simplification — reduced from 10 steps to 3
+try {
+  db.prepare("DELETE FROM genesis_steps WHERE step_num > 3").run();
+  db.prepare("UPDATE genesis_steps SET step_name='Subcontract received & reviewed by legal', step_owner='PM / Legal' WHERE step_num=1").run();
+  db.prepare("UPDATE genesis_steps SET step_name='Subcontract executed', step_owner='Mike / Brian' WHERE step_num=2").run();
+  db.prepare("UPDATE genesis_steps SET step_name='COI, W-9, GC paperwork submitted', step_owner='Michelle' WHERE step_num=3").run();
+} catch(e) { /* table may not exist yet */ }
+
 // Job Performance Grade (Claude AI-powered)
 addCol('jobs','grade_score','INTEGER');           // 0-100
 addCol('jobs','grade_letter','TEXT');              // A+, A, B+, B, C+, C, D, F

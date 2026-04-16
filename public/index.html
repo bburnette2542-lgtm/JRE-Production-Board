@@ -174,76 +174,54 @@ function gradeJob(job,forceRecalc){
   const totalDays=Math.max(diffDays(start,end),1);
   const elapsed=diffDays(start,now);
   const timelinePct=Math.min(Math.max(elapsed/totalDays*100,0),100);
-  const {idx:matIdx,total:matTotal}=getMatStageIndex(job.material_status,job.material_path);
-  const matPct=matTotal>0?matIdx/matTotal*100:0;
 
   if(job.status==='pending'){
     // ── PENDING: Grade on mobilization readiness ──
-    const daysToStart=diffDays(now,start);
 
-    // 1. Crew assigned (20pts)
-    if(job.crew){score+=20;factors.push({label:'Crew assigned',pts:20,max:20})}
-    else{factors.push({label:'No crew assigned',pts:0,max:20})}
+    // 1. Crew assigned (35pts)
+    if(job.crew){score+=35;factors.push({label:'Crew assigned',pts:35,max:35})}
+    else{factors.push({label:'No crew assigned',pts:0,max:35})}
 
-    // 2. Site super assigned (10pts)
-    if(job.site_super&&job.site_super!=='TBD'){score+=10;factors.push({label:'Super assigned',pts:10,max:10})}
-    else{factors.push({label:'No super assigned',pts:0,max:10})}
+    // 2. Site super assigned (20pts)
+    if(job.site_super&&job.site_super!=='TBD'){score+=20;factors.push({label:'Super assigned',pts:20,max:20})}
+    else{factors.push({label:'No super assigned',pts:0,max:20})}
 
-    // 3. Material pipeline progress (30pts) — should be moving before start
-    const matTarget=daysToStart<=0?80:daysToStart<=7?60:daysToStart<=14?40:daysToStart<=30?20:10;
-    const matScore=Math.min(matPct/matTarget*30,30);
-    score+=matScore;factors.push({label:'Material pipeline '+Math.round(matPct)+'%',pts:Math.round(matScore),max:30});
+    // 3. Job number assigned (30pts)
+    if(job.job_number){score+=30;factors.push({label:'Job # assigned',pts:30,max:30})}
+    else{factors.push({label:'No job number',pts:0,max:30})}
 
-    // 4. Submittal speed (25pts) — for standard path, should have submittals moving
-    if(job.material_path==='no_submittals'||job.material_path==='residential_stone'){
-      score+=25;factors.push({label:'No submittals needed',pts:25,max:25});
-    } else {
-      const ms=job.material_status||'not_started';
-      if(ms==='not_started'||ms==='submittals_pending'){
-        const subPts=daysToStart>30?15:daysToStart>14?8:0;
-        score+=subPts;factors.push({label:'Submittals not sent yet',pts:subPts,max:25});
-      } else {
-        score+=25;factors.push({label:'Submittals advancing',pts:25,max:25});
-      }
-    }
-
-    // 5. Job number assigned (15pts)
-    if(job.job_number){score+=15;factors.push({label:'Job # assigned',pts:15,max:15})}
-    else{factors.push({label:'No job number',pts:0,max:15})}
+    // 4. Milestone set (15pts)
+    if(job.next_milestone){score+=15;factors.push({label:'Milestone set',pts:15,max:15})}
+    else{factors.push({label:'No milestone set',pts:0,max:15})}
 
   } else if(job.status==='active'){
     // ── ACTIVE: Grade on execution ──
     const progress=job.progress||0;
 
-    // 1. Pace — progress vs timeline (35pts) — the big one
+    // 1. Pace — progress vs timeline (50pts) — the big one
     const paceDelta=progress-timelinePct;
     let pacePts;
-    if(paceDelta>=0)pacePts=35;
-    else if(paceDelta>=-10)pacePts=28;
-    else if(paceDelta>=-20)pacePts=20;
-    else if(paceDelta>=-35)pacePts=12;
-    else pacePts=5;
+    if(paceDelta>=0)pacePts=50;
+    else if(paceDelta>=-10)pacePts=40;
+    else if(paceDelta>=-20)pacePts=28;
+    else if(paceDelta>=-35)pacePts=16;
+    else pacePts=7;
     const paceLabel=paceDelta>=0?'Ahead of schedule':paceDelta>=-10?'Roughly on pace':'Behind schedule ('+Math.round(progress)+'% done, '+Math.round(timelinePct)+'% elapsed)';
-    score+=pacePts;factors.push({label:paceLabel,pts:pacePts,max:35});
+    score+=pacePts;factors.push({label:paceLabel,pts:pacePts,max:50});
 
-    // 2. Material stage (25pts) — active jobs should have materials well along
-    const matTarget2=timelinePct<30?40:timelinePct<60?65:80;
-    const matScore2=Math.min(matPct/matTarget2*25,25);
-    score+=matScore2;factors.push({label:'Materials at '+MAT_STAGES[job.material_status||'not_started']?.short,pts:Math.round(matScore2),max:25});
+    // 2. Crew assigned (15pts)
+    if(job.crew){score+=15;factors.push({label:'Crew assigned',pts:15,max:15})}
+    else{factors.push({label:'No crew on active job',pts:0,max:15})}
 
-    // 3. Crew assigned (10pts)
-    if(job.crew){score+=10;factors.push({label:'Crew assigned',pts:10,max:10})}
-    else{factors.push({label:'No crew on active job',pts:0,max:10})}
+    // 3. Site super (15pts)
+    if(job.site_super&&job.site_super!=='TBD'){score+=15;factors.push({label:'Super assigned',pts:15,max:15})}
+    else{factors.push({label:'No super assigned',pts:0,max:15})}
 
-    // 4. Site super (10pts)
-    if(job.site_super&&job.site_super!=='TBD'){score+=10;factors.push({label:'Super assigned',pts:10,max:10})}
-    else{factors.push({label:'No super assigned',pts:0,max:10})}
-
-    // 5. Milestone set (10pts)
+    // 4. Milestone set (10pts)
     if(job.next_milestone){score+=10;factors.push({label:'Milestone set',pts:10,max:10})}
     else{factors.push({label:'No milestone set',pts:0,max:10})}
 
-    // 6. Not overdue (10pts)
+    // 5. Not overdue (10pts)
     const daysLeft=diffDays(now,end);
     if(daysLeft>=0){score+=10;factors.push({label:daysLeft+'d remaining',pts:10,max:10})}
     else{factors.push({label:Math.abs(daysLeft)+'d past due',pts:0,max:10})}
@@ -361,7 +339,6 @@ function EditModal({job,refData,onSave,onDelete,onClose,isAdmin,apiFetch,canAssi
         <div><div style={S.lbl}>End Date</div><input type="date" value={form.end_date} onChange={e=>setForm({...form,end_date:e.target.value})} style={S.inp}/></div>
         <div><div style={S.lbl}>Progress %</div><input type="number" min="0" max="100" value={form.progress} onChange={e=>setForm({...form,progress:e.target.value})} style={S.inp}/></div>
         <div><div style={S.lbl}>Material Path</div><select value={form.material_path} onChange={e=>setForm({...form,material_path:e.target.value})} style={S.inp}>{Object.entries(MAT_PATHS).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></div>
-        <div><div style={S.lbl}>Material Status</div><select value={form.material_status} onChange={e=>setForm({...form,material_status:e.target.value})} style={S.inp}>{Object.entries(MAT_STAGES).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></div>
         <div style={{gridColumn:"1/3"}}><div style={S.lbl}>Next Milestone</div><input value={form.next_milestone} onChange={e=>setForm({...form,next_milestone:e.target.value})} style={S.inp}/></div>
         <div style={{gridColumn:"1/3"}}><div style={S.lbl}>Notes</div><textarea value={form.notes} onChange={e=>setForm({...form,notes:e.target.value})} rows={3} style={{...S.inp,resize:"vertical"}}/></div>
         {canAssign&&<div style={{gridColumn:"1/3"}}>
@@ -8717,8 +8694,6 @@ function SetupChecklistTab({job,apiFetch,d,setTab,onEdit,canEdit}){
     {key:'budget_pushed_to_plexxis',label:'Push Budget to Plexxis',desc:'Link job number and push budget items',done:checklist.budget_pushed_to_plexxis,action:'push'},
     {key:'mobilization_date_set',label:'Set Mobilization Date',desc:'Establish a rough start/mobilization date',done:checklist.mobilization_date_set,action:'date'},
     {key:'sov_configured',label:'Configure Schedule of Values',desc:'Set up SOV lines for billing',done:checklist.sov_configured,action:'financials'},
-    {key:'temp_pos_created',label:'Create Temporary Purchase Orders',desc:'Convert generic line items into scoped temp POs',done:checklist.temp_pos_created,action:'materials'},
-    {key:'submittals_generated',label:'Generate Submittal Package',desc:'Use temp POs to create draft submittal package',done:checklist.submittals_generated,action:'submittals'},
   ];
   const completed=items.filter(i=>i.done).length;
   const overdue=checklist.days_remaining<0;
