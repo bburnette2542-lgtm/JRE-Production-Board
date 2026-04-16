@@ -130,6 +130,7 @@ app.use(require('./routes/billing-drafts')(deps));
 // ── PHASE E + F: SKY LOGISTICS + BILLING ENGINE ──
 app.use(require('./routes/sky-logistics')(deps));
 app.use(require('./routes/billing-engine')(deps));
+app.use(require('./routes/catalog-reconcile')(deps));
 
 // ── P3 SPRINT: OPERATIONS + FIELD ──
 app.use(require('./routes/material-photos')(deps));
