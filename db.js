@@ -1788,6 +1788,28 @@ db.exec(`
   );
 `);
 
+// Per-PM confirmation of the Billing Optimizer snapshot for a given month.
+// One row per job/cycle_month/cycle_year. Locks in the PM's confirmed totals
+// so the Billing Generator can trust them over live Plexxis data.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS optimizer_confirmations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL,
+    cycle_month INTEGER NOT NULL,
+    cycle_year INTEGER NOT NULL,
+    total_available REAL,
+    total_cost REAL,
+    total_spread REAL,
+    line_count INTEGER,
+    confirmed_by TEXT,
+    confirmed_at TEXT DEFAULT (datetime('now')),
+    admin_override INTEGER DEFAULT 0,
+    override_reason TEXT,
+    snapshot_json TEXT,
+    UNIQUE(job_id, cycle_month, cycle_year)
+  );
+`);
+
 const stmts = {
   getUserByUsername: db.prepare('SELECT * FROM users WHERE username = ?'),
   getUserById: db.prepare('SELECT id, username, display_name, role FROM users WHERE id = ?'),
@@ -2167,6 +2189,19 @@ const stmts = {
   // Billing engine gate: only jobs where material is physically ordered, received, or staged at Sky.
   // APPROVED/QUEUED/RELEASED are excluded — material hasn't been ordered yet at those stages.
   getBillableJobs: db.prepare(`SELECT * FROM jobs WHERE material_status IN ('ordered','received','staged') AND status IN ('active','pending','demobilized') AND (job_track IS NULL OR job_track = 'A') ORDER BY division, name`),
+
+  // Jobs eligible for the Billing Generator: active/pending, A-track,
+  // contract value >$10K per genesis_intake. Jobs without a recorded
+  // contract_value are excluded (board-only / pre-setup jobs).
+  getBillingEligibleJobs: db.prepare(`SELECT j.*,
+      COALESCE(gi.contract_value, 0) AS effective_contract_value
+    FROM jobs j
+    LEFT JOIN genesis_intake gi ON gi.job_id = j.id
+    WHERE j.status IN ('active','pending','demobilized')
+      AND (j.job_track IS NULL OR j.job_track = 'A')
+      AND j.parent_id IS NULL
+      AND COALESCE(gi.contract_value, 0) > 10000
+    ORDER BY j.division, j.name`),
 
   // ═══ T&M TICKET SYSTEM ═══
 
@@ -2578,6 +2613,24 @@ const stmts = {
   // Billing Targets
   insertBillingTarget: db.prepare('INSERT INTO billing_targets (job_id, sov_line_id, target_month, target_year, target_amount, status, triggered_by, triggered_at) VALUES (@job_id, @sov_line_id, @target_month, @target_year, @target_amount, @status, @triggered_by, @triggered_at)'),
   getBillingTargetsByJob: db.prepare('SELECT * FROM billing_targets WHERE job_id = ? ORDER BY target_year, target_month'),
+
+  upsertOptimizerConfirmation: db.prepare(`INSERT INTO optimizer_confirmations
+    (job_id, cycle_month, cycle_year, total_available, total_cost, total_spread, line_count, confirmed_by, admin_override, override_reason, snapshot_json)
+    VALUES (@job_id, @cycle_month, @cycle_year, @total_available, @total_cost, @total_spread, @line_count, @confirmed_by, @admin_override, @override_reason, @snapshot_json)
+    ON CONFLICT(job_id, cycle_month, cycle_year) DO UPDATE SET
+      total_available=excluded.total_available,
+      total_cost=excluded.total_cost,
+      total_spread=excluded.total_spread,
+      line_count=excluded.line_count,
+      confirmed_by=excluded.confirmed_by,
+      confirmed_at=datetime('now'),
+      admin_override=excluded.admin_override,
+      override_reason=excluded.override_reason,
+      snapshot_json=excluded.snapshot_json`),
+  getOptimizerConfirmation: db.prepare('SELECT * FROM optimizer_confirmations WHERE job_id = ? AND cycle_month = ? AND cycle_year = ?'),
+  getOptimizerConfirmationsByJob: db.prepare('SELECT * FROM optimizer_confirmations WHERE job_id = ? ORDER BY cycle_year DESC, cycle_month DESC'),
+  getOptimizerConfirmationsByCycle: db.prepare('SELECT * FROM optimizer_confirmations WHERE cycle_month = ? AND cycle_year = ?'),
+  deleteOptimizerConfirmation: db.prepare('DELETE FROM optimizer_confirmations WHERE job_id = ? AND cycle_month = ? AND cycle_year = ?'),
   updateBillingTargetStatus: db.prepare("UPDATE billing_targets SET status = ? WHERE id = ?"),
 
   // Team phone lookup helper (for Sky notifications)
