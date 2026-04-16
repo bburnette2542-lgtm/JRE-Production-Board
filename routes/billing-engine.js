@@ -12,15 +12,27 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
       var jobId = parseInt(req.params.jobId);
       var mappings = stmts.getSovCostCodeMap.all(jobId);
 
-      // Available cost codes from worksheet items
-      var wsItems = stmts.getWorksheetItems.all(jobId);
+      // Available cost codes from worksheet items AND temp PO items
       var prefixSet = {};
+      var wsItems = [];
+      try { wsItems = stmts.getWorksheetItems.all(jobId); } catch(e) {}
       for (var w of wsItems) {
         if (w.cost_code) {
           var prefix = w.cost_code.substring(0, 5);
           if (!prefixSet[prefix]) prefixSet[prefix] = { prefix: prefix, count: 0, sample_descriptions: [] };
           prefixSet[prefix].count++;
           if (prefixSet[prefix].sample_descriptions.length < 3) prefixSet[prefix].sample_descriptions.push(w.description);
+        }
+      }
+      // Also pull from temp PO items
+      var poItems = [];
+      try { poItems = db.prepare('SELECT tpi.cost_code, tpi.description FROM temp_po_items tpi JOIN temp_purchase_orders tpo ON tpi.temp_po_id = tpo.id WHERE tpo.job_id = ? AND tpi.cost_code IS NOT NULL').all(jobId); } catch(e) {}
+      for (var p of poItems) {
+        if (p.cost_code) {
+          var prefix2 = p.cost_code.substring(0, 5);
+          if (!prefixSet[prefix2]) prefixSet[prefix2] = { prefix: prefix2, count: 0, sample_descriptions: [] };
+          prefixSet[prefix2].count++;
+          if (prefixSet[prefix2].sample_descriptions.length < 3) prefixSet[prefix2].sample_descriptions.push(p.description);
         }
       }
 
