@@ -4145,6 +4145,11 @@ function LogisticsHubView({apiFetch,user,refreshJobs}){
             )})
           ),
 
+          // Admin: Reset Sky Data
+          user&&user.role==='admin'?React.createElement('div',{style:{display:'flex',justifyContent:'flex-end',marginBottom:12}},
+            React.createElement('button',{onClick:function(){if(!confirm('RESET ALL SKY DATA?\n\nThis will delete all Sky POs, inventory entries, and delivery requests. Job POs are NOT affected.\n\nThis cannot be undone.'))return;apiFetch('/api/sky/admin/reset',{method:'POST'}).then(function(r){alert('Sky data cleared: '+JSON.stringify(r.deleted));apiFetch('/api/sky/dashboard').then(function(d){setSkyDash(d)}).catch(function(){})}).catch(function(e){alert('Error: '+e.message)})},style:{padding:'6px 14px',borderRadius:6,border:'1px solid #7f1d1d',background:'transparent',color:'#ff3366',fontSize:11,fontWeight:600,cursor:'pointer'}},'Reset Sky Test Data')
+          ):null,
+
           // Pending Orders by Manufacturer
           (skyDash.pending_orders||[]).length>0?React.createElement('div',{style:{marginBottom:20}},
             React.createElement('div',{style:{fontSize:14,fontWeight:700,color:'#ffaa00',fontFamily:"'Space Grotesk',sans-serif",letterSpacing:'0.04em',marginBottom:12}},'PENDING POs — NEED ORDERING'),
@@ -4158,9 +4163,17 @@ function LogisticsHubView({apiFetch,user,refreshJobs}){
                   )
                 ),
                 mfg.jobs.map(function(j){
-                  return React.createElement('div',{key:j.po_id,style:{padding:'6px 10px',borderRadius:6,border:'1px solid #2a3040',backgroundColor:'#0f172a',marginBottom:4,display:'flex',justifyContent:'space-between',fontSize:12}},
-                    React.createElement('span',{style:{color:'#cbd5e1'}},j.job_name+(j.job_number?' ('+j.job_number+')':'')),
-                    React.createElement('span',{style:{color:'#94a3b8',fontFamily:"'IBM Plex Mono',monospace"}},'$'+Math.round(j.total||0).toLocaleString()+' ('+j.item_count+' items)')
+                  return React.createElement('div',{key:j.po_id,style:{padding:'8px 10px',borderRadius:6,border:'1px solid #2a3040',backgroundColor:'#0f172a',marginBottom:4}},
+                    React.createElement('div',{style:{display:'flex',justifyContent:'space-between',fontSize:12}},
+                      React.createElement('span',{style:{color:'#cbd5e1',fontWeight:600}},j.job_name+(j.job_number?' ('+j.job_number+')':'')),
+                      React.createElement('span',{style:{color:'#94a3b8',fontFamily:"'IBM Plex Mono',monospace"}},'$'+Math.round(j.total||0).toLocaleString()+' ('+j.item_count+' items)')
+                    ),
+                    (j.items_preview||[]).length>0?React.createElement('div',{style:{marginTop:4,paddingLeft:8,borderLeft:'2px solid #2a3040'}},
+                      (j.items_preview||[]).slice(0,5).map(function(desc,idx){
+                        return React.createElement('div',{key:idx,style:{fontSize:11,color:'#71717a',lineHeight:'1.4'}},desc);
+                      }),
+                      j.item_count>5?React.createElement('div',{style:{fontSize:10,color:'#4a5a6a',fontStyle:'italic'}},'+'+(j.item_count-5)+' more'):null
+                    ):null
                   );
                 })
               );
@@ -4573,111 +4586,90 @@ function LogisticsHubView({apiFetch,user,refreshJobs}){
 // ═══════════════════════════════════════════
 function SkyQueueView({apiFetch,user,refreshJobs}){
   const[data,setData]=useState(null);const[loading,setLoading]=useState(true);const[error,setError]=useState(null);
-  const[matUpdating,setMatUpdating]=useState(null);const[fStatus,setFStatus]=useState("all");const[fDiv,setFDiv]=useState("All");
-  const LEAD=12;
+  const[updating,setUpdating]=useState(null);const[fStatus,setFStatus]=useState("all");const[expandedPO,setExpandedPO]=useState(null);
 
   useEffect(()=>{load()},[]);
   async function load(){setLoading(true);setError(null);try{const d=await apiFetch('/api/sky/queue');setData(d)}catch(e){setError(e.message)}setLoading(false)}
 
-  async function advanceJob(job,newStatus){
-    setMatUpdating(job.id);
-    try{await apiFetch('/api/jobs/'+job.id+'/material',{method:'PUT',body:JSON.stringify({material_status:newStatus,material_path:job.material_path||'standard'})});load();if(refreshJobs)refreshJobs()}catch(e){alert(e.message)}
-    setMatUpdating(null);
+  async function advancePO(poId,newSkyStatus){
+    setUpdating(poId);
+    try{await apiFetch('/api/sky/queue/'+poId+'/status',{method:'PATCH',body:JSON.stringify({sky_status:newSkyStatus})});load()}catch(e){alert(e.message)}
+    setUpdating(null);
   }
 
   if(loading)return<div style={{padding:40,textAlign:"center",color:"#94a3b8"}}>Loading ordering queue...</div>;
   if(error)return<div style={{padding:40,textAlign:"center",color:"#ff3366"}}>Error: {error}</div>;
   if(!data)return null;
 
-  const allJobs=data.jobs||[];const s=data.summary||{};
-  const divs=[...new Set(allJobs.map(j=>j.division))].sort();
-  const STATUS_NEXT={approved:"queued",queued:"released",released:"ordered",ordered:"received"};
-  const STATUS_NEXT_LABEL={approved:"→ Queue",queued:"→ Release",released:"→ Ordered",ordered:"→ Received"};
+  const allPOs=data.pos||[];const s=data.summary||{};
+  const SKY_STATUS={needs_order:{label:'Needs Order',color:'#ff3366',bg:'#2a1215',next:'ordered',nextLabel:'Mark Ordered'},ordered:{label:'Ordered',color:'#ffaa00',bg:'#2a2006',next:'received',nextLabel:'Mark Received'},received:{label:'Received at Sky',color:'#00d4ff',bg:'#0a1628',next:'delivered',nextLabel:'Mark Delivered'},delivered:{label:'Delivered to Site',color:'#00ff88',bg:'#0a2615',next:null,nextLabel:null}};
 
-  const filtered=allJobs.filter(j=>{
-    if(fStatus==="needs_order"&&!["approved","queued"].includes(j.material_status))return false;
-    if(fStatus==="released"&&j.material_status!=="released")return false;
-    if(fStatus==="ordered"&&j.material_status!=="ordered")return false;
-    if(fStatus==="received"&&j.material_status!=="received")return false;
-    if(fDiv!=="All"&&j.division!==fDiv)return false;
-    return true;
-  }).sort((a,b)=>{
-    const aU=a.days_to_start!==null&&a.days_to_start>=0&&a.days_to_start<LEAD;
-    const bU=b.days_to_start!==null&&b.days_to_start>=0&&b.days_to_start<LEAD;
-    if(aU&&!bU)return-1;if(!aU&&bU)return 1;
-    return(a.days_to_start??999)-(b.days_to_start??999);
+  const filtered=allPOs.filter(function(p){
+    var ss=p.sky_status||'needs_order';
+    if(fStatus==='all')return true;
+    return ss===fStatus;
   });
 
-  function urgBg(d){if(d===null||d===undefined)return"#1a1f2e";if(d<0)return"#1a1f2e";if(d<7)return"#2a1215";if(d<LEAD)return"#1a1606";return"#1a1f2e";}
-  function urgColor(d){if(d===null||d===undefined||d<0)return"#94a3b8";if(d<7)return"#ff3366";if(d<LEAD)return"#ffaa00";return"#94a3b8";}
-  function daysLabel(d){if(d===null||d===undefined)return"—";if(d<0)return"Underway";if(d===0)return"Today";return d+"d";}
+  var fmtCur=function(v){return v!=null?"$"+Math.round(Number(v)).toLocaleString():"—"};
+  var fmtDate=function(d){return d?new Date(d).toLocaleDateString('en-US',{month:'short',day:'numeric'}):'—'};
 
   return(<div>
     <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:16,flexWrap:"wrap"}}>
-      <div><h2 style={{fontSize:18,fontWeight:700,marginBottom:2}}>Sky Ordering Queue</h2><div style={{fontSize:12,color:"#94a3b8"}}>Jobs approved for material ordering</div></div>
+      <div><h2 style={{fontSize:18,fontWeight:700,marginBottom:2}}>Sky Ordering Queue</h2><div style={{fontSize:12,color:"#94a3b8"}}>POs flowing through Sky Building Supply</div></div>
       <div style={{flex:1}}/><button onClick={load} style={{padding:"6px 12px",borderRadius:6,border:"1px solid #3d4555",background:"#1a1f2e",fontSize:12,fontWeight:600,cursor:"pointer"}}>↻ Refresh</button>
     </div>
 
-    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(120px,1fr))",gap:10,marginBottom:16}}>
-      {[{key:"all",label:"Total",value:allJobs.length,color:"#00d4ff",bg:"#0a1628"},{key:"needs_order",label:"Needs Order",value:s.needs_order||0,color:"#ff3366",bg:"#fef2f2"},{key:"released",label:"Released",value:s.in_progress||0,color:"#ff6b00",bg:"#fff7ed"},{key:"ordered",label:"Ordered",value:s.ordered||0,color:"#bf5af2",bg:"#1e1b4b"},{key:"received",label:"Received",value:s.received||0,color:"#00ff88",bg:"#0a2615"}].map(card=>(
-        <div key={card.key} onClick={()=>setFStatus(card.key)} style={{padding:"12px 14px",borderRadius:8,backgroundColor:fStatus===card.key?card.bg:"#1a1f2e",border:fStatus===card.key?`2px solid ${card.color}`:"1px solid #2a3040",cursor:"pointer"}}>
+    <div style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:10,marginBottom:16}}>
+      {[{key:"all",label:"Total",value:s.total||0,color:"#00d4ff",bg:"#0a1628"},{key:"needs_order",label:"Needs Order",value:s.needs_order||0,color:"#ff3366",bg:"#2a1215"},{key:"ordered",label:"Ordered",value:s.ordered||0,color:"#ffaa00",bg:"#2a2006"},{key:"received",label:"Received",value:s.received||0,color:"#00d4ff",bg:"#0a1628"},{key:"delivered",label:"Delivered",value:s.delivered||0,color:"#00ff88",bg:"#0a2615"}].map(card=>(
+        <div key={card.key} onClick={()=>setFStatus(card.key)} style={{padding:"12px 14px",borderRadius:8,backgroundColor:fStatus===card.key?card.bg:"#1a1f2e",border:fStatus===card.key?"2px solid "+card.color:"1px solid #2a3040",cursor:"pointer"}}>
           <div style={{fontSize:12,fontWeight:600,color:"#94a3b8",textTransform:"uppercase",marginBottom:4}}>{card.label}</div>
           <div style={{fontSize:24,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:card.color}}>{card.value}</div>
         </div>
       ))}
     </div>
 
-    {(s.urgent||0)>0&&<div style={{padding:"10px 14px",borderRadius:8,backgroundColor:"#2a1215",border:"1px solid #7f1d1d",marginBottom:12,display:"flex",alignItems:"center",gap:8}}>
-      <span style={{fontSize:16}}>⚠️</span><div><strong style={{color:"#ff3366"}}>{s.urgent} job{s.urgent!==1?"s":""}</strong> <span>starting within {LEAD} days — order immediately</span></div>
-    </div>}
-
-    <div style={{display:"flex",gap:8,marginBottom:12,alignItems:"center"}}>
-      <select value={fDiv} onChange={e=>setFDiv(e.target.value)} style={{padding:"5px 8px",borderRadius:5,border:"1px solid #3d4555",fontSize:12}}>
-        <option value="All">All Divisions</option>{divs.map(d=><option key={d}>{d}</option>)}
-      </select>
-      <span style={{fontSize:12,color:"#94a3b8"}}>{filtered.length} jobs shown</span>
-    </div>
-
     {filtered.length===0?(
       <div style={{padding:40,textAlign:"center",color:"#94a3b8",backgroundColor:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040"}}>
-        <div style={{fontSize:32,marginBottom:8}}>✅</div><div style={{fontSize:14,fontWeight:600,color:"#d4d4d8"}}>Queue is clear</div>
+        <div style={{fontSize:14,fontWeight:600,color:"#d4d4d8"}}>No POs in this status{fStatus!=='all'?' — try "Total" to see all':''}</div>
+        <div style={{fontSize:12,color:"#71717a",marginTop:4}}>POs appear here when approved and sent to Sky from a job</div>
       </div>
     ):(
-      <div style={{backgroundColor:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040",overflowX:"auto",WebkitOverflowScrolling:"touch"}}>
-        <div style={{minWidth:650}}>
-        <div style={{display:"grid",gridTemplateColumns:"2fr 0.7fr 0.6fr 0.6fr 0.7fr 1fr 1fr",padding:"10px 14px",backgroundColor:"#2a3040",borderBottom:"1px solid #2a3040",fontSize:12,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",letterSpacing:"0.06em"}}>
-          <div>Job</div><div>Division</div><div>PM</div><div>Mob</div><div>Lead Risk</div><div>Status</div><div>Action</div>
-        </div>
-        {filtered.map((j,i)=>{
-          const d=DIVISIONS[j.division]||{color:"#94a3b8",bg:"#1a1f2e"};
-          const ms=MAT_STAGES[j.material_status]||MAT_STAGES.not_started;
-          const days=j.days_to_start;const isUpdating=matUpdating===j.id;
-          const nextSt=STATUS_NEXT[j.material_status];const nextLabel=STATUS_NEXT_LABEL[j.material_status];
-          const isUrgent=days!==null&&days>=0&&days<LEAD;
-          const canAct=user&&(user.role==='admin'||j.pm===user.display_name);
-          return(
-            <div key={j.id} style={{display:"grid",gridTemplateColumns:"2fr 0.7fr 0.6fr 0.6fr 0.7fr 1fr 1fr",padding:"10px 14px",borderBottom:"1px solid #2a3040",alignItems:"center",color:"#e8eaed",backgroundColor:urgBg(days)}}>
-              <div>
-                <div style={{fontSize:13,fontWeight:600}}>{j.name}</div>
-                {j.parent_name&&<div style={{fontSize:12,color:"#ff6b00",fontWeight:600}}>↳ {j.parent_name}</div>}
-                <div style={{fontSize:12,color:"#94a3b8"}}>{j.job_number&&!j.parent_name&&<span style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600,marginRight:6}}>{j.job_number}</span>}{j.location}</div>
+      <div style={{display:"flex",flexDirection:"column",gap:8}}>
+        {filtered.map(function(po){
+          var ss=SKY_STATUS[po.sky_status||'needs_order']||SKY_STATUS.needs_order;
+          var isExp=expandedPO===po.id;
+          var isUpd=updating===po.id;
+          var d=DIVISIONS[po.division]||{color:"#94a3b8",bg:"#1a1f2e"};
+          return<div key={po.id} style={{backgroundColor:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040",overflow:"hidden"}}>
+            <div onClick={function(){setExpandedPO(isExp?null:po.id)}} style={{padding:"12px 16px",display:"flex",alignItems:"center",gap:12,cursor:"pointer",borderBottom:isExp?"1px solid #2a3040":"none"}}>
+              <span style={{fontSize:12,color:"#5a6a7a",transition:"transform 0.15s",transform:isExp?"rotate(90deg)":"rotate(0)"}}>{"\u25B6"}</span>
+              <div style={{flex:1}}>
+                <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+                  <span style={{fontSize:13,fontWeight:700,color:"#e8eaed"}}>{po.job_name}</span>
+                  {po.job_number&&<span style={{fontSize:11,fontFamily:"'IBM Plex Mono',monospace",color:"#94a3b8"}}>{po.job_number}</span>}
+                  <span style={{fontSize:11,fontWeight:700,padding:"1px 6px",borderRadius:3,backgroundColor:d.bg,color:d.color,textTransform:"uppercase"}}>{po.division}</span>
+                  <span style={{fontSize:11,color:"#71717a"}}>{po.vendor_name}</span>
+                </div>
+                <div style={{fontSize:11,color:"#71717a",marginTop:2}}>{po.item_count} items · {fmtCur(po.total)} · PM: {po.pm||'—'}</div>
               </div>
-              <div><span style={{fontSize:12,fontWeight:700,padding:"2px 6px",borderRadius:3,backgroundColor:d.bg,color:d.color,textTransform:"uppercase"}}>{j.division}</span></div>
-              <div style={{fontSize:12}}>{j.pm}</div>
-              <div style={{fontSize:12,fontWeight:700,color:urgColor(days)}}>{daysLabel(days)}{isUrgent&&<div style={{fontSize:12,fontWeight:700,textTransform:"uppercase",color:urgColor(days)}}>URGENT</div>}</div>
-              <div style={{fontSize:12,color:isUrgent?"#ff3366":"#71717a"}}>{isUrgent&&days>=0?<span style={{fontWeight:700}}>⚠ {days}d</span>:<span>5–12d</span>}</div>
-              <div><span style={{fontSize:12,fontWeight:700,padding:"2px 7px",borderRadius:4,backgroundColor:ms.bg,color:ms.color,border:`1px solid ${ms.color}33`}}>{ms.label}</span>
-                {j.released_date&&<div style={{fontSize:12,color:"#94a3b8",marginTop:1}}>Rel: {fmtD(j.released_date)}</div>}
-              </div>
-              <div>{canAct&&nextSt?(
-                <button onClick={()=>advanceJob(j,nextSt)} disabled={isUpdating} style={{padding:"5px 10px",borderRadius:5,border:"none",background:isUpdating?"#d1d5db":ms.color,color:"white",fontSize:12,fontWeight:700,cursor:isUpdating?"not-allowed":"pointer",opacity:isUpdating?0.6:1,whiteSpace:"nowrap"}}>
-                  {isUpdating?"...":nextLabel}
-                </button>
-              ):<span style={{fontSize:12,color:"#94a3b8"}}>—</span>}</div>
+              <span style={{fontSize:12,fontWeight:700,padding:"3px 10px",borderRadius:4,backgroundColor:ss.bg,color:ss.color,border:"1px solid "+ss.color+"44",whiteSpace:"nowrap"}}>{ss.label}</span>
+              {ss.next&&<button onClick={function(e){e.stopPropagation();advancePO(po.id,ss.next)}} disabled={isUpd} style={{padding:"5px 12px",borderRadius:5,border:"none",background:isUpd?"#3d4555":"linear-gradient(135deg, "+ss.color+", "+(SKY_STATUS[ss.next]||{color:'#00ff88'}).color+")",color:"#0f0f10",fontSize:11,fontWeight:700,cursor:isUpd?"not-allowed":"pointer",opacity:isUpd?0.7:1,whiteSpace:"nowrap"}}>{isUpd?"...":ss.nextLabel}</button>}
             </div>
-          );
+            {isExp&&<div style={{padding:"8px 16px 12px 40px"}}>
+              {(po.items_preview||[]).map(function(desc,i){
+                return<div key={i} style={{padding:"3px 0",fontSize:12,color:"#94a3b8",borderBottom:i<(po.items_preview||[]).length-1?"1px solid #1f1f23":"none"}}>{desc}</div>;
+              })}
+              {po.item_count>(po.items_preview||[]).length&&<div style={{fontSize:11,color:"#4a5a6a",fontStyle:"italic",marginTop:4}}>+{po.item_count-(po.items_preview||[]).length} more items</div>}
+              <div style={{display:"flex",gap:12,marginTop:8,fontSize:11,color:"#5a6a7a",flexWrap:"wrap"}}>
+                {po.target_delivery_date&&<span>Target: {fmtDate(po.target_delivery_date)}</span>}
+                {po.sky_ordered_at&&<span>Ordered: {fmtDate(po.sky_ordered_at)}</span>}
+                {po.sky_received_at&&<span>Received: {fmtDate(po.sky_received_at)}</span>}
+                {po.sky_delivered_at&&<span>Delivered: {fmtDate(po.sky_delivered_at)}</span>}
+                {po.material_confirmed_by&&<span>Confirmed by: {po.material_confirmed_by}</span>}
+              </div>
+            </div>}
+          </div>;
         })}
-      </div>
       </div>
     )}
   </div>);

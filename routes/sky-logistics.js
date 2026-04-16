@@ -15,40 +15,69 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
         SELECT tpo.id as po_id, tpo.job_id, tpo.vendor_name, tpo.manufacturer, tpo.total, tpo.status,
                tpo.target_delivery_date, j.name as job_name, j.job_number, j.division,
                COUNT(tpi.id) as item_count,
-               GROUP_CONCAT(DISTINCT tpi.resolved_manufacturer) as item_manufacturers
+               GROUP_CONCAT(DISTINCT tpi.resolved_manufacturer) as item_manufacturers,
+               GROUP_CONCAT(DISTINCT tpi.cost_code) as item_cost_codes,
+               GROUP_CONCAT(tpi.description, '||') as item_descriptions
         FROM temp_purchase_orders tpo
         JOIN jobs j ON tpo.job_id = j.id
         LEFT JOIN temp_po_items tpi ON tpi.temp_po_id = tpo.id
-        WHERE tpo.status = 'approved' AND j.status IN ('active','pending')
+        WHERE tpo.status IN ('approved','sent') AND j.status IN ('active','pending')
         GROUP BY tpo.id
         ORDER BY j.name
       `).all();
 
       // Division-to-manufacturer fallback mapping
       var divMfrMap = {
-        'EIFS': 'Masterwall', 'Stucco': 'Masterwall', 'Stone': 'Provia',
-        'Manufactured Stone Veneer': 'Provia', 'Natural Stone Veneer': 'Provia',
+        'EIFS': 'Masterwall', 'Stucco': 'Masterwall', 'EIFS/Stucco': 'Masterwall',
+        'Stone': 'Provia', 'Manufactured Stone Veneer': 'Provia', 'Natural Stone Veneer': 'Provia',
         'Siding': 'Nichiha', 'Siding & Trim': 'Nichiha',
         'Masonry': 'Boral', 'Unit Masonry': 'Boral',
         'Sheet Metal': 'Metal Alliance', 'Sheet Metal Flashing': 'Metal Alliance',
+        'Joint Sealants': 'Pecora', 'Sealant': 'Pecora', 'Sealants': 'Pecora',
+      };
+
+      // Cost-code prefix to manufacturer — fallback when division doesn't match
+      var costCodeMfrMap = {
+        '07.20': 'Masterwall',  // EIFS
+        '09.24': 'Masterwall',  // Stucco
+        '04.72': 'Provia',      // Stone veneer
+        '04.20': 'Boral',       // Masonry
+        '07.46': 'Nichiha',     // Siding
+        '07.92': 'Pecora',      // Sealants
+        '07.26': 'DuPont',      // WRB
+        '07.62': 'Metal Alliance', // Sheet metal
       };
 
       var byManufacturer = {};
       for (var po of pendingPOs) {
-        // Determine manufacturer: PO header > PO items > division mapping > vendor
+        // Determine manufacturer: PO header > PO items > division mapping > cost code > vendor
         var mfr = po.manufacturer;
         if (!mfr && po.item_manufacturers) {
-          // Use the most common manufacturer from PO items
-          var mfrList = po.item_manufacturers.split(',').filter(function(m) { return m && m !== 'null'; });
+          var mfrList = po.item_manufacturers.split(',').filter(function(m) { return m && m !== 'null' && m !== ''; });
           if (mfrList.length > 0) mfr = mfrList[0];
         }
         if (!mfr && po.division) mfr = divMfrMap[po.division] || null;
+        // Cost code fallback — check the first cost code from PO items
+        if (!mfr && po.item_cost_codes) {
+          var codes = po.item_cost_codes.split(',').filter(function(c) { return c && c !== 'null'; });
+          for (var ci = 0; ci < codes.length && !mfr; ci++) {
+            var prefix = (codes[ci] || '').substring(0, 5);
+            if (costCodeMfrMap[prefix]) mfr = costCodeMfrMap[prefix];
+          }
+        }
         if (!mfr) mfr = po.vendor_name || 'Unassigned';
+
+        // Collect item descriptions for display
+        var itemDescs = [];
+        if (po.item_descriptions) {
+          itemDescs = po.item_descriptions.split('||').filter(function(d) { return d && d !== 'null'; }).slice(0, 8);
+        }
 
         if (!byManufacturer[mfr]) byManufacturer[mfr] = { manufacturer: mfr, jobs: [], total_amount: 0, total_items: 0 };
         byManufacturer[mfr].jobs.push({
           po_id: po.po_id, job_id: po.job_id, job_name: po.job_name, job_number: po.job_number,
-          total: po.total, item_count: po.item_count, target_delivery_date: po.target_delivery_date
+          total: po.total, item_count: po.item_count, target_delivery_date: po.target_delivery_date,
+          items_preview: itemDescs,
         });
         byManufacturer[mfr].total_amount += (po.total || 0);
         byManufacturer[mfr].total_items += (po.item_count || 0);
@@ -734,6 +763,29 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
 
       res.json({ pos: results, billing_cutoff: billingCutoff.toISOString().split('T')[0] });
     } catch (e) { res.status(500).json({ error: safeError(e) }); }
+  });
+
+  // ═══════════════════════════════════════════════════════════
+  // ADMIN: RESET SKY TEST DATA — Wipe all Sky POs, inventory, delivery requests
+  // ═══════════════════════════════════════════════════════════
+
+  router.post('/api/sky/admin/reset', requireAuth, requireAdmin, (req, res) => {
+    try {
+      var counts = {};
+      var wipe = db.transaction(function() {
+        counts.sky_po_items = db.prepare('DELETE FROM sky_purchase_order_items').run().changes;
+        counts.sky_pos = db.prepare('DELETE FROM sky_purchase_orders').run().changes;
+        counts.sky_inventory = db.prepare('DELETE FROM sky_inventory').run().changes;
+        counts.delivery_request_items = db.prepare('DELETE FROM delivery_request_items').run().changes;
+        counts.delivery_requests = db.prepare('DELETE FROM delivery_requests').run().changes;
+      });
+      wipe();
+      console.log('[Sky Admin] Reset all Sky data:', JSON.stringify(counts));
+      res.json({ ok: true, deleted: counts });
+    } catch (e) {
+      console.error('[Sky Admin] Reset error:', e.message);
+      res.status(500).json({ error: safeError(e) });
+    }
   });
 
   return router;
