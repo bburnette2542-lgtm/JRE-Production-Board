@@ -5908,45 +5908,88 @@ function FinancialsTab({job,apiFetch,fmtD,d,user}){
     {/* ── BILLING SETUP SUB-TAB (F1/F2) ── */}
     {finSubTab==="billing_setup"&&<div>
       <div style={{background:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040",padding:20}}>
-        <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",marginBottom:4}}>SOV-to-Cost-Code Mapping</h3>
-        <div style={{fontSize:12,color:"#94a3b8",marginBottom:16}}>Assign cost code prefixes to each SOV line for billing analysis</div>
-        {sovMapLoading?<div style={{padding:20,textAlign:"center",color:"#94a3b8"}}>Loading...</div>:
-        sovConfigLines.length===0?<div style={{padding:20,textAlign:"center",color:"#5a6a7a",fontSize:12}}>No SOV config lines yet. Go to the SOV Config panel to create billing lines first.</div>:
-        <div>
-          <table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
-            <thead>
-              <tr style={{borderBottom:"2px solid #2a3040"}}>
-                {["#","SOV Line","Mapped Cost Codes","Add"].map(function(h){return <th key={h} style={{padding:"8px 10px",textAlign:"left",fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase"}}>{h}</th>})}
-              </tr>
-            </thead>
-            <tbody>
-              {sovConfigLines.map(function(sl){
-                var lineMaps=sovMapData&&sovMapData.mappings?sovMapData.mappings.filter(function(m){return m.sov_line_id===sl.id}):[];
-                return <tr key={sl.id} style={{borderBottom:"1px solid #1f1f23"}}>
-                  <td style={{padding:"8px 10px",color:"#94a3b8",fontFamily:"'IBM Plex Mono',monospace"}}>{sl.line_number}</td>
-                  <td style={{padding:"8px 10px",color:"#e8eaed",fontWeight:600}}>{sl.description}</td>
-                  <td style={{padding:"8px 10px"}}>
-                    <div style={{display:"flex",gap:4,flexWrap:"wrap"}}>
-                      {lineMaps.map(function(m){
-                        return <span key={m.id} style={{display:"inline-flex",alignItems:"center",gap:4,padding:"2px 8px",borderRadius:4,background:"#0a1628",border:"1px solid #1e3a5f",color:"#00d4ff",fontSize:11,fontFamily:"'IBM Plex Mono',monospace"}}>
-                          {m.cost_code_prefix}
-                          <span onClick={function(){apiFetch('/api/billing-engine/'+job.id+'/sov-map/'+m.id,{method:'DELETE'}).then(function(){loadSovMap()}).catch(function(e){alert(e.message)})}} style={{cursor:"pointer",color:"#ff3366",fontWeight:700,marginLeft:2}}>x</span>
-                        </span>
-                      })}
-                      {lineMaps.length===0&&<span style={{color:"#5a6a7a",fontStyle:"italic"}}>No codes mapped</span>}
-                    </div>
-                  </td>
-                  <td style={{padding:"8px 10px"}}>
-                    <select onChange={function(e){if(!e.target.value)return;apiFetch('/api/billing-engine/'+job.id+'/sov-map',{method:'POST',body:JSON.stringify({sov_line_id:sl.id,cost_code_prefix:e.target.value})}).then(function(){loadSovMap()}).catch(function(er){alert(er.message)});e.target.value=''}} style={{padding:"4px 8px",borderRadius:4,border:"1px solid #2a3040",background:"#0f172a",color:"#e8eaed",fontSize:11}}>
-                      <option value="">+ Add...</option>
-                      {sovMapData&&sovMapData.available_cost_codes?sovMapData.available_cost_codes.map(function(cc){return <option key={cc.prefix} value={cc.prefix}>{cc.prefix} ({cc.count} items)</option>}):null}
-                    </select>
-                  </td>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+          <div>
+            <h3 style={{fontSize:15,fontWeight:700,color:"#e8eaed",marginBottom:4}}>SOV Material Cost-Code Mapping</h3>
+            <div style={{fontSize:12,color:"#94a3b8"}}>Material SOV lines auto-mapped to budget cost codes (.02) for billing spread</div>
+          </div>
+          <button onClick={function(){setSovMapLoading(true);apiFetch('/api/billing-engine/'+job.id+'/sync-from-plexxis',{method:'POST'}).then(function(r){return Promise.all([apiFetch('/api/billing-engine/'+job.id+'/sov-map').catch(function(){return{mappings:[],available_cost_codes:[]}}),apiFetch('/api/sov-config/'+job.id).catch(function(){return{lines:[]}})])}).then(function(r2){setSovMapData(r2[0]);setSovConfigLines(r2[1].lines||[]);setSovMapLoading(false)}).catch(function(){setSovMapLoading(false)})}} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #1e3a5f",background:"#0a1628",color:"#00d4ff",fontSize:11,fontWeight:600,cursor:"pointer"}}>Re-sync from Plexxis</button>
+        </div>
+        {sovMapLoading?<div style={{padding:20,textAlign:"center",color:"#94a3b8"}}>Syncing from Plexxis...</div>:
+        sovConfigLines.length===0?<div style={{padding:20,textAlign:"center",color:"#5a6a7a",fontSize:12}}>No SOV lines in Plexxis for this job.</div>:
+        (function(){
+          var matLines=sovConfigLines.filter(function(sl){return (sl.description||'').toLowerCase().indexOf('material')>=0});
+          var labLines=sovConfigLines.filter(function(sl){return (sl.description||'').toLowerCase().indexOf('material')<0});
+          var mappedCount=matLines.filter(function(sl){return sovMapData&&sovMapData.mappings&&sovMapData.mappings.some(function(m){return m.sov_line_id===sl.id})}).length;
+          return <div>
+            <div style={{display:"flex",gap:12,marginBottom:16}}>
+              <div style={{padding:"8px 16px",borderRadius:6,background:"#0a1628",border:"1px solid #1e3a5f"}}>
+                <div style={{fontSize:10,color:"#94a3b8",textTransform:"uppercase"}}>Material Lines</div>
+                <div style={{fontSize:18,fontWeight:700,color:"#00d4ff"}}>{matLines.length}</div>
+              </div>
+              <div style={{padding:"8px 16px",borderRadius:6,background:"#0a1628",border:"1px solid "+(mappedCount===matLines.length&&matLines.length>0?"#00ff88":"#ffaa00")}}>
+                <div style={{fontSize:10,color:"#94a3b8",textTransform:"uppercase"}}>Mapped</div>
+                <div style={{fontSize:18,fontWeight:700,color:mappedCount===matLines.length&&matLines.length>0?"#00ff88":"#ffaa00"}}>{mappedCount}/{matLines.length}</div>
+              </div>
+              <div style={{padding:"8px 16px",borderRadius:6,background:"#0a1628",border:"1px solid #2a3040"}}>
+                <div style={{fontSize:10,color:"#94a3b8",textTransform:"uppercase"}}>Labor Lines (no mapping needed)</div>
+                <div style={{fontSize:18,fontWeight:700,color:"#5a6a7a"}}>{labLines.length}</div>
+              </div>
+            </div>
+            <table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
+              <thead>
+                <tr style={{borderBottom:"2px solid #2a3040"}}>
+                  {["SOV Line","Scheduled","Cost Code","Status"].map(function(h){return <th key={h} style={{padding:"8px 10px",textAlign:"left",fontSize:11,fontWeight:700,color:"#94a3b8",textTransform:"uppercase"}}>{h}</th>})}
                 </tr>
-              })}
-            </tbody>
-          </table>
-        </div>}
+              </thead>
+              <tbody>
+                {matLines.map(function(sl){
+                  var lineMaps=sovMapData&&sovMapData.mappings?sovMapData.mappings.filter(function(m){return m.sov_line_id===sl.id}):[];
+                  return <tr key={sl.id} style={{borderBottom:"1px solid #1f1f23"}}>
+                    <td style={{padding:"8px 10px",color:"#e8eaed",fontWeight:600}}>{sl.description}</td>
+                    <td style={{padding:"8px 10px",color:"#00d4ff",fontFamily:"'IBM Plex Mono',monospace"}}>{fmtCur(sl.contract_amount)}</td>
+                    <td style={{padding:"8px 10px"}}>
+                      {lineMaps.length>0?<div style={{display:"flex",gap:4,flexWrap:"wrap"}}>
+                        {lineMaps.map(function(m){
+                          return <span key={m.id} style={{display:"inline-flex",alignItems:"center",gap:4,padding:"3px 10px",borderRadius:4,background:"#0a1628",border:"1px solid #1e3a5f",color:"#00d4ff",fontSize:12,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>
+                            {m.cost_code_prefix}
+                            <span onClick={function(){apiFetch('/api/billing-engine/'+job.id+'/sov-map/'+m.id,{method:'DELETE'}).then(function(){loadSovMap()}).catch(function(e){alert(e.message)})}} style={{cursor:"pointer",color:"#ff3366",fontWeight:700,marginLeft:4,fontSize:10}}>x</span>
+                          </span>
+                        })}
+                      </div>:<select onChange={function(e){if(!e.target.value)return;apiFetch('/api/billing-engine/'+job.id+'/sov-map',{method:'POST',body:JSON.stringify({sov_line_id:sl.id,cost_code_prefix:e.target.value})}).then(function(){loadSovMap()}).catch(function(er){alert(er.message)});e.target.value=''}} style={{padding:"4px 8px",borderRadius:4,border:"1px solid #ffaa00",background:"#0f172a",color:"#ffaa00",fontSize:11}}>
+                        <option value="">Select code...</option>
+                        {sovMapData&&sovMapData.available_cost_codes?sovMapData.available_cost_codes.map(function(cc){return <option key={cc.prefix} value={cc.prefix}>{cc.prefix}</option>}):null}
+                        <option value="04.20">04.20 Masonry/CMU</option>
+                        <option value="04.40">04.40 Natural Stone</option>
+                        <option value="04.70">04.70 Cast Stone</option>
+                        <option value="04.72">04.72 Manufactured Stone</option>
+                        <option value="06.10">06.10 Rough Carpentry</option>
+                        <option value="06.40">06.40 Column Cover</option>
+                        <option value="06.60">06.60 Exterior Trim</option>
+                        <option value="07.10">07.10 Waterproofing</option>
+                        <option value="07.20">07.20 EIFS</option>
+                        <option value="07.24">07.24 Stucco</option>
+                        <option value="07.26">07.26 WRB</option>
+                        <option value="07.46">07.46 Siding</option>
+                        <option value="07.60">07.60 Sheet Metal</option>
+                        <option value="07.92">07.92 Sealant</option>
+                      </select>}
+                    </td>
+                    <td style={{padding:"8px 10px"}}>
+                      {lineMaps.length>0?<span style={{color:"#00ff88",fontSize:11,fontWeight:600}}>Mapped</span>:<span style={{color:"#ffaa00",fontSize:11,fontWeight:600}}>Needs mapping</span>}
+                    </td>
+                  </tr>
+                })}
+              </tbody>
+            </table>
+            {labLines.length>0&&<div style={{marginTop:16,padding:12,background:"#0f172a",borderRadius:6,border:"1px solid #1f1f23"}}>
+              <div style={{fontSize:11,color:"#5a6a7a",fontWeight:600,marginBottom:6}}>Labor Lines ({labLines.length}) — no cost-code mapping needed for billing</div>
+              <div style={{display:"flex",flexWrap:"wrap",gap:6}}>
+                {labLines.map(function(sl){return <span key={sl.id} style={{padding:"2px 8px",borderRadius:4,background:"#1a1f2e",color:"#5a6a7a",fontSize:10}}>{sl.description} — {fmtCur(sl.contract_amount)}</span>})}
+              </div>
+            </div>}
+          </div>
+        })()}
       </div>
     </div>}
 

@@ -119,19 +119,51 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
         var newLineId = r.lastInsertRowid;
         created++;
 
-        // 4. Try to auto-map cost code from contract_details
+        // 4. Auto-map cost code — material lines only
         var slDesc = (sl.description || '').toLowerCase().trim();
-        for (var cd of contractDetails) {
-          var cdDesc = (cd.description || '').toLowerCase().trim();
-          if (cdDesc === slDesc || cdDesc.indexOf(slDesc) >= 0 || slDesc.indexOf(cdDesc) >= 0) {
-            if (cd.cost_code) {
-              var prefix = cd.cost_code.substring(0, 5);
-              try {
-                stmts.insertSovCostCodeMap.run({ job_id: jobId, sov_line_id: newLineId, cost_code_prefix: prefix });
-                mapped++;
-              } catch(e) { /* duplicate OK */ }
+        var isMaterialLine = slDesc.indexOf('material') >= 0;
+        var mappedThis = false;
+
+        // 4a. Try contract_details description match first
+        if (isMaterialLine) {
+          for (var cd of contractDetails) {
+            var cdDesc = (cd.description || '').toLowerCase().trim();
+            if (cdDesc === slDesc || cdDesc.indexOf(slDesc) >= 0 || slDesc.indexOf(cdDesc) >= 0) {
+              if (cd.cost_code) {
+                var prefix = cd.cost_code.substring(0, 5);
+                try {
+                  stmts.insertSovCostCodeMap.run({ job_id: jobId, sov_line_id: newLineId, cost_code_prefix: prefix });
+                  mapped++;
+                  mappedThis = true;
+                } catch(e) { /* duplicate OK */ }
+              }
+              break;
             }
-            break;
+          }
+        }
+
+        // 4b. Fallback: detect division from description keywords
+        if (isMaterialLine && !mappedThis) {
+          var divMap = {
+            'eifs': '07.20', 'stone veneer': '04.72', 'manufactured stone': '04.72',
+            'natural stone': '04.40', 'cast stone': '04.70',
+            'siding': '07.46', 'stucco': '07.24',
+            'masonry': '04.20', 'cmu': '04.20', 'unit masonry': '04.20',
+            'sealant': '07.92', 'joint sealant': '07.92',
+            'waterproofing': '07.10', 'wrb': '07.26',
+            'sheet metal': '07.60', 'flashing': '07.60',
+            'exterior trim': '06.60', 'trim': '06.60',
+            'rough carpentry': '06.10', 'column cover': '06.40',
+          };
+          for (var kw in divMap) {
+            if (slDesc.indexOf(kw) >= 0) {
+              try {
+                stmts.insertSovCostCodeMap.run({ job_id: jobId, sov_line_id: newLineId, cost_code_prefix: divMap[kw] });
+                mapped++;
+                mappedThis = true;
+              } catch(e) { /* duplicate OK */ }
+              break;
+            }
           }
         }
       }
@@ -307,10 +339,15 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
       }
 
       // ── Pass 2: build per-line output with pro-rated costs ──
+      // Only material lines — labor can't be stored or pre-billed
       var lines = [];
       var totalAvailable = 0, totalCost = 0, totalSpread = 0, readyCount = 0;
 
       for (var sov of sovLines) {
+        var sovDescLc = (sov.description || '').toLowerCase();
+        var isLabor = sovDescLc.indexOf('labor') >= 0;
+        if (isLabor) continue;
+
         var info = perLine[sov.id];
         var scheduled = info.scheduled;
         var previousBilled = info.previousBilled;
