@@ -4827,6 +4827,178 @@ function UserManagementView({apiFetch,user}){
 }
 
 // ═══════════════════════════════════════════
+// ═══════════════════════════════════════════
+// CATALOG RECONCILE VIEW — Match budget lines to material catalog
+// ═══════════════════════════════════════════
+function CatalogReconcileView({apiFetch,user}){
+  var _jobs=useState([]);var eligibleJobs=_jobs[0];var setEligibleJobs=_jobs[1];
+  var _loading=useState(true);var loading=_loading[0];var setLoading=_loading[1];
+  var _maxPct=useState(50);var maxPct=_maxPct[0];var setMaxPct=_maxPct[1];
+  var _selJob=useState(null);var selectedJob=_selJob[0];var setSelectedJob=_selJob[1];
+  var _analysis=useState(null);var analysis=_analysis[0];var setAnalysis=_analysis[1];
+  var _analyzing=useState(false);var analyzing=_analyzing[0];var setAnalyzing=_analyzing[1];
+  var _approved=useState({});var approved=_approved[0];var setApproved=_approved[1];
+  var _applying=useState(false);var applying=_applying[0];var setApplying=_applying[1];
+  var _result=useState(null);var result=_result[0];var setResult=_result[1];
+
+  function loadJobs(){
+    setLoading(true);
+    apiFetch('/api/catalog-reconcile/eligible-jobs?max_pct='+maxPct).then(function(d){setEligibleJobs(d||[]);setLoading(false)}).catch(function(){setLoading(false)});
+  }
+  useEffect(loadJobs,[maxPct]);
+
+  function analyzeJob(jobId){
+    setAnalyzing(true);setResult(null);setApproved({});
+    apiFetch('/api/catalog-reconcile/'+jobId).then(function(d){
+      setAnalysis(d);setAnalyzing(false);
+      // Auto-approve high confidence matches
+      var auto={};
+      (d.proposals||[]).forEach(function(p){
+        if(p.needs_update&&p.confidence>=80)auto[p.worksheet_item_id]=true;
+      });
+      setApproved(auto);
+    }).catch(function(e){alert('Analysis failed: '+e.message);setAnalyzing(false)});
+  }
+
+  function applyApproved(){
+    if(!analysis)return;
+    var items=analysis.proposals.filter(function(p){return approved[p.worksheet_item_id]&&p.needs_update&&p.match});
+    if(items.length===0){alert('No items approved for update');return}
+    if(!confirm('Apply '+items.length+' catalog matches to this job? This will update descriptions, cost codes, item codes, and UOM.'))return;
+    setApplying(true);
+    var body=items.map(function(p){return{worksheet_item_id:p.worksheet_item_id,catalog_id:p.match.catalog_id,changes:p.changes}});
+    apiFetch('/api/catalog-reconcile/'+selectedJob+'/apply',{method:'POST',body:JSON.stringify({approvals:body})}).then(function(r){
+      setResult(r);setApplying(false);
+      // Re-analyze to show updated state
+      analyzeJob(selectedJob);
+    }).catch(function(e){alert('Apply failed: '+e.message);setApplying(false)});
+  }
+
+  var confColors={100:'#00ff88',95:'#00ff88',90:'#00d4ff',80:'#00d4ff',70:'#ffaa00',60:'#ffaa00',50:'#ff6b00'};
+  function confColor(c){if(c>=90)return'#00ff88';if(c>=70)return'#00d4ff';if(c>=50)return'#ffaa00';return'#ff3366'}
+
+  return <div>
+    <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:20}}>
+      <div>
+        <h2 style={{fontSize:20,fontWeight:700,color:'#00d4ff',margin:0,fontFamily:"'Space Grotesk',sans-serif"}}>Reconcile Budgets with Catalog</h2>
+        <div style={{fontSize:12,color:'#94a3b8',marginTop:4}}>Match worksheet line items to the material catalog for correct names, codes, and Plexxis sync</div>
+      </div>
+    </div>
+
+    {!analysis?<div>
+      {/* Job selector */}
+      <div style={{display:'flex',gap:10,alignItems:'center',marginBottom:16}}>
+        <span style={{fontSize:12,color:'#94a3b8'}}>Show jobs with progress under</span>
+        <select value={maxPct} onChange={function(e){setMaxPct(parseInt(e.target.value))}} style={{padding:'4px 8px',borderRadius:4,border:'1px solid #2a3040',background:'#1a1f2e',color:'#e8eaed',fontSize:12}}>
+          <option value="25">25%</option>
+          <option value="50">50%</option>
+          <option value="75">75%</option>
+          <option value="100">100% (all)</option>
+        </select>
+      </div>
+
+      {loading?<div style={{padding:40,textAlign:'center',color:'#94a3b8'}}>Loading jobs...</div>:
+      eligibleJobs.length===0?<div style={{padding:40,textAlign:'center',color:'#5a6a7a'}}>No eligible jobs found</div>:
+      <div>
+        <div style={{fontSize:12,color:'#94a3b8',marginBottom:10}}>{eligibleJobs.length} job(s) with worksheets</div>
+        {eligibleJobs.map(function(j){
+          return <div key={j.id} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'12px 16px',borderRadius:8,border:'1px solid #2a3040',background:'#1a1f2e',marginBottom:6,cursor:'pointer'}} onClick={function(){setSelectedJob(j.id);analyzeJob(j.id)}}>
+            <div>
+              <div style={{fontSize:14,fontWeight:600,color:'#e8eaed'}}>{j.name}</div>
+              <div style={{fontSize:11,color:'#94a3b8'}}>{j.job_number||''} | {j.division} | PM: {j.pm} | {j.progress||0}% complete</div>
+            </div>
+            <div style={{textAlign:'right'}}>
+              <div style={{fontSize:13,fontWeight:700,color:'#00d4ff',fontFamily:"'IBM Plex Mono',monospace"}}>{j.line_count} lines</div>
+              <div style={{fontSize:11,color:'#94a3b8'}}>${Math.round(j.total_budget||0).toLocaleString()}</div>
+            </div>
+          </div>
+        })}
+      </div>}
+    </div>:
+
+    /* Analysis results */
+    <div>
+      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:16}}>
+        <button onClick={function(){setAnalysis(null);setSelectedJob(null);setResult(null)}} style={{padding:'6px 14px',borderRadius:5,border:'1px solid #2a3040',background:'transparent',color:'#94a3b8',fontSize:12,cursor:'pointer'}}>Back to Jobs</button>
+        <div style={{display:'flex',gap:8,alignItems:'center'}}>
+          {result&&<span style={{fontSize:12,color:'#00ff88',fontWeight:600}}>{result.applied} lines updated</span>}
+          <button onClick={function(){var all={};analysis.proposals.forEach(function(p){if(p.needs_update&&p.confidence>=50)all[p.worksheet_item_id]=true});setApproved(all)}} style={{padding:'6px 14px',borderRadius:5,border:'1px solid #00d4ff',background:'transparent',color:'#00d4ff',fontSize:12,fontWeight:600,cursor:'pointer'}}>Select All Matches</button>
+          <button disabled={applying} onClick={applyApproved} style={{padding:'8px 18px',borderRadius:6,border:'none',background:'linear-gradient(135deg,#00ff88,#00d4ff)',color:'#0f172a',fontSize:13,fontWeight:700,cursor:applying?'wait':'pointer',opacity:applying?0.6:1}}>{applying?'Applying...':'Apply '+Object.keys(approved).filter(function(k){return approved[k]}).length+' Selected'}</button>
+        </div>
+      </div>
+
+      {analyzing?<div style={{padding:40,textAlign:'center',color:'#94a3b8'}}>Analyzing worksheet against catalog...</div>:
+
+      <div>
+        {/* Summary cards */}
+        <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:10,marginBottom:20}}>
+          {[
+            ['Total Lines',analysis.total_lines,'#e8eaed'],
+            ['Matched',analysis.matched,'#00ff88'],
+            ['Needs Update',analysis.needs_update,'#ffaa00'],
+            ['No Match',analysis.unmatched,'#ff3366'],
+          ].map(function(c){return <div key={c[0]} style={{padding:14,borderRadius:8,border:'1px solid #2a3040',background:'#1a1f2e',textAlign:'center'}}>
+            <div style={{fontSize:11,fontWeight:600,color:'#94a3b8',textTransform:'uppercase',marginBottom:4}}>{c[0]}</div>
+            <div style={{fontSize:24,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",color:c[2]}}>{c[1]}</div>
+          </div>})}
+        </div>
+
+        {/* Proposals table */}
+        <div style={{overflowX:'auto'}}>
+          <table style={{width:'100%',borderCollapse:'collapse',fontSize:12,minWidth:800}}>
+            <thead>
+              <tr style={{borderBottom:'2px solid #2a3040'}}>
+                <th style={{padding:'8px 6px',width:30}}></th>
+                <th style={{padding:'8px 6px',textAlign:'left',fontSize:11,fontWeight:700,color:'#94a3b8'}}>CURRENT</th>
+                <th style={{padding:'8px 6px',textAlign:'center',fontSize:11,fontWeight:700,color:'#94a3b8'}}>MATCH</th>
+                <th style={{padding:'8px 6px',textAlign:'left',fontSize:11,fontWeight:700,color:'#94a3b8'}}>CATALOG</th>
+                <th style={{padding:'8px 6px',textAlign:'left',fontSize:11,fontWeight:700,color:'#94a3b8'}}>CHANGES</th>
+              </tr>
+            </thead>
+            <tbody>
+              {analysis.proposals.map(function(p){
+                var isChecked=!!approved[p.worksheet_item_id];
+                var cc=confColor(p.confidence);
+                return <tr key={p.worksheet_item_id} style={{borderBottom:'1px solid #1f1f23',opacity:p.needs_update?1:0.5}}>
+                  <td style={{padding:'8px 6px',textAlign:'center'}}>
+                    {p.needs_update&&p.match?<input type="checkbox" checked={isChecked} onChange={function(){setApproved(function(prev){var n=Object.assign({},prev);n[p.worksheet_item_id]=!n[p.worksheet_item_id];return n})}}/>:
+                    p.match&&!p.needs_update?<span style={{color:'#00ff88',fontSize:14}} title="Already correct">v</span>:
+                    <span style={{color:'#ff3366',fontSize:11}}>--</span>}
+                  </td>
+                  <td style={{padding:'8px 6px'}}>
+                    <div style={{fontSize:12,color:'#e8eaed',fontWeight:500}}>{p.current.description}</div>
+                    <div style={{fontSize:10,color:'#5a6a7a',fontFamily:"'IBM Plex Mono',monospace"}}>{p.current.cost_code} | {p.current.unit||'?'} | {p.current.plexxis_item_code||'no item code'}</div>
+                  </td>
+                  <td style={{padding:'8px 6px',textAlign:'center'}}>
+                    {p.match?<span style={{fontSize:11,fontWeight:700,padding:'2px 8px',borderRadius:10,backgroundColor:cc+'22',color:cc}}>{p.confidence}%</span>:
+                    <span style={{fontSize:10,color:'#5a6a7a'}}>No match</span>}
+                  </td>
+                  <td style={{padding:'8px 6px'}}>
+                    {p.match?<div>
+                      <div style={{fontSize:12,color:'#00d4ff',fontWeight:600}}>{p.match.canonical_name}</div>
+                      <div style={{fontSize:10,color:'#5a6a7a',fontFamily:"'IBM Plex Mono',monospace"}}>{p.match.cost_code} | {p.match.uom||'?'} | {p.match.plexxis_item_code||'--'} | {p.match.division}</div>
+                    </div>:<span style={{fontSize:11,color:'#3d4555'}}>—</span>}
+                  </td>
+                  <td style={{padding:'8px 6px'}}>
+                    {p.changes&&Object.keys(p.changes).length>0?Object.keys(p.changes).map(function(field){
+                      return <div key={field} style={{fontSize:10,marginBottom:2}}>
+                        <span style={{color:'#94a3b8'}}>{field}: </span>
+                        <span style={{color:'#ff3366',textDecoration:'line-through'}}>{p.changes[field].from||'—'}</span>
+                        <span style={{color:'#94a3b8'}}>{"  \u2192  "}</span>
+                        <span style={{color:'#00ff88'}}>{p.changes[field].to}</span>
+                      </div>
+                    }):<span style={{fontSize:10,color:'#3d4555'}}>No changes</span>}
+                  </td>
+                </tr>
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>}
+    </div>}
+  </div>;
+}
+
 // MANUFACTURERS ADMIN VIEW
 // ═══════════════════════════════════════════
 function ManufacturersAdminView({apiFetch}){
@@ -12478,6 +12650,7 @@ function Dashboard(){
     ["bids","Bids"],["board","Status Board"],["billing","Billing"],
     ["logistics","Sky Logistics"],["locker","JRE Locker Room"],
     ...(user&&(user.role==='admin'||user.role==='office')?[["catalog","Material Catalog"]]:[]),
+    ...(user&&(user.role==='admin'||user.role==='office')?[["reconcile","Reconcile Budgets"]]:[]),
     ...(user&&(user.role==='admin'||user.role==='office')?[["users","Users"]]:[]),
     ...(user&&(user.role==='admin'||user.role==='office')?[["manufacturers","Manufacturers"]]:[]),
     ...(user&&user.role==='admin'?[["archive","Archive"]]:[]),
@@ -12576,6 +12749,7 @@ function Dashboard(){
       {view==="users"&&user&&(user.role==='admin'||user.role==='office')&&<UserManagementView apiFetch={apiFetch} user={user}/>}
       {view==="catalog"&&user&&(user.role==='admin'||user.role==='office')&&<MaterialCatalogView apiFetch={apiFetch} user={user}/>}
       {view==="manufacturers"&&user&&(user.role==='admin'||user.role==='office')&&<ManufacturersAdminView apiFetch={apiFetch}/>}
+      {view==="reconcile"&&user&&(user.role==='admin'||user.role==='office')&&<CatalogReconcileView apiFetch={apiFetch} user={user}/>}
       {view==="archive"&&user&&user.role==='admin'&&<ArchiveView jobs={jobs} apiFetch={apiFetch} onRestore={refreshJobs}/>}
       {view==="ceo"&&user&&user.role==='admin'&&<CEODashboard apiFetch={apiFetch} user={user}/>}
       {/* Financials consolidated into CEO Portal */}
