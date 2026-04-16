@@ -1841,11 +1841,12 @@ Job context: ${jobName}`;
               var numsMatch = wsNums.every(function(n) { return poNums.indexOf(n) >= 0; });
               if (!numsMatch) return false;
             }
-            // Then check word overlap (non-numeric words)
+            // Then check word overlap (non-numeric words) — require ALL words to match
             var wsWords = wsDesc.replace(/[\d]+\.?[\d]*["\'\s]*(ea|lb|mm|in|ft|oz)?/gi, '').split(/[\s\-\u2013,\/()]+/).filter(function(w) { return w.length > 2; });
             if (wsWords.length === 0) return false;
             var matchCount = wsWords.filter(function(w) { return poDesc.indexOf(w) >= 0; }).length;
-            return matchCount >= Math.max(2, Math.ceil(wsWords.length * 0.6));
+            // Require ALL significant words to match — "standard mesh" must not match "corner mesh"
+            return matchCount === wsWords.length;
           }
           return false;
         });
