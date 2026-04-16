@@ -4602,7 +4602,7 @@ function SkyQueueView({apiFetch,user,refreshJobs}){
   if(!data)return null;
 
   const allPOs=data.pos||[];const s=data.summary||{};
-  const SKY_STATUS={needs_order:{label:'Needs Order',color:'#ff3366',bg:'#2a1215',next:'ordered',nextLabel:'Mark Ordered'},ordered:{label:'Ordered',color:'#ffaa00',bg:'#2a2006',next:'received',nextLabel:'Mark Received'},received:{label:'Received at Sky',color:'#00d4ff',bg:'#0a1628',next:'delivered',nextLabel:'Mark Delivered'},delivered:{label:'Delivered to Site',color:'#00ff88',bg:'#0a2615',next:null,nextLabel:null}};
+  const SKY_STATUS={needs_order:{label:'Needs Order',color:'#ff3366',bg:'#2a1215',next:'ordered',nextLabel:'Mark Ordered',prev:null},ordered:{label:'Ordered',color:'#ffaa00',bg:'#2a2006',next:'received',nextLabel:'Mark Received',prev:'needs_order'},received:{label:'Received at Sky',color:'#00d4ff',bg:'#0a1628',next:'delivered',nextLabel:'Mark Delivered',prev:'ordered'},delivered:{label:'Delivered to Site',color:'#00ff88',bg:'#0a2615',next:null,nextLabel:null,prev:'received'}};
 
   const filtered=allPOs.filter(function(p){
     var ss=p.sky_status||'needs_order';
@@ -4653,6 +4653,7 @@ function SkyQueueView({apiFetch,user,refreshJobs}){
                 <div style={{fontSize:11,color:"#71717a",marginTop:2}}>{po.item_count} items · {fmtCur(po.total)} · PM: {po.pm||'—'}</div>
               </div>
               <span style={{fontSize:12,fontWeight:700,padding:"3px 10px",borderRadius:4,backgroundColor:ss.bg,color:ss.color,border:"1px solid "+ss.color+"44",whiteSpace:"nowrap"}}>{ss.label}</span>
+              {ss.prev&&<button onClick={function(e){e.stopPropagation();advancePO(po.id,ss.prev)}} disabled={isUpd} style={{padding:"5px 10px",borderRadius:5,border:"1px solid #3d4555",background:"transparent",color:"#94a3b8",fontSize:11,fontWeight:600,cursor:isUpd?"not-allowed":"pointer",opacity:isUpd?0.7:1,whiteSpace:"nowrap"}}>{"\u2190 "+SKY_STATUS[ss.prev].label}</button>}
               {ss.next&&<button onClick={function(e){e.stopPropagation();advancePO(po.id,ss.next)}} disabled={isUpd} style={{padding:"5px 12px",borderRadius:5,border:"none",background:isUpd?"#3d4555":"linear-gradient(135deg, "+ss.color+", "+(SKY_STATUS[ss.next]||{color:'#00ff88'}).color+")",color:"#0f0f10",fontSize:11,fontWeight:700,cursor:isUpd?"not-allowed":"pointer",opacity:isUpd?0.7:1,whiteSpace:"nowrap"}}>{isUpd?"...":ss.nextLabel}</button>}
             </div>
             {isExp&&<div style={{padding:"8px 16px 12px 40px"}}>
@@ -6496,7 +6497,6 @@ function LogisticsTab({job,apiFetch,d,fmtD}){
 
     // ── MATERIAL LINES & PURCHASE ORDERS (merged from Materials tab) ──
     (subTab==='materials'||subTab==='pos')&&React.createElement(MaterialsTab,{job:job,apiFetch:apiFetch,fmtD:fmtD,d:d,forcedSubTab:subTab}),
-    (subTab==='materials'||subTab==='pos')&&React.createElement(MaterialSignoutPanel,{job:job,apiFetch:apiFetch}),
     (subTab==='materials'||subTab==='pos')&&React.createElement(MaterialPhotoGallery,{job:job,apiFetch:apiFetch}),
 
     // ── QTY TRACKING ──
@@ -7617,14 +7617,12 @@ function MaterialsTab({job,apiFetch,fmtD,d,forcedSubTab}){
             {po.status==='approved'&&<button onClick={()=>handlePOStatus(po.id,'draft')} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #7f1d1d",background:"transparent",color:"#ff3366",fontSize:12,fontWeight:700,cursor:"pointer"}}>Reject — Revise</button>}
             {/* Sent → Received */}
             {po.status==='sent'&&<div style={{padding:"6px 14px",borderRadius:6,background:isSkyRouted?"#1a1a0e":"#0a1628",border:"1px solid "+(isSkyRouted?"#fbbf2444":"#2563eb44"),color:isSkyRouted?"#fbbf24":"#60a5fa",fontSize:12,fontWeight:600}}>{isSkyRouted?"Sent to Sky":"Sent to "+vendorLabel}{po.sent_at?" on "+new Date(po.sent_at).toLocaleDateString():""}</div>}
-            {(po.status==='sent'||po.status==='approved'||po.status==='ordered')&&<button onClick={function(e){e.stopPropagation();setShowReceive(showReceive===po.id?null:po.id)}} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #00d4ff",background:"transparent",color:"#00d4ff",fontSize:12,fontWeight:700,cursor:"pointer"}}>Receive Material</button>}
             {po.status==='closed'&&<div style={{padding:"6px 14px",borderRadius:6,background:"#1a1f2e",border:"1px solid #3d4555",color:"#3d4555",fontSize:12,fontWeight:600}}>Closed</div>}
             <div style={{marginLeft:"auto",display:"flex",gap:6}}>
               <button onClick={async()=>{try{const token=localStorage.jre_token;const resp=await fetch('/api/temp-po/'+job.id+'/'+po.id+'/pdf',{headers:{'Authorization':'Bearer '+token}});if(!resp.ok){alert('PDF generation failed');return}const blob=await resp.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='PO-'+(job.job_number||'DRAFT')+'-'+po.id+'.pdf';a.click();URL.revokeObjectURL(url)}catch(e){alert(e.message)}}} style={{padding:"4px 10px",fontSize:12,borderRadius:3,background:"#2a3040",color:"#94a3b8",border:"1px solid #3d4555",cursor:"pointer"}}>PDF</button>
               {(po.status==='shell'||po.status==='draft'||po.status==='pending_submittal')&&<button onClick={()=>{if(confirm('Delete this PO and all its line items?'))apiFetch('/api/temp-po/'+job.id+'/'+po.id,{method:'DELETE'}).then(loadData).catch(function(e){alert(e.message)})}} style={{padding:"4px 10px",fontSize:12,borderRadius:3,background:"transparent",color:"#ef4444",border:"1px solid #7f1d1d",cursor:"pointer"}}>Delete</button>}
             </div>
           </div>}
-          {showReceive===po.id&&React.createElement(POReceiptPanel,{poId:po.id,poItems:po.items||[],jobId:job.id,apiFetch:apiFetch,onDone:function(){setShowReceive(null);loadData()}})}
         </div>;
       })}
     </div>}
