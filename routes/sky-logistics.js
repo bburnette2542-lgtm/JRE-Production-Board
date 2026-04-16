@@ -21,7 +21,9 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
         FROM temp_purchase_orders tpo
         JOIN jobs j ON tpo.job_id = j.id
         LEFT JOIN temp_po_items tpi ON tpi.temp_po_id = tpo.id
-        WHERE tpo.status IN ('approved','sent') AND j.status IN ('active','pending')
+        WHERE tpo.status IN ('approved','sent')
+          AND j.status IN ('active','pending')
+          AND (tpo.sky_status IS NULL OR tpo.sky_status = 'needs_order')
         GROUP BY tpo.id
         ORDER BY j.name
       `).all();
@@ -103,11 +105,25 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
         };
       });
 
-      // 3. Incoming — Sky POs in transit
+      // 3. Incoming — Sky truck orders in transit + job POs Sky has ordered
       var incoming = [];
       try {
-        incoming = db.prepare(`
-          SELECT spo.*, COUNT(spoi.id) as item_count,
+        // Job POs marked as 'ordered' by Sky (waiting for manufacturer shipment)
+        var orderedJobPOs = db.prepare(`
+          SELECT tpo.id, tpo.vendor_name as manufacturer_name, tpo.total as total_amount,
+                 tpo.sky_ordered_at as order_date, tpo.target_delivery_date as estimated_delivery_date,
+                 'job_po' as source, j.name as job_name, j.job_number,
+                 COUNT(tpi.id) as item_count, 1 as job_count
+          FROM temp_purchase_orders tpo
+          JOIN jobs j ON tpo.job_id = j.id
+          LEFT JOIN temp_po_items tpi ON tpi.temp_po_id = tpo.id
+          WHERE tpo.sky_status = 'ordered' AND j.status IN ('active','pending')
+          GROUP BY tpo.id
+        `).all();
+        incoming = orderedJobPOs;
+
+        var skyTruckPOs = db.prepare(`
+          SELECT spo.*, 'sky_truck' as source, COUNT(spoi.id) as item_count,
                  COUNT(DISTINCT spoi.job_id) as job_count
           FROM sky_purchase_orders spo
           LEFT JOIN sky_purchase_order_items spoi ON spoi.sky_po_id = spo.id
@@ -115,6 +131,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
           GROUP BY spo.id
           ORDER BY spo.estimated_delivery_date ASC
         `).all();
+        incoming = incoming.concat(skyTruckPOs);
       } catch (e) { /* empty */ }
 
       // 4. Outbound — Delivery requests
