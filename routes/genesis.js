@@ -12,16 +12,9 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 
 // ═══════════════════════════════════════════════════════════
 
 const GENESIS_STEPS = [
-  { num: 1,  name: 'Subcontract received from GC',            owner: 'PM' },
-  { num: 2,  name: 'Legal review (if needed)',                owner: 'Michelle / Erin / Mike / Brian' },
-  { num: 3,  name: 'Addendum drafted & sent to GC',           owner: 'Michelle' },
-  { num: 4,  name: 'Subcontract executed (signed)',           owner: 'Mike / Brian' },
-  { num: 5,  name: 'COI issued',                              owner: 'Michelle' },
-  { num: 6,  name: 'W-9 / GC paperwork submitted',           owner: 'Michelle' },
-  { num: 7,  name: 'Job set up in Plexxis',                   owner: 'Michelle / Brian' },
-  { num: 8,  name: 'Submittal log started & submittals sent', owner: 'PM' },
-  { num: 9,  name: 'Material orders placed',                  owner: 'PM' },
-  { num: 10, name: 'Crew assigned',                           owner: 'PM' },
+  { num: 1, name: 'Subcontract received & reviewed by legal', owner: 'PM / Legal' },
+  { num: 2, name: 'Subcontract executed',                     owner: 'Mike / Brian' },
+  { num: 3, name: 'COI, W-9, GC paperwork submitted',         owner: 'Michelle' },
 ];
 
 module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis, initGenesisSteps }) {
