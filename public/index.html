@@ -554,7 +554,6 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
     {id:"overview",label:"Overview"},
     {id:"setup",label:"Setup"},
     {id:"financials",label:"Financials"},
-    ...(job.job_track!=='B'?[{id:"materials",label:"Materials"}]:[]),
     {id:"changeorders",label:"Change Orders"},
     {id:"logistics",label:"Logistics"},
     {id:"comms",label:"Comms"},
@@ -703,52 +702,6 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
           {job.job_track==='B'&&<div style={{marginTop:12}}><TMPanel jobId={job.id} apiFetch={apiFetch} canEdit={canEdit}/></div>}
         </div>}
 
-        {/* ── MATERIALS TAB ── */}
-        {tab==="materials"&&<div>
-          {job.job_track==='B'?
-            <div style={{padding:20,textAlign:"center",color:"#94a3b8",fontSize:12}}>Track B (T&M) jobs don't use the material pipeline</div>:
-            (()=>{
-              const ms=job.material_status||'not_started';
-              const mp=job.material_path||'standard';
-              const stage=MAT_STAGES[ms]||MAT_STAGES.not_started;
-              const nextSt=getNextStatus(ms,mp);
-              const prevSt=getPrevStatus(ms,mp);
-              const flow=mp==='residential_stone'?STONE_FLOW:mp==='no_submittals'?NO_SUB_FLOW:STANDARD_FLOW;
-              const currentIdx=flow.indexOf(ms);
-              async function advanceMat(){if(!nextSt||matUpdating)return;setMatUpdating(true);try{await apiFetch('/api/jobs/'+job.id+'/material',{method:'PUT',body:JSON.stringify({material_status:nextSt,material_path:mp})});if(refreshJobs)refreshJobs()}catch(e){alert(e.message)}setMatUpdating(false)}
-              async function revertMat(){if(!prevSt||matUpdating)return;setMatUpdating(true);try{await apiFetch('/api/jobs/'+job.id+'/material',{method:'PUT',body:JSON.stringify({material_status:prevSt,material_path:mp})});if(refreshJobs)refreshJobs()}catch(e){alert(e.message)}setMatUpdating(false)}
-              return<div>
-                <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
-                  <div style={{fontSize:13,fontWeight:700,color:"#9945ff"}}>Material Pipeline</div>
-                  <span style={{fontSize:12,fontWeight:600,padding:"3px 8px",borderRadius:4,backgroundColor:"#2a3040",color:"#94a3b8"}}>{MAT_PATHS[mp]?.label||'Standard'}</span>
-                </div>
-                {/* Progress dots */}
-                <div style={{display:"flex",gap:4,marginBottom:16,alignItems:"center",flexWrap:"wrap"}}>
-                  {flow.map((st,i)=>{const s=MAT_STAGES[st];const active=i<=currentIdx;return<div key={st} style={{display:"flex",alignItems:"center",gap:4}}>
-                    <div style={{display:"flex",flexDirection:"column",alignItems:"center",gap:2}}>
-                      <div title={s.label} style={{width:i===currentIdx?14:10,height:i===currentIdx?14:10,borderRadius:"50%",backgroundColor:active?s.color:"#2a3040",border:i===currentIdx?`2px solid ${s.color}`:"none",transition:"all 0.2s"}}/>
-                      <span style={{fontSize:12,color:active?s.color:"#3d4555",fontWeight:i===currentIdx?700:400,maxWidth:50,textAlign:"center",lineHeight:1.1}}>{s.short||s.label}</span>
-                    </div>
-                    {i<flow.length-1&&<div style={{width:12,height:2,backgroundColor:active?"#a5b4fc":"#2a3040",alignSelf:"flex-start",marginTop:5}}/>}
-                  </div>})}
-                </div>
-                <div style={{padding:"12px 14px",borderRadius:8,border:"1px solid #2a3040",backgroundColor:"#1e293b",marginBottom:12}}>
-                  <div style={{fontSize:14,fontWeight:700,color:stage.color,marginBottom:4}}>{stage.label}</div>
-                  <div style={{display:"flex",gap:12,fontSize:12,color:"#94a3b8",flexWrap:"wrap"}}>
-                    {job.submittal_sent_date&&<span>Sent: <strong>{fmtD(job.submittal_sent_date)}</strong></span>}
-                    {job.submittal_approved_date&&<span>Approved: <strong>{fmtD(job.submittal_approved_date)}</strong></span>}
-                    {job.queued_date&&<span>Queued: <strong>{fmtD(job.queued_date)}</strong></span>}
-                    {job.released_date&&<span>Released: <strong>{fmtD(job.released_date)}</strong></span>}
-                  </div>
-                </div>
-                {canEdit&&<div style={{display:"flex",gap:8}}>
-                  {prevSt&&<button onClick={revertMat} disabled={matUpdating} style={{flex:1,fontSize:12,padding:"8px 12px",borderRadius:6,border:"1px solid #3d4555",background:"#1a1f2e",cursor:"pointer",color:"#94a3b8",fontWeight:600,opacity:matUpdating?.5:1}}>← Back to {MAT_STAGES[prevSt]?.short}</button>}
-                  {nextSt&&<button onClick={advanceMat} disabled={matUpdating} style={{flex:1,fontSize:12,padding:"8px 12px",borderRadius:6,border:"none",background:MAT_STAGES[nextSt].color,color:"white",cursor:"pointer",fontWeight:600,opacity:matUpdating?.5:1}}>Advance to {MAT_STAGES[nextSt].short} →</button>}
-                </div>}
-              </div>})()
-          }
-        </div>}
-
         {/* ── DOCUMENTS TAB ── */}
         {tab==="documents"&&<div>
           {genesisLoading?<div style={{padding:20,textAlign:"center",color:"#94a3b8",fontSize:12}}>Loading documents...</div>:
@@ -765,7 +718,7 @@ function JobDrawer({job,onClose,onEdit,onAddScope,onOpenPortal,canEdit,refData,u
         </div>}
 
         {/* ── LOGISTICS TAB (Drawer) ── */}
-        {tab==="logistics"&&<LogisticsTab job={job} apiFetch={apiFetch} d={d}/>}
+        {tab==="logistics"&&<LogisticsTab job={job} apiFetch={apiFetch} d={d} fmtD={fmtD}/>}
 
         {/* ── CHANGE ORDERS TAB (Drawer) ── */}
         {tab==="changeorders"&&<ChangeOrdersTab job={job} apiFetch={apiFetch} d={d}/>}
@@ -6264,8 +6217,8 @@ function ChangeOrdersTab({job,apiFetch,d}){
 // ═══════════════════════════════════════════
 // LOGISTICS TAB — Deliveries, Lay Down Map, Scaffolding, Equipment
 // ═══════════════════════════════════════════
-function LogisticsTab({job,apiFetch,d}){
-  const[subTab,setSubTab]=useState('deliveries');
+function LogisticsTab({job,apiFetch,d,fmtD}){
+  const[subTab,setSubTab]=useState('materials');
   const[deliveries,setDeliveries]=useState([]);
   const[scaffolding,setScaffolding]=useState([]);
   const[equipment,setEquipment]=useState([]);
@@ -6440,7 +6393,7 @@ function LogisticsTab({job,apiFetch,d}){
   return el('div',{style:{display:'flex',flexDirection:'column',gap:16}},
     // Sub-tabs
     el('div',{style:{display:'flex',gap:0}},
-      ...['deliveries','scaffolding','equipment','qtytrack'].map(t=>el('button',{key:t,onClick:()=>setSubTab(t),style:btnStyle(subTab===t)},{deliveries:'Deliveries',scaffolding:'Scaffolding',equipment:'Equipment',qtytrack:'Qty Tracking'}[t]||t))
+      ...['materials','pos','deliveries','scaffolding','equipment','qtytrack'].map(t=>el('button',{key:t,onClick:()=>setSubTab(t),style:btnStyle(subTab===t)},{materials:'Material Lines',pos:'Purchase Orders',deliveries:'Deliveries',scaffolding:'Scaffolding',equipment:'Equipment',qtytrack:'Qty Tracking'}[t]||t))
     ),
 
     loading?el('div',{style:{padding:30,textAlign:'center',color:'#71717a',fontSize:12}},'Loading...'):null,
@@ -6549,7 +6502,12 @@ function LogisticsTab({job,apiFetch,d}){
       ])
     ),
 
-    // ── QTY TRACKING (moved from Materials) ──
+    // ── MATERIAL LINES & PURCHASE ORDERS (merged from Materials tab) ──
+    (subTab==='materials'||subTab==='pos')&&React.createElement(MaterialsTab,{job:job,apiFetch:apiFetch,fmtD:fmtD,d:d,forcedSubTab:subTab}),
+    (subTab==='materials'||subTab==='pos')&&React.createElement(MaterialSignoutPanel,{job:job,apiFetch:apiFetch}),
+    (subTab==='materials'||subTab==='pos')&&React.createElement(MaterialPhotoGallery,{job:job,apiFetch:apiFetch}),
+
+    // ── QTY TRACKING ──
     subTab==='qtytrack'&&React.createElement(QuantityTrackingPanel,{job:job,apiFetch:apiFetch,d:d}),
   );
 }
@@ -7336,10 +7294,10 @@ function CatalogItemPicker({jobId,apiFetch,onAddItem}){
   );
 }
 
-function MaterialsTab({job,apiFetch,fmtD,d}){
+function MaterialsTab({job,apiFetch,fmtD,d,forcedSubTab}){
   const[wsItems,setWsItems]=useState([]);
   const[pos,setPos]=useState(null);
-  const[matSubTab,setMatSubTab]=useState("materials");
+  const[matSubTab,setMatSubTab]=useState(forcedSubTab||"materials");
   const[loading,setLoading]=useState(true);
   const[generating,setGenerating]=useState(false);
   const[vendors,setVendors]=useState([]);
@@ -7357,6 +7315,7 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
   var[quickVendor,setQuickVendor]=useState('Sky Building Supply');
   var[quickShipTo,setQuickShipTo]=useState('Sky Building Supply');
   var[quickLines,setQuickLines]=useState([{description:'',qty:'',unit:'EA',unit_cost:'',specs_notes:''}]);
+  useEffect(function(){if(forcedSubTab)setMatSubTab(forcedSubTab)},[forcedSubTab]);
   useEffect(function(){
     apiFetch('/api/manufacturers').then(function(r){setMfrList(r.manufacturers||[])}).catch(function(){setMfrList([])});
     apiFetch('/api/plexxis/vendors').then(function(v){setVendors(Array.isArray(v)?v:[])}).catch(function(){setVendors([])});
@@ -7432,10 +7391,10 @@ function MaterialsTab({job,apiFetch,fmtD,d}){
     <datalist id="plexxis-vendors">
       {vendors.map((v,i)=><option key={v.vendor_code||i} value={v.vendor_name||v.name||v.vendor_code}/>)}
     </datalist>
-    {/* Sub-tabs */}
-    <div style={{display:"flex",gap:0}}>
+    {/* Sub-tabs — hidden when controlled by parent LogisticsTab */}
+    {!forcedSubTab&&<div style={{display:"flex",gap:0}}>
       {[{id:"materials",label:"Material Lines ("+matItems.length+")"},{id:"pos",label:"Purchase Orders"+(poCount?" ("+poCount+")":"")}].map(function(t){return<button key={t.id} onClick={function(){setMatSubTab(t.id)}} style={{padding:"8px 16px",fontSize:12,fontWeight:matSubTab===t.id?700:500,color:matSubTab===t.id?d.color:"#94a3b8",borderBottom:matSubTab===t.id?"2px solid "+d.color:"2px solid transparent",background:"none",border:"none",borderBottomStyle:"solid",cursor:"pointer"}}>{t.label}</button>})}
-    </div>
+    </div>}
 
     {/* ── MATERIAL LINES — Clean budget-style table ── */}
     {matSubTab==="materials"&&<div style={{background:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040",padding:16}}>
@@ -9479,7 +9438,6 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
   const PORTAL_TABS=[
     {id:"overview",label:"Overview",icon:"◉"},
     {id:"setup",label:"Setup",icon:"✓"},
-    {id:"materials",label:"Materials",icon:"◧"},
     {id:"submittals",label:"Submittals",icon:"◎"},
     {id:"changeorders",label:"Change Orders",icon:"±"},
     {id:"logistics",label:"Logistics",icon:"▶"},
@@ -9649,17 +9607,11 @@ function JobPortalView({job,onBack,apiFetch,user,refData,refreshJobs,canEdit,onE
         {/* ReceivingStatusPanel moved to Materials → Receiving sub-tab */}
       </div>}
 
-      {tab==="materials"&&<div>
-        <MaterialsTab job={job} apiFetch={apiFetch} fmtD={fmtD} d={d}/>
-        {React.createElement(MaterialSignoutPanel,{job:job,apiFetch:apiFetch})}
-        {React.createElement(MaterialPhotoGallery,{job:job,apiFetch:apiFetch})}
-      </div>}
-
       {/* ── CHANGE ORDERS TAB ── */}
       {tab==="changeorders"&&<ChangeOrdersTab job={job} apiFetch={apiFetch} d={d}/>}
 
       {/* ── LOGISTICS TAB ── */}
-      {tab==="logistics"&&<LogisticsTab job={job} apiFetch={apiFetch} d={d}/>}
+      {tab==="logistics"&&<LogisticsTab job={job} apiFetch={apiFetch} d={d} fmtD={fmtD}/>}
 
       {/* ── COMMS TAB ── */}
       {tab==="comms"&&<div style={{background:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040",padding:24}}>
