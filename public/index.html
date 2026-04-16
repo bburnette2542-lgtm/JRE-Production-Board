@@ -2784,7 +2784,7 @@ function StoneTrackerView({apiFetch,onOpenPipeline}){
 // ══════════════════════════════════════════════
 // FEATURE 1C: Reconciliation View
 // ══════════════════════════════════════════════
-function ReconciliationView({apiFetch}){
+function ReconciliationView({apiFetch,onAddJob}){
   const[data,setData]=useState(null);const[loading,setLoading]=useState(true);const[error,setError]=useState(null);const[tab,setTab]=useState('missing');
   useEffect(()=>{loadData()},[]);
   async function loadData(){setLoading(true);setError(null);try{const d=await apiFetch('/api/plexxis/reconciliation');setData(d)}catch(e){setError(e.message)}setLoading(false)}
@@ -2835,16 +2835,17 @@ function ReconciliationView({apiFetch}){
     {/* Missing from Board — jobs in Plexxis not on the board */}
     {tab==='missing'&&(data.missing_from_board.length===0?<div style={{padding:30,textAlign:"center",color:"#00ff88",fontWeight:600}}>All Plexxis WIP jobs are on the board</div>:
       <div style={{backgroundColor:"#1a1f2e",borderRadius:10,border:"1px solid #2a3040",overflowX:"auto",WebkitOverflowScrolling:"touch"}}>
-        <div style={{display:"grid",gridTemplateColumns:"0.8fr 2fr 1fr 1fr 0.8fr 1fr",padding:"10px 14px",backgroundColor:"#2a1215",borderBottom:"1px solid #7f1d1d",fontSize:12,fontWeight:700,color:"#ff6b6b",textTransform:"uppercase"}}>
-          <div>Job #</div><div>Name</div><div>Customer</div><div>PM</div><div>Type</div><div>Status</div>
+        <div style={{display:"grid",gridTemplateColumns:"0.8fr 2fr 1fr 1fr 0.8fr 0.8fr 0.6fr",padding:"10px 14px",backgroundColor:"#2a1215",borderBottom:"1px solid #7f1d1d",fontSize:12,fontWeight:700,color:"#ff6b6b",textTransform:"uppercase"}}>
+          <div>Job #</div><div>Name</div><div>Customer</div><div>PM</div><div>Type</div><div>Status</div><div></div>
         </div>
-        {data.missing_from_board.map((j,i)=><div key={j.job_number} style={{display:"grid",gridTemplateColumns:"0.8fr 2fr 1fr 1fr 0.8fr 1fr",padding:"8px 14px",borderBottom:"1px solid #2a3040",fontSize:12,color:"#e8eaed",backgroundColor:i%2===0?"#1a1f2e":"#1f1f23"}}>
+        {data.missing_from_board.map((j,i)=><div key={j.job_number} style={{display:"grid",gridTemplateColumns:"0.8fr 2fr 1fr 1fr 0.8fr 0.8fr 0.6fr",padding:"8px 14px",borderBottom:"1px solid #2a3040",fontSize:12,color:"#e8eaed",backgroundColor:i%2===0?"#1a1f2e":"#1f1f23",alignItems:"center"}}>
           <div style={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}}>{j.job_number}</div>
           <div style={{fontWeight:600}}>{j.job_name}</div>
           <div style={{color:"#94a3b8"}}>{j.customer_name}</div>
           <div>{j.project_manager}</div>
           <div style={{color:"#94a3b8"}}>{j.job_type}</div>
           <div style={{fontSize:12,color:"#94a3b8"}}>{j.job_status}</div>
+          <div>{onAddJob&&<button onClick={function(){onAddJob(j)}} style={{padding:"4px 10px",borderRadius:5,border:"none",background:"#00d4ff",color:"#0F172A",fontSize:11,fontWeight:700,cursor:"pointer",whiteSpace:"nowrap"}}>+ Add</button>}</div>
         </div>)}
       </div>
     )}
@@ -10563,7 +10564,7 @@ function FinancialIntelView({apiFetch,user,defaultSubTab}){
 // ═══════════════════════════════════════════
 // JRE LOCKER ROOM — Consolidated back-office hub
 // ═══════════════════════════════════════════
-function LockerRoomView({apiFetch,user,refreshJobs}){
+function LockerRoomView({apiFetch,user,refreshJobs,onAddJob}){
   var mob=window.innerWidth<=768;
   var[subTab,setSubTab]=useState('weekly');
   var[uploading,setUploading]=useState(false);
@@ -10665,7 +10666,7 @@ function LockerRoomView({apiFetch,user,refreshJobs}){
     :subTab==='intel'?React.createElement(IntelView,{apiFetch:apiFetch})
     :subTab==='pricing'?React.createElement(PricingView,{apiFetch:apiFetch,user:user})
     :subTab==='stone'?React.createElement(StoneTrackerView,{apiFetch:apiFetch,onOpenPipeline:function(){setShowStonePipeline(true)}})
-    :subTab==='reconcile'?React.createElement(ReconciliationView,{apiFetch:apiFetch})
+    :subTab==='reconcile'?React.createElement(ReconciliationView,{apiFetch:apiFetch,onAddJob:onAddJob})
     :null
   ),
   // Stone Pipeline Sidebar
@@ -12321,15 +12322,15 @@ function ArchiveView({jobs,apiFetch,onRestore}){
 // ═══════════════════════════════════════════
 // CREATE JOB MODAL — 3-step wizard
 // ═══════════════════════════════════════════
-function CreateJobModal({onClose,apiFetch,user,refData,refreshJobs,onCreated}){
+function CreateJobModal({onClose,apiFetch,user,refData,refreshJobs,onCreated,prefill}){
   const[step,setStep]=useState(1);
-  const[mode,setMode]=useState('plexxis'); // 'plexxis' | 'board-only'
+  const[mode,setMode]=useState(prefill?'board-only':'plexxis');
   const[error,setError]=useState('');
   const[creating,setCreating]=useState(false);
   const[customers,setCustomers]=useState([]);
   const[custFilter,setCustFilter]=useState('');
   const emptyJob={name:"",location:"",division:"Unit Masonry",crew:"",labor_type:"",pm:user?.display_name||"Gladwell",site_super:"",status:"pending",start_date:"",end_date:"",notes:"",next_milestone:"",job_number:"",material_path:"standard",customer:"",customer_code:"",job_type:"Commercial",contract_value:"",budget_range:"",budget_value:""};
-  const[f,setF]=useState(emptyJob);
+  const[f,setF]=useState(prefill?{...emptyJob,name:prefill.name||"",job_number:prefill.job_number||"",customer:prefill.customer||"",pm:prefill.pm||emptyJob.pm,job_type:prefill.job_type||"Commercial"}:emptyJob);
   const S={inp:{width:"100%",padding:"7px 10px",borderRadius:6,border:"1px solid #2a3040",fontSize:12,background:"#0F172A",color:"#e0e0e0",boxSizing:"border-box"},lbl:{fontSize:12,fontWeight:600,color:"#94a3b8",textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:3,display:"block"}};
 
   // Load customers for Plexxis autocomplete
@@ -12519,7 +12520,7 @@ function Dashboard(){
   const[drawerJob,setDrawerJob]=useState(null);const[editJob,setEditJob]=useState(null);
   const[portalJob,setPortalJob]=useState(null);
   const[scopeParent,setScopeParent]=useState(null);
-  const[showCreateModal,setShowCreateModal]=useState(false);const[loading,setLoading]=useState(true);
+  const[showCreateModal,setShowCreateModal]=useState(false);const[createPrefill,setCreatePrefill]=useState(null);const[loading,setLoading]=useState(true);
   const[portalInitialTab,setPortalInitialTab]=useState(null);
   const[showStonePipeline,setShowStonePipeline]=useState(false);
 
@@ -12602,7 +12603,7 @@ function Dashboard(){
     {editJob&&<EditModal job={editJob} refData={refData} onSave={handleSaveEdit} onDelete={handleDeleteJob} onClose={()=>setEditJob(null)} isAdmin={user?.role==='admin'} apiFetch={apiFetch} canAssign={user?.role==='admin'||user?.role==='office'||editJob.pm===user?.display_name}/>}
     {scopeParent&&<AddScopeModal parentJob={scopeParent} refData={refData} onSave={handleAddScope} onClose={()=>setScopeParent(null)}/>}
     {drawerJob&&<JobDrawer job={drawerJob} onClose={()=>setDrawerJob(null)} onEdit={j=>{setDrawerJob(null);setEditJob(j)}} onAddScope={j=>{setDrawerJob(null);setScopeParent(j)}} onOpenPortal={j=>setPortalJob(j)} canEdit={canEditJob(drawerJob)} refData={refData} user={user} apiFetch={apiFetch} refreshJobs={refreshJobs}/>}
-    {showCreateModal&&<CreateJobModal onClose={()=>setShowCreateModal(false)} apiFetch={apiFetch} user={user} refData={refData} refreshJobs={refreshJobs} onCreated={(newJob)=>{setShowCreateModal(false);setPortalJob(newJob);setPortalInitialTab("setup")}}/>}
+    {showCreateModal&&<CreateJobModal onClose={()=>{setShowCreateModal(false);setCreatePrefill(null)}} apiFetch={apiFetch} user={user} refData={refData} refreshJobs={refreshJobs} prefill={createPrefill} onCreated={(newJob)=>{setShowCreateModal(false);setCreatePrefill(null);setPortalJob(newJob);setPortalInitialTab("setup")}}/>}
     {showStonePipeline&&<StonePipelineSidebar apiFetch={apiFetch} onClose={()=>setShowStonePipeline(false)}/>}
 
     {/* MOBILE NAV DRAWER */}
@@ -12678,9 +12679,9 @@ function Dashboard(){
 
       {view==="calendar"&&<CalendarView jobs={filtered} calMode={calMode} setCalMode={setCalMode}/>}
 
-      {view==="locker"&&<LockerRoomView apiFetch={apiFetch} user={user} refreshJobs={refreshJobs}/>}
+      {view==="locker"&&<LockerRoomView apiFetch={apiFetch} user={user} refreshJobs={refreshJobs} onAddJob={function(pj){setCreatePrefill({name:pj.job_name||'',job_number:pj.job_number||'',customer:pj.customer_name||'',pm:pj.project_manager||user?.display_name||'',job_type:pj.job_type||'Commercial'});setShowCreateModal(true)}}/>}
       {view==="stone"&&<StoneTrackerView apiFetch={apiFetch}/>}
-      {view==="reconcile"&&<ReconciliationView apiFetch={apiFetch}/>}
+      {view==="reconcile"&&<ReconciliationView apiFetch={apiFetch} onAddJob={function(pj){setCreatePrefill({name:pj.job_name||'',job_number:pj.job_number||'',customer:pj.customer_name||'',pm:pj.project_manager||user?.display_name||'',job_type:pj.job_type||'Commercial'});setShowCreateModal(true)}}/>}
       {view==="pipeline"&&<PipelineView apiFetch={apiFetch} user={user} jobs={jobs} refreshJobs={refreshJobs}/>}
       {view==="inbox"&&<InboxView apiFetch={apiFetch} user={user} refreshJobs={refreshJobs}/>}
       {view==="logistics"&&<LogisticsHubView apiFetch={apiFetch} user={user} refreshJobs={refreshJobs}/>}
