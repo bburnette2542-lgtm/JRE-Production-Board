@@ -638,6 +638,7 @@ addCol('jobs','grade_summary','TEXT');             // Claude AI narrative summar
 addCol('jobs','grade_updated_at','TEXT');          // last graded timestamp
 addCol('jobs','setup_overrides','TEXT');           // JSON: {"budget_uploaded":true,...} — manual bypass for legacy jobs
 addCol('jobs','sov_config_status',"TEXT DEFAULT 'not_started'");  // not_started | in_progress | complete | pushed
+addCol('sov_config_lines','manual_cost','REAL');
 addCol('jobs','plexxis_setup_status','TEXT');      // JSON tracking what succeeded in Plexxis push
 
 // Ensure product_specs exists before migrating columns (full schema — must match the later CREATE TABLE IF NOT EXISTS)
@@ -2188,7 +2189,13 @@ const stmts = {
   getStagedJobs: db.prepare(`SELECT * FROM jobs WHERE material_status IN ('staged','received','ordered') AND status IN ('active','pending','demobilized') ORDER BY division, name`),
   // Billing engine gate: only jobs where material is physically ordered, received, or staged at Sky.
   // APPROVED/QUEUED/RELEASED are excluded — material hasn't been ordered yet at those stages.
-  getBillableJobs: db.prepare(`SELECT * FROM jobs WHERE material_status IN ('ordered','received','staged') AND status IN ('active','pending','demobilized') AND (job_track IS NULL OR job_track = 'A') ORDER BY division, name`),
+  getBillableJobs: db.prepare(`SELECT j.*, COALESCE(gi.contract_value, 0) AS effective_contract_value
+    FROM jobs j LEFT JOIN genesis_intake gi ON gi.job_id = j.id
+    WHERE j.status IN ('active','pending')
+    AND (j.job_track IS NULL OR j.job_track = 'A')
+    AND j.parent_id IS NULL
+    AND COALESCE(gi.contract_value, 0) > 10000
+    ORDER BY j.division, j.name`),
 
   // Jobs eligible for the Billing Generator: active/pending, A-track,
   // contract value >$10K per genesis_intake. Jobs without a recorded

@@ -354,16 +354,22 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
         var prefixes = info.prefixes;
         var available = scheduled - previousBilled;
 
-        // Pro-rate each mapped prefix's cost by this line's share of
-        // the scheduled total for that prefix
+        // Manual cost override takes priority (admin-entered).
+        // Then pro-rate each mapped prefix's cost from the uploaded budget.
         var costToBringIn = 0, budgetRevised = 0, actualPosted = 0, actualCommitted = 0;
-        for (var pfx2 of prefixes) {
-          var pTotal = prefixScheduledTotal[pfx2] || 0;
-          var share = pTotal > 0 ? (scheduled / pTotal) : 0;
-          costToBringIn += (costByPrefix[pfx2] || 0) * share;
-          budgetRevised += (budgetByPrefix[pfx2] || 0) * share;
-          actualPosted += (postedByPrefix[pfx2] || 0) * share;
-          actualCommitted += (committedByPrefix[pfx2] || 0) * share;
+        var isManualCost = false;
+        if (sov.manual_cost != null && sov.manual_cost > 0) {
+          costToBringIn = sov.manual_cost;
+          isManualCost = true;
+        } else {
+          for (var pfx2 of prefixes) {
+            var pTotal = prefixScheduledTotal[pfx2] || 0;
+            var share = pTotal > 0 ? (scheduled / pTotal) : 0;
+            costToBringIn += (costByPrefix[pfx2] || 0) * share;
+            budgetRevised += (budgetByPrefix[pfx2] || 0) * share;
+            actualPosted += (postedByPrefix[pfx2] || 0) * share;
+            actualCommitted += (committedByPrefix[pfx2] || 0) * share;
+          }
         }
 
         var spread = available - costToBringIn;
@@ -406,7 +412,8 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
           budget_revised: budgetRevised,
           actual_posted: actualPosted,
           actual_committed: actualCommitted,
-          data_source: hasWorksheet ? 'local' : (plexxisBvaData ? 'plexxis' : 'none'),
+          data_source: isManualCost ? 'manual' : (hasWorksheet ? 'local' : (plexxisBvaData ? 'plexxis' : 'none')),
+          is_manual_cost: isManualCost,
           mapped_prefixes: prefixes,
           gates: {
             has_material: hasMaterialAtSky,
@@ -493,6 +500,28 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
       var ck = cycleKey(req.query);
       var c = stmts.getOptimizerConfirmation.get(jobId, ck.cycle_month, ck.cycle_year);
       res.json({ confirmation: c || null });
+    } catch (e) { res.status(500).json({ error: safeError(e) }); }
+  });
+
+  // ═══════════════════════════════════════════════════════════
+  // ADMIN: Manually set Cost to Bring In per SOV line
+  // For in-progress jobs where no budget is uploaded yet
+  // ═══════════════════════════════════════════════════════════
+
+  router.post('/api/billing-engine/:jobId/manual-cost', requireAuth, (req, res) => {
+    try {
+      var jobId = parseInt(req.params.jobId);
+      var costs = req.body.costs; // array of { sov_line_id, cost }
+      if (!Array.isArray(costs)) return res.status(400).json({ error: 'costs array required' });
+
+      var updated = 0;
+      for (var c of costs) {
+        if (c.sov_line_id && c.cost != null) {
+          db.prepare('UPDATE sov_config_lines SET manual_cost = ? WHERE id = ? AND job_id = ?').run(c.cost, c.sov_line_id, jobId);
+          updated++;
+        }
+      }
+      res.json({ ok: true, updated: updated });
     } catch (e) { res.status(500).json({ error: safeError(e) }); }
   });
 

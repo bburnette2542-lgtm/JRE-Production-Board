@@ -203,9 +203,22 @@ router.post('/api/billing/cycles', requireAuth, async (req, res) => {
     const target_date = `${cycle_year}-${String(cycle_month).padStart(2,'0')}-19`;
     const aggPct = Math.min(100, Math.max(0, Number(aggressiveness))) / 100;
 
-    // Source: jobs with contract value > $10K. Billing Optimizer confirmation
-    // (per PM, per cycle month) is the preferred source of totals when set.
-    const allEligibleJobs = stmts.getBillingEligibleJobs.all();
+    // TWO sources of eligible jobs:
+    // 1. Jobs with confirmed optimizer for this cycle month → always included
+    // 2. Original billable-jobs filter (material_status + status) as unconfirmed fallback
+    const confirmedRows = stmts.getOptimizerConfirmationsByCycle.all(cycle_month, cycle_year);
+    const confirmedJobIds = new Set(confirmedRows.map(c => c.job_id));
+
+    // Fetch confirmed jobs directly
+    const confirmedJobs = confirmedJobIds.size > 0
+      ? Array.from(confirmedJobIds).map(id => stmts.getJobById.get(id)).filter(Boolean)
+      : [];
+
+    // Fallback: original billable jobs query (unconfirmed)
+    const fallbackJobs = stmts.getBillableJobs.all().filter(j => !confirmedJobIds.has(j.id));
+
+    const allEligibleJobs = [...confirmedJobs, ...fallbackJobs];
+    console.log(`Billing: ${confirmedJobs.length} confirmed + ${fallbackJobs.length} unconfirmed = ${allEligibleJobs.length} eligible`);
 
     // Deduplicate by job_number|division.
     // Key includes division so Package Project children (each a different trade on the same
