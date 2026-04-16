@@ -632,6 +632,38 @@ router.patch('/api/sky/queue/:poId/status', requireAuth, (req, res) => {
     vals.push(poId);
     db.prepare('UPDATE temp_purchase_orders SET ' + sets + ", updated_at = datetime('now') WHERE id = ?").run(...vals);
 
+    // Auto-create delivery record when marked as delivered
+    if (sky_status === 'delivered') {
+      try {
+        const items = db.prepare('SELECT description, qty, unit FROM temp_po_items WHERE temp_po_id = ?').all(poId);
+        const itemSummary = items.map(function(i) { return i.description; }).join(', ');
+        const job = stmts.getJobById.get(po.job_id);
+        stmts.insertDelivery.run({
+          job_id: po.job_id,
+          delivery_type: 'one_time',
+          description: 'Sky Delivery — ' + (po.vendor_name || 'PO #' + poId),
+          vendor: 'Sky Building Supply',
+          po_reference: 'PO-' + poId,
+          material_items: itemSummary.substring(0, 500),
+          delivery_date: new Date().toISOString().split('T')[0],
+          delivery_time: null,
+          recurrence_day: null,
+          recurrence_end_date: null,
+          laydown_zone: null,
+          status: 'delivered',
+          notes: items.length + ' items from ' + (po.vendor_name || 'Sky'),
+          created_by: req.user.display_name || 'Sky',
+        });
+      } catch (e) { console.error('[Sky Queue] Auto-delivery creation failed:', e.message); }
+    }
+
+    // Remove delivery record if reverting from delivered
+    if (sky_status !== 'delivered' && po.sky_status === 'delivered') {
+      try {
+        db.prepare("DELETE FROM deliveries WHERE job_id = ? AND po_reference = ?").run(po.job_id, 'PO-' + poId);
+      } catch (e) { /* ignore */ }
+    }
+
     res.json({ ok: true, po_id: poId, sky_status });
   } catch (e) {
     res.status(500).json({ error: safeError(e) });
