@@ -1829,12 +1829,22 @@ Job context: ${jobName}`;
           var wsDesc = (ws.description || '').toLowerCase().trim();
           var poDesc = (pi.description || '').toLowerCase().trim();
           if (wsDesc && poDesc && wsDesc === poDesc) return true;
-          // Quaternary: cost_code match + strong description overlap (majority of words must match)
+          // Quaternary: cost_code match + strong description overlap
+          // CRITICAL: numbers/sizes (3", 2.5", 1.5", 50lb, etc.) must match exactly
           if (pi.cost_code && pi.cost_code === ws.cost_code && wsDesc && poDesc) {
-            var wsWords = wsDesc.split(/[\s\-\u2013,\/()]+/).filter(function(w) { return w.length > 2; });
+            // Extract numbers/sizes from both descriptions
+            var wsNums = (wsDesc.match(/[\d]+\.?[\d]*["\'\s]*(ea|lb|mm|in|ft|oz)?/gi) || []).map(function(n) { return n.trim().toLowerCase(); });
+            var poNums = (poDesc.match(/[\d]+\.?[\d]*["\'\s]*(ea|lb|mm|in|ft|oz)?/gi) || []).map(function(n) { return n.trim().toLowerCase(); });
+            // If either has numbers/sizes, they must ALL match
+            if (wsNums.length > 0 || poNums.length > 0) {
+              if (wsNums.length !== poNums.length) return false;
+              var numsMatch = wsNums.every(function(n) { return poNums.indexOf(n) >= 0; });
+              if (!numsMatch) return false;
+            }
+            // Then check word overlap (non-numeric words)
+            var wsWords = wsDesc.replace(/[\d]+\.?[\d]*["\'\s]*(ea|lb|mm|in|ft|oz)?/gi, '').split(/[\s\-\u2013,\/()]+/).filter(function(w) { return w.length > 2; });
             if (wsWords.length === 0) return false;
             var matchCount = wsWords.filter(function(w) { return poDesc.indexOf(w) >= 0; }).length;
-            // Require at least 60% of words to match to avoid false positives
             return matchCount >= Math.max(2, Math.ceil(wsWords.length * 0.6));
           }
           return false;
