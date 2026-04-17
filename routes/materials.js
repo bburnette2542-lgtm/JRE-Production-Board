@@ -368,24 +368,27 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
       const wb = XLSX.read(buf, { type: 'buffer', cellDates: true });
       let catalogCount = 0, aliasCount = 0, updatedCount = 0;
 
-      // Upsert by canonical_name + division (for merge mode)
-      const upsertCatalog = db.prepare(`INSERT INTO material_catalog
-        (canonical_name, plexxis_item_code, expense_type, cost_code, uom, cost_uom, division, category, item_dimension, aliases, active, notes, default_unit_cost, sort_order, pushed_to_plexxis, default_vendor, default_vendor_code, manufacturer_system, submittal_name, submittal_type, needs_submittal, default_manufacturer, updated_at)
-        VALUES (@canonical_name, @plexxis_item_code, @expense_type, @cost_code, @uom, @cost_uom, @division, @category, @item_dimension, @aliases, @active, @notes, @default_unit_cost, @sort_order, 0, @default_vendor, @default_vendor_code, @manufacturer_system, @submittal_name, @submittal_type, @needs_submittal, @default_manufacturer, datetime('now'))
-        ON CONFLICT(canonical_name, plexxis_item_code) DO UPDATE SET
-          expense_type=excluded.expense_type, cost_code=excluded.cost_code,
-          uom=excluded.uom, cost_uom=excluded.cost_uom, division=excluded.division,
-          category=excluded.category, item_dimension=excluded.item_dimension,
-          aliases=excluded.aliases, active=excluded.active, notes=excluded.notes,
-          default_unit_cost=excluded.default_unit_cost,
-          default_vendor=COALESCE(excluded.default_vendor, material_catalog.default_vendor),
-          default_vendor_code=COALESCE(excluded.default_vendor_code, material_catalog.default_vendor_code),
-          manufacturer_system=COALESCE(excluded.manufacturer_system, material_catalog.manufacturer_system),
-          default_manufacturer=COALESCE(excluded.default_manufacturer, material_catalog.default_manufacturer),
-          submittal_name=COALESCE(excluded.submittal_name, material_catalog.submittal_name),
-          submittal_type=COALESCE(excluded.submittal_type, material_catalog.submittal_type),
-          needs_submittal=excluded.needs_submittal,
-          updated_at=datetime('now')`);
+      // Lookup + update or insert (no unique constraint on name+code so we
+      // can't use ON CONFLICT). Match existing row on canonical_name
+      // (+ plexxis_item_code when present).
+      const findExisting = db.prepare(`SELECT id FROM material_catalog
+        WHERE canonical_name = ?
+        AND (COALESCE(plexxis_item_code,'') = COALESCE(?,''))
+        LIMIT 1`);
+      const updateExisting = db.prepare(`UPDATE material_catalog SET
+        expense_type=@expense_type, cost_code=@cost_code, uom=@uom, cost_uom=@cost_uom,
+        division=@division, category=@category, item_dimension=@item_dimension,
+        aliases=@aliases, active=@active, notes=@notes,
+        default_unit_cost=COALESCE(@default_unit_cost, default_unit_cost),
+        default_vendor=COALESCE(@default_vendor, default_vendor),
+        default_vendor_code=COALESCE(@default_vendor_code, default_vendor_code),
+        manufacturer_system=COALESCE(@manufacturer_system, manufacturer_system),
+        default_manufacturer=COALESCE(@default_manufacturer, default_manufacturer),
+        submittal_name=COALESCE(@submittal_name, submittal_name),
+        submittal_type=COALESCE(@submittal_type, submittal_type),
+        needs_submittal=@needs_submittal,
+        updated_at=datetime('now')
+        WHERE id=@id`);
 
       // Parse MASTER MAP sheet
       // Column layout: A=Name, B=Plexxis Code, C=Expense Type, D=Cost Code,
@@ -441,9 +444,17 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
           };
 
           if (mode === 'merge') {
-            try { const r = upsertCatalog.run(params); if (r.changes > 0) updatedCount++; } catch(e) {}
+            try {
+              const existing = findExisting.get(params.canonical_name, params.plexxis_item_code);
+              if (existing) {
+                updateExisting.run(Object.assign({}, params, { id: existing.id }));
+                updatedCount++;
+              } else {
+                stmts.insertMaterialCatalog.run(Object.assign({}, params, { pushed_to_plexxis: 0 }));
+              }
+            } catch(e) { console.warn('Merge row skipped:', params.canonical_name, e.message); }
           } else {
-            stmts.insertMaterialCatalog.run(params);
+            stmts.insertMaterialCatalog.run(Object.assign({}, params, { pushed_to_plexxis: 0 }));
           }
           catalogCount++;
         }
