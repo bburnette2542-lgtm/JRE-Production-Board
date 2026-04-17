@@ -594,7 +594,8 @@ module.exports = function ({ db, stmts, safeError, requireAuth, getPlexxis }) {
       }
       if (sets.length > 0) {
         vals.push(po.id);
-        db.prepare("UPDATE temp_purchase_orders SET " + sets.join(', ') + ", updated_at = datetime('now') WHERE id = ?").run.apply(null, vals);
+        var stmt = db.prepare("UPDATE temp_purchase_orders SET " + sets.join(', ') + ", updated_at = datetime('now') WHERE id = ?");
+        stmt.run.apply(stmt, vals);
       }
 
       const updated = stmts.getTempPOById.get(po.id);
