@@ -641,49 +641,6 @@ addCol('jobs','sov_config_status',"TEXT DEFAULT 'not_started'");  // not_started
 addCol('sov_config_lines','manual_cost','REAL');
 addCol('jobs','plexxis_setup_status','TEXT');      // JSON tracking what succeeded in Plexxis push
 
-// Seed SIDING and WATERPROOFING catalog items if missing
-(function seedCatalog() {
-  var count = db.prepare("SELECT COUNT(*) as c FROM material_catalog WHERE division IN ('SIDING','WATERPROOFING')").get().c;
-  if (count > 0) return;
-  var ins = db.prepare('INSERT OR IGNORE INTO material_catalog (canonical_name, plexxis_item_code, expense_type, cost_code, uom, division, category, default_unit_cost, sort_order) VALUES (?,?,?,?,?,?,?,?,?)');
-  var items = [
-    ['LP SmartSide Panel 4x8','','M','07.46.02','EA','SIDING','Siding Panel',0,1],
-    ['LP SmartSide Panel 4x9','','M','07.46.02','EA','SIDING','Siding Panel',0,2],
-    ['LP SmartSide Panel 4x10','','M','07.46.02','EA','SIDING','Siding Panel',0,3],
-    ['LP SmartSide Lap 8 in','','M','07.46.02','LF','SIDING','Lap Siding',0,4],
-    ['LP SmartSide Lap 12 in','','M','07.46.02','LF','SIDING','Lap Siding',0,5],
-    ['Hardie Board Panel 4x8','','M','07.46.02','EA','SIDING','Fiber Cement',0,6],
-    ['Hardie Board Panel 4x10','','M','07.46.02','EA','SIDING','Fiber Cement',0,7],
-    ['Hardie Plank Lap 8.25 in','','M','07.46.02','LF','SIDING','Fiber Cement',0,8],
-    ['Hardie Trim 4 in','','M','07.46.02','LF','SIDING','Trim',0,9],
-    ['Hardie Trim 6 in','','M','07.46.02','LF','SIDING','Trim',0,10],
-    ['Hardie Trim 8 in','','M','07.46.02','LF','SIDING','Trim',0,11],
-    ['Hardie Trim 12 in','','M','07.46.02','LF','SIDING','Trim',0,12],
-    ['J-Channel','','M','07.46.02','LF','SIDING','Accessories',0,13],
-    ['Starter Strip','','M','07.46.02','LF','SIDING','Accessories',0,14],
-    ['Corner Trim Inside','','M','07.46.02','LF','SIDING','Accessories',0,15],
-    ['Corner Trim Outside','','M','07.46.02','LF','SIDING','Accessories',0,16],
-    ['Siding Nails - Ring Shank','','M','07.46.02','BX','SIDING','Fasteners',0,17],
-    ['Color Match Caulk','','M','07.46.02','TB','SIDING','Accessories',0,18],
-    ['Touch Up Paint','','M','07.46.02','QT','SIDING','Accessories',0,19],
-    ['Freight','','M','07.46.02','LS','SIDING','Freight',0,20],
-    ['Siding Field Labor (Sub)','','S','07.46.04','SF','SIDING','Labor',0,21],
-    ['Scaffolding','','E','07.46.00','LS','SIDING','Equipment',0,22],
-    ['Fluid Applied WP Membrane','','M','07.10.02','GAL','WATERPROOFING','Membrane',0,1],
-    ['Sheet Membrane','','M','07.10.02','SF','WATERPROOFING','Membrane',0,2],
-    ['Primer','','M','07.10.02','GAL','WATERPROOFING','Primer',0,3],
-    ['Detail Fabric','','M','07.10.02','LF','WATERPROOFING','Accessories',0,4],
-    ['Termination Bar','','M','07.10.02','LF','WATERPROOFING','Accessories',0,5],
-    ['Drainage Mat','','M','07.10.02','SF','WATERPROOFING','Drainage',0,6],
-    ['Sealant','','M','07.10.02','TB','WATERPROOFING','Sealant',0,7],
-    ['Freight','','M','07.10.02','LS','WATERPROOFING','Freight',0,8],
-    ['Waterproofing Field Labor (Sub)','','S','07.10.04','SF','WATERPROOFING','Labor',0,9],
-    ['Scaffolding','','E','07.10.00','LS','WATERPROOFING','Equipment',0,10],
-  ];
-  for (var i of items) { try { ins.run(...i); } catch(e) {} }
-  console.log('  Seeded SIDING + WATERPROOFING catalog (' + items.length + ' items)');
-})();
-
 // Ensure product_specs exists before migrating columns (full schema — must match the later CREATE TABLE IF NOT EXISTS)
 db.exec(`CREATE TABLE IF NOT EXISTS product_specs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
