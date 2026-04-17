@@ -1301,7 +1301,7 @@ function GenesisPanel({jobId,apiFetch,dark,alwaysOpen}){
       scopeSubLines.forEach(function(l){if(l.description)allLines.push({description:l.description,qty:l.qty,unit:l.unit||'HR',unitCost:l.unitCost,expenseType:'Sub-Contract',plexxisItemCode:l.plexxisItemCode||null,laborHours:l.qty||null});});
       scopeEquipLines.forEach(function(l){if(l.description)allLines.push({description:l.description,qty:l.qty,unit:l.unit||'LS',unitCost:l.unitCost,expenseType:'Equipment',plexxisItemCode:l.plexxisItemCode||null});});
       scopeLaborLines.forEach(function(l){if(l.description)allLines.push({description:l.description,qty:l.qty,unit:l.unit||'HR',unitCost:l.unitCost,expenseType:'Labor',laborHours:l.qty||null});});
-      const r=await apiFetch('/api/genesis/'+jobId+'/scope-save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({division:scopeDivision,lines:allLines,mode:'replace-scope'})});
+      const r=await apiFetch('/api/genesis/'+jobId+'/scope-save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({division:scopeDivision,lines:allLines,mode:'replace-scope',worksheet_name:activeWorksheet||null})});
       if(r.ok){setWorksheetItems(r.items||[]);setWorksheetSummary(r.summary||[]);setBuilderMode(null);}
     }catch(e){console.error('Scope save failed:',e);}
     setScopeSaving(false);
