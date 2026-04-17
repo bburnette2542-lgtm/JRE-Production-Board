@@ -350,7 +350,9 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
   // SEED FROM XLSX — Upload Material Mapping Framework
   // ═══════════════════════════════════════════════════════════
 
-  // POST /api/materials/seed — parse uploaded xlsx, overwrite catalog
+  // POST /api/materials/seed — parse uploaded xlsx
+  // Query param ?mode=replace (default) clears catalog first
+  // Query param ?mode=merge adds/updates without clearing existing items
   router.post('/api/materials/seed', requireAuth, upload.single('file'), (req, res) => {
     try {
       let buf;
@@ -362,22 +364,51 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
         return res.status(400).json({ error: 'File required (multipart or base64 file_data)' });
       }
 
+      const mode = (req.query.mode || req.body.mode || 'replace').toLowerCase();
       const wb = XLSX.read(buf, { type: 'buffer', cellDates: true });
-      let catalogCount = 0, aliasCount = 0;
+      let catalogCount = 0, aliasCount = 0, updatedCount = 0;
+
+      // Upsert by canonical_name + division (for merge mode)
+      const upsertCatalog = db.prepare(`INSERT INTO material_catalog
+        (canonical_name, plexxis_item_code, expense_type, cost_code, uom, cost_uom, division, category, item_dimension, aliases, active, notes, default_unit_cost, sort_order, pushed_to_plexxis, default_vendor, default_vendor_code, manufacturer_system, submittal_name, submittal_type, needs_submittal, default_manufacturer, updated_at)
+        VALUES (@canonical_name, @plexxis_item_code, @expense_type, @cost_code, @uom, @cost_uom, @division, @category, @item_dimension, @aliases, @active, @notes, @default_unit_cost, @sort_order, 0, @default_vendor, @default_vendor_code, @manufacturer_system, @submittal_name, @submittal_type, @needs_submittal, @default_manufacturer, datetime('now'))
+        ON CONFLICT(canonical_name, plexxis_item_code) DO UPDATE SET
+          expense_type=excluded.expense_type, cost_code=excluded.cost_code,
+          uom=excluded.uom, cost_uom=excluded.cost_uom, division=excluded.division,
+          category=excluded.category, item_dimension=excluded.item_dimension,
+          aliases=excluded.aliases, active=excluded.active, notes=excluded.notes,
+          default_unit_cost=excluded.default_unit_cost,
+          default_vendor=COALESCE(excluded.default_vendor, material_catalog.default_vendor),
+          default_vendor_code=COALESCE(excluded.default_vendor_code, material_catalog.default_vendor_code),
+          manufacturer_system=COALESCE(excluded.manufacturer_system, material_catalog.manufacturer_system),
+          default_manufacturer=COALESCE(excluded.default_manufacturer, material_catalog.default_manufacturer),
+          submittal_name=COALESCE(excluded.submittal_name, material_catalog.submittal_name),
+          submittal_type=COALESCE(excluded.submittal_type, material_catalog.submittal_type),
+          needs_submittal=excluded.needs_submittal,
+          updated_at=datetime('now')`);
 
       // Parse MASTER MAP sheet
+      // Column layout: A=Name, B=Plexxis Code, C=Expense Type, D=Cost Code,
+      //   E=UOM, F=Cost UOM, G=Division, H=Category, I=Dimension, J=Aliases,
+      //   K=Active, L=Notes, M=Default Vendor, N=Default Manufacturer
       const masterSheet = wb.Sheets['MASTER MAP'] || wb.Sheets['Master Map'] || wb.Sheets['MasterMap'];
       if (masterSheet) {
         const rows = XLSX.utils.sheet_to_json(masterSheet, { header: 1, defval: null });
-        // Clear existing data
-        stmts.clearMaterialCatalog.run();
+
+        if (mode === 'replace') {
+          stmts.clearMaterialCatalog.run();
+        }
 
         let sort = 0;
-        for (let i = 4; i < rows.length; i++) { // rows 5+ (0-indexed: 4+)
+        // Find existing max sort_order for merge mode
+        if (mode === 'merge') {
+          try { sort = db.prepare('SELECT MAX(sort_order) as mx FROM material_catalog').get().mx || 0; } catch(e) {}
+        }
+
+        for (let i = 4; i < rows.length; i++) {
           const row = rows[i];
           if (!row || !row[0]) continue;
           const name = String(row[0] || '').trim();
-          // Skip header/divider rows
           if (!name || /^\s/.test(row[0]) || /^Division/i.test(name) || /^Canonical/i.test(name)) continue;
 
           const expense = String(row[2] || 'M').trim().charAt(0).toUpperCase();
@@ -385,7 +416,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
           const division = String(row[6] || '').trim();
           if (!costCode || !division) continue;
 
-          stmts.insertMaterialCatalog.run({
+          const params = {
             canonical_name: name,
             plexxis_item_code: row[1] ? String(row[1]).trim() : null,
             expense_type: expense,
@@ -398,17 +429,22 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
             aliases: row[9] ? String(row[9]).trim() : null,
             active: row[10] != null ? (row[10] ? 1 : 0) : 1,
             notes: row[11] ? String(row[11]).trim() : null,
-            default_unit_cost: null,
+            default_unit_cost: row[12] != null && !isNaN(Number(row[12])) ? Number(row[12]) : null,
+            default_vendor: row[13] ? String(row[13]).trim() : null,
+            default_vendor_code: row[14] ? String(row[14]).trim() : null,
+            default_manufacturer: row[15] ? String(row[15]).trim() : null,
+            manufacturer_system: row[16] ? String(row[16]).trim() : null,
+            submittal_name: row[17] ? String(row[17]).trim() : null,
+            submittal_type: row[18] ? String(row[18]).trim() : null,
+            needs_submittal: row[19] != null ? (row[19] ? 1 : 0) : 1,
             sort_order: sort++,
-            pushed_to_plexxis: 0,
-            default_vendor: null,
-            default_vendor_code: null,
-            manufacturer_system: null,
-            submittal_name: null,
-            submittal_type: null,
-            needs_submittal: 1,
-            default_manufacturer: null,
-          });
+          };
+
+          if (mode === 'merge') {
+            try { const r = upsertCatalog.run(params); if (r.changes > 0) updatedCount++; } catch(e) {}
+          } else {
+            stmts.insertMaterialCatalog.run(params);
+          }
           catalogCount++;
         }
       }
@@ -417,9 +453,9 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
       const aliasSheet = wb.Sheets['ALIAS LOOKUP'] || wb.Sheets['Alias Lookup'] || wb.Sheets['AliasLookup'];
       if (aliasSheet) {
         const rows = XLSX.utils.sheet_to_json(aliasSheet, { header: 1, defval: null });
-        stmts.clearMaterialAliases.run();
+        if (mode === 'replace') stmts.clearMaterialAliases.run();
 
-        for (let i = 3; i < rows.length; i++) { // rows 4+ (0-indexed: 3+)
+        for (let i = 3; i < rows.length; i++) {
           const row = rows[i];
           if (!row || !row[0]) continue;
           const alias = String(row[0] || '').trim();
@@ -437,7 +473,7 @@ module.exports = function ({ db, stmts, safeError, requireAuth, requireAdmin, ge
         }
       }
 
-      res.json({ ok: true, catalog_count: catalogCount, alias_count: aliasCount,
+      res.json({ ok: true, mode: mode, catalog_count: catalogCount, updated_count: updatedCount, alias_count: aliasCount,
         sheets_found: { master_map: !!masterSheet, alias_lookup: !!aliasSheet } });
     } catch (err) {
       console.error('Material seed error:', err);

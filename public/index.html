@@ -11877,6 +11877,7 @@ function MaterialCatalogView({apiFetch,user}){
     setPushing(false);
   }
 
+  const[seedMode,setSeedMode]=useState('merge');
   async function seedFromFile(){
     if(!seedFile)return;
     setSeeding(true);
@@ -11885,14 +11886,17 @@ function MaterialCatalogView({apiFetch,user}){
       reader.onload=async function(ev){
         try{
           const base64=ev.target.result.split(',')[1];
-          const r=await apiFetch('/api/materials/seed',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file_data:base64})});
-          alert('Seed complete: '+r.catalog_count+' items, '+r.alias_count+' aliases');
+          const r=await apiFetch('/api/materials/seed?mode='+seedMode,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file_data:base64,mode:seedMode})});
+          var msg='Import complete ('+seedMode+'): '+r.catalog_count+' items';
+          if(r.updated_count)msg+=' ('+r.updated_count+' updated)';
+          msg+=', '+r.alias_count+' aliases';
+          alert(msg);
           loadCatalog();
-        }catch(e){alert('Seed failed: '+e.message);}
+        }catch(e){alert('Import failed: '+e.message);}
         setSeeding(false);
       };
       reader.readAsDataURL(seedFile);
-    }catch(e){alert('Seed error: '+e.message);setSeeding(false);}
+    }catch(e){alert('Import error: '+e.message);setSeeding(false);}
   }
 
   async function loadSystems(){
@@ -11989,8 +11993,12 @@ function MaterialCatalogView({apiFetch,user}){
       React.createElement('div',{style:{display:'flex',gap:6,alignItems:'center'}},
         React.createElement('button',{onClick:function(){setAddMode(!addMode)},style:{padding:'5px 12px',borderRadius:5,border:'1px solid #00d4ff',background:addMode?'#00d4ff':'#0a1628',color:addMode?'#0a1628':'#00d4ff',fontSize:12,fontWeight:600,cursor:'pointer'}},addMode?'Cancel':'+ Add Item'),
         user&&user.role==='admin'&&React.createElement('button',{onClick:function(){pushToPlexxis()},disabled:pushing,style:{padding:'5px 12px',borderRadius:5,border:'1px solid #a78bfa',background:'#1a1f2e',color:'#a78bfa',fontSize:12,fontWeight:600,cursor:'pointer'}},pushing?'Reviewing...':'Review & Push to Plexxis'),
+        user&&user.role==='admin'&&React.createElement('select',{value:seedMode,onChange:function(e){setSeedMode(e.target.value)},style:{padding:'5px 8px',borderRadius:5,border:'1px solid #3d4555',background:'#0f172a',color:'#94a3b8',fontSize:11}},
+          React.createElement('option',{value:'merge'},'Merge (add/update)'),
+          React.createElement('option',{value:'replace'},'Replace all')
+        ),
         user&&user.role==='admin'&&React.createElement('label',{style:{padding:'5px 12px',borderRadius:5,border:'1px solid #3d4555',background:'#1a1f2e',color:'#94a3b8',fontSize:12,fontWeight:600,cursor:'pointer'}},
-          seeding?'Seeding...':'Seed from xlsx',
+          seeding?'Importing...':'Import xlsx',
           React.createElement('input',{type:'file',accept:'.xlsx,.xls',style:{display:'none'},onChange:function(e){var f=e.target.files[0];if(f){setSeedFile(f);setTimeout(function(){seedFromFile()},100);}e.target.value='';}})
         )
       )
