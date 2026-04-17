@@ -7614,11 +7614,11 @@ function MaterialsTab({job,apiFetch,fmtD,d,forcedSubTab}){
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10}}>
               <div>
                 <div style={{fontSize:10,color:"#5a6a7a",marginBottom:2}}>Target Delivery Date</div>
-                <input type="date" key={"dd-"+po.id} value={po.target_delivery_date||""} onChange={function(e){apiFetch('/api/temp-po/'+job.id+'/'+po.id,{method:'PATCH',body:JSON.stringify({target_delivery_date:e.target.value})}).then(loadData)}} style={{width:"100%",padding:"5px 8px",borderRadius:4,border:"1px solid #2a3040",background:"#1a1f2e",color:"#e8eaed",fontSize:12}} />
+                <input type="date" value={po.target_delivery_date||""} onChange={function(e){var v=e.target.value;setPos(function(prev){return(prev||[]).map(function(p){return p.id===po.id?Object.assign({},p,{target_delivery_date:v}):p})});apiFetch('/api/temp-po/'+job.id+'/'+po.id,{method:'PATCH',body:JSON.stringify({target_delivery_date:v})}).catch(function(err){alert('Save failed: '+err.message);loadData()})}} style={{width:"100%",padding:"5px 8px",borderRadius:4,border:"1px solid #2a3040",background:"#1a1f2e",color:"#e8eaed",fontSize:12}} />
               </div>
               <div>
                 <div style={{fontSize:10,color:"#5a6a7a",marginBottom:2}}>Delivery Method</div>
-                <select key={"dm-"+po.id} value={po.delivery_method||""} onChange={function(e){apiFetch('/api/temp-po/'+job.id+'/'+po.id,{method:'PATCH',body:JSON.stringify({delivery_method:e.target.value})}).then(loadData)}} style={{width:"100%",padding:"5px 8px",borderRadius:4,border:"1px solid #2a3040",background:"#1a1f2e",color:"#e8eaed",fontSize:12}}>
+                <select value={po.delivery_method||""} onChange={function(e){var v=e.target.value;setPos(function(prev){return(prev||[]).map(function(p){return p.id===po.id?Object.assign({},p,{delivery_method:v}):p})});apiFetch('/api/temp-po/'+job.id+'/'+po.id,{method:'PATCH',body:JSON.stringify({delivery_method:v})}).catch(function(err){alert('Save failed: '+err.message);loadData()})}} style={{width:"100%",padding:"5px 8px",borderRadius:4,border:"1px solid #2a3040",background:"#1a1f2e",color:"#e8eaed",fontSize:12}}>
                   <option value="">Select...</option>
                   <option value="vendor_delivery">Vendor Delivery</option>
                   <option value="sky_pickup">Sky Pickup</option>
@@ -7628,7 +7628,7 @@ function MaterialsTab({job,apiFetch,fmtD,d,forcedSubTab}){
               </div>
               <div>
                 <div style={{fontSize:10,color:"#5a6a7a",marginBottom:2}}>Destination</div>
-                <select key={"dst-"+po.id} value={po.destination||""} onChange={function(e){apiFetch('/api/temp-po/'+job.id+'/'+po.id,{method:'PATCH',body:JSON.stringify({destination:e.target.value})}).then(loadData)}} style={{width:"100%",padding:"5px 8px",borderRadius:4,border:"1px solid #2a3040",background:"#1a1f2e",color:"#e8eaed",fontSize:12}}>
+                <select value={po.destination||""} onChange={function(e){var v=e.target.value;setPos(function(prev){return(prev||[]).map(function(p){return p.id===po.id?Object.assign({},p,{destination:v}):p})});apiFetch('/api/temp-po/'+job.id+'/'+po.id,{method:'PATCH',body:JSON.stringify({destination:v})}).catch(function(err){alert('Save failed: '+err.message);loadData()})}} style={{width:"100%",padding:"5px 8px",borderRadius:4,border:"1px solid #2a3040",background:"#1a1f2e",color:"#e8eaed",fontSize:12}}>
                   <option value="">Select...</option>
                   <option value="sky_building_supply">Sky Building Supply</option>
                   <option value="job_site">Job Site</option>
