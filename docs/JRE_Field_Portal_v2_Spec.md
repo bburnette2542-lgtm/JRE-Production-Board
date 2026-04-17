@@ -612,6 +612,151 @@ Each sprint is a single deploy session per CLAUDE.md rules.
 
 ---
 
+## 9a. Activity Grading (Employee Scorecard)
+
+### Why this fits naturally
+The board already has a 0–100 → A/B+/B/C+/C/D/F grade system (see `financial_intelligence.js` `deriveGrade`) and a PM rollup pattern in the same report. Field Portal v2 generates the activity data stream (PTP signs, toolbox acks, production entries, incidents reported, inspections, equipment checks, cert currency). Grading is just aggregation over that stream.
+
+**Design principle: grades reward participation and timeliness, not absence of incidents.** A field person who reports 3 near-misses in 90 days grades HIGHER than one who reports zero. This matches how Gilbane and Hourigan evaluate sub safety culture — zero near-misses is a red flag, not a gold star.
+
+### 9a.1 Grading Dimensions by Role
+
+**Field Crew (`role=field`, `field_role=crew`) — 5 dimensions, 20 pts each**
+
+| Dimension | Signal | Target for max |
+|-----------|--------|---------------|
+| **Safety Engagement** | PTPs signed on assigned job-days | ≥95% of days |
+| **Training Currency** | Toolbox talks acked within 48h of event | ≥90% |
+| **Hazard Awareness** | Near-miss reports per 100 field-days | ≥2 per 100 |
+| **Equipment Discipline** | Equipment inspections logged before first use | ≥95% |
+| **Cert Currency** | % of required certs current + not expiring <60d | 100% |
+
+**Site Super (`field_role=super`) — 5 dimensions, 20 pts each**
+
+| Dimension | Signal | Target for max |
+|-----------|--------|---------------|
+| **Production Cadence** | Entries submitted by period cutoff | ≥95% on-time |
+| **Production Accuracy** | Entries approved on first submit (vs. rejected) | ≥85% first-pass |
+| **Daily Safety** | PTP created + closed per job-day | ≥95% |
+| **Inspection Cadence** | Weekly walks completed per active job | ≥1 per week |
+| **Incident Response** | Incident closure time (root cause + corrective action) | ≤7 days avg |
+
+**PM (`role=pm`) — 5 dimensions, 20 pts each**
+
+| Dimension | Signal | Target for max |
+|-----------|--------|---------------|
+| **Job Financial Health** | % of own jobs with green/yellow status (existing FI signal) | ≥80% green+yellow |
+| **Approval Responsiveness** | Avg time to approve/reject production + material requests | ≤24 hrs |
+| **Billing Discipline** | % of jobs with SOV mapped + gates green at cutoff | ≥80% |
+| **Incident Closure** | Safety incidents on own jobs closed within SLA | ≥90% |
+| **Change Order Capture** | COs logged and pushed within 5 days of trigger | ≥85% |
+
+**Admin/Office — not graded on activity.** Brian and Michelle have different success metrics that belong in a separate view.
+
+### 9a.2 New Database Tables
+
+```sql
+CREATE TABLE IF NOT EXISTS employee_grade_snapshots (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  period_start DATE NOT NULL,
+  period_end DATE NOT NULL,
+  role_at_time TEXT NOT NULL,           -- 'crew' | 'super' | 'pm'
+  total_score INTEGER NOT NULL,         -- 0..100
+  grade_letter TEXT NOT NULL,
+  grade_label TEXT NOT NULL,
+  dimensions_json TEXT NOT NULL,        -- full dimension breakdown
+  computed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id),
+  UNIQUE(user_id, period_start, period_end)
+);
+CREATE INDEX IF NOT EXISTS idx_grade_snap_user ON employee_grade_snapshots(user_id, period_end);
+
+CREATE TABLE IF NOT EXISTS grade_config (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  role TEXT NOT NULL,                    -- 'crew' | 'super' | 'pm'
+  dimension_key TEXT NOT NULL,
+  dimension_label TEXT NOT NULL,
+  weight INTEGER NOT NULL DEFAULT 20,
+  target_value REAL,
+  floor_value REAL,
+  notes TEXT,
+  active INTEGER DEFAULT 1,
+  UNIQUE(role, dimension_key)
+);
+```
+
+Seed `grade_config` with the tables in 9a.1 so Brian can tune thresholds without code changes.
+
+### 9a.3 API Routes — extend existing `routes/grades.js` (or new `routes/employee-grades.js`)
+
+| Method | Path                                               | Who          | Purpose                                   |
+|--------|----------------------------------------------------|--------------|-------------------------------------------|
+| GET    | `/api/grades/my-grade?period=`                     | any auth     | Current user's own scorecard              |
+| GET    | `/api/grades/employee/:userId?period=`             | admin, PM\*  | Any employee's scorecard                  |
+| GET    | `/api/grades/compute/:userId?start=&end=`          | admin, PM\*  | On-demand compute (not cached)            |
+| GET    | `/api/grades/leaderboard?role=&period=`            | admin, PM    | Rank all employees by role                |
+| GET    | `/api/grades/crew-rollup?super_id=&period=`        | super, PM, admin | Crew members under a super            |
+| POST   | `/api/grades/snapshot-all?period=`                 | admin        | Batch compute and cache all employees     |
+| GET    | `/api/grades/config?role=`                         | admin        | Get dimension config                      |
+| PUT    | `/api/grades/config/:id`                           | admin        | Update weight/target/floor                |
+| GET    | `/api/grades/trends/:userId?periods=6`             | owner, admin, PM\* | 6-period grade history for trend chart |
+
+\* PMs can see scorecards only for users assigned to their jobs.
+
+### 9a.4 Computation Engine
+
+New file: `lib/employee-grade-engine.js` (mirrors `financial_intelligence.js` structure).
+
+- `computeCrewGrade(userId, periodStart, periodEnd)` — aggregates PTP signs, toolbox acks, near-miss reports, equipment inspections, cert currency from the tables defined in section 5
+- `computeSuperGrade(userId, periodStart, periodEnd)` — production entry cadence + accuracy, PTP creation, inspection cadence, incident closure
+- `computePMGrade(userId, periodStart, periodEnd)` — pulls from existing FI job data + approval timestamps + CO pipeline
+- `deriveLetterGrade(total)` — reuse the existing function from `financial_intelligence.js`
+- Scheduled nightly job (cron or setInterval on boot) snapshots all active employees for the current rolling 90-day window into `employee_grade_snapshots`
+
+### 9a.5 UI Surfaces
+
+- **My Jobs tab (Field Portal v2)** — compact grade card at top: letter + score + 1-line reason ("+2 pts this week: near-miss reported 4/12"). Tap for full scorecard.
+- **Employee Detail page** — full 5-dimension breakdown, trend sparkline over last 6 periods, coaching notes (auto-generated from weakest dimensions).
+- **Leaderboard (admin + PM)** — rank view with filters by role + division. Fairness guardrails: employees <30 days in role are flagged "New — not yet graded."
+- **Crew Rollup (super view)** — every crew member under you, grade at a glance, one-tap to their detail.
+- **CEO Dashboard sidebar** — company-wide average grade by role, arrow indicator vs. last period.
+
+### 9a.6 Privacy + Political Guardrails
+
+This is the most sensitive feature in v2. Get it wrong and it destroys trust.
+
+- **Field crew can only see their own grade.** Never their peers.
+- **Site supers see their own grade + their assigned crew members.** Not other supers' crews.
+- **PMs see their own grade + all field users on their jobs + their own peers' grades.** Peer visibility is intentional — PMs benchmark against each other anyway.
+- **Admin sees everyone.** Brian only.
+- **No public leaderboard pages.** All grades are auth-gated.
+- **No grades surfaced to GCs.** The Gilbane/Hourigan scorecard is company-level aggregate, not individual.
+- **Language matters.** The UI says "Your activity grade" or "Coaching focus," never "Performance score" or "Ranking." Coaching notes are constructive ("2 PTPs weren't signed this week — quick wins available") not punitive.
+- **Grace period.** New hires and role changes flag "New — not yet graded" for 30 days.
+- **Appeal/dispute flag.** Any user can flag their grade for review; admin sees a queue. Prevents the system from being a black box.
+
+### 9a.7 Integration with Existing Grading
+
+The **Financial Intelligence company health grade** already exists and is solid. Employee grading does not replace it or overlap. Keep them separate:
+
+- **Company Grade** = financial health (margin, cash, backlog, cost structure, billing efficiency)
+- **Employee Grade** = activity health (safety engagement, production cadence, responsiveness)
+
+Both systems use the same 0–100 → A/B+/B/C+/C/D/F letter function. Visually consistent, functionally distinct.
+
+### 9a.8 Build Order Update — New Sprint 5
+
+Insert as **Sprint 5 — Activity Grading (after Sprint 4 safety scorecard).**
+
+- **Files:** `db.js` (2 new tables + seed), new `lib/employee-grade-engine.js`, new or extended `routes/employee-grades.js`, `server.js` (mount), `public/index.html` (MyGrade card on MyJobs, EmployeeDetail page, Leaderboard, CrewRollup).
+- **Outcome:** Every employee has a letter grade computed nightly from activity data. Brian can tune thresholds without code changes. No grade visible to anyone it shouldn't be.
+- **Estimated:** 1.5 deploy sessions.
+
+**Revised total scope:** 7 deploy sessions (was 5.5).
+
+---
+
 ## 10. Open Questions for Brian
 
 1. **Production Log → Plexxis pushback?** When an entry is approved, do we also POST to Plexxis as a budget actual (quantity field on MAT/LAB lines)? Or keep it board-only for billing optimizer input? Lean: board-only for now, add Plexxis pushback in a follow-on if the reconciliation value is clear.
@@ -622,6 +767,9 @@ Each sprint is a single deploy session per CLAUDE.md rules.
 6. **Scorecard public token.** Should the public URL be IP-restricted to the GC's office, or open with a time-limited token? Lean: time-limited token (30 days) is enough friction.
 7. **Day-1 roster for field_assignments.** Who gets seeded? Proposed: Gladwell, Butner, Weaver, Castellanos, Bankston, Hunter as supers on their current jobs; Hildreth as super on Gladwell's jobs; masonry/EIFS/stucco crew members added via admin UI in Sprint 1.
 8. **EMR / TRIR entry.** Annual manual entry by Brian, or pull from Virginia Risk or whoever the WC carrier is via API? Lean: annual manual in MVP.
+9. **Grading visibility — field crew can see their peers' grades? (y/n)** Lean: no. Only their own.
+10. **Grading visibility — can one PM see another PM's grade?** Lean: yes. PMs benchmark against each other already.
+11. **Tie grades to compensation or bonuses?** Huge HR/legal implications. Lean: no, never auto-link. Keep grades as internal visibility tool. Brian can use the data in performance reviews, but the system does not calculate or suggest bonuses.
 
 ---
 
