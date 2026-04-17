@@ -674,7 +674,7 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       if (!data || !data.pm_groups) return res.status(500).json({ error: 'No data' });
 
       const PDFDocument = require('pdfkit');
-      const doc = new PDFDocument({ size: 'LETTER', layout: 'landscape', margins: { top: 40, bottom: 40, left: 40, right: 40 } });
+      const doc = new PDFDocument({ size: 'LETTER', layout: 'landscape', margins: { top: 36, bottom: 36, left: 30, right: 30 } });
 
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', 'attachment; filename="Billings-vs-Cost-' + new Date().toISOString().split('T')[0] + '.pdf"');
@@ -697,32 +697,36 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       var trendSymbol = { accelerating: '↑', declining: '↓', stable: '→', none: '—' };
 
       // ── Page Header ──
-      doc.fontSize(16).font('Helvetica-Bold').fillColor('#333333').text('Billings vs Cost', 40, 40);
-      doc.fontSize(10).font('Helvetica').fillColor('#666666').text('James River Exteriors', 40, 58);
-      doc.fontSize(8).fillColor('#999999').text((data.date_range || '') + ' · As of ' + (data.as_of || '') + (data.committed_cost_excluded ? ' · Committed excluded' : ' · Committed included') + (trendFilter ? ' · Trend: ' + trendFilter : ''), 40, 70);
+      doc.fontSize(14).font('Helvetica-Bold').fillColor('#333333').text('Billings vs Cost', 30, 36);
+      doc.fontSize(9).font('Helvetica').fillColor('#666666').text('James River Exteriors', 30, 52);
+      doc.fontSize(7).fillColor('#999999').text((data.date_range || '') + ' · As of ' + (data.as_of || '') + (data.committed_cost_excluded ? ' · Committed Cost excluded' : '') + (includeCurrent ? ' · Current month (partial)' : ''), 30, 63);
 
-      // ── Column layout ──
-      var LEFT = 40;
+      // ── Column layout — fits 3 months on landscape letter (732pt usable) ──
+      var LEFT = 30;
+      var monthCount = ms.length;
+      // Monthly cols get remaining space after fixed columns
+      var fixedW = 420;
+      var remainW = 732 - fixedW;
+      var monthGroupW = Math.floor(remainW / Math.max(monthCount, 1));
+      var monthColW = Math.floor(monthGroupW / 3);
+      var monthStart = LEFT + fixedW;
+
       var COL = {
-        job: { x: LEFT, w: 55 },
-        name: { x: LEFT + 55, w: 130 },
-        contract: { x: LEFT + 185, w: 72 },
-        billed: { x: LEFT + 257, w: 72 },
-        posted: { x: LEFT + 329, w: 72 },
-        est: { x: LEFT + 401, w: 72 },
-        trend: { x: LEFT + 473, w: 30 },
+        job: { x: LEFT, w: 48 },
+        name: { x: LEFT + 48, w: 112 },
+        contract: { x: LEFT + 160, w: 58 },
+        billed: { x: LEFT + 218, w: 58 },
+        posted: { x: LEFT + 276, w: 58 },
+        est: { x: LEFT + 334, w: 58 },
+        trend: { x: LEFT + 392, w: 28 },
       };
-      // Monthly columns start after trend
-      var monthStart = LEFT + 503;
-      var monthColW = 62;
-      var monthGroupW = monthColW * 3; // billing, cost, diff per month
 
       // ── Table Header ──
-      var headerY = 90;
-      var rowH = 14;
+      var headerY = 80;
+      var rowH = 12;
 
       // Month group headers
-      doc.fontSize(7).font('Helvetica-Bold');
+      doc.fontSize(6.5).font('Helvetica-Bold');
       ms.forEach(function (m, i) {
         var mx = monthStart + i * monthGroupW;
         doc.fillColor('#2563eb').text(m.label, mx, headerY, { width: monthGroupW, align: 'center' });
@@ -730,7 +734,7 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
 
       headerY += rowH;
       // Column headers
-      doc.fontSize(6).font('Helvetica-Bold').fillColor('#666666');
+      doc.fontSize(5.5).font('Helvetica-Bold').fillColor('#666666');
       doc.text('JOB', COL.job.x, headerY, { width: COL.job.w });
       doc.text('JOB NAME', COL.name.x, headerY, { width: COL.name.w });
       doc.text('CONTRACT', COL.contract.x, headerY, { width: COL.contract.w, align: 'right' });
@@ -750,25 +754,23 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       doc.moveTo(LEFT, headerY).lineTo(monthStart + ms.length * monthGroupW, headerY).strokeColor('#cccccc').lineWidth(0.5).stroke();
 
       var y = headerY + 4;
-      var pageW = 792; // landscape letter width
 
       // ── Data Rows ──
       data.pm_groups.forEach(function (group) {
         var filteredJobs = trendFilter ? group.jobs.filter(function (j) { return classifyTrend(j.months || {}) === trendFilter; }) : group.jobs;
         if (trendFilter && filteredJobs.length === 0) return;
 
-        // Check if we need a new page
-        if (y > 540) { doc.addPage(); y = 50; }
+        if (y > 560) { doc.addPage(); y = 40; }
 
         // PM Header
-        doc.fontSize(8).font('Helvetica-Bold').fillColor('#2563eb');
-        doc.text(group.pm_name + ' (' + filteredJobs.length + ' job' + (filteredJobs.length !== 1 ? 's' : '') + ')', LEFT, y, { width: pageW - 80 });
-        y += rowH + 2;
+        doc.fontSize(7).font('Helvetica-Bold').fillColor('#2563eb');
+        doc.text(group.pm_name + ' (' + filteredJobs.length + ' job' + (filteredJobs.length !== 1 ? 's' : '') + ')', LEFT, y, { width: fixedW });
+        y += rowH + 1;
 
         // Job rows
-        doc.font('Helvetica').fontSize(6.5);
+        doc.font('Helvetica').fontSize(5.5);
         filteredJobs.forEach(function (j) {
-          if (y > 540) { doc.addPage(); y = 50; }
+          if (y > 560) { doc.addPage(); y = 40; }
 
           var trend = classifyTrend(j.months || {});
           doc.fillColor('#333333');
@@ -797,10 +799,10 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
         });
 
         // PM Totals row
-        if (y > 540) { doc.addPage(); y = 50; }
+        if (y > 560) { doc.addPage(); y = 40; }
         doc.moveTo(LEFT, y).lineTo(monthStart + ms.length * monthGroupW, y).strokeColor('#dddddd').lineWidth(0.3).stroke();
         y += 2;
-        doc.font('Helvetica-Bold').fontSize(6.5).fillColor('#333333');
+        doc.font('Helvetica-Bold').fontSize(5.5).fillColor('#333333');
         doc.text('Totals for ' + group.pm_name, COL.job.x, y, { width: COL.job.w + COL.name.w });
         var gt2 = group.totals || {};
         doc.text(fmt(gt2.revised_contract), COL.contract.x, y, { width: COL.contract.w, align: 'right' });
@@ -821,10 +823,10 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       });
 
       // ── Grand Totals ──
-      if (y > 540) { doc.addPage(); y = 50; }
+      if (y > 560) { doc.addPage(); y = 40; }
       doc.moveTo(LEFT, y).lineTo(monthStart + ms.length * monthGroupW, y).strokeColor('#333333').lineWidth(1).stroke();
       y += 4;
-      doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#000000');
+      doc.font('Helvetica-Bold').fontSize(6.5).fillColor('#000000');
       doc.text('GRAND TOTAL', COL.job.x, y, { width: COL.job.w + COL.name.w });
       doc.text(fmt(gt.revised_contract), COL.contract.x, y, { width: COL.contract.w, align: 'right' });
       doc.text(fmt(gt.billings_to_date), COL.billed.x, y, { width: COL.billed.w, align: 'right' });
@@ -842,9 +844,9 @@ module.exports = function ({ db, stmts, requireAuth, requireAdmin, getPlexxis })
       });
 
       // ── Legend ──
-      y += rowH + 16;
-      if (y > 540) { doc.addPage(); y = 50; }
-      doc.font('Helvetica').fontSize(7).fillColor('#999999');
+      y += rowH + 12;
+      if (y > 560) { doc.addPage(); y = 40; }
+      doc.font('Helvetica').fontSize(6).fillColor('#999999');
       doc.text('Trend Legend:  ↑ Accelerating (costs ramping up)  ·  ↓ Declining (costs winding down)  ·  → Stable (steady burn)  ·  — No Data', LEFT, y);
       y += 10;
       doc.text('Generated ' + new Date().toISOString().split('T')[0] + ' · ' + (gt.job_count || 0) + ' active jobs · JRE Production Board', LEFT, y);
