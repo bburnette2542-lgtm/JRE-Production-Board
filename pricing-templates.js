@@ -15,13 +15,10 @@ const DIVISION_COST_CODE_MAP = {
   'EIFS/Stucco':          { base: '07.20', material: '07.20.02', equipment: '07.20.00', sub: '07.20.04', freight: '07.20.02', secondary: '09.24' },
   'Stucco':               { base: '09.24', material: '09.24.02', equipment: '09.24.00', sub: '09.24.04' },
   'Siding & Trim':        { base: '07.46', material: '07.46.02', equipment: '07.46.00', sub: '07.46.04' },
-  'Knightwall':           { base: '07.46', material: '07.46.02', equipment: '07.46.00', sub: '07.46.04' },
-  'Panels':               { base: '07.46', material: '07.46.02', equipment: '07.46.00', sub: '07.46.04' },
   'Stone':                { base: '04.72', material: '04.72.02', equipment: '04.72.00', sub: '04.72.04' },
   'Air & Water Barrier':  { base: '07.27', material: '07.27.02', equipment: '07.27.00', sub: '07.27.04' },
   'Joint Sealants':       { base: '07.92', material: '07.92.02', equipment: '07.92.00', sub: '07.92.04' },
   'Waterproofing':        { base: '07.10', material: '07.10.02', equipment: '07.10.00', sub: '07.10.04' },
-  'Coatings':             { base: '09.96', material: '09.96.02', equipment: '09.96.00', sub: '09.96.04' },
   'Residential Repairs':  { base: '17.00', material: '17.00.02', equipment: '17.00.00', labor: '17.00.01', sub: '17.00.04' },
   'Commercial Repairs':   { base: '18.00', material: '18.00.02', equipment: '18.00.00', labor: '18.00.01', sub: '18.00.04' },
 };
