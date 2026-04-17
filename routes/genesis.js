@@ -1675,9 +1675,16 @@ Job context: ${jobName}`;
       if (mode === 'replace') {
         stmts.deleteWorksheetItems.run(jobId);
       } else if (mode === 'replace-scope') {
-        // Delete only lines matching this scope's cost code base
-        db.prepare('DELETE FROM job_worksheet_items WHERE job_id = ? AND cost_code LIKE ?')
-          .run(jobId, codes.base + '.%');
+        // Delete only lines matching this scope's cost code base.
+        // When on a named worksheet (package jobs), scope the delete to that
+        // worksheet so other worksheets aren't affected.
+        if (worksheet_name) {
+          db.prepare('DELETE FROM job_worksheet_items WHERE job_id = ? AND cost_code LIKE ? AND worksheet_name = ?')
+            .run(jobId, codes.base + '.%', worksheet_name);
+        } else {
+          db.prepare('DELETE FROM job_worksheet_items WHERE job_id = ? AND cost_code LIKE ? AND (worksheet_name IS NULL OR worksheet_name = \'\')')
+            .run(jobId, codes.base + '.%');
+        }
       }
 
       // Get current max sort_order for append
