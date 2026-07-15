@@ -247,7 +247,8 @@ Return a JSON object:
     {
       "filename": "file.pdf",
       "document_type": "payment confirmation",
-      "reason": "This is a payment receipt, not an invoice"
+      "reason": "This is a payment receipt, not an invoice",
+      "job_reference": "JRE job number and/or project name if identifiable from the document (e.g. '325-013 Brusters Bell Creek', 'Lot 30 Maple Lake Road'), or null"
     }
   ]
 }
@@ -542,6 +543,71 @@ Rules:
     return invoiceId;
   }
 
+  // ── FILE NON-INVOICE ATTACHMENT TO JOB DOCUMENT VAULT ──
+  // Proposals, quotes, submittals etc. that arrive at the intake address get saved
+  // to the matched job's Document Vault instead of being discarded.
+  function fileNonInvoiceAttachment(emailId, nonInvoice, bufferMap) {
+    const buffer = bufferMap[nonInvoice.filename];
+    if (!buffer) return false;
+
+    const email = stmts.getInboundEmail.get(emailId);
+    const activeJobs = db.prepare("SELECT id, job_number, name FROM jobs WHERE status IN ('active','pending')").all();
+
+    // Resolve target job: general email AI match first, then the classifier's job_reference
+    let job = null;
+    if (email && email.matched_job_number) {
+      job = activeJobs.find(j => j.job_number === email.matched_job_number) || null;
+    }
+    if (!job && nonInvoice.job_reference) {
+      const ref = String(nonInvoice.job_reference);
+      const dashMatch = ref.match(/(\d{3})-?(\d{3})/);
+      if (dashMatch) {
+        const withDash = dashMatch[1] + '-' + dashMatch[2];
+        job = activeJobs.find(j => j.job_number === withDash) || null;
+      }
+      if (!job) {
+        const refWords = ref.toLowerCase().replace(/\d{3}-?\d{3}/, '').split(/[^a-z0-9]+/).filter(w => w.length > 2);
+        let best = null, bestScore = 0;
+        for (const j of activeJobs) {
+          const jWords = (j.name || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2);
+          if (!jWords.length || !refWords.length) continue;
+          const shared = refWords.filter(w => jWords.some(jw => jw.includes(w) || w.includes(jw))).length;
+          const score = (shared / Math.min(refWords.length, jWords.length)) * 100;
+          if (score > bestScore && shared >= 2) { best = j; bestScore = score; }
+        }
+        if (best && bestScore >= 60) job = best;
+      }
+    }
+    if (!job) {
+      console.log('[EMAIL-INTEL] Non-invoice not filed (no job match):', nonInvoice.filename, '—', nonInvoice.document_type);
+      return false;
+    }
+
+    // Dedup: same filename + size already in this job's vault (catches resends/revisions with identical files)
+    const dupe = db.prepare('SELECT id FROM job_documents WHERE job_id = ? AND file_name = ? AND file_size = ?')
+      .get(job.id, nonInvoice.filename, buffer.length);
+    if (dupe) {
+      console.log('[EMAIL-INTEL] Non-invoice already in vault for', job.job_number, ':', nonInvoice.filename);
+      return true;
+    }
+
+    const dt = (nonInvoice.document_type || '').toLowerCase();
+    let doc_type = 'email-attachment';
+    if (/proposal|quote|pricing|bid|estimate/.test(dt)) doc_type = 'proposal';
+    else if (/submittal/.test(dt)) doc_type = 'submittal';
+    else if (/contract|purchase order|\bpo\b/.test(dt)) doc_type = 'contract';
+    else if (/statement|credit memo|payment/.test(dt)) doc_type = 'accounting';
+
+    stmts.createDocument.run({
+      job_id: job.id, doc_type, file_name: nonInvoice.filename,
+      file_data: buffer.toString('base64'), mime_type: 'application/pdf',
+      file_size: buffer.length, uploaded_by: (email && email.from_addr) || 'email-intake',
+      parse_status: 'complete',
+    });
+    console.log('[EMAIL-INTEL] Filed non-invoice to Document Vault:', nonInvoice.filename, '→', job.job_number, '(' + doc_type + ')');
+    return true;
+  }
+
   // ── MAILGUN INBOUND WEBHOOK ──
   // Mailgun sends multipart/form-data — must use multer, not express.urlencoded
   router.post('/api/email/inbound', mailgunUpload.any(), express.urlencoded({ extended: false }), async (req, res) => {
@@ -596,12 +662,12 @@ Rules:
             console.log('[EMAIL-INTEL] Found', pdfBuffers.length, 'PDF(s) — running invoice classification');
             try {
               const classification = await classifyAndExtractInvoice(emailId, pdfBuffers);
+              // Build filename→buffer map for PDF storage
+              const bufferMap = {};
+              for (const pb of pdfBuffers) { bufferMap[pb.filename] = pb.buffer; }
               if (classification && classification.invoices) {
                 const invoiceItems = classification.invoices.filter(inv => inv.is_invoice && inv.confidence >= 0.7);
                 console.log('[EMAIL-INTEL] Classified', invoiceItems.length, 'invoice(s) from', pdfBuffers.length, 'PDFs');
-                // Build filename→buffer map for PDF storage
-                const bufferMap = {};
-                for (const pb of pdfBuffers) { bufferMap[pb.filename] = pb.buffer; }
                 for (const inv of invoiceItems) {
                   try { await createInvoiceFromEmail(emailId, inv, bufferMap); }
                   catch (invErr) { console.error('[EMAIL-INTEL] Failed to create invoice from email', emailId, ':', invErr.message); }
@@ -609,7 +675,12 @@ Rules:
               }
               if (classification && classification.non_invoices) {
                 for (const ni of classification.non_invoices) {
-                  console.log('[EMAIL-INTEL] Skipped non-invoice:', ni.filename, '—', ni.document_type, ':', ni.reason);
+                  try {
+                    const filed = fileNonInvoiceAttachment(emailId, ni, bufferMap);
+                    if (!filed) console.log('[EMAIL-INTEL] Skipped non-invoice:', ni.filename, '—', ni.document_type, ':', ni.reason);
+                  } catch (docErr) {
+                    console.error('[EMAIL-INTEL] Failed to file non-invoice', ni.filename, ':', docErr.message);
+                  }
                 }
               }
             } catch (classErr) {
